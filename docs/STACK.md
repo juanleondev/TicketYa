@@ -236,9 +236,10 @@ Risks found while building the MVP:
 10. **Semantic search backfill** — products indexed before the Vectorize index
     exists stay `pending` until their next change or a connector sync. Run a sync
     in each environment after creating the index.
-11. **Environment placeholders** — `apps/api/wrangler.jsonc` still has
-    `REPLACE_WITH_*` IDs for staging and production; deployments need them filled
-    in first.
+11. **No custom domain** — staging and production are served on
+    `*.jjleoncamilo.workers.dev`. Moving to a real domain means updating
+    `APP_URL` and the web Worker routes (Better Auth cookies and trusted origins
+    follow `APP_URL`, so existing sessions are lost on the switch).
 
 ## 9. Open questions
 

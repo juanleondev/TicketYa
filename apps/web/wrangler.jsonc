@@ -17,6 +17,7 @@
     "production": {
       "name": "ticketya-web",
       "services": [{ "binding": "API", "service": "ticketya-api" }]
+      // Served on workers.dev until there is a custom domain, e.g.:
       // "routes": [{ "pattern": "app.ticketya.example", "custom_domain": true }]
     }
   }

@@ -33,17 +33,17 @@
   "env": {
     "staging": {
       "name": "ticketya-api-staging",
-      "vars": { "APP_URL": "https://staging.ticketya.example" },
+      "vars": { "APP_URL": "https://ticketya-web-staging.jjleoncamilo.workers.dev" },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "ticketya-staging",
-          "database_id": "REPLACE_WITH_STAGING_D1_ID",
+          "database_id": "86a65529-cd46-48c5-a566-4643295b0924",
           "migrations_dir": "../../packages/db/migrations"
         }
       ],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "ticketya-staging-files" }],
-      "kv_namespaces": [{ "binding": "CONFIG", "id": "REPLACE_WITH_STAGING_KV_ID" }],
+      "kv_namespaces": [{ "binding": "CONFIG", "id": "eca793109adb48338028f3943167e23c" }],
       "queues": {
         "producers": [{ "binding": "INGEST_QUEUE", "queue": "ticketya-ingest-staging" }],
         "consumers": [
@@ -62,17 +62,17 @@
     },
     "production": {
       "name": "ticketya-api",
-      "vars": { "APP_URL": "https://app.ticketya.example" },
+      "vars": { "APP_URL": "https://ticketya-web.jjleoncamilo.workers.dev" },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "ticketya-prod",
-          "database_id": "REPLACE_WITH_PRODUCTION_D1_ID",
+          "database_id": "4aaa2b76-9ed4-4ae1-829b-60aa87daabf5",
           "migrations_dir": "../../packages/db/migrations"
         }
       ],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "ticketya-files" }],
-      "kv_namespaces": [{ "binding": "CONFIG", "id": "REPLACE_WITH_PRODUCTION_KV_ID" }],
+      "kv_namespaces": [{ "binding": "CONFIG", "id": "fb12f9c5b6544abfb1aa1c9d3fcfe904" }],
       "queues": {
         "producers": [{ "binding": "INGEST_QUEUE", "queue": "ticketya-ingest" }],
         "consumers": [
