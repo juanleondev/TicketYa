@@ -11,12 +11,14 @@
     "build": "wrangler deploy --dry-run --outdir dist",
     "deploy:staging": "wrangler deploy --env staging",
     "deploy:production": "wrangler deploy --env production",
+    "deploy:preview": "wrangler deploy --env preview",
     "typecheck": "wrangler types && tsc",
     "test": "vitest run",
     "cf-typegen": "wrangler types",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:staging": "wrangler d1 migrations apply DB --remote --env staging",
-    "db:migrate:production": "wrangler d1 migrations apply DB --remote --env production"
+    "db:migrate:production": "wrangler d1 migrations apply DB --remote --env production",
+    "db:migrate:preview": "wrangler d1 migrations apply DB --remote --env preview"
   },
   "dependencies": {
     "@hono/zod-validator": "^0.9.1",

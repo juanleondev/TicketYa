@@ -88,6 +88,31 @@
       "triggers": { "crons": ["*/10 * * * *"] },
       "ai": { "binding": "AI" },
       "vectorize": [{ "binding": "VECTORIZE", "index_name": "ticketya-products" }]
+    },
+    // One isolated stack per pull request (.github/workflows/preview.yml). The workflow
+    // replaces `pr-xxx` and the `__PREVIEW_*_ID__` placeholders before running wrangler.
+    // No Workers AI or Vectorize: previews use local search only.
+    "preview": {
+      "name": "ticketya-api-pr-xxx",
+      "vars": { "APP_URL": "https://ticketya-web-pr-xxx.jjleoncamilo.workers.dev" },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "ticketya-pr-xxx",
+          "database_id": "__PREVIEW_D1_ID__",
+          "migrations_dir": "../../packages/db/migrations"
+        }
+      ],
+      // Shared by every preview: object keys are tenant-scoped and CONFIG is not read yet.
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "ticketya-preview-files" }],
+      "kv_namespaces": [{ "binding": "CONFIG", "id": "__PREVIEW_KV_ID__" }],
+      "queues": {
+        "producers": [{ "binding": "INGEST_QUEUE", "queue": "ticketya-ingest-pr-xxx" }],
+        "consumers": [
+          { "queue": "ticketya-ingest-pr-xxx", "max_batch_size": 10, "max_retries": 5, "max_concurrency": 1 }
+        ]
+      },
+      "triggers": { "crons": ["*/10 * * * *"] }
     }
   }
 }

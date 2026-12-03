@@ -238,6 +238,35 @@ KV Storage, Workers R2 Storage, Queues and Vectorize edit permissions).
 When a custom domain is added, update `APP_URL` in `apps/api/wrangler.jsonc`
 and add the `routes` entry to `apps/web/wrangler.jsonc`.
 
+### Pull request previews
+
+The **Preview** workflow (`.github/workflows/preview.yml`) gives every pull
+request from this repository its own stack on `workers.dev`, so reviewers can
+try the branch, including its API changes and migrations, without touching
+staging:
+
+| Resource   | Name                                                                         |
+| ---------- | ---------------------------------------------------------------------------- |
+| Web Worker | `ticketya-web-pr-<n>` (https://ticketya-web-pr-<n>.jjleoncamilo.workers.dev) |
+| API Worker | `ticketya-api-pr-<n>`                                                        |
+| D1         | `ticketya-pr-<n>`                                                            |
+| Queue      | `ticketya-ingest-pr-<n>`                                                     |
+
+Each push redeploys the stack and applies the branch's migrations; the workflow
+comments the URL on the PR. Closing the PR deletes the Workers, the database and
+the queue. The R2 bucket `ticketya-preview-files` and the KV namespace
+`ticketya-preview-config` are shared by all previews. Previews have no Workers
+AI or Vectorize bindings, so the POS uses local search only. PRs from forks get
+no preview because GitHub does not give them secrets.
+
+`.github/scripts/preview-stack.sh` does the work: it creates the missing
+resources, fills the placeholders of the `preview` env in both
+`wrangler.jsonc` files and deploys, or deletes everything with `down`.
+
+One-time setup: create a GitHub environment named `preview` with the same two
+secrets as staging (`CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`) and no
+branch restriction.
+
 ## Store agent
 
 1. Create a `sqlserver_agent` connector in `/admin/catalog`. The admin panel

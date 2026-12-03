@@ -19,6 +19,11 @@
       "services": [{ "binding": "API", "service": "ticketya-api" }]
       // Served on workers.dev until there is a custom domain, e.g.:
       // "routes": [{ "pattern": "app.ticketya.example", "custom_domain": true }]
+    },
+    // Per-PR preview; `pr-xxx` is replaced by .github/workflows/preview.yml.
+    "preview": {
+      "name": "ticketya-web-pr-xxx",
+      "services": [{ "binding": "API", "service": "ticketya-api-pr-xxx" }]
     }
   }
 }
