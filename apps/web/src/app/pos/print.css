@@ -1,0 +1,31 @@
+/*
+ * Ticket printing: on screen the print area is hidden; when printing only
+ * the ticket (portaled as a direct child of <body>) is shown. Paper width is
+ * set by the ticket itself (58/80 mm); the printer driver sets the length.
+ */
+.pos-print-area {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  /* biome-ignore-start lint/complexity/noImportantStyles: printing must beat every utility class on the page. */
+  html,
+  body {
+    background: #fff !important;
+    min-height: 0 !important;
+  }
+
+  body > *:not(.pos-print-area) {
+    display: none !important;
+  }
+  /* biome-ignore-end lint/complexity/noImportantStyles: see above. */
+
+  .pos-print-area {
+    display: block;
+    color: #000;
+  }
+}

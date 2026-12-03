@@ -1,0 +1,84 @@
+"use client";
+
+import { formatLimaDateTime } from "@ticketya/shared";
+import { CircleAlert, CloudOff, RefreshCw, TriangleAlert, Wifi } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { useLastSyncAt, useOnline, usePendingCount, useRejectedCount, useSyncState } from "@/lib/pos/hooks";
+import { runSync } from "@/lib/pos/sync-engine";
+import { cn } from "@/lib/utils";
+
+function useNow(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}
+
+function formatSince(iso: string, now: number): string {
+  const minutes = Math.floor((now - new Date(iso).getTime()) / 60_000);
+  if (minutes < 1) return "hace un momento";
+  if (minutes < 60) return `hace ${minutes} min`;
+  if (minutes < 24 * 60) return `hace ${Math.floor(minutes / 60)} h`;
+  return formatLimaDateTime(iso);
+}
+
+/** Connection, pending and rejected notes and last sync, with a manual "sync now" button. */
+export function SyncIndicator() {
+  const online = useOnline();
+  const pending = usePendingCount();
+  const rejected = useRejectedCount();
+  const lastSyncAt = useLastSyncAt();
+  const { running, lastError } = useSyncState();
+  const now = useNow(30_000);
+
+  const lastSync = lastSyncAt ? `Sincronizado ${formatSince(lastSyncAt, now)}` : "Sin sincronizar";
+
+  return (
+    <div className="flex items-center gap-2 text-sm" aria-live="polite">
+      <span
+        className={cn(
+          "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium",
+          online ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : "bg-amber-500/15 text-amber-800",
+        )}
+      >
+        {online ? <Wifi className="size-4" aria-hidden /> : <CloudOff className="size-4" aria-hidden />}
+        {online ? "En línea" : "Sin conexión"}
+      </span>
+      {pending > 0 && (
+        <span className="rounded-full bg-muted px-2.5 py-1 font-medium tabular-nums">
+          {pending === 1 ? "1 nota pendiente" : `${pending} notas pendientes`}
+        </span>
+      )}
+      {rejected > 0 && (
+        <Link
+          href="/pos/history?status=rejected"
+          className="inline-flex items-center gap-1.5 rounded-full bg-destructive/10 px-2.5 py-1 font-medium text-destructive tabular-nums hover:bg-destructive/15"
+        >
+          <CircleAlert className="size-4" aria-hidden />
+          {rejected === 1 ? "1 nota rechazada" : `${rejected} notas rechazadas`}
+        </Link>
+      )}
+      <span className="hidden text-muted-foreground xl:inline">{lastSync}</span>
+      {lastError && online && (
+        <span className="inline-flex items-center gap-1 text-destructive" title={lastError}>
+          <TriangleAlert className="size-4" aria-hidden />
+          <span className="sr-only md:not-sr-only">Error al sincronizar</span>
+        </span>
+      )}
+      <Button
+        variant="outline"
+        size="icon-lg"
+        onClick={() => void runSync()}
+        disabled={running || !online}
+        aria-label="Sincronizar ahora"
+        title={lastError ?? lastSync}
+      >
+        <RefreshCw className={cn(running && "animate-spin")} />
+      </Button>
+    </div>
+  );
+}

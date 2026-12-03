@@ -1,0 +1,118 @@
+import { createDb, type Database, schema } from "@ticketya/db";
+import { and, eq, gt, ne, or, sql } from "drizzle-orm";
+import { softDeleteMissingProducts, upsertProducts } from "../services/catalog";
+import { markRunFailed } from "../services/connectors";
+import { embedPendingProducts, removeProductVectors } from "../services/semantic";
+import type { Bindings, IngestMessage } from "../types";
+
+const { connector, syncRun, syncRunBatch } = schema;
+
+export async function handleIngestBatch(batch: MessageBatch<IngestMessage>, env: Bindings) {
+  const db = createDb(env.DB);
+  for (const message of batch.messages) {
+    const { tenantId, connectorId, batch: ingest } = message.body;
+    try {
+      await processIngestMessage(env, db, message.body);
+      message.ack();
+    } catch (error) {
+      console.error("Ingest batch failed", { connectorId, runId: ingest.runId, error });
+      // A failed run is never finalized, so a partial snapshot cannot delete products.
+      await markRunFailed(db, tenantId, ingest.runId, error).catch(() => {});
+      message.retry();
+    }
+  }
+}
+
+export async function processIngestMessage(env: Bindings, db: Database, message: IngestMessage): Promise<void> {
+  const { tenantId, connectorId, batch } = message;
+
+  // Agent runs have no `sync_run` until their first batch arrives.
+  await db
+    .insert(syncRun)
+    .values({ id: batch.runId, tenantId, connectorId, mode: batch.mode })
+    .onConflictDoNothing({ target: syncRun.id });
+
+  const seen = await db.query.syncRunBatch.findFirst({
+    where: and(
+      eq(syncRunBatch.tenantId, tenantId),
+      eq(syncRunBatch.runId, batch.runId),
+      eq(syncRunBatch.batchIndex, batch.index),
+    ),
+    columns: { batchIndex: true },
+  });
+  // A batch delivered twice (at-least-once queues, agent retries) is processed and counted once.
+  if (!seen) {
+    const upserted = await upsertProducts(db, tenantId, connectorId, batch.runId, batch.products);
+    const runBatches = and(eq(syncRunBatch.tenantId, tenantId), eq(syncRunBatch.runId, batch.runId));
+    await db.batch([
+      db
+        .insert(syncRunBatch)
+        .values({ tenantId, runId: batch.runId, batchIndex: batch.index, received: batch.products.length, upserted })
+        .onConflictDoNothing(),
+      // Counters are derived from the recorded batches, so a concurrent duplicate cannot double them.
+      db
+        .update(syncRun)
+        .set({
+          received: sql`(select coalesce(sum(${syncRunBatch.received}), 0) from ${syncRunBatch} where ${runBatches})`,
+          upserted: sql`(select coalesce(sum(${syncRunBatch.upserted}), 0) from ${syncRunBatch} where ${runBatches})`,
+          batches: sql`(select count(*) from ${syncRunBatch} where ${runBatches})`,
+          ...(batch.totalBatches === undefined ? {} : { expectedBatches: batch.totalBatches }),
+        })
+        .where(and(eq(syncRun.tenantId, tenantId), eq(syncRun.id, batch.runId))),
+    ]);
+
+    try {
+      await embedPendingProducts(env, db, tenantId, Math.max(100, batch.products.length));
+    } catch (error) {
+      // Best effort: products stay `pending` and are embedded after a later ingest.
+      console.error("Embedding pending products failed", { tenantId, error });
+    }
+  }
+
+  // Queues do not preserve order: a run is complete once all of its batches
+  // were processed, which the final batch alone does not prove.
+  const run = await db.query.syncRun.findFirst({
+    where: and(eq(syncRun.tenantId, tenantId), eq(syncRun.id, batch.runId)),
+    columns: { batches: true, expectedBatches: true },
+  });
+  if (run?.expectedBatches != null && run.batches >= run.expectedBatches) await finalizeRun(env, db, message);
+}
+
+async function finalizeRun(env: Bindings, db: Database, { tenantId, connectorId, batch }: IngestMessage) {
+  const run = await db.query.syncRun.findFirst({
+    where: and(eq(syncRun.tenantId, tenantId), eq(syncRun.id, batch.runId)),
+    columns: { status: true, startedAt: true },
+  });
+  // Already finalized, failed, or a run id that belongs to another tenant.
+  if (run?.status !== "running") return;
+
+  // Only the connector's latest run may delete: an older run that finishes
+  // late would soft-delete the products the newer run already upserted.
+  const newer = await db.query.syncRun.findFirst({
+    where: and(
+      eq(syncRun.tenantId, tenantId),
+      eq(syncRun.connectorId, connectorId),
+      ne(syncRun.id, batch.runId),
+      or(gt(syncRun.startedAt, run.startedAt), and(eq(syncRun.startedAt, run.startedAt), gt(syncRun.id, batch.runId))),
+    ),
+    columns: { id: true },
+  });
+
+  let deleted: string[] = [];
+  if (batch.mode === "full" && !newer) {
+    deleted = await softDeleteMissingProducts(db, tenantId, connectorId, batch.runId);
+    await removeProductVectors(env, deleted);
+  }
+
+  const now = new Date();
+  await db.batch([
+    db
+      .update(syncRun)
+      .set({ status: "succeeded", deleted: deleted.length, finishedAt: now })
+      .where(and(eq(syncRun.tenantId, tenantId), eq(syncRun.id, batch.runId), eq(syncRun.status, "running"))),
+    db
+      .update(connector)
+      .set({ lastSyncAt: now })
+      .where(and(eq(connector.tenantId, tenantId), eq(connector.id, connectorId))),
+  ]);
+}

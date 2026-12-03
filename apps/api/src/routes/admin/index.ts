@@ -1,0 +1,24 @@
+import { Hono } from "hono";
+import { requireAdmin } from "../../middleware/admin";
+import type { AppEnv } from "../../types";
+import { accountRoutes } from "./account";
+import { adminConnectorRoutes, adminProductRoutes } from "./catalog";
+import { registerRoutes, storeRoutes } from "./registers";
+import { adminSaleNoteRoutes, exportRoutes, unlistedItemRoutes } from "./sales";
+import { settingsRoutes } from "./settings";
+import { paymentMethodRoutes, sellerRoutes } from "./team";
+
+/** `/api/v1/admin/*`: Better Auth session, active organization, role owner or admin. */
+export const adminRoutes = new Hono<AppEnv>()
+  .use(requireAdmin)
+  .route("/", accountRoutes)
+  .route("/settings", settingsRoutes)
+  .route("/stores", storeRoutes)
+  .route("/registers", registerRoutes)
+  .route("/sellers", sellerRoutes)
+  .route("/payment-methods", paymentMethodRoutes)
+  .route("/connectors", adminConnectorRoutes)
+  .route("/products", adminProductRoutes)
+  .route("/sale-notes", adminSaleNoteRoutes)
+  .route("/unlisted-items", unlistedItemRoutes)
+  .route("/exports", exportRoutes);

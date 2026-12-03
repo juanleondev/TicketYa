@@ -1,0 +1,21 @@
+{
+  "apiUrl": "https://app.ticketya.example/api",
+  "connectorId": "REPLACE_WITH_CONNECTOR_ID",
+  "token": "REPLACE_WITH_AGENT_TOKEN",
+  "intervalMinutes": 10,
+  "fullSyncHour": 2,
+  "sqlserver": {
+    "server": "localhost",
+    "port": 1433,
+    "database": "Inventario",
+    "user": "ticketya_reader",
+    "password": "REPLACE_ME",
+    "encrypt": false,
+    "trustServerCertificate": true
+  },
+  "queries": {
+    "full": "SELECT CAST(p.Id AS varchar(64)) AS externalId, p.Codigo AS sku, p.CodigoBarras AS barcode, p.Descripcion AS name, p.Marca AS brand, p.Categoria AS category, p.Unidad AS unit, p.PrecioVenta AS price, p.Activo AS active, p.FechaModificacion AS sourceUpdatedAt FROM Productos p",
+    "incremental": "SELECT CAST(p.Id AS varchar(64)) AS externalId, p.Codigo AS sku, p.CodigoBarras AS barcode, p.Descripcion AS name, p.Marca AS brand, p.Categoria AS category, p.Unidad AS unit, p.PrecioVenta AS price, p.Activo AS active, p.FechaModificacion AS sourceUpdatedAt FROM Productos p WHERE p.FechaModificacion > @since"
+  },
+  "statePath": "./agent.state.json"
+}
