@@ -1,0 +1,45 @@
+{
+  "name": "@ticketya/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts && next build",
+    "start": "next start",
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "deploy:staging": "opennextjs-cloudflare build && opennextjs-cloudflare deploy --env staging",
+    "deploy:production": "opennextjs-cloudflare build && opennextjs-cloudflare deploy --env production",
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
+    "typecheck": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts && next typegen && tsc",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@opennextjs/cloudflare": "^1.20.19",
+    "@tanstack/react-query": "^5.108.4",
+    "@ticketya/search": "workspace:*",
+    "@ticketya/shared": "workspace:*",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.5.2",
+    "dexie": "^4.4.7",
+    "hono": "^4.13.23",
+    "lucide-react": "^1.86.0",
+    "next": "^16.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "shadcn": "^4.23.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@ticketya/api": "workspace:*",
+    "@ticketya/config": "workspace:*",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.5",
+    "tw-animate-css": "^1.4.0",
+    "wrangler": "^4.170.0"
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ticketya-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "vars": {
+    "APP_URL": "http://localhost:3000"
+  },
+  // Top-level config is used by `wrangler dev` (local Miniflare resources).
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ticketya-dev",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "../../packages/db/migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "ticketya-dev-files" }],
+  "kv_namespaces": [{ "binding": "CONFIG", "id": "00000000000000000000000000000000" }],
+  "queues": {
+    "producers": [{ "binding": "INGEST_QUEUE", "queue": "ticketya-ingest-dev" }],
+    "consumers": [{ "queue": "ticketya-ingest-dev", "max_batch_size": 10, "max_retries": 5 }]
+  },
+  "triggers": { "crons": ["*/10 * * * *"] },
+  // Bindings are not inherited by environments: keep both blocks in sync.
+  // Resource IDs come from `wrangler d1 create`, `wrangler kv namespace create`, etc.
+  "env": {
+    "staging": {
+      "name": "ticketya-api-staging",
+      "vars": { "APP_URL": "https://staging.ticketya.example" },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "ticketya-staging",
+          "database_id": "REPLACE_WITH_STAGING_D1_ID",
+          "migrations_dir": "../../packages/db/migrations"
+        }
+      ],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "ticketya-staging-files" }],
+      "kv_namespaces": [{ "binding": "CONFIG", "id": "REPLACE_WITH_STAGING_KV_ID" }],
+      "queues": {
+        "producers": [{ "binding": "INGEST_QUEUE", "queue": "ticketya-ingest-staging" }],
+        "consumers": [
+          {
+            "queue": "ticketya-ingest-staging",
+            "max_batch_size": 10,
+            "max_retries": 5,
+            "dead_letter_queue": "ticketya-ingest-dlq-staging"
+          }
+        ]
+      },
+      "triggers": { "crons": ["*/10 * * * *"] }
+    },
+    "production": {
+      "name": "ticketya-api",
+      "vars": { "APP_URL": "https://app.ticketya.example" },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "ticketya-prod",
+          "database_id": "REPLACE_WITH_PRODUCTION_D1_ID",
+          "migrations_dir": "../../packages/db/migrations"
+        }
+      ],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "ticketya-files" }],
+      "kv_namespaces": [{ "binding": "CONFIG", "id": "REPLACE_WITH_PRODUCTION_KV_ID" }],
+      "queues": {
+        "producers": [{ "binding": "INGEST_QUEUE", "queue": "ticketya-ingest" }],
+        "consumers": [
+          {
+            "queue": "ticketya-ingest",
+            "max_batch_size": 10,
+            "max_retries": 5,
+            "dead_letter_queue": "ticketya-ingest-dlq"
+          }
+        ]
+      },
+      "triggers": { "crons": ["*/10 * * * *"] }
+    }
+  }
+}

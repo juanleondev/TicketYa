@@ -1,0 +1,9 @@
+{
+  "extends": "@ticketya/config/tsconfig.nextjs.json",
+  "compilerOptions": {
+    "paths": { "@/*": ["./src/*"] },
+    "types": ["./cloudflare-env.d.ts"]
+  },
+  "include": ["next-env.d.ts", "src", "e2e", ".next/types/**/*.ts", "*.ts", "cloudflare-env.d.ts"],
+  "exclude": ["node_modules", ".open-next"]
+}

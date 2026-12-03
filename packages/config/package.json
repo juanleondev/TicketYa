@@ -1,0 +1,14 @@
+{
+  "name": "@ticketya/config",
+  "version": "0.0.0",
+  "private": true,
+  "files": [
+    "tsconfig.*.json"
+  ],
+  "exports": {
+    "./tsconfig.base.json": "./tsconfig.base.json",
+    "./tsconfig.library.json": "./tsconfig.library.json",
+    "./tsconfig.worker.json": "./tsconfig.worker.json",
+    "./tsconfig.nextjs.json": "./tsconfig.nextjs.json"
+  }
+}

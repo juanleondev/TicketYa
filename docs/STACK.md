@@ -19,7 +19,7 @@ catalog lives in an on-premise database.
 2. **Product search** — fuzzy local search (typos, partial words, SKU, barcode)
    plus semantic search ("llave del lavadero" → "grifo") when online.
 3. **Free-text items** — the seller can type any name and price; the item is
-   flagged as *unlisted* so an admin can reconcile it with a real product later.
+   flagged as _unlisted_ so an admin can reconcile it with a real product later.
 4. **Sale notes** — per-register series and sequential numbers, customer
    (optional DNI/RUC), seller, items, discounts, and one or more payment methods
    (recorded only; TicketYa does not charge).
@@ -66,29 +66,29 @@ catalog lives in an on-premise database.
 
 ## 3. Decisions
 
-| Area | Decision | Notes |
-|---|---|---|
-| Tenancy | Multi-tenant SaaS, **single shared D1** with `tenant_id` | Mandatory tenant filter enforced in a Hono middleware + repository layer. D1 limit is 10 GB per database; partition later if needed. |
-| Hierarchy | Tenant → Store → Register (device) → User | A register is a registered browser/device with its own note series. |
-| Frontend | **Next.js** (App Router) deployed with **@opennextjs/cloudflare** on Workers | Admin panel can use RSC/SSR; the POS screen is a client-side route with a service worker. |
-| Offline | **PWA + Serwist** service worker, **Dexie** (IndexedDB) local DB, custom **outbox** sync | Client-generated **UUIDv7** IDs make sync idempotent. |
-| Backend | **Hono** on Workers, **Hono RPC** for typed client | Zod validation via `@hono/zod-validator`. |
-| Database | **Cloudflare D1** + **Drizzle ORM** / drizzle-kit migrations | FTS5 virtual table for server-side product search. |
-| Auth | **Better Auth** on Hono with D1/Drizzle adapter, organization plugin (= tenant), roles | Plus **cashier PIN** quick login on registered devices that works offline. |
-| Search | Local fuzzy search (**Orama** or MiniSearch over Dexie) + semantic search (**Workers AI** multilingual embeddings, e.g. `@cf/baai/bge-m3`, + **Vectorize** namespaced per tenant) | Semantic search only online; results merged and ranked in the client. |
-| Catalog sync | Import into D1 and into each register's Dexie cache; **incremental every 5–15 min** + nightly full sync | Live store DB is never queried from the POS. |
-| SQL Server connector | **Local agent** in TypeScript compiled to a single Windows executable, running as a Windows service | Outbound HTTPS only; no ports opened at the store. |
-| REST connector | Worker-side adapter triggered by **Cron Triggers**, processed via **Queues** | One adapter per external API, behind a common interface. |
-| Files | **R2** for tenant logos and generated Excel files | Signed/short-lived download URLs. |
-| Printing | Browser printing (`window.print`) of an HTML ticket template; barcode scanner in keyboard mode | Zero install. ESC/POS or a print agent can come later. |
-| Payments | Record only; **multiple payment methods per note**; methods configurable per tenant | Cash, Yape, Plin, card (external terminal), transfer, etc. |
-| Excel export | Admin panel, by date range; sheets: notes, items, payments | Generated in the API Worker (SheetJS) for typical ranges; large ranges go through Queues and land in R2. |
-| ERP integration (later) | Public REST API with per-tenant API keys + **webhooks** delivered through Queues with retries | An events/outbox table is part of the MVP schema so this is additive. |
-| Monorepo | **pnpm workspaces + Turborepo** | |
-| UI | Tailwind CSS + **shadcn/ui**, TanStack Query | Touch-first POS layout. |
-| Quality | **Biome**, TypeScript strict, **Vitest** (with `@cloudflare/vitest-pool-workers` for the API), **Playwright** for E2E | |
-| CI/CD | **GitHub Actions** → Wrangler deploys to `staging` and `production` environments | Preview deploys per PR for the web app. |
-| Observability | Workers Logs + Workers Analytics Engine for business metrics; Sentry optional | |
+| Area                    | Decision                                                                                                                                                                          | Notes                                                                                                                                |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Tenancy                 | Multi-tenant SaaS, **single shared D1** with `tenant_id`                                                                                                                          | Mandatory tenant filter enforced in a Hono middleware + repository layer. D1 limit is 10 GB per database; partition later if needed. |
+| Hierarchy               | Tenant → Store → Register (device) → User                                                                                                                                         | A register is a registered browser/device with its own note series.                                                                  |
+| Frontend                | **Next.js** (App Router) deployed with **@opennextjs/cloudflare** on Workers                                                                                                      | Admin panel can use RSC/SSR; the POS screen is a client-side route with a service worker.                                            |
+| Offline                 | **PWA + Serwist** service worker, **Dexie** (IndexedDB) local DB, custom **outbox** sync                                                                                          | Client-generated **UUIDv7** IDs make sync idempotent.                                                                                |
+| Backend                 | **Hono** on Workers, **Hono RPC** for typed client                                                                                                                                | Zod validation via `@hono/zod-validator`.                                                                                            |
+| Database                | **Cloudflare D1** + **Drizzle ORM** / drizzle-kit migrations                                                                                                                      | FTS5 virtual table for server-side product search.                                                                                   |
+| Auth                    | **Better Auth** on Hono with D1/Drizzle adapter, organization plugin (= tenant), roles                                                                                            | Plus **cashier PIN** quick login on registered devices that works offline.                                                           |
+| Search                  | Local fuzzy search (**Orama** or MiniSearch over Dexie) + semantic search (**Workers AI** multilingual embeddings, e.g. `@cf/baai/bge-m3`, + **Vectorize** namespaced per tenant) | Semantic search only online; results merged and ranked in the client.                                                                |
+| Catalog sync            | Import into D1 and into each register's Dexie cache; **incremental every 5–15 min** + nightly full sync                                                                           | Live store DB is never queried from the POS.                                                                                         |
+| SQL Server connector    | **Local agent** in TypeScript compiled to a single Windows executable, running as a Windows service                                                                               | Outbound HTTPS only; no ports opened at the store.                                                                                   |
+| REST connector          | Worker-side adapter triggered by **Cron Triggers**, processed via **Queues**                                                                                                      | One adapter per external API, behind a common interface.                                                                             |
+| Files                   | **R2** for tenant logos and generated Excel files                                                                                                                                 | Signed/short-lived download URLs.                                                                                                    |
+| Printing                | Browser printing (`window.print`) of an HTML ticket template; barcode scanner in keyboard mode                                                                                    | Zero install. ESC/POS or a print agent can come later.                                                                               |
+| Payments                | Record only; **multiple payment methods per note**; methods configurable per tenant                                                                                               | Cash, Yape, Plin, card (external terminal), transfer, etc.                                                                           |
+| Excel export            | Admin panel, by date range; sheets: notes, items, payments                                                                                                                        | Generated in the API Worker (SheetJS) for typical ranges; large ranges go through Queues and land in R2.                             |
+| ERP integration (later) | Public REST API with per-tenant API keys + **webhooks** delivered through Queues with retries                                                                                     | An events/outbox table is part of the MVP schema so this is additive.                                                                |
+| Monorepo                | **pnpm workspaces + Turborepo**                                                                                                                                                   |                                                                                                                                      |
+| UI                      | Tailwind CSS + **shadcn/ui**, TanStack Query                                                                                                                                      | Touch-first POS layout.                                                                                                              |
+| Quality                 | **Biome**, TypeScript strict, **Vitest** (with `@cloudflare/vitest-plugin` for the API), **Playwright** for E2E                                                                   |                                                                                                                                      |
+| CI/CD                   | **GitHub Actions** → Wrangler deploys to `staging` and `production` environments                                                                                                  | Preview deploys per PR for the web app.                                                                                              |
+| Observability           | Workers Logs + Workers Analytics Engine for business metrics; Sentry optional                                                                                                     |                                                                                                                                      |
 
 ## 4. Monorepo layout
 
@@ -180,14 +180,14 @@ same ingest Queue as above. Each external API is an adapter implementing
 
 ## 7. Environments and Cloudflare resources
 
-| Resource | dev | staging | production |
-|---|---|---|---|
-| Workers | `wrangler dev` (local) | `ticketya-web-staging`, `ticketya-api-staging` | `ticketya-web`, `ticketya-api` |
-| D1 | local (Miniflare) | `ticketya-staging` | `ticketya-prod` |
-| R2 | local | `ticketya-staging-assets` | `ticketya-assets` |
-| Queues | local | `*-staging` | `ingest`, `embeddings`, `exports`, `webhooks` (+ DLQs) |
-| Vectorize | — / shared dev index | `products-staging` | `products` |
-| KV | local | `ticketya-staging-config` | `ticketya-config` |
+| Resource  | dev                    | staging                                        | production                                             |
+| --------- | ---------------------- | ---------------------------------------------- | ------------------------------------------------------ |
+| Workers   | `wrangler dev` (local) | `ticketya-web-staging`, `ticketya-api-staging` | `ticketya-web`, `ticketya-api`                         |
+| D1        | local (Miniflare)      | `ticketya-staging`                             | `ticketya-prod`                                        |
+| R2        | local                  | `ticketya-staging-assets`                      | `ticketya-assets`                                      |
+| Queues    | local                  | `*-staging`                                    | `ingest`, `embeddings`, `exports`, `webhooks` (+ DLQs) |
+| Vectorize | — / shared dev index   | `products-staging`                             | `products`                                             |
+| KV        | local                  | `ticketya-staging-config`                      | `ticketya-config`                                      |
 
 Secrets (Better Auth secret, connector encryption key) via `wrangler secret`.
 Web and API share one domain (`app.<domain>` with `/api/*` routed to the API
