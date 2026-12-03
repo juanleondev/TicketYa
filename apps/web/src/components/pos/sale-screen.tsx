@@ -180,7 +180,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onSearchKeyDown}
             placeholder="Buscar por nombre, marca o código, o escanear…"
-            className="h-14 rounded-xl pr-12 pl-12 text-lg md:text-lg"
+            className="h-14 rounded-xl bg-card pr-12 pl-12 text-lg shadow-sm md:text-lg"
             aria-label="Buscar producto"
           />
           {query !== "" && (
@@ -230,8 +230,8 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       </div>
 
       {cart.items.length > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-background/95 p-3 backdrop-blur lg:hidden">
-          <Button className="h-14 w-full text-lg" onClick={() => setPaymentOpen(true)}>
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-card/95 p-3 backdrop-blur lg:hidden">
+          <Button className="h-14 w-full text-lg shadow-lg shadow-primary/25" onClick={() => setPaymentOpen(true)}>
             Cobrar {formatPEN(total)} · {cart.items.length} {cart.items.length === 1 ? "ítem" : "ítems"}
           </Button>
         </div>
@@ -276,8 +276,10 @@ function SearchResults({
 
   if (query === "") {
     return (
-      <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed p-8 text-center text-muted-foreground">
-        <ScanBarcode className="size-10" aria-hidden />
+      <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed bg-card/60 p-10 text-center text-muted-foreground">
+        <span className="flex size-16 items-center justify-center rounded-full bg-secondary text-primary">
+          <ScanBarcode className="size-8" aria-hidden />
+        </span>
         {index.size === 0 ? (
           <p>El catálogo aún no se ha descargado. Se sincronizará automáticamente cuando haya conexión.</p>
         ) : (
@@ -307,12 +309,12 @@ function SearchResults({
           <button
             type="button"
             onClick={() => onAdd(product)}
-            className="flex h-full min-h-20 w-full flex-col items-start gap-1 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px data-[match=exact]:border-primary"
+            className="flex h-full min-h-20 w-full flex-col items-start gap-1 rounded-xl border bg-card p-3 text-left shadow-xs transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px data-[match=exact]:border-primary data-[match=exact]:bg-secondary/60"
             data-match={match}
           >
             <span className="flex w-full items-start justify-between gap-2">
               <span className="font-medium leading-snug">{product.name}</span>
-              <span className="shrink-0 font-semibold tabular-nums">{formatPEN(product.price)}</span>
+              <span className="shrink-0 font-semibold text-primary tabular-nums">{formatPEN(product.price)}</span>
             </span>
             <span className="flex flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
               {match === "exact" && <Badge>Código exacto</Badge>}

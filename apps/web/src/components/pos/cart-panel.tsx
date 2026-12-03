@@ -32,11 +32,18 @@ export function CartPanel({ onCheckout, onEditCustomer }: CartPanelProps) {
   }, [confirmClear]);
 
   return (
-    <section aria-labelledby="cart-title" className="flex min-h-0 flex-col rounded-xl border bg-card">
+    <section aria-labelledby="cart-title" className="flex min-h-0 flex-col rounded-xl border bg-card shadow-sm">
       <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
-        <h2 id="cart-title" className="font-semibold text-lg">
-          Nota de venta
-        </h2>
+        <div className="flex items-center gap-2">
+          <h2 id="cart-title" className="font-semibold text-lg">
+            Nota de venta
+          </h2>
+          {cart.items.length > 0 && (
+            <Badge variant="secondary" className="tabular-nums">
+              {cart.items.length} {cart.items.length === 1 ? "ítem" : "ítems"}
+            </Badge>
+          )}
+        </div>
         {cart.items.length > 0 && (
           <Button
             variant={confirmClear ? "destructive" : "ghost"}
@@ -54,7 +61,9 @@ export function CartPanel({ onCheckout, onEditCustomer }: CartPanelProps) {
 
       {cart.items.length === 0 ? (
         <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground">
-          <ShoppingCart className="size-10" aria-hidden />
+          <span className="flex size-14 items-center justify-center rounded-full bg-secondary text-primary">
+            <ShoppingCart className="size-7" aria-hidden />
+          </span>
           <p>Agrega productos buscando o escaneando, o un ítem libre.</p>
         </div>
       ) : (
@@ -108,11 +117,17 @@ export function CartPanel({ onCheckout, onEditCustomer }: CartPanelProps) {
               <dd className="text-right tabular-nums">-{formatPEN(discount)}</dd>
             </>
           )}
-          <dt className="pt-1 font-semibold text-xl">Total</dt>
-          <dd className="pt-1 text-right font-semibold text-xl tabular-nums">{formatPEN(totals.total)}</dd>
+          <dt className="mt-2 border-t pt-2 font-semibold text-xl">Total</dt>
+          <dd className="mt-2 border-t pt-2 text-right font-bold text-2xl text-primary tabular-nums">
+            {formatPEN(totals.total)}
+          </dd>
         </dl>
 
-        <Button className="h-14 text-lg" disabled={cart.items.length === 0} onClick={onCheckout}>
+        <Button
+          className="h-14 text-lg shadow-md shadow-primary/20"
+          disabled={cart.items.length === 0}
+          onClick={onCheckout}
+        >
           Cobrar {formatPEN(totals.total)}
         </Button>
       </div>

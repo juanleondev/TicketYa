@@ -18,8 +18,8 @@ type StatusFilter = "all" | LocalSaleNote["syncStatus"];
 const PAGE_SIZE = 50;
 
 const STATUS: Record<LocalSaleNote["syncStatus"], { label: string; icon: typeof Clock; className: string }> = {
-  pending: { label: "Pendiente", icon: Clock, className: "bg-amber-500/15 text-amber-800 dark:text-amber-300" },
-  synced: { label: "Sincronizada", icon: CircleCheck, className: "bg-emerald-500/10 text-emerald-700" },
+  pending: { label: "Pendiente", icon: Clock, className: "bg-warning/15 text-warning" },
+  synced: { label: "Sincronizada", icon: CircleCheck, className: "bg-success/10 text-success" },
   rejected: { label: "Rechazada", icon: CircleAlert, className: "bg-destructive/10 text-destructive" },
 };
 

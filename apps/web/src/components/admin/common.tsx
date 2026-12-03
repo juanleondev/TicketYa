@@ -40,10 +40,12 @@ export function LoadingRows({ rows = 4 }: { rows?: number }) {
 
 export function EmptyState({ title, description }: { title: string; description?: string }) {
   return (
-    <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-10 text-center">
-      <InboxIcon className="size-6 text-muted-foreground" aria-hidden="true" />
+    <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed bg-card px-4 py-12 text-center">
+      <span className="mb-1 flex size-12 items-center justify-center rounded-full bg-secondary text-primary">
+        <InboxIcon className="size-6" aria-hidden="true" />
+      </span>
       <p className="font-medium">{title}</p>
-      {description ? <p className="text-muted-foreground text-sm">{description}</p> : null}
+      {description ? <p className="max-w-sm text-muted-foreground text-sm">{description}</p> : null}
     </div>
   );
 }

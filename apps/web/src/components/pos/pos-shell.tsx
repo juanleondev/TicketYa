@@ -4,6 +4,7 @@ import { History, LoaderCircle, Lock, MonitorSmartphone, ShieldAlert, ShoppingCa
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { LogoMark } from "@/components/brand/logo";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useDeviceRegistration } from "@/lib/device";
@@ -77,11 +78,14 @@ function PosHeader({ businessName, registerName }: { businessName: string; regis
   ] as const;
 
   return (
-    <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/80">
+    <header className="sticky top-0 z-30 border-b bg-card/95 backdrop-blur supports-backdrop-filter:bg-card/80">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2">
-        <div className="min-w-0">
-          <p className="truncate font-semibold leading-tight">{businessName}</p>
-          <p className="truncate text-muted-foreground text-xs">{registerName}</p>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <LogoMark className="size-9" />
+          <div className="min-w-0">
+            <p className="truncate font-semibold leading-tight">{businessName}</p>
+            <p className="truncate text-muted-foreground text-xs">{registerName}</p>
+          </div>
         </div>
         <nav aria-label="Caja" className="flex gap-1">
           {links.map(({ href, label, icon: Icon }) => {
@@ -130,7 +134,9 @@ function CenteredScreen({ children }: { children: ReactNode }) {
 function UnregisteredScreen() {
   return (
     <CenteredScreen>
-      <MonitorSmartphone className="size-14 text-muted-foreground" aria-hidden />
+      <span className="flex size-20 items-center justify-center rounded-full bg-secondary text-primary">
+        <MonitorSmartphone className="size-10" aria-hidden />
+      </span>
       <div className="max-w-md space-y-2">
         <h1 className="font-semibold text-2xl">Este dispositivo no está registrado como caja</h1>
         <p className="text-muted-foreground">
@@ -148,7 +154,9 @@ function UnregisteredScreen() {
 function UnauthorizedScreen() {
   return (
     <CenteredScreen>
-      <ShieldAlert className="size-14 text-destructive" aria-hidden />
+      <span className="flex size-20 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+        <ShieldAlert className="size-10" aria-hidden />
+      </span>
       <div className="max-w-md space-y-2">
         <h1 className="font-semibold text-2xl">Este dispositivo ya no está autorizado</h1>
         <p className="text-muted-foreground">
@@ -198,6 +206,7 @@ function PreparingScreen() {
 
   return (
     <CenteredScreen>
+      <LogoMark className="size-14" />
       <h1 className="font-semibold text-2xl">Preparando la caja</h1>
       {!online ? (
         <Alert className="max-w-md text-left">

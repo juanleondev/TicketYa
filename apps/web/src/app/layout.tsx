@@ -18,6 +18,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   // Touch-first POS: avoid accidental zoom while tapping fast.
   maximumScale: 1,
+  themeColor: "#4338ca",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

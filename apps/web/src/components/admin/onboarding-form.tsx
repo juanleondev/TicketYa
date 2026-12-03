@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { BrandedScreen } from "@/components/brand/branded-screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -87,8 +88,8 @@ export function OnboardingForm() {
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center p-4">
-      <Card>
+    <BrandedScreen className="max-w-lg">
+      <Card className="shadow-sm">
         <CardHeader>
           <CardTitle className="text-xl">Configura tu negocio</CardTitle>
           <CardDescription>
@@ -103,7 +104,7 @@ export function OnboardingForm() {
                 required
                 value={businessName}
                 onChange={(e) => setBusinessName(e.target.value)}
-                className="h-10"
+                className="h-11"
               />
             </Field>
             <Field label="RUC (opcional)" htmlFor="ruc">
@@ -113,7 +114,7 @@ export function OnboardingForm() {
                 maxLength={11}
                 value={ruc}
                 onChange={(e) => setRuc(e.target.value)}
-                className="h-10"
+                className="h-11"
               />
             </Field>
             <Field label="Dirección (opcional)" htmlFor="address">
@@ -122,7 +123,7 @@ export function OnboardingForm() {
                 autoComplete="street-address"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                className="h-10"
+                className="h-11"
               />
             </Field>
             <Field label="Teléfono (opcional)" htmlFor="phone">
@@ -132,7 +133,7 @@ export function OnboardingForm() {
                 autoComplete="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                className="h-10"
+                className="h-11"
               />
             </Field>
             {error ? (
@@ -140,13 +141,13 @@ export function OnboardingForm() {
                 {error}
               </p>
             ) : null}
-            <Button type="submit" size="lg" className="h-10" disabled={pending || !businessName.trim()}>
+            <Button type="submit" size="lg" className="h-11" disabled={pending || !businessName.trim()}>
               {pending ? <Spinner /> : null}
               Crear negocio
             </Button>
           </form>
         </CardContent>
       </Card>
-    </main>
+    </BrandedScreen>
   );
 }

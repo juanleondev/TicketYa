@@ -231,7 +231,7 @@ function PaymentForm({
         <dd className="text-right tabular-nums">{formatPEN(check.paid)}</dd>
         {check.remaining !== 0 && (
           <>
-            <dt className={cn(check.remaining > 0 ? "text-amber-700" : "text-destructive")}>
+            <dt className={cn(check.remaining > 0 ? "text-warning" : "text-destructive")}>
               {check.remaining > 0 ? "Falta" : "Excede"}
             </dt>
             <dd className="text-right font-semibold tabular-nums">{formatPEN(Math.abs(check.remaining))}</dd>

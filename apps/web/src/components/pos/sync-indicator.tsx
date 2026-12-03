@@ -42,7 +42,7 @@ export function SyncIndicator() {
       <span
         className={cn(
           "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium",
-          online ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : "bg-amber-500/15 text-amber-800",
+          online ? "bg-success/10 text-success" : "bg-warning/15 text-warning",
         )}
       >
         {online ? <Wifi className="size-4" aria-hidden /> : <CloudOff className="size-4" aria-hidden />}
