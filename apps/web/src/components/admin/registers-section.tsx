@@ -264,7 +264,7 @@ function ActivateDialog({ register, onClose }: { register: AdminRegister | null;
           </DialogDescription>
         </DialogHeader>
         {otherRegisterPending > 0 ? (
-          <p role="alert" className="rounded-lg bg-amber-500/15 p-3 text-amber-900 text-sm dark:text-amber-200">
+          <p role="alert" className="rounded-lg bg-warning/15 p-3 text-sm text-warning">
             Este navegador tiene{" "}
             {otherRegisterPending === 1 ? "1 nota sin enviar" : `${otherRegisterPending} notas sin enviar`} de otra
             caja. No se perderán: se enviarán cuando vuelvas a activar esa caja en este navegador.

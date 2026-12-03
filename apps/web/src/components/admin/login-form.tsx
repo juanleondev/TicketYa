@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
+import { BrandedScreen } from "@/components/brand/branded-screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -57,8 +58,8 @@ export function LoginForm() {
   const signingUp = mode === "signup";
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center p-4">
-      <Card>
+    <BrandedScreen>
+      <Card className="shadow-sm">
         <CardHeader>
           <CardTitle className="text-xl">{signingUp ? "Crear cuenta" : "Iniciar sesión"}</CardTitle>
           <CardDescription>
@@ -77,7 +78,7 @@ export function LoginForm() {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="h-10"
+                  className="h-11"
                 />
               </Field>
             ) : null}
@@ -89,7 +90,7 @@ export function LoginForm() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="h-10"
+                className="h-11"
               />
             </Field>
             <Field label="Contraseña" htmlFor="password" hint={signingUp ? "Mínimo 8 caracteres." : undefined}>
@@ -100,7 +101,7 @@ export function LoginForm() {
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="h-10"
+                className="h-11"
               />
             </Field>
             {error ? (
@@ -111,7 +112,7 @@ export function LoginForm() {
             <Button
               type="submit"
               size="lg"
-              className="h-10"
+              className="h-11"
               disabled={pending || !email || !password || (signingUp && !name.trim())}
             >
               {pending ? <Spinner /> : null}
@@ -130,6 +131,6 @@ export function LoginForm() {
           </form>
         </CardContent>
       </Card>
-    </main>
+    </BrandedScreen>
   );
 }

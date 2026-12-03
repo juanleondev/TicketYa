@@ -5,6 +5,7 @@ import { LogOutIcon, MonitorSmartphoneIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect } from "react";
+import { Logo } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { adminApi, apiErrorStatus, parseResponse } from "@/lib/api";
@@ -107,14 +108,18 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="min-h-dvh md:grid md:grid-cols-[15rem_1fr]">
-      <aside className="border-b bg-card md:sticky md:top-0 md:h-dvh md:border-r md:border-b-0">
-        <div className="flex items-center justify-between gap-2 px-4 py-3 md:block md:py-5">
-          <div className="min-w-0">
-            <p className="font-semibold">TicketYa</p>
-            <p className="truncate text-muted-foreground text-xs">{profile.organizationName}</p>
+    <div className="min-h-dvh md:grid md:grid-cols-[16rem_1fr]">
+      <aside className="border-b bg-sidebar text-sidebar-foreground md:sticky md:top-0 md:flex md:h-dvh md:flex-col md:border-r md:border-b-0">
+        <div className="flex items-center justify-between gap-2 px-4 py-3 md:block md:px-5 md:pt-6 md:pb-4">
+          <div className="flex min-w-0 items-center gap-3 md:block">
+            <Link href="/admin" aria-label="TicketYa, inicio del panel">
+              <Logo />
+            </Link>
+            <p className="truncate text-muted-foreground text-xs md:mt-3 md:rounded-md md:bg-muted md:px-2.5 md:py-1.5 md:font-medium md:text-foreground">
+              {profile.organizationName}
+            </p>
           </div>
-          <div className="flex gap-1 md:mt-3">
+          <div className="flex gap-1 md:hidden">
             <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/pos" />}>
               <MonitorSmartphoneIcon /> Caja
             </Button>
@@ -125,28 +130,44 @@ export function AdminShell({ children }: { children: ReactNode }) {
         </div>
         <nav
           aria-label="Administración"
-          className="flex gap-1 overflow-x-auto px-2 pb-2 md:grid md:gap-0.5 md:overflow-visible"
+          className="flex gap-1 overflow-x-auto px-3 pb-2 md:grid md:gap-0.5 md:overflow-visible md:pb-0"
         >
           {ADMIN_NAV.map((item) => {
             const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
+            const Icon = item.icon;
             return (
               <Link
                 key={item.href}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "whitespace-nowrap rounded-lg px-3 py-2 text-sm hover:bg-muted",
-                  active && "bg-muted font-medium text-foreground",
+                  "flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground",
+                  active && "bg-sidebar-accent font-medium text-sidebar-accent-foreground hover:bg-sidebar-accent",
                 )}
               >
+                <Icon className="size-4 shrink-0" aria-hidden />
                 {item.label}
               </Link>
             );
           })}
         </nav>
-        <p className="hidden px-4 py-3 text-muted-foreground text-xs md:block">{profile.user.email}</p>
+        <div className="mt-auto hidden min-w-0 grid-cols-1 gap-2 border-t p-4 md:grid">
+          <Button className="w-full" nativeButton={false} render={<Link href="/pos" />}>
+            <MonitorSmartphoneIcon /> Abrir caja
+          </Button>
+          <div className="flex items-center justify-between gap-2">
+            <p className="min-w-0 truncate text-muted-foreground text-xs" title={profile.user.email}>
+              {profile.user.email}
+            </p>
+            <Button variant="ghost" size="sm" onClick={handleSignOut}>
+              <LogOutIcon /> Salir
+            </Button>
+          </div>
+        </div>
       </aside>
-      <main className="min-w-0 p-4 md:p-8">{children}</main>
+      <main className="min-w-0 p-4 md:p-8 lg:p-10">
+        <div className="mx-auto max-w-6xl">{children}</div>
+      </main>
     </div>
   );
 }

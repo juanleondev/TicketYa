@@ -14,6 +14,11 @@ const MAX_PIN_LENGTH = 6;
 const MIN_PIN_LENGTH = 4;
 const LOCKOUT_SECONDS = PIN_LOCKOUT_MS / 1000;
 
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts.at(-1)?.[0] ?? "") : "")).toUpperCase() || "?";
+}
+
 /** Seller selection and PIN keypad. PINs are checked offline against the synced hashes. */
 export function PinLock() {
   const sellers = useSellers();
@@ -60,9 +65,14 @@ export function PinLock() {
                 <button
                   type="button"
                   onClick={() => setSelectedId(seller.id)}
-                  className="flex min-h-24 w-full flex-col items-center justify-center gap-2 rounded-xl border bg-card p-4 font-medium text-lg transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px"
+                  className="flex min-h-28 w-full flex-col items-center justify-center gap-2 rounded-xl border bg-card p-4 font-medium text-lg shadow-xs transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px"
                 >
-                  <UserRound className="size-7 text-muted-foreground" aria-hidden />
+                  <span
+                    className="flex size-12 items-center justify-center rounded-full bg-secondary font-semibold text-base text-primary"
+                    aria-hidden
+                  >
+                    {initials(seller.name)}
+                  </span>
                   <span className="line-clamp-2 text-center">{seller.name}</span>
                 </button>
               </li>
@@ -155,8 +165,8 @@ function PinPad({ seller, onBack }: { seller: LocalSeller; onBack?: () => void }
             // biome-ignore lint/suspicious/noArrayIndexKey: fixed-length list of PIN slots.
             key={i}
             className={cn(
-              "size-4 rounded-full border-2 border-foreground/40 transition-colors",
-              i < pin.length && "border-foreground bg-foreground",
+              "size-4 rounded-full border-2 border-primary/40 transition-colors",
+              i < pin.length && "border-primary bg-primary",
               i >= MIN_PIN_LENGTH && i >= pin.length && "border-dashed",
             )}
           />
