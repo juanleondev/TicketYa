@@ -1,0 +1,162 @@
+"use client";
+
+import { computeSaleNoteTotals, formatLimaDateTime, formatPEN, formatSaleNoteNumber } from "@ticketya/shared";
+import { useLiveQuery } from "dexie-react-hooks";
+import { CircleAlert, CircleCheck, Clock, LoaderCircle, Printer, ReceiptText } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { type LocalSaleNote, localDb } from "@/lib/local-db";
+import { customerDocLabel } from "@/lib/pos/customer";
+import { usePrintNote } from "./print-provider";
+
+type StatusFilter = "all" | LocalSaleNote["syncStatus"];
+
+const PAGE_SIZE = 50;
+
+const STATUS: Record<LocalSaleNote["syncStatus"], { label: string; icon: typeof Clock; className: string }> = {
+  pending: { label: "Pendiente", icon: Clock, className: "bg-amber-500/15 text-amber-800 dark:text-amber-300" },
+  synced: { label: "Sincronizada", icon: CircleCheck, className: "bg-emerald-500/10 text-emerald-700" },
+  rejected: { label: "Rechazada", icon: CircleAlert, className: "bg-destructive/10 text-destructive" },
+};
+
+function parseFilter(value: string | null): StatusFilter {
+  return value === "pending" || value === "synced" || value === "rejected" ? value : "all";
+}
+
+/**
+ * Notes issued on this device (newest first) with their sync status and
+ * reprint. `?status=rejected` (linked from the sync indicator) preselects the filter.
+ */
+export function HistoryList() {
+  const statusParam = useSearchParams().get("status");
+  const [filter, setFilter] = useState<StatusFilter>(() => parseFilter(statusParam));
+  const [limit, setLimit] = useState(PAGE_SIZE);
+
+  useEffect(() => {
+    setFilter(parseFilter(statusParam));
+    setLimit(PAGE_SIZE);
+  }, [statusParam]);
+  const print = usePrintNote();
+
+  // One extra row tells whether there is more to show.
+  const notes = useLiveQuery(
+    () =>
+      filter === "all"
+        ? localDb.saleNotes
+            .orderBy("issuedAt")
+            .reverse()
+            .limit(limit + 1)
+            .toArray()
+        : localDb.saleNotes
+            .where("syncStatus")
+            .equals(filter)
+            .reverse()
+            .sortBy("issuedAt")
+            .then((rows) => rows.slice(0, limit + 1)),
+    [filter, limit],
+  );
+
+  const visible = notes?.slice(0, limit);
+  const hasMore = (notes?.length ?? 0) > limit;
+
+  return (
+    <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 p-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-semibold text-2xl">Historial de notas</h1>
+          <p className="text-muted-foreground text-sm">Notas emitidas en este dispositivo.</p>
+        </div>
+        <div className="grid gap-1 text-sm">
+          <Label htmlFor="history-status" className="text-muted-foreground">
+            Estado
+          </Label>
+          <NativeSelect
+            id="history-status"
+            className="[&_select]:h-11 [&_select]:text-base"
+            value={filter}
+            onChange={(event) => {
+              const next = parseFilter(event.target.value);
+              setFilter(next);
+              setLimit(PAGE_SIZE);
+              // Shallow URL update: works offline, no server round trip.
+              window.history.replaceState(null, "", next === "all" ? "/pos/history" : `/pos/history?status=${next}`);
+            }}
+          >
+            <NativeSelectOption value="all">Todas</NativeSelectOption>
+            <NativeSelectOption value="pending">Pendientes</NativeSelectOption>
+            <NativeSelectOption value="synced">Sincronizadas</NativeSelectOption>
+            <NativeSelectOption value="rejected">Rechazadas</NativeSelectOption>
+          </NativeSelect>
+        </div>
+      </div>
+
+      {visible === undefined ? (
+        <p className="flex items-center gap-2 text-muted-foreground">
+          <LoaderCircle className="size-5 animate-spin" aria-hidden />
+          Cargando notas…
+        </p>
+      ) : visible.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed p-10 text-center text-muted-foreground">
+          <ReceiptText className="size-10" aria-hidden />
+          <p>{filter === "all" ? "Aún no se emitieron notas en este dispositivo." : "No hay notas con este estado."}</p>
+        </div>
+      ) : (
+        <ul className="grid gap-2">
+          {visible.map((note) => (
+            <HistoryRow key={note.id} note={note} onReprint={() => print(note)} />
+          ))}
+        </ul>
+      )}
+
+      {hasMore && (
+        <Button variant="outline" className="h-12 self-center px-6" onClick={() => setLimit(limit + PAGE_SIZE)}>
+          Ver más
+        </Button>
+      )}
+    </main>
+  );
+}
+
+function HistoryRow({ note, onReprint }: { note: LocalSaleNote; onReprint: () => void }) {
+  const { total } = computeSaleNoteTotals(note.items, note.discount);
+  const status = STATUS[note.syncStatus];
+  const StatusIcon = status.icon;
+  const customer = note.customer;
+
+  return (
+    <li className="grid gap-2 rounded-xl border bg-card p-4 sm:grid-cols-[1fr_auto] sm:items-center">
+      <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono font-semibold">{formatSaleNoteNumber(note.series, note.number)}</span>
+          <Badge className={status.className}>
+            <StatusIcon aria-hidden />
+            {status.label}
+          </Badge>
+        </div>
+        <p className="text-muted-foreground text-sm">
+          {formatLimaDateTime(note.issuedAt)}
+          {note.printInfo?.sellerName && ` · ${note.printInfo.sellerName}`}
+          {` · ${note.items.length} ${note.items.length === 1 ? "ítem" : "ítems"}`}
+          {customer?.name && ` · ${customer.name}`}
+          {!customer?.name && customer?.docNumber && ` · ${customerDocLabel(customer.docType)} ${customer.docNumber}`}
+        </p>
+        {note.syncStatus === "rejected" && note.rejectReason && (
+          <p className="text-destructive text-sm" role="note">
+            Motivo: {note.rejectReason}
+          </p>
+        )}
+      </div>
+      <div className="flex items-center justify-between gap-3 sm:justify-end">
+        <span className="font-semibold text-lg tabular-nums">{formatPEN(total)}</span>
+        <Button variant="outline" className="h-11 px-4" onClick={onReprint}>
+          <Printer aria-hidden />
+          Reimprimir
+        </Button>
+      </div>
+    </li>
+  );
+}

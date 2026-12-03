@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { createDb } from "@ticketya/db";
 import { newId, type SaleNoteInput } from "@ticketya/shared";
 import { describe, expect, it } from "vitest";
-import { pushSaleNotes } from "../src/services/sale-notes";
+import { pushSaleNotes, REJECTION } from "../src/services/sale-notes";
 import { seedRegister, seedTenant } from "./seed";
 
 const db = createDb(env.DB);
@@ -53,7 +53,7 @@ describe("pushSaleNotes", () => {
     const duplicate = buildNote(7);
     expect(await pushSaleNotes(db, tenantId, [duplicate])).toEqual({
       accepted: [],
-      rejected: [{ id: duplicate.id, reason: "Series and number already used" }],
+      rejected: [{ id: duplicate.id, reason: REJECTION.duplicateNumber }],
     });
   });
 
@@ -63,7 +63,7 @@ describe("pushSaleNotes", () => {
     const note = buildNote(1);
     expect(await pushSaleNotes(db, otherTenant, [note])).toEqual({
       accepted: [],
-      rejected: [{ id: note.id, reason: "Unknown register, store or series" }],
+      rejected: [{ id: note.id, reason: REJECTION.unknownRegister }],
     });
   });
 });

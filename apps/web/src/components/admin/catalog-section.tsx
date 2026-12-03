@@ -1,0 +1,309 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type AdminConnector, formatLimaDateTime, type SyncRun } from "@ticketya/shared";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
+import { EmptyState, ErrorState, Field, LoadingRows, PageHeader, Spinner } from "./common";
+import { ProductSearch } from "./product-search";
+
+const RUN_STATUS = {
+  running: { label: "En curso", variant: "outline" },
+  succeeded: { label: "Correcta", variant: "secondary" },
+  failed: { label: "Con error", variant: "destructive" },
+} as const;
+
+function RunBadge({ status }: { status: SyncRun["status"] }) {
+  const { label, variant } = RUN_STATUS[status];
+  return <Badge variant={variant}>{label}</Badge>;
+}
+
+const CONNECTOR_TYPE: Record<AdminConnector["type"], string> = {
+  rest_api: "API de catálogo",
+  sqlserver_agent: "Agente SQL Server",
+};
+
+export function CatalogSection() {
+  return (
+    <>
+      <PageHeader title="Catálogo" description="Conectores que traen tus productos y búsqueda en el catálogo." />
+      <Tabs defaultValue="connectors">
+        <TabsList>
+          <TabsTrigger value="connectors">Conectores</TabsTrigger>
+          <TabsTrigger value="products">Productos</TabsTrigger>
+        </TabsList>
+        <TabsContent value="connectors" className="pt-4">
+          <ConnectorsPanel />
+        </TabsContent>
+        <TabsContent value="products" className="pt-4">
+          <ProductSearch />
+        </TabsContent>
+      </Tabs>
+    </>
+  );
+}
+
+function ConnectorsPanel() {
+  const queryClient = useQueryClient();
+  const [runsFor, setRunsFor] = useState<AdminConnector | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [agentToken, setAgentToken] = useState<string | null>(null);
+
+  const connectors = useQuery({
+    queryKey: ["admin", "connectors"],
+    queryFn: () => parseResponse(adminApi.api.v1.admin.connectors.$get()),
+    // Keep polling while a sync is being processed by the queue.
+    refetchInterval: (query) =>
+      query.state.data?.connectors.some((c) => c.lastRun?.status === "running") ? 3000 : false,
+  });
+
+  const sync = useMutation({
+    mutationFn: (id: string) => parseResponse(adminApi.api.v1.admin.connectors[":id"].sync.$post({ param: { id } })),
+    onSuccess: () => {
+      toast.success("Sincronización iniciada.");
+      queryClient.invalidateQueries({ queryKey: ["admin", "connectors"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "runs"] });
+    },
+    onError: (error) => toast.error(apiErrorMessage(error, "No se pudo iniciar la sincronización.")),
+  });
+
+  return (
+    <div className="grid gap-4">
+      <div className="flex justify-end">
+        <Button variant="outline" onClick={() => setCreating(true)}>
+          Agregar agente SQL Server
+        </Button>
+      </div>
+
+      {connectors.isPending ? <LoadingRows rows={2} /> : null}
+      {connectors.isError ? <ErrorState error={connectors.error} onRetry={() => connectors.refetch()} /> : null}
+      {connectors.data && connectors.data.connectors.length === 0 ? (
+        <EmptyState title="Aún no hay conectores" description="Agrega un agente para traer tu catálogo." />
+      ) : null}
+
+      {connectors.data?.connectors.map((connector) => {
+        const running = connector.lastRun?.status === "running";
+        const canSync = connector.type === "rest_api";
+        return (
+          <Card key={connector.id}>
+            <CardHeader>
+              <CardTitle className="flex flex-wrap items-center gap-2">
+                {connector.name}
+                <Badge variant="outline">{CONNECTOR_TYPE[connector.type]}</Badge>
+                {connector.status !== "active" ? (
+                  <Badge variant="destructive">{connector.status === "paused" ? "Pausado" : "Con error"}</Badge>
+                ) : null}
+              </CardTitle>
+              <CardDescription>
+                {connector.provider ? `Proveedor: ${connector.provider}. ` : ""}
+                {connector.lastSyncAt
+                  ? `Última sincronización: ${formatLimaDateTime(connector.lastSyncAt)}`
+                  : "Sin sincronizar todavía"}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-3">
+              {connector.lastRun ? (
+                <p className="flex flex-wrap items-center gap-2 text-sm">
+                  <RunBadge status={connector.lastRun.status} />
+                  <span>
+                    {connector.lastRun.received} recibidos · {connector.lastRun.upserted} actualizados ·{" "}
+                    {connector.lastRun.deleted} eliminados
+                  </span>
+                  {connector.lastRun.error ? <span className="text-destructive">{connector.lastRun.error}</span> : null}
+                </p>
+              ) : null}
+              <div className="flex flex-wrap gap-2">
+                {canSync ? (
+                  <Button disabled={running || sync.isPending} onClick={() => sync.mutate(connector.id)}>
+                    {running || (sync.isPending && sync.variables === connector.id) ? <Spinner /> : null}
+                    {running ? "Sincronizando…" : "Sincronizar ahora"}
+                  </Button>
+                ) : (
+                  <p className="self-center text-muted-foreground text-sm">
+                    El agente envía los cambios por su cuenta.
+                  </p>
+                )}
+                <Button variant="outline" onClick={() => setRunsFor(connector)}>
+                  Ver ejecuciones
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })}
+
+      <RunsDialog connector={runsFor} onClose={() => setRunsFor(null)} />
+      <CreateAgentDialog
+        open={creating}
+        onClose={() => setCreating(false)}
+        onCreated={(token) => {
+          setCreating(false);
+          setAgentToken(token);
+        }}
+      />
+      <Dialog open={agentToken !== null} onOpenChange={(open) => (open ? undefined : setAgentToken(null))}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Token del agente</DialogTitle>
+            <DialogDescription>Cópialo ahora: por seguridad no se volverá a mostrar.</DialogDescription>
+          </DialogHeader>
+          <Input
+            readOnly
+            value={agentToken ?? ""}
+            aria-label="Token del agente"
+            className="h-10 font-mono"
+            onFocus={(e) => e.currentTarget.select()}
+          />
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(agentToken ?? "");
+                  toast.success("Token copiado.");
+                } catch {
+                  toast.error("No se pudo copiar. Selecciónalo y cópialo manualmente.");
+                }
+              }}
+            >
+              Copiar
+            </Button>
+            <Button onClick={() => setAgentToken(null)}>Listo</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function RunsDialog({ connector, onClose }: { connector: AdminConnector | null; onClose: () => void }) {
+  const runs = useQuery({
+    queryKey: ["admin", "runs", connector?.id],
+    queryFn: () =>
+      parseResponse(
+        adminApi.api.v1.admin.connectors[":id"].runs.$get({
+          param: { id: connector?.id ?? "" },
+          query: { limit: "20" },
+        }),
+      ),
+    enabled: connector !== null,
+    refetchInterval: (query) => (query.state.data?.runs.some((r) => r.status === "running") ? 3000 : false),
+  });
+
+  return (
+    <Dialog open={connector !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Ejecuciones de {connector?.name}</DialogTitle>
+          <DialogDescription>Las 20 sincronizaciones más recientes.</DialogDescription>
+        </DialogHeader>
+        {runs.isPending ? <LoadingRows rows={3} /> : null}
+        {runs.isError ? <ErrorState error={runs.error} onRetry={() => runs.refetch()} /> : null}
+        {runs.data && runs.data.runs.length === 0 ? <EmptyState title="Sin ejecuciones" /> : null}
+        {runs.data && runs.data.runs.length > 0 ? (
+          <div className="overflow-x-auto rounded-lg border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Inicio</TableHead>
+                  <TableHead>Estado</TableHead>
+                  <TableHead className="text-right">Recibidos</TableHead>
+                  <TableHead className="text-right">Actualizados</TableHead>
+                  <TableHead className="text-right">Eliminados</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {runs.data.runs.map((run) => (
+                  <TableRow key={run.id}>
+                    <TableCell>{formatLimaDateTime(run.startedAt)}</TableCell>
+                    <TableCell className="whitespace-normal">
+                      <RunBadge status={run.status} />
+                      {run.error ? <span className="ml-2 text-destructive text-xs">{run.error}</span> : null}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{run.received}</TableCell>
+                    <TableCell className="text-right tabular-nums">{run.upserted}</TableCell>
+                    <TableCell className="text-right tabular-nums">{run.deleted}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CreateAgentDialog({
+  open,
+  onClose,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: (token: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [name, setName] = useState("");
+
+  const create = useMutation({
+    mutationFn: () =>
+      parseResponse(adminApi.api.v1.admin.connectors.$post({ json: { type: "sqlserver_agent", name: name.trim() } })),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "connectors"] });
+      toast.success("Conector creado.");
+      setName("");
+      if (data.agentToken) onCreated(data.agentToken);
+      else onClose();
+    },
+    onError: (error) => toast.error(apiErrorMessage(error, "No se pudo crear el conector.")),
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Agregar agente SQL Server</DialogTitle>
+          <DialogDescription>
+            El agente se instala junto a tu base de datos y envía los productos a TicketYa.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="grid gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (name.trim()) create.mutate();
+          }}
+        >
+          <Field label="Nombre" htmlFor="agent-name">
+            <Input id="agent-name" value={name} onChange={(e) => setName(e.target.value)} className="h-10" />
+          </Field>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={!name.trim() || create.isPending}>
+              {create.isPending ? <Spinner /> : null}
+              Crear conector
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

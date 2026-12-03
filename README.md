@@ -5,53 +5,192 @@ products fast (or type free-text items) and issue sale notes that are later
 exported to Excel and, eventually, sent to the customer's ERP.
 
 See [docs/STACK.md](docs/STACK.md) for the architecture and decisions.
+The MVP endpoint contract and code ownership live in
+[docs/mvp-contract.md](docs/mvp-contract.md).
 
 ## Repository layout
 
 | Path              | What it is                                                                                                                           |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `apps/web`        | Next.js app (admin panel + POS PWA) deployed to Workers with OpenNext. Proxies `/api/*` to the API Worker through a service binding. |
-| `apps/api`        | Hono API Worker: Better Auth, register sync, connector ingest, Queue consumer and Cron Triggers.                                     |
+| `apps/api`        | Hono API Worker: Better Auth, admin and POS routes, connector ingest, Queue consumer, Cron Triggers and Excel exports.               |
 | `apps/agent`      | Store-side agent that reads an on-premise SQL Server and pushes catalog changes. Compiled to a Windows `.exe` with Bun.              |
 | `packages/db`     | Drizzle schema for D1 and SQL migrations (including the FTS5 product index).                                                         |
-| `packages/shared` | Zod schemas, money helpers (integer céntimos), IDs and the sync protocol.                                                            |
+| `packages/shared` | Zod schemas, money helpers (integer céntimos), PIN hashing, IDs and the sync protocol.                                               |
 | `packages/search` | Text normalization shared by local (browser) and server search.                                                                      |
 | `packages/config` | Shared `tsconfig` bases.                                                                                                             |
+
+> **Next.js is pinned to `~16.4.6`.** Next 16.5 adds a dynamic `require()` of
+> `functions-config-manifest.json` that `@opennextjs/cloudflare` 1.20 does not
+> patch yet, so every page returns 500 on Workers. Upgrade only after OpenNext
+> supports it and `test:e2e:prod` passes.
 
 ## Requirements
 
 - Node.js 22 (`.nvmrc`) with Corepack enabled (`corepack enable`), which provides the pinned pnpm version.
 - Bun, only to build the store agent.
+- A Cloudflare account is **not** needed for local development: D1, R2, KV and
+  Queues run in Miniflare. Workers AI and Vectorize are only bound in staging
+  and production (see [Semantic search](#semantic-search)).
 
 ## Getting started
 
 ```sh
 pnpm install
 
-# Local secret for Better Auth
+# Local secret for Better Auth (any random string; `openssl rand -base64 32` works)
 cp apps/api/.dev.vars.example apps/api/.dev.vars   # then set BETTER_AUTH_SECRET
 
-# Create the local D1 database
+# Create the local D1 database and apply the migrations in packages/db/migrations
 pnpm --filter @ticketya/api db:migrate:local
 
 # Run the API (:8787) and the web app (:3000)
 pnpm dev
 ```
 
-Open http://localhost:3000/pos. The browser only talks to `:3000`; `/api/*`
-reaches the API Worker through the `API` service binding.
+`.dev.vars` is gitignored and holds only local secrets. The migration command
+is idempotent: run it again after pulling new migrations.
+
+The browser only talks to `:3000`; `/api/*` reaches the API Worker through the
+`API` service binding. Open http://localhost:3000 for the admin panel and
+http://localhost:3000/pos for the POS.
+
+### First run (local)
+
+1. **Sign up** at http://localhost:3000/login (email and password, at least 8
+   characters).
+2. **Onboarding** (`/onboarding`) asks for the business data. Submitting it creates the organization
+   (the tenant), which becomes active. The API then creates the tenant settings, the store "Tienda principal", the register
+   "Caja 1" with series `NV01`, the default payment methods (Efectivo, Yape,
+   Plin, Tarjeta, Transferencia) and a mock catalog connector, "Catálogo de
+   prueba". The first sync starts right away, so the POS has products without
+   any further setup. Onboarding can only run once (409 afterwards).
+3. **Catalog:** check `/admin/catalog`. The mock connector shows its last run
+   and the products arrive through the Queue within a few seconds. A sync
+   action re-runs the connector.
+4. **Create a seller** in `/admin/team`: name and a 4 to 6 digit PIN. Sellers
+   log in only on the POS with their PIN, so they do not need an account.
+5. **Activate the device** in `/admin/registers`: "Activar este dispositivo"
+   issues a device token for the register and saves it in the browser you are
+   using (IndexedDB). Run this in the browser of the tablet or PC that will
+   sell; the token is shown only once and is replaced if you activate again.
+6. **Sell** at `/pos`: unlock with a seller's PIN, search or type a free-text
+   item, add a payment method, confirm and print the ticket. Notes appear in
+   the POS history and, once synced, in the admin panel home (`/admin`).
+7. **Export** from `/admin/exports`: pick a date range (Lima days), seller,
+   register or status and download the `.xlsx`.
+
+The POS keeps working without a connection: notes and the outbox live in
+IndexedDB and are pushed to the API when it is reachable again.
+
+## Catalog providers
+
+Each `rest_api` connector stores `{ "provider": "<name>", "revision": <n> }`
+in its config. The provider name selects a `CatalogProvider` in
+`apps/api/src/connectors/index.ts`; an unknown name fails the run with
+"Provider not configured".
+
+- **Mock (`mock`)**: `apps/api/src/connectors/mock.ts` generates a
+  deterministic hardware-store catalog of 300 products. The same `revision`
+  always yields the same products. Each new revision (every manual or cron sync
+  of the connector bumps it) changes about 5% of the prices and deactivates a few
+  products, so incremental behaviour is visible while developing. The mock
+  data is in English, as seed data.
+- **REST API (second customer)**: add a file next to `mock.ts` that implements
+  `fetchProducts(config) → ProductInput[]`, register it in the `providers`
+  map and create a `rest_api` connector with that provider name. The Cron
+  Trigger (every 10 minutes) syncs active REST connectors whose last sync is
+  older than 10 minutes. Today the interface returns a full snapshot; paginate
+  inside the adapter and respect the vendor's rate limits. An incremental
+  `fetchChanges(since)` is planned (see [docs/STACK.md](docs/STACK.md)).
+- **SQL Server agent (first customer)**: the store agent reads the database
+  and pushes batches to `/api/v1/connectors/:id/ingest`. The agent is outbound
+  only and does not need any route into the Worker. Its queries map columns to
+  `ProductInput` fields through their aliases.
+
+Every provider ends in the same ingest queue, so the upsert, soft-delete and
+embedding rules are shared. Products that did not change keep their version,
+so registers only pull real changes.
+
+## Devices, sellers and PINs
+
+- **Device token.** `POST /api/v1/admin/registers/:id/activate` returns 32
+  random bytes (base64url). The server stores only its SHA-256 hash in
+  `register.device_token_hash`; the POS sends the token as
+  `Authorization: Bearer` on every device request. Re-activating a register
+  replaces the hash, so the previous device gets 401. Inactive registers
+  (`active = false`) also get 401.
+- **Seller PIN.** A PIN is 4 to 6 digits. It is hashed with PBKDF2-SHA256
+  (20,000 iterations, random salt) in `packages/shared` (`hashPin`,
+  `verifyPin`) and stored as `pbkdf2$<iterations>$<salt>$<hash>`.
+- **PIN hashes live on devices.** `GET /api/v1/pos/bootstrap` returns each
+  seller's `pinHash`, and the POS keeps it in IndexedDB so it can verify PINs
+  offline. This is a deliberate trade-off: unlocking works with no connection,
+  but anyone who can read the device's IndexedDB can test PIN values offline
+  against the hash. A 4-digit PIN has only 10,000 possibilities, so the PBKDF2
+  cost (20,000 iterations) is the only brake. Each successful bootstrap replaces
+  the cached hashes. Recommended: prefer 6-digit PINs for sellers who handle
+  cash, re-activate a lost device to cut off its sync, and revisit the model
+  before the public launch (see the risks in `docs/STACK.md`).
+
+## Semantic search
+
+Local fuzzy search (MiniSearch over IndexedDB) works everywhere. Semantic
+search ("llave del lavadero" → "grifo") needs Workers AI and Vectorize, which
+are bound only in the staging and production environments of
+`apps/api/wrangler.jsonc`:
+
+- `ai` binding `AI`: Workers AI, model `@cf/baai/bge-m3` (multilingual, 1024
+  dimensions).
+- `vectorize` binding `VECTORIZE`: index with 1024 dimensions and cosine
+  metric. Vectors are stored in the tenant's namespace, with the product id as
+  vector id.
+
+Create the index once per environment, next to the D1, KV, R2 and Queue
+resources in [Cloudflare setup](#cloudflare-setup-once-per-environment):
+
+```sh
+cd apps/api
+npx wrangler vectorize create ticketya-products-staging --dimensions=1024 --metric=cosine
+npx wrangler vectorize create ticketya-products --dimensions=1024 --metric=cosine   # production
+```
+
+Products are embedded after each ingest batch (at most 50 texts per Workers AI
+call) and marked `done`. Products that were already in the catalog before the
+index existed stay `pending` until their next change, so run a sync of each
+connector after creating the index to backfill them. Without the bindings
+(local dev, tests) products stay `pending`, `GET /api/v1/pos/search` answers
+`available: false` and the POS uses local search only. Embedding failures are
+logged and never fail the sync.
+
+## Excel export
+
+`POST /api/v1/admin/exports` builds an `.xlsx` synchronously in the API Worker
+(`apps/api/src/lib/xlsx.ts`, a minimal writer on top of fflate), with three
+sheets: **Notas** (sale notes), **Ítems** and **Pagos** (payments), with
+Spanish headers and Lima dates. The file is stored in R2 under
+`tenants/<tenantId>/exports/<batchId>.xlsx`, and the matching notes are marked
+with `exportedAt` and the batch id.
+The filters are a Lima date range plus optional seller, register and status.
+If no note matches the filters the API answers 422 and creates no batch.
+Downloads are served through `GET /api/v1/admin/exports/:id/download`.
+
+Large ranges run inside a single Worker request; moving them to a Queue is a
+later step if export times become a problem.
 
 ## Common tasks
 
-| Command                                  | Description                                                                         |
-| ---------------------------------------- | ----------------------------------------------------------------------------------- |
-| `pnpm lint` / `pnpm lint:fix`            | Biome lint and format check (or fix).                                               |
-| `pnpm typecheck`                         | Generates Wrangler types and type-checks every package.                             |
-| `pnpm test`                              | Unit tests; API tests run inside the Workers runtime (`@cloudflare/vitest-plugin`). |
-| `pnpm --filter @ticketya/web test:e2e`   | Playwright tests (desktop + tablet).                                                |
-| `pnpm --filter @ticketya/db db:generate` | Generate a migration after changing the Drizzle schema.                             |
-| `pnpm --filter @ticketya/web preview`    | Build with OpenNext and run it in the Workers runtime locally.                      |
-| `pnpm --filter @ticketya/agent build`    | Build `dist/ticketya-agent.exe` for Windows.                                        |
+| Command                                        | Description                                                                                                                  |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm lint` / `pnpm lint:fix`                  | Biome lint and format check (or fix).                                                                                        |
+| `pnpm typecheck`                               | Generates Wrangler types and type-checks every package.                                                                      |
+| `pnpm test`                                    | Unit tests; API tests run inside the Workers runtime (`@cloudflare/vitest-plugin`).                                          |
+| `pnpm --filter @ticketya/web test:e2e`         | Playwright tests (desktop + tablet); starts the API and web app with their own local state in `apps/api/.wrangler/e2e`.      |
+| `pnpm --filter @ticketya/web test:e2e:prod`    | Same suite against the OpenNext production build in workerd, plus `*.prod.spec.ts` (offline POS through the service worker). |
+| `pnpm --filter @ticketya/db db:generate`       | Generate a migration after changing the Drizzle schema.                                                                      |
+| `pnpm --filter @ticketya/api db:migrate:local` | Apply D1 migrations to the local database.                                                                                   |
+| `pnpm --filter @ticketya/web preview`          | Build with OpenNext and run it in the Workers runtime locally.                                                               |
+| `pnpm --filter @ticketya/agent build`          | Build `dist/ticketya-agent.exe` for Windows.                                                                                 |
 
 ## Cloudflare setup (once per environment)
 
@@ -62,6 +201,8 @@ npx wrangler kv namespace create ticketya-staging-config
 npx wrangler r2 bucket create ticketya-staging-files
 npx wrangler queues create ticketya-ingest-staging
 npx wrangler queues create ticketya-ingest-dlq-staging
+# Semantic search (Workers AI embeddings, @cf/baai/bge-m3), see the section above
+npx wrangler vectorize create ticketya-products-staging --dimensions=1024 --metric=cosine
 npx wrangler secret put BETTER_AUTH_SECRET --env staging
 ```
 
@@ -69,13 +210,23 @@ Put the returned IDs in `apps/api/wrangler.jsonc` (`REPLACE_WITH_*`), set the
 real domains in `APP_URL` and the web Worker routes, and add
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as GitHub environment
 secrets. Pushes to `main` deploy to staging; production is deployed manually
-from the **Deploy** workflow.
+from the **Deploy** workflow. Apply migrations with
+`pnpm --filter @ticketya/api db:migrate:staging` (or `:production`) before
+deploying a new version. Bindings are not inherited by environments, so keep
+the top-level and `env` blocks of `wrangler.jsonc` in sync.
 
 ## Store agent
 
-1. Create a `sqlserver_agent` connector and store the SHA-256 hash of its token.
+1. Create a `sqlserver_agent` connector in `/admin/catalog`. The admin panel
+   shows its agent token once; the API stores only its SHA-256 hash.
 2. Copy `apps/agent/agent.config.example.json` to `agent.config.json` next to
-   the executable and adjust the connection and the two queries (column aliases
-   must match the `ProductInput` field names).
-3. Run `ticketya-agent.exe agent.config.json` (installing it as a Windows
-   service is still pending, see the risks in `docs/STACK.md`).
+   the executable and set `apiUrl`, `connectorId`, `token` and the SQL Server
+   connection. Adjust the two queries: column aliases must match the
+   `ProductInput` field names.
+3. Run `ticketya-agent.exe agent.config.json`. The agent syncs every
+   `intervalMinutes` and runs a full snapshot once a day after `fullSyncHour`.
+   Installing it as a Windows service is still pending (see the risks in
+   `docs/STACK.md`).
+
+Keep `agent.config.json` and `agent.state.json` out of version control: they
+contain the agent token and the database password.

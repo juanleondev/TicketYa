@@ -1,19 +1,62 @@
 import { type Database, schema } from "@ticketya/db";
-import { computeSaleNoteTotals, lineTotal, newId, type SaleNoteInput, type SyncPushResponse } from "@ticketya/shared";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import {
+  computeSaleNoteTotals,
+  limaDayRange,
+  lineTotal,
+  newId,
+  type SaleNoteDetail,
+  type SaleNoteInput,
+  type SaleNoteSummary,
+  type SaleNotesQuery,
+  type SaleNotesResponse,
+  type SyncPushResponse,
+} from "@ticketya/shared";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
+import { chunk } from "../lib/chunk";
+import { fail, isUniqueViolation } from "../lib/errors";
 
-const { domainEvent, paymentMethod, register, saleNote, saleNoteItem, saleNotePayment } = schema;
+const {
+  auditLog,
+  domainEvent,
+  member,
+  paymentMethod,
+  product,
+  register,
+  saleNote,
+  saleNoteItem,
+  saleNotePayment,
+  user,
+} = schema;
+
+/** Rejection reasons shown to sellers in the POS history (Spanish). */
+export const REJECTION = {
+  wrongRegister: "La nota no pertenece a esta caja.",
+  unknownRegister: "Caja, tienda o serie desconocida.",
+  unknownSeller: "El vendedor no pertenece a este negocio.",
+  unknownProduct: "La nota incluye productos que no pertenecen al catálogo de este negocio.",
+  unknownPaymentMethod: "Método de pago desconocido.",
+  duplicateNumber: "La serie y el número ya fueron usados por otra nota.",
+  duplicateId: "El identificador de la nota ya existe.",
+} as const;
 
 /**
  * Stores sale notes pushed from registers. Idempotent: notes that already
- * exist are reported as accepted so devices can safely retry.
+ * exist are reported as accepted so devices can safely retry. With `device`,
+ * notes of another register or store are rejected.
  */
-export async function pushSaleNotes(db: Database, tenantId: string, notes: SaleNoteInput[]): Promise<SyncPushResponse> {
+export async function pushSaleNotes(
+  db: Database,
+  tenantId: string,
+  notes: SaleNoteInput[],
+  device?: { registerId: string; storeId: string },
+): Promise<SyncPushResponse> {
   const result: SyncPushResponse = { accepted: [], rejected: [] };
   if (notes.length === 0) return result;
 
   const registerIds = [...new Set(notes.map((n) => n.registerId))];
-  const [existing, registers, methods] = await Promise.all([
+  const sellerIds = [...new Set(notes.map((n) => n.sellerId))];
+  const [existing, registers, methods, sellers] = await Promise.all([
     db
       .select({ id: saleNote.id })
       .from(saleNote)
@@ -34,11 +77,26 @@ export async function pushSaleNotes(db: Database, tenantId: string, notes: SaleN
       .select({ id: paymentMethod.id, name: paymentMethod.name })
       .from(paymentMethod)
       .where(eq(paymentMethod.tenantId, tenantId)),
+    db
+      .select({ userId: member.userId })
+      .from(member)
+      .where(and(eq(member.organizationId, tenantId), inArray(member.userId, sellerIds))),
   ]);
+
+  const productIds = [...new Set(notes.flatMap((n) => n.items.flatMap((i) => (i.productId ? [i.productId] : []))))];
+  const knownProducts = new Set<string>();
+  for (const ids of chunk(productIds, 90)) {
+    const rows = await db
+      .select({ id: product.id })
+      .from(product)
+      .where(and(eq(product.tenantId, tenantId), inArray(product.id, ids)));
+    for (const row of rows) knownProducts.add(row.id);
+  }
 
   const existingIds = new Set(existing.map((row) => row.id));
   const registerById = new Map(registers.map((row) => [row.id, row]));
   const methodNameById = new Map(methods.map((row) => [row.id, row.name]));
+  const memberIds = new Set(sellers.map((row) => row.userId));
 
   for (const note of notes) {
     if (existingIds.has(note.id)) {
@@ -46,14 +104,26 @@ export async function pushSaleNotes(db: Database, tenantId: string, notes: SaleN
       continue;
     }
 
-    const reg = registerById.get(note.registerId);
-    if (!reg || reg.storeId !== note.storeId || reg.series !== note.series) {
-      result.rejected.push({ id: note.id, reason: "Unknown register, store or series" });
+    const reject = (reason: string) => result.rejected.push({ id: note.id, reason });
+    if (device && (note.registerId !== device.registerId || note.storeId !== device.storeId)) {
+      reject(REJECTION.wrongRegister);
       continue;
     }
-    const unknownMethod = note.payments.find((p) => !methodNameById.has(p.paymentMethodId));
-    if (unknownMethod) {
-      result.rejected.push({ id: note.id, reason: `Unknown payment method ${unknownMethod.paymentMethodId}` });
+    const reg = registerById.get(note.registerId);
+    if (!reg || reg.storeId !== note.storeId || reg.series !== note.series) {
+      reject(REJECTION.unknownRegister);
+      continue;
+    }
+    if (!memberIds.has(note.sellerId)) {
+      reject(REJECTION.unknownSeller);
+      continue;
+    }
+    if (note.items.some((item) => item.productId !== null && !knownProducts.has(item.productId))) {
+      reject(REJECTION.unknownProduct);
+      continue;
+    }
+    if (note.payments.some((p) => !methodNameById.has(p.paymentMethodId))) {
+      reject(REJECTION.unknownPaymentMethod);
       continue;
     }
 
@@ -119,17 +189,221 @@ export async function pushSaleNotes(db: Database, tenantId: string, notes: SaleN
       ]);
       result.accepted.push(note.id);
     } catch (error) {
-      const message = String(error);
-      if (message.includes("sale_note.id")) {
-        // Same note pushed concurrently by a retry.
-        result.accepted.push(note.id);
-      } else if (message.includes("UNIQUE constraint failed")) {
-        result.rejected.push({ id: note.id, reason: "Series and number already used" });
-      } else {
-        throw error;
-      }
+      if (!isUniqueViolation(error)) throw error;
+      // The same note stored concurrently (a retry, or two tabs of one device pushing at once)
+      // can violate the series/number index before the id one: it is accepted either way.
+      const stored = await db.query.saleNote.findFirst({
+        where: and(eq(saleNote.tenantId, tenantId), eq(saleNote.id, note.id)),
+        columns: { id: true },
+      });
+      if (stored) result.accepted.push(note.id);
+      else if (isUniqueViolation(error, "sale_note.series")) reject(REJECTION.duplicateNumber);
+      else reject(REJECTION.duplicateId);
     }
   }
 
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Admin queries
+
+const voider = alias(user, "voider");
+
+function summaryColumns() {
+  return {
+    id: saleNote.id,
+    series: saleNote.series,
+    number: saleNote.number,
+    storeId: saleNote.storeId,
+    registerId: saleNote.registerId,
+    registerName: register.name,
+    sellerId: saleNote.sellerId,
+    sellerName: user.name,
+    customerDocType: saleNote.customerDocType,
+    customerDocNumber: saleNote.customerDocNumber,
+    customerName: saleNote.customerName,
+    subtotal: saleNote.subtotal,
+    itemsDiscount: saleNote.itemsDiscount,
+    discount: saleNote.discount,
+    total: saleNote.total,
+    status: saleNote.status,
+    itemCount: sql<number>`(select count(*) from sale_note_item i where i.sale_note_id = ${saleNote.id})`,
+    hasPendingUnlisted: sql<number>`exists(select 1 from sale_note_item i where i.sale_note_id = ${saleNote.id} and i.is_unlisted = 1 and i.reconciled_at is null)`,
+    issuedAt: saleNote.issuedAt,
+    receivedAt: saleNote.receivedAt,
+    voidedAt: saleNote.voidedAt,
+    exportedAt: saleNote.exportedAt,
+  };
+}
+
+interface SummaryRow
+  extends Omit<
+    SaleNoteSummary,
+    "customerDocType" | "hasPendingUnlisted" | "issuedAt" | "receivedAt" | "voidedAt" | "exportedAt"
+  > {
+  customerDocType: string | null;
+  hasPendingUnlisted: number;
+  issuedAt: Date;
+  receivedAt: Date;
+  voidedAt: Date | null;
+  exportedAt: Date | null;
+}
+
+function toSummary(row: SummaryRow): SaleNoteSummary {
+  return {
+    ...row,
+    customerDocType: (row.customerDocType as SaleNoteSummary["customerDocType"]) ?? null,
+    itemCount: Number(row.itemCount),
+    hasPendingUnlisted: Boolean(row.hasPendingUnlisted),
+    issuedAt: row.issuedAt.toISOString(),
+    receivedAt: row.receivedAt.toISOString(),
+    voidedAt: row.voidedAt?.toISOString() ?? null,
+    exportedAt: row.exportedAt?.toISOString() ?? null,
+  };
+}
+
+/** Filters shared by the admin list and the Excel export (issuedAt in Lima days). */
+export function saleNoteFilters(
+  tenantId: string,
+  filters: {
+    from?: string | null;
+    to?: string | null;
+    sellerId?: string | null;
+    registerId?: string | null;
+    status?: "issued" | "voided" | null;
+    exported?: "yes" | "no";
+  },
+): SQL {
+  const conditions: SQL[] = [eq(saleNote.tenantId, tenantId)];
+  if (filters.from || filters.to) {
+    const { start, end } = limaDayRange(filters.from ?? "2000-01-01", filters.to ?? "2999-12-31");
+    if (filters.from) conditions.push(gte(saleNote.issuedAt, start));
+    if (filters.to) conditions.push(lt(saleNote.issuedAt, end));
+  }
+  if (filters.sellerId) conditions.push(eq(saleNote.sellerId, filters.sellerId));
+  if (filters.registerId) conditions.push(eq(saleNote.registerId, filters.registerId));
+  if (filters.status) conditions.push(eq(saleNote.status, filters.status));
+  if (filters.exported === "yes") conditions.push(isNotNull(saleNote.exportedAt));
+  if (filters.exported === "no") conditions.push(isNull(saleNote.exportedAt));
+  return and(...conditions) as SQL;
+}
+
+export async function listSaleNotes(db: Database, tenantId: string, query: SaleNotesQuery): Promise<SaleNotesResponse> {
+  const where = saleNoteFilters(tenantId, query);
+  const [rows, [total]] = await Promise.all([
+    db
+      .select(summaryColumns())
+      .from(saleNote)
+      .innerJoin(register, eq(register.id, saleNote.registerId))
+      .innerJoin(user, eq(user.id, saleNote.sellerId))
+      .where(where)
+      .orderBy(desc(saleNote.issuedAt), desc(saleNote.number))
+      .limit(query.pageSize)
+      .offset((query.page - 1) * query.pageSize),
+    db.select({ value: count() }).from(saleNote).where(where),
+  ]);
+  return { page: query.page, pageSize: query.pageSize, total: total?.value ?? 0, saleNotes: rows.map(toSummary) };
+}
+
+export async function getSaleNoteDetail(db: Database, tenantId: string, id: string): Promise<SaleNoteDetail> {
+  const [row] = await db
+    .select({
+      ...summaryColumns(),
+      tendered: saleNote.tendered,
+      note: saleNote.note,
+      voidReason: saleNote.voidReason,
+      voidedByName: voider.name,
+      exportBatchId: saleNote.exportBatchId,
+    })
+    .from(saleNote)
+    .innerJoin(register, eq(register.id, saleNote.registerId))
+    .innerJoin(user, eq(user.id, saleNote.sellerId))
+    .leftJoin(voider, eq(voider.id, saleNote.voidedBy))
+    .where(and(eq(saleNote.tenantId, tenantId), eq(saleNote.id, id)));
+  if (!row) fail(404, "Nota de venta no encontrada.");
+
+  const [items, payments] = await Promise.all([
+    db
+      .select({
+        id: saleNoteItem.id,
+        position: saleNoteItem.position,
+        productId: saleNoteItem.productId,
+        description: saleNoteItem.description,
+        quantity: saleNoteItem.quantity,
+        unitPrice: saleNoteItem.unitPrice,
+        discount: saleNoteItem.discount,
+        total: saleNoteItem.total,
+        isUnlisted: saleNoteItem.isUnlisted,
+        reconciledProductId: saleNoteItem.reconciledProductId,
+        reconciledProductName: product.name,
+        reconciledAt: saleNoteItem.reconciledAt,
+      })
+      .from(saleNoteItem)
+      .leftJoin(product, eq(product.id, saleNoteItem.reconciledProductId))
+      .where(and(eq(saleNoteItem.tenantId, tenantId), eq(saleNoteItem.saleNoteId, id)))
+      .orderBy(asc(saleNoteItem.position)),
+    db
+      .select({
+        id: saleNotePayment.id,
+        paymentMethodId: saleNotePayment.paymentMethodId,
+        paymentMethodName: saleNotePayment.paymentMethodName,
+        amount: saleNotePayment.amount,
+        reference: saleNotePayment.reference,
+      })
+      .from(saleNotePayment)
+      .where(and(eq(saleNotePayment.tenantId, tenantId), eq(saleNotePayment.saleNoteId, id))),
+  ]);
+
+  const { tendered, note, voidReason, voidedByName, exportBatchId, ...summary } = row;
+  return {
+    ...toSummary(summary),
+    tendered,
+    note,
+    voidReason,
+    voidedByName,
+    exportBatchId,
+    items: items.map((item) => ({ ...item, reconciledAt: item.reconciledAt?.toISOString() ?? null })),
+    payments,
+  };
+}
+
+export async function voidSaleNote(
+  db: Database,
+  tenantId: string,
+  userId: string,
+  id: string,
+  reason: string,
+): Promise<SaleNoteDetail> {
+  const current = await db.query.saleNote.findFirst({
+    where: and(eq(saleNote.tenantId, tenantId), eq(saleNote.id, id)),
+    columns: { status: true, series: true, number: true },
+  });
+  if (!current) fail(404, "Nota de venta no encontrada.");
+  if (current.status === "voided") fail(409, "La nota de venta ya está anulada.");
+
+  const now = new Date();
+  await db.batch([
+    db
+      .update(saleNote)
+      .set({ status: "voided", voidedAt: now, voidedBy: userId, voidReason: reason })
+      .where(and(eq(saleNote.tenantId, tenantId), eq(saleNote.id, id), eq(saleNote.status, "issued"))),
+    db.insert(domainEvent).values({
+      id: newId(),
+      tenantId,
+      type: "sale_note.voided",
+      aggregateId: id,
+      payload: { id, series: current.series, number: current.number, reason },
+    }),
+    db.insert(auditLog).values({
+      id: newId(),
+      tenantId,
+      userId,
+      action: "void",
+      entity: "sale_note",
+      entityId: id,
+      data: { reason },
+    }),
+  ]);
+  return getSaleNoteDetail(db, tenantId, id);
 }

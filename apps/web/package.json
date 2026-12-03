@@ -12,7 +12,9 @@
     "deploy:production": "opennextjs-cloudflare build && opennextjs-cloudflare deploy --env production",
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "typecheck": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts && next typegen && tsc",
-    "test:e2e": "playwright test"
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:e2e:prod": "E2E_TARGET=prod playwright test"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -20,15 +22,20 @@
     "@tanstack/react-query": "^5.108.4",
     "@ticketya/search": "workspace:*",
     "@ticketya/shared": "workspace:*",
+    "better-auth": "^1.7.29",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "dexie": "^4.4.7",
+    "dexie-react-hooks": "^4.4.0",
     "hono": "^4.13.23",
     "lucide-react": "^1.86.0",
-    "next": "^16.5.0",
+    "minisearch": "^7.2.0",
+    "next": "~16.4.6",
+    "next-themes": "^0.4.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "shadcn": "^4.23.1"
+    "shadcn": "^4.23.1",
+    "sonner": "^2.0.8"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

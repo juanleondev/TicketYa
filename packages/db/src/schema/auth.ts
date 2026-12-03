@@ -1,6 +1,6 @@
 // Better Auth tables (core + organization plugin). An organization is a tenant.
 // Keep in sync with `pnpm --filter @ticketya/api auth:schema` output.
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
@@ -62,17 +62,22 @@ export const organization = sqliteTable("organization", {
   metadata: text("metadata"),
 });
 
-export const member = sqliteTable("member", {
-  id: text("id").primaryKey(),
-  organizationId: text("organization_id")
-    .notNull()
-    .references(() => organization.id, { onDelete: "cascade" }),
-  userId: text("user_id")
-    .notNull()
-    .references(() => user.id, { onDelete: "cascade" }),
-  role: text("role").notNull().default("member"),
-  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-});
+export const member = sqliteTable(
+  "member",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    role: text("role").notNull().default("member"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  // Role lookup of `requireAdmin` on every admin request.
+  (t) => [index("member_org_user_idx").on(t.organizationId, t.userId)],
+);
 
 export const invitation = sqliteTable("invitation", {
   id: text("id").primaryKey(),

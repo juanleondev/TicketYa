@@ -44,9 +44,11 @@ export async function runSync(config: AgentConfig, state: AgentState, mode: "ful
     // A full snapshot always sends at least one (possibly empty) final batch so
     // the server can close the run; an empty incremental run sends nothing.
     const sendEmptyFinal = mode === "full";
-    for (let i = 0; i < products.length || (i === 0 && sendEmptyFinal); i += BATCH_SIZE) {
-      const chunk = products.slice(i, i + BATCH_SIZE);
-      await pushBatch(config, { mode, runId, final: i + BATCH_SIZE >= products.length, products: chunk });
+    const totalBatches = Math.max(Math.ceil(products.length / BATCH_SIZE), sendEmptyFinal ? 1 : 0);
+    for (let index = 0; index < totalBatches; index++) {
+      const chunk = products.slice(index * BATCH_SIZE, (index + 1) * BATCH_SIZE);
+      // The server finalizes the run once all `totalBatches` were processed, in any order.
+      await pushBatch(config, { mode, runId, index, final: index === totalBatches - 1, totalBatches, products: chunk });
     }
 
     const maxUpdatedAt = products.reduce<string | null>(

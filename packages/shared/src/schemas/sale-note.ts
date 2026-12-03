@@ -59,15 +59,14 @@ export const saleNoteInputSchema = z
       ctx.addIssue({ code: "custom", message: "Total cannot be negative", path: ["discount"] });
       return;
     }
-    if (note.payments.length > 0) {
-      const paid = note.payments.reduce((sum, p) => sum + p.amount, 0);
-      if (paid !== total) {
-        ctx.addIssue({
-          code: "custom",
-          message: `Payments (${paid}) must add up to the total (${total})`,
-          path: ["payments"],
-        });
-      }
+    // Always checked: a note with a total but no payments cannot be reconciled.
+    const paid = note.payments.reduce((sum, p) => sum + p.amount, 0);
+    if (paid !== total) {
+      ctx.addIssue({
+        code: "custom",
+        message: `Payments (${paid}) must add up to the total (${total})`,
+        path: ["payments"],
+      });
     }
   });
 export type SaleNoteInput = z.infer<typeof saleNoteInputSchema>;

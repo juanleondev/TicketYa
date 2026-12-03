@@ -1,9 +1,15 @@
 import { type Database, schema } from "@ticketya/db";
 import { buildSearchText } from "@ticketya/search";
 import type { ProductInput, SyncPullQuery, SyncPullResponse } from "@ticketya/shared";
-import { and, asc, eq, gt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { chunk } from "../lib/chunk";
 
 const { product, tenantSequence } = schema;
+
+// D1 allows 100 bound parameters per statement; keep `IN (...)` lists below it.
+const IN_CHUNK = 90;
+// Statements per `db.batch` call.
+const BATCH_CHUNK = 100;
 
 export async function pullProducts(db: Database, tenantId: string, query: SyncPullQuery): Promise<SyncPullResponse> {
   const rows = await db
@@ -38,7 +44,7 @@ export async function pullProducts(db: Database, tenantId: string, query: SyncPu
  * Reserves `count` consecutive values of a per-tenant counter and returns the
  * first one. Product versions must be unique so pull pagination never skips rows.
  */
-async function reserveSequence(db: Database, tenantId: string, name: string, count: number): Promise<number> {
+export async function reserveSequence(db: Database, tenantId: string, name: string, count: number): Promise<number> {
   const [row] = await db
     .insert(tenantSequence)
     .values({ tenantId, name, value: count })
@@ -51,6 +57,76 @@ async function reserveSequence(db: Database, tenantId: string, name: string, cou
   return row.value - count + 1;
 }
 
+type BatchItem = Parameters<Database["batch"]>[0][number];
+
+async function runBatches(db: Database, statements: BatchItem[]): Promise<void> {
+  for (const part of chunk(statements, BATCH_CHUNK)) {
+    const [first, ...rest] = part;
+    if (first) await db.batch([first, ...rest]);
+  }
+}
+
+type ExistingProduct = Pick<
+  typeof product.$inferSelect,
+  | "id"
+  | "externalId"
+  | "sku"
+  | "barcode"
+  | "name"
+  | "description"
+  | "brand"
+  | "category"
+  | "unit"
+  | "price"
+  | "active"
+  | "sourceUpdatedAt"
+  | "deletedAt"
+  | "embeddingStatus"
+>;
+
+function productValues(input: ProductInput) {
+  return {
+    sku: input.sku ?? null,
+    barcode: input.barcode ?? null,
+    name: input.name,
+    description: input.description ?? null,
+    brand: input.brand ?? null,
+    category: input.category ?? null,
+    unit: input.unit ?? null,
+    price: input.price,
+    active: input.active,
+    sourceUpdatedAt: input.sourceUpdatedAt ? new Date(input.sourceUpdatedAt) : null,
+  };
+}
+
+/** Fields embedded for semantic search; changing them re-queues the embedding. */
+function sameEmbeddingText(prev: ExistingProduct, next: ReturnType<typeof productValues>): boolean {
+  return (
+    prev.name === next.name &&
+    prev.brand === next.brand &&
+    prev.category === next.category &&
+    prev.description === next.description
+  );
+}
+
+function sameContent(prev: ExistingProduct, next: ReturnType<typeof productValues>): boolean {
+  return (
+    prev.deletedAt === null &&
+    sameEmbeddingText(prev, next) &&
+    prev.sku === next.sku &&
+    prev.barcode === next.barcode &&
+    prev.unit === next.unit &&
+    prev.price === next.price &&
+    prev.active === next.active &&
+    (prev.sourceUpdatedAt?.getTime() ?? null) === (next.sourceUpdatedAt?.getTime() ?? null)
+  );
+}
+
+/**
+ * Upserts connector products and returns how many were created or changed.
+ * Unchanged products only record `lastSeenRunId` (for full-snapshot deletes)
+ * and keep their version, so registers pull just the real changes.
+ */
 export async function upsertProducts(
   db: Database,
   tenantId: string,
@@ -59,36 +135,111 @@ export async function upsertProducts(
   products: ProductInput[],
 ): Promise<number> {
   if (products.length === 0) return 0;
-  const firstVersion = await reserveSequence(db, tenantId, "product_version", products.length);
+
+  const existing = new Map<string, ExistingProduct>();
+  const externalIds = [...new Set(products.map((p) => p.externalId))];
+  for (const ids of chunk(externalIds, IN_CHUNK)) {
+    const rows = await db
+      .select({
+        id: product.id,
+        externalId: product.externalId,
+        sku: product.sku,
+        barcode: product.barcode,
+        name: product.name,
+        description: product.description,
+        brand: product.brand,
+        category: product.category,
+        unit: product.unit,
+        price: product.price,
+        active: product.active,
+        sourceUpdatedAt: product.sourceUpdatedAt,
+        deletedAt: product.deletedAt,
+        embeddingStatus: product.embeddingStatus,
+      })
+      .from(product)
+      .where(
+        and(eq(product.tenantId, tenantId), eq(product.connectorId, connectorId), inArray(product.externalId, ids)),
+      );
+    for (const row of rows) existing.set(row.externalId, row);
+  }
+
+  const unchangedIds: string[] = [];
+  const changed: Array<{ input: ProductInput; values: ReturnType<typeof productValues>; prev?: ExistingProduct }> = [];
+  for (const input of products) {
+    const values = productValues(input);
+    const prev = existing.get(input.externalId);
+    if (prev && sameContent(prev, values)) unchangedIds.push(prev.id);
+    else changed.push({ input, values, prev });
+  }
+
   const now = new Date();
+  const statements: BatchItem[] = [];
+  if (changed.length > 0) {
+    const firstVersion = await reserveSequence(db, tenantId, "product_version", changed.length);
+    // One statement per row: D1 caps bound parameters per query at 100.
+    changed.forEach(({ input, values, prev }, i) => {
+      const row = {
+        ...values,
+        searchText: buildSearchText(input),
+        // A soft-deleted product lost its vector (`removeProductVectors`), so restoring it re-embeds it.
+        embeddingStatus:
+          prev && prev.deletedAt === null && sameEmbeddingText(prev, values)
+            ? prev.embeddingStatus
+            : ("pending" as const),
+        lastSeenRunId: runId,
+        version: firstVersion + i,
+        updatedAt: now,
+        deletedAt: null,
+      };
+      statements.push(
+        db
+          .insert(product)
+          .values({ id: crypto.randomUUID(), tenantId, connectorId, externalId: input.externalId, ...row })
+          .onConflictDoUpdate({ target: [product.tenantId, product.connectorId, product.externalId], set: row }),
+      );
+    });
+  }
+  for (const ids of chunk(unchangedIds, IN_CHUNK)) {
+    statements.push(db.update(product).set({ lastSeenRunId: runId }).where(inArray(product.id, ids)));
+  }
+  await runBatches(db, statements);
+  return changed.length;
+}
 
-  // One statement per row: D1 caps bound parameters per query at 100.
-  const statements = products.map((input, i) => {
-    const values = {
-      sku: input.sku ?? null,
-      barcode: input.barcode ?? null,
-      name: input.name,
-      description: input.description ?? null,
-      brand: input.brand ?? null,
-      category: input.category ?? null,
-      unit: input.unit ?? null,
-      price: input.price,
-      active: input.active,
-      searchText: buildSearchText(input),
-      embeddingStatus: "pending" as const,
-      sourceUpdatedAt: input.sourceUpdatedAt ? new Date(input.sourceUpdatedAt) : null,
-      lastSeenRunId: runId,
-      version: firstVersion + i,
-      updatedAt: now,
-      deletedAt: null,
-    };
-    return db
-      .insert(product)
-      .values({ id: crypto.randomUUID(), tenantId, connectorId, externalId: input.externalId, ...values })
-      .onConflictDoUpdate({ target: [product.tenantId, product.connectorId, product.externalId], set: values });
-  });
+/**
+ * Finalizes a full snapshot: soft-deletes the connector's products that the
+ * run did not include, each with its own new version so registers pull the
+ * deletion. Returns the deleted product IDs.
+ */
+export async function softDeleteMissingProducts(
+  db: Database,
+  tenantId: string,
+  connectorId: string,
+  runId: string,
+): Promise<string[]> {
+  const stale = await db
+    .select({ id: product.id })
+    .from(product)
+    .where(
+      and(
+        eq(product.tenantId, tenantId),
+        eq(product.connectorId, connectorId),
+        isNull(product.deletedAt),
+        or(isNull(product.lastSeenRunId), ne(product.lastSeenRunId, runId)),
+      ),
+    );
+  if (stale.length === 0) return [];
 
-  const [first, ...rest] = statements;
-  if (first) await db.batch([first, ...rest]);
-  return statements.length;
+  const firstVersion = await reserveSequence(db, tenantId, "product_version", stale.length);
+  const now = new Date();
+  await runBatches(
+    db,
+    stale.map((row, i) =>
+      db
+        .update(product)
+        .set({ deletedAt: now, version: firstVersion + i, updatedAt: now })
+        .where(and(eq(product.tenantId, tenantId), eq(product.id, row.id))),
+    ),
+  );
+  return stale.map((row) => row.id);
 }

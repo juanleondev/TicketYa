@@ -47,7 +47,11 @@ export const register = sqliteTable(
     active: integer("active", { mode: "boolean" }).notNull().default(true),
     ...timestamps,
   },
-  (t) => [uniqueIndex("register_tenant_series_idx").on(t.tenantId, t.series)],
+  (t) => [
+    uniqueIndex("register_tenant_series_idx").on(t.tenantId, t.series),
+    // `requireDevice` looks registers up by the SHA-256 of the bearer token.
+    uniqueIndex("register_device_token_idx").on(t.deviceTokenHash),
+  ],
 );
 
 export const cashierPin = sqliteTable(

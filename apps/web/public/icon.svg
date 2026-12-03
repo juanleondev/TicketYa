@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>TicketYa</title>
+  <rect width="512" height="512" rx="112" fill="#0a0a0a"/>
+  <path d="M152 112h208a16 16 0 0 1 16 16v272l-34-22-34 22-34-22-34 22-34-22-34 22-34-22-16 10V128a16 16 0 0 1 16-16z" fill="#fff"/>
+  <path d="M188 176h136M188 224h136M188 272h88" stroke="#0a0a0a" stroke-width="24" stroke-linecap="round"/>
+  <circle cx="318" cy="316" r="28" fill="#10b981"/>
+</svg>

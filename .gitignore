@@ -31,3 +31,6 @@ apps/agent/agent.state.json
 .env
 .env.*
 !.env.example
+
+# TypeScript incremental build info
+*.tsbuildinfo

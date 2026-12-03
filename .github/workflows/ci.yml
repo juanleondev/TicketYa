@@ -40,12 +40,50 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @ticketya/web exec playwright install --with-deps chromium
+      # Throwaway Better Auth secret for the local API Worker (`.dev.vars` is gitignored).
+      - name: Create apps/api/.dev.vars
+        run: echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" > apps/api/.dev.vars
+      # Playwright's webServer applies the D1 migrations to apps/api/.wrangler/e2e, then
+      # starts the API (wrangler dev, :8787) and the web app (next dev, :3000).
       - run: pnpm --filter @ticketya/web test:e2e
         env:
           NEXT_TELEMETRY_DISABLED: 1
+          WRANGLER_SEND_METRICS: false
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report
-          path: apps/web/playwright-report
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+          retention-days: 7
+
+  e2e-prod:
+    name: E2E on the production build (OpenNext)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @ticketya/web exec playwright install --with-deps chromium
+      # Throwaway Better Auth secret for the local API Worker (`.dev.vars` is gitignored).
+      - name: Create apps/api/.dev.vars
+        run: echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" > apps/api/.dev.vars
+      # Same suite plus *.prod.spec.ts, with the web app built by OpenNext and served by
+      # workerd: catches production-only issues (request handling, service worker, offline).
+      - run: pnpm --filter @ticketya/web test:e2e:prod
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+          WRANGLER_SEND_METRICS: false
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-prod
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
           retention-days: 7

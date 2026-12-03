@@ -21,11 +21,15 @@
   "kv_namespaces": [{ "binding": "CONFIG", "id": "00000000000000000000000000000000" }],
   "queues": {
     "producers": [{ "binding": "INGEST_QUEUE", "queue": "ticketya-ingest-dev" }],
-    "consumers": [{ "queue": "ticketya-ingest-dev", "max_batch_size": 10, "max_retries": 5 }]
+    // One consumer at a time: product versions are reserved before they are written, so two
+    // concurrent ingests could commit out of order and a register's pull cursor would skip rows.
+    "consumers": [{ "queue": "ticketya-ingest-dev", "max_batch_size": 10, "max_retries": 5, "max_concurrency": 1 }]
   },
   "triggers": { "crons": ["*/10 * * * *"] },
   // Bindings are not inherited by environments: keep both blocks in sync.
   // Resource IDs come from `wrangler d1 create`, `wrangler kv namespace create`, etc.
+  // Workers AI and Vectorize (semantic search) are only bound in staging and
+  // production so local dev needs no Cloudflare login; the code treats them as optional.
   "env": {
     "staging": {
       "name": "ticketya-api-staging",
@@ -47,11 +51,14 @@
             "queue": "ticketya-ingest-staging",
             "max_batch_size": 10,
             "max_retries": 5,
+            "max_concurrency": 1,
             "dead_letter_queue": "ticketya-ingest-dlq-staging"
           }
         ]
       },
-      "triggers": { "crons": ["*/10 * * * *"] }
+      "triggers": { "crons": ["*/10 * * * *"] },
+      "ai": { "binding": "AI" },
+      "vectorize": [{ "binding": "VECTORIZE", "index_name": "ticketya-products-staging" }]
     },
     "production": {
       "name": "ticketya-api",
@@ -73,11 +80,14 @@
             "queue": "ticketya-ingest",
             "max_batch_size": 10,
             "max_retries": 5,
+            "max_concurrency": 1,
             "dead_letter_queue": "ticketya-ingest-dlq"
           }
         ]
       },
-      "triggers": { "crons": ["*/10 * * * *"] }
+      "triggers": { "crons": ["*/10 * * * *"] },
+      "ai": { "binding": "AI" },
+      "vectorize": [{ "binding": "VECTORIZE", "index_name": "ticketya-products" }]
     }
   }
 }

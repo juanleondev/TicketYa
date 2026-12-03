@@ -71,7 +71,7 @@ catalog lives in an on-premise database.
 | Tenancy                 | Multi-tenant SaaS, **single shared D1** with `tenant_id`                                                                                                                          | Mandatory tenant filter enforced in a Hono middleware + repository layer. D1 limit is 10 GB per database; partition later if needed. |
 | Hierarchy               | Tenant → Store → Register (device) → User                                                                                                                                         | A register is a registered browser/device with its own note series.                                                                  |
 | Frontend                | **Next.js** (App Router) deployed with **@opennextjs/cloudflare** on Workers                                                                                                      | Admin panel can use RSC/SSR; the POS screen is a client-side route with a service worker.                                            |
-| Offline                 | **PWA + Serwist** service worker, **Dexie** (IndexedDB) local DB, custom **outbox** sync                                                                                          | Client-generated **UUIDv7** IDs make sync idempotent.                                                                                |
+| Offline                 | **PWA** with a hand-written service worker (Serwist not adopted yet), **Dexie** (IndexedDB) local DB, custom **outbox** sync                                                      | Client-generated **UUIDv7** IDs make sync idempotent.                                                                                |
 | Backend                 | **Hono** on Workers, **Hono RPC** for typed client                                                                                                                                | Zod validation via `@hono/zod-validator`.                                                                                            |
 | Database                | **Cloudflare D1** + **Drizzle ORM** / drizzle-kit migrations                                                                                                                      | FTS5 virtual table for server-side product search.                                                                                   |
 | Auth                    | **Better Auth** on Hono with D1/Drizzle adapter, organization plugin (= tenant), roles                                                                                            | Plus **cashier PIN** quick login on registered devices that works offline.                                                           |
@@ -82,7 +82,7 @@ catalog lives in an on-premise database.
 | Files                   | **R2** for tenant logos and generated Excel files                                                                                                                                 | Signed/short-lived download URLs.                                                                                                    |
 | Printing                | Browser printing (`window.print`) of an HTML ticket template; barcode scanner in keyboard mode                                                                                    | Zero install. ESC/POS or a print agent can come later.                                                                               |
 | Payments                | Record only; **multiple payment methods per note**; methods configurable per tenant                                                                                               | Cash, Yape, Plin, card (external terminal), transfer, etc.                                                                           |
-| Excel export            | Admin panel, by date range; sheets: notes, items, payments                                                                                                                        | Generated in the API Worker (SheetJS) for typical ranges; large ranges go through Queues and land in R2.                             |
+| Excel export            | Admin panel, by date range; sheets: notes, items, payments                                                                                                                        | Generated in the API Worker (minimal fflate-based writer) and stored in R2; large ranges can move to Queues later.                   |
 | ERP integration (later) | Public REST API with per-tenant API keys + **webhooks** delivered through Queues with retries                                                                                     | An events/outbox table is part of the MVP schema so this is additive.                                                                |
 | Monorepo                | **pnpm workspaces + Turborepo**                                                                                                                                                   |                                                                                                                                      |
 | UI                      | Tailwind CSS + **shadcn/ui**, TanStack Query                                                                                                                                      | Touch-first POS layout.                                                                                                              |
@@ -156,7 +156,7 @@ validates `(tenant_id, series, number)` uniqueness and the device stores
    and `POST`s batches to `/v1/connectors/:id/ingest`.
 4. The API enqueues batches → Queue consumer upserts into D1, refreshes FTS5,
    and enqueues embedding jobs only for products whose text changed.
-5. Registers pull catalog deltas with `GET /v1/sync/pull?cursor=…`.
+5. Registers pull catalog deltas with `GET /api/v1/pos/catalog?cursor=…`.
 
 ### Catalog sync — REST API
 
@@ -171,7 +171,7 @@ same ingest Queue as above. Each external API is an adapter implementing
 3. Adds catalog items or free-text items (name + price), sets quantities and discounts.
 4. Records one or more payment methods, optional customer.
 5. Note is written to Dexie with its series/number and appended to the outbox; ticket prints.
-6. Sync pushes the outbox (`POST /v1/sync/push`, idempotent by note id) when online.
+6. Sync pushes the outbox (`POST /api/v1/pos/sale-notes`, idempotent by note id) when online.
 
 ### Reconciliation and export
 
@@ -193,20 +193,52 @@ Secrets (Better Auth secret, connector encryption key) via `wrangler secret`.
 Web and API share one domain (`app.<domain>` with `/api/*` routed to the API
 Worker) so auth cookies stay first-party.
 
-## 8. Risks and spikes to run first
+## 8. Risks and next steps
 
-1. **SQL Server driver in a compiled binary** — validate `mssql`/`tedious` under
-   `bun build --compile`; fall back to Node SEA if Bun has gaps. Validate
-   Windows service install (e.g. NSSM or `node-windows`).
-2. **OpenNext + PWA** — confirm Serwist works with the OpenNext build output and
-   that the POS route loads fully offline after first visit.
-3. **Search quality in Spanish** — test Orama/MiniSearch with real catalogs
-   (hardware-store style names, units, abbreviations) and the multilingual
-   embedding model; tune synonyms.
-4. **Catalog size on device** — measure Dexie storage and initial sync time for
-   the largest expected catalog; paginate initial download.
-5. **Browser printing** — verify thermal ticket layout (58/80 mm) on the actual
-   printers and the browsers the stores use.
+Carried over from the initial spikes, with their status after the MVP build:
+
+1. **SQL Server driver in a compiled binary** — the agent already compiles to
+   `ticketya-agent.exe` with `bun build --compile` (`mssql`). Still open: validate
+   against the customer's SQL Server version and install the agent as a Windows
+   service (NSSM or `node-windows`, not done yet). Fall back to Node SEA if Bun
+   has gaps.
+2. **OpenNext + PWA offline** — the service worker is hand-written
+   (`apps/web/public/sw.js`, no build step) instead of Serwist, and it is
+   registered only in production builds. Still open: confirm the POS route loads
+   fully offline after the first visit on the real devices.
+3. **Search quality in Spanish** — MiniSearch over the shared normalization
+   (`packages/search`) and tenant synonyms, plus multilingual embeddings on the
+   server, are in place. Still open: tune synonyms and ranking with real catalogs
+   (hardware-store style names, units, abbreviations).
+4. **Catalog size on device** — only the 300-product mock catalog has been
+   exercised. Still open: measure Dexie storage and first sync time for the
+   largest expected catalog; paginate the initial download if needed.
+5. **Browser printing** — still open: verify the 58/80 mm ticket layout on the
+   actual printers and the browsers the stores use.
+
+Risks found while building the MVP:
+
+6. **PIN hashes on devices** — offline unlock needs the PBKDF2 hashes on the
+   device, so a lost or stolen device exposes them to offline guessing of short
+   PINs (see the README). Options, roughly by cost: longer PINs, a per-device
+   attempt limit, server-side verification when online. Decide before the
+   production launch.
+7. **Device token lifecycle** — the token lives in the browser's IndexedDB and
+   is cut off only by re-activating the register. There is no admin action to
+   deactivate a register yet.
+8. **Synchronous Excel export** — exports are built inside one Worker request.
+   Large date ranges may hit Worker CPU or memory limits; move them to Queues
+   (as planned above) when that happens.
+9. **Catalog providers are snapshot-based** — `CatalogProvider.fetchProducts`
+   returns the whole catalog in memory and the mock is the only provider. A REST
+   adapter needs pagination and rate limits, and an incremental
+   `fetchChanges(since)` before large catalogs or the second customer go live.
+10. **Semantic search backfill** — products indexed before the Vectorize index
+    exists stay `pending` until their next change or a connector sync. Run a sync
+    in each environment after creating the index.
+11. **Environment placeholders** — `apps/api/wrangler.jsonc` still has
+    `REPLACE_WITH_*` IDs for staging and production; deployments need them filled
+    in first.
 
 ## 9. Open questions
 

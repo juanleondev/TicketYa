@@ -54,8 +54,14 @@ describe("saleNoteInputSchema", () => {
     expect(result.error?.issues[0]?.path).toEqual(["payments"]);
   });
 
-  it("allows notes without recorded payments", () => {
-    expect(saleNoteInputSchema.safeParse(buildNote({ payments: [] })).success).toBe(true);
+  it("requires payments whenever the note has a total", () => {
+    const result = saleNoteInputSchema.safeParse(buildNote({ payments: [] }));
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(["payments"]);
+  });
+
+  it("allows a fully discounted note without payments", () => {
+    expect(saleNoteInputSchema.safeParse(buildNote({ payments: [], discount: 2500 })).success).toBe(true);
   });
 });
 

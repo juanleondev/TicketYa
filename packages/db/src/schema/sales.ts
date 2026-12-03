@@ -30,24 +30,28 @@ export const customer = sqliteTable(
   (t) => [uniqueIndex("customer_doc_idx").on(t.tenantId, t.docType, t.docNumber)],
 );
 
-export const exportBatch = sqliteTable("export_batch", {
-  id: id(),
-  tenantId: tenantId().references(() => organization.id, { onDelete: "cascade" }),
-  requestedBy: text("requested_by")
-    .notNull()
-    .references(() => user.id),
-  filters: text("filters", { mode: "json" }).notNull(),
-  status: text("status", { enum: ["pending", "ready", "failed"] })
-    .notNull()
-    .default("pending"),
-  /** R2 object key of the generated .xlsx file. */
-  fileKey: text("file_key"),
-  noteCount: integer("note_count").notNull().default(0),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-  completedAt: integer("completed_at", { mode: "timestamp_ms" }),
-});
+export const exportBatch = sqliteTable(
+  "export_batch",
+  {
+    id: id(),
+    tenantId: tenantId().references(() => organization.id, { onDelete: "cascade" }),
+    requestedBy: text("requested_by")
+      .notNull()
+      .references(() => user.id),
+    filters: text("filters", { mode: "json" }).notNull(),
+    status: text("status", { enum: ["pending", "ready", "failed"] })
+      .notNull()
+      .default("pending"),
+    /** R2 object key of the generated .xlsx file. */
+    fileKey: text("file_key"),
+    noteCount: integer("note_count").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+    completedAt: integer("completed_at", { mode: "timestamp_ms" }),
+  },
+  (t) => [index("export_batch_tenant_idx").on(t.tenantId, t.createdAt)],
+);
 
 /** Pre-receipt issued by a register. Not a tax document. */
 export const saleNote = sqliteTable(

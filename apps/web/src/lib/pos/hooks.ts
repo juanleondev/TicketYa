@@ -1,0 +1,95 @@
+"use client";
+
+import { useLiveQuery } from "dexie-react-hooks";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { getMeta, localDb } from "../local-db";
+import { ProductSearchIndex } from "./search";
+import { getSyncState, resetSyncState, runSync, subscribeSyncState } from "./sync-engine";
+
+const SYNC_INTERVAL_MS = 60_000;
+
+/** Live Dexie reads for the POS. `undefined` means still loading, `null` means absent. */
+
+export function useBootstrap() {
+  return useLiveQuery(async () => (await getMeta("bootstrap")) ?? null);
+}
+
+export function useSellers() {
+  return useLiveQuery(() => localDb.sellers.toArray().then((sellers) => sellers.sort(byName)));
+}
+
+export function usePaymentMethods() {
+  return useLiveQuery(() => localDb.paymentMethods.orderBy("sortOrder").toArray());
+}
+
+export function useLogoDataUrl(): string | null {
+  return useLiveQuery(async () => (await getMeta("logo"))?.dataUrl ?? null) ?? null;
+}
+
+export function usePendingCount(): number {
+  return useLiveQuery(() => localDb.saleNotes.where("syncStatus").equals("pending").count()) ?? 0;
+}
+
+/** Notes the server refused; they never reach the admin panel, so the header keeps showing them. */
+export function useRejectedCount(): number {
+  return useLiveQuery(() => localDb.saleNotes.where("syncStatus").equals("rejected").count()) ?? 0;
+}
+
+export function useLastSyncAt(): string | null {
+  return useLiveQuery(async () => (await getMeta("lastSyncAt")) ?? null) ?? null;
+}
+
+/** Search index over the local catalog, rebuilt whenever the catalog changes. */
+export function useCatalogIndex(): ProductSearchIndex | undefined {
+  const products = useLiveQuery(() => localDb.products.toArray());
+  return useMemo(() => (products ? new ProductSearchIndex(products) : undefined), [products]);
+}
+
+export function useSyncState() {
+  return useSyncExternalStore(subscribeSyncState, getSyncState, getSyncState);
+}
+
+/**
+ * Syncs on mount, every minute, when the connection comes back and when the
+ * tab becomes visible. Mounted once per device activation (see `PosShell`).
+ */
+export function useSyncScheduler() {
+  useEffect(() => {
+    resetSyncState();
+    const sync = () => void runSync();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") sync();
+    };
+    sync();
+    const interval = window.setInterval(sync, SYNC_INTERVAL_MS);
+    window.addEventListener("online", sync);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("online", sync);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+}
+
+function subscribeOnline(listener: () => void) {
+  window.addEventListener("online", listener);
+  window.addEventListener("offline", listener);
+  return () => {
+    window.removeEventListener("online", listener);
+    window.removeEventListener("offline", listener);
+  };
+}
+
+/** `navigator.onLine`; assumed online during server rendering. */
+export function useOnline(): boolean {
+  return useSyncExternalStore(
+    subscribeOnline,
+    () => navigator.onLine,
+    () => true,
+  );
+}
+
+function byName(a: { name: string }, b: { name: string }) {
+  return a.name.localeCompare(b.name, "es");
+}

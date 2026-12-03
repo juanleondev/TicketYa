@@ -1,5 +1,6 @@
 import { app } from "./app";
 import { handleIngestBatch } from "./queues/ingest";
+import { runScheduledSyncs } from "./services/connectors";
 import type { Bindings, IngestMessage } from "./types";
 
 // Compile-time check that `Bindings` matches the wrangler-generated `Env`.
@@ -14,8 +15,8 @@ export default {
     await handleIngestBatch(batch, env);
   },
 
-  async scheduled(controller: ScheduledController, _env: Bindings) {
-    // TODO: poll REST API connectors and enqueue their changes into INGEST_QUEUE.
-    console.log(`Cron ${controller.cron} fired`);
+  async scheduled(controller: ScheduledController, env: Bindings) {
+    const started = await runScheduledSyncs(env, controller.scheduledTime);
+    console.log(`Cron ${controller.cron}: started ${started} connector sync(s)`);
   },
 } satisfies ExportedHandler<Bindings, IngestMessage>;

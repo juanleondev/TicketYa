@@ -11,6 +11,10 @@ export interface Bindings {
   FILES: R2Bucket;
   CONFIG: KVNamespace;
   INGEST_QUEUE: Queue<IngestMessage>;
+  /** Workers AI, only bound in staging/production (semantic search). */
+  AI?: Ai;
+  /** Product embeddings (1024 dims, cosine), only bound in staging/production. */
+  VECTORIZE?: VectorizeIndex;
   APP_URL: string;
   /** Secret, set with `wrangler secret put` (or `.dev.vars` locally). */
   BETTER_AUTH_SECRET: string;
@@ -20,8 +24,17 @@ export interface AppEnv {
   Bindings: Bindings;
   Variables: {
     db: Database;
-    userId: string;
     tenantId: string;
+    /** Set by `requireAdmin`. */
+    userId: string;
+    /** Set by `requireAdmin`: the signed-in user. */
+    user: { id: string; name: string; email: string };
+    /** Set by `requireAdmin`: Better Auth member role (`owner` or `admin`). */
+    role: string;
+    /** Set by `requireDevice`. */
+    registerId: string;
+    /** Set by `requireDevice`. */
+    storeId: string;
     /** Set by `requireAgent` on connector ingest routes. */
     connectorId: string;
   };
@@ -30,5 +43,6 @@ export interface AppEnv {
 export interface IngestMessage {
   tenantId: string;
   connectorId: string;
+  /** Carries `index`/`totalBatches`, so the consumer knows when the whole run was processed. */
   batch: IngestBatch;
 }
