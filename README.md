@@ -206,14 +206,37 @@ npx wrangler vectorize create ticketya-products-staging --dimensions=1024 --metr
 npx wrangler secret put BETTER_AUTH_SECRET --env staging
 ```
 
-Put the returned IDs in `apps/api/wrangler.jsonc` (`REPLACE_WITH_*`), set the
-real domains in `APP_URL` and the web Worker routes, and add
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as GitHub environment
-secrets. Pushes to `main` deploy to staging; production is deployed manually
-from the **Deploy** workflow. Apply migrations with
-`pnpm --filter @ticketya/api db:migrate:staging` (or `:production`) before
-deploying a new version. Bindings are not inherited by environments, so keep
-the top-level and `env` blocks of `wrangler.jsonc` in sync.
+Both environments are already created and their IDs are in
+`apps/api/wrangler.jsonc`; repeat these steps only for a new environment.
+Bindings are not inherited by environments, so keep the top-level and `env`
+blocks of `wrangler.jsonc` in sync.
+
+## Environments and deploys
+
+There is no custom domain yet, so both environments are served on the
+account's `workers.dev` subdomain:
+
+| Environment | Web app (`APP_URL`)                                   | Deployed by                  |
+| ----------- | ----------------------------------------------------- | ---------------------------- |
+| staging     | https://ticketya-web-staging.jjleoncamilo.workers.dev | Every push (merge) to `main` |
+| production  | https://ticketya-web.jjleoncamilo.workers.dev         | Publishing a GitHub release  |
+
+The **Deploy** workflow (`.github/workflows/deploy.yml`) applies the D1
+migrations, deploys the API Worker and then the web Worker. To ship to
+production, publish a release with a `v*` tag (for example
+`gh release create v0.1.0 --generate-notes`); the workflow deploys that tag.
+The GitHub `production` environment only accepts deployments from `v*` tags,
+and `staging` only from `main`. Running the workflow manually redeploys `main`
+to staging.
+
+Each GitHub environment needs two secrets: `CLOUDFLARE_ACCOUNT_ID` and
+`CLOUDFLARE_API_TOKEN` (an account API token with Workers Scripts, D1, Workers
+KV Storage, Workers R2 Storage, Queues and Vectorize edit permissions).
+`BETTER_AUTH_SECRET` is a Worker secret, set once per environment with
+`wrangler secret put BETTER_AUTH_SECRET --env <env>`.
+
+When a custom domain is added, update `APP_URL` in `apps/api/wrangler.jsonc`
+and add the `routes` entry to `apps/web/wrangler.jsonc`.
 
 ## Store agent
 
