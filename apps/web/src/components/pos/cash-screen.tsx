@@ -127,7 +127,9 @@ function CashScreen({ bootstrap, seller }: { bootstrap: Bootstrap; seller: Local
       const movement = await recordCashMovement(parsed.data, seller.name);
       setDialogForm(null);
       toast.success(
-        `${movement.direction === "in" ? "Ingreso" : "Salida"} de ${formatPEN(movement.amount)} registrado`,
+        movement.direction === "in"
+          ? `Ingreso de ${formatPEN(movement.amount)} registrado`
+          : `Salida de ${formatPEN(movement.amount)} registrada`,
         { action: { label: "Imprimir", onClick: () => print(movement) } },
       );
       void runSync();
