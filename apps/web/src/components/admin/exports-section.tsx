@@ -129,7 +129,9 @@ export function ExportsSection() {
                 Generar Excel
               </Button>
               {create.isError && apiErrorStatus(create.error) === 422 ? (
-                <p className="mt-2 text-muted-foreground text-sm">No hay notas que coincidan con estos filtros.</p>
+                <p className="mt-2 text-muted-foreground text-sm">
+                  No hay notas ni movimientos de caja que coincidan con estos filtros.
+                </p>
               ) : null}
             </div>
           </form>

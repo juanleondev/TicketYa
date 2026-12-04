@@ -80,9 +80,9 @@ function markExported(
 /**
  * Generates the .xlsx of the notes matching the filters (sheets "Notas",
  * "Ítems", "Pagos"), stores it in R2, records the `export_batch` and marks the
- * notes as exported. 422 when no note matches. The "Movimientos" sheet adds the
- * cash movements of the same Lima days and seller; they are not marked, so
- * every export of a range lists all of its movements.
+ * notes as exported. The "Movimientos" sheet adds the cash movements of the
+ * same Lima days and seller; they are not marked, so every export of a range
+ * lists all of its movements. 422 only when neither a note nor a movement matches.
  *
  * With `onlyNotExported` the notes are claimed (marked with this batch where
  * still unexported) before the file is built, and the file holds only the
@@ -110,8 +110,8 @@ export async function createExport(
   const movementWhere = cashMovementFilters(tenantId, { from: filters.from, to: filters.to, userId: filters.sellerId });
 
   if (claim) {
+    // No candidates still builds a file when the range has cash movements; `buildAndStore` decides.
     const candidates = await db.select({ id: saleNote.id }).from(saleNote).where(filterWhere);
-    if (candidates.length === 0) fail(422, NOTHING_TO_EXPORT);
     const now = new Date();
     await db.batch([
       db
@@ -162,7 +162,7 @@ export async function createExport(
   return getExport(db, tenantId, id);
 }
 
-const NOTHING_TO_EXPORT = "No hay notas de venta para exportar con esos filtros.";
+const NOTHING_TO_EXPORT = "No hay notas de venta ni movimientos de caja para exportar con esos filtros.";
 
 /** Gives the claimed notes back; the batch row is removed when nothing was claimed (`discard`), else marked failed. */
 async function releaseClaim(db: Database, tenantId: string, batchId: string, discard: boolean): Promise<void> {
@@ -182,7 +182,8 @@ async function releaseClaim(db: Database, tenantId: string, batchId: string, dis
 
 /**
  * Builds the workbook of the notes matching `where` and the cash movements
- * matching `movementWhere`, uploads it and returns the note IDs (422 when no note).
+ * matching `movementWhere`, uploads it and returns the note IDs (422 when
+ * neither a note nor a movement matches).
  */
 async function buildAndStore(
   env: Pick<Bindings, "FILES">,
@@ -220,7 +221,6 @@ async function buildAndStore(
     .innerJoin(user, eq(user.id, saleNote.sellerId))
     .where(where)
     .orderBy(...order);
-  if (notes.length === 0) fail(422, NOTHING_TO_EXPORT);
 
   const [items, payments, movements] = await Promise.all([
     db
@@ -277,6 +277,7 @@ async function buildAndStore(
       .where(movementWhere)
       .orderBy(asc(cashMovement.occurredAt), asc(cashMovement.id)),
   ]);
+  if (notes.length === 0 && movements.length === 0) fail(422, NOTHING_TO_EXPORT);
   // Notes synced between the queries are left for the next export.
   const noteIds = new Set(notes.map((note) => note.id));
 

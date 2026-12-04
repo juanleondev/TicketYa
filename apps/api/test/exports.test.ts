@@ -151,13 +151,24 @@ describe("Excel exports", () => {
     const { exports } = await client.json<ExportsResponse>("/v1/admin/exports");
     expect(exports.map((e) => e.id)).toEqual([exportBatch.id]);
 
-    // Already exported notes are skipped by default.
-    const again = await client.fetch("/v1/admin/exports", {
+    // Already exported notes are skipped by default; the range's cash movements still make a file.
+    const again = await client.json<ExportBatchResponse>(
+      "/v1/admin/exports",
+      { method: "POST", json: { from: "2026-11-30", to: "2026-12-01" } },
+      201,
+    );
+    expect(again.exportBatch.noteCount).toBe(0);
+    const againFile = await client.fetch(`/v1/admin/exports/${again.exportBatch.id}/download`);
+    const againFiles = unzipSync(new Uint8Array(await againFile.arrayBuffer()));
+    expect(strFromU8(againFiles["xl/worksheets/sheet4.xml"] ?? new Uint8Array())).toContain(">Para el pasaje<");
+
+    // Nothing at all in the range is still a 422.
+    const empty = await client.fetch("/v1/admin/exports", {
       method: "POST",
-      json: { from: "2026-11-30", to: "2026-12-01" },
+      json: { from: "2026-01-01", to: "2026-01-02" },
     });
-    expect(again.status).toBe(422);
-    expect(await again.json()).toEqual({ error: expect.any(String) });
+    expect(empty.status).toBe(422);
+    expect(await empty.json()).toEqual({ error: expect.any(String) });
     const all = await client.json<ExportBatchResponse>(
       "/v1/admin/exports",
       { method: "POST", json: { from: "2026-11-30", to: "2026-12-02", onlyNotExported: false } },
