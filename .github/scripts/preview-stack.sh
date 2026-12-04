@@ -45,7 +45,8 @@ up() {
   pnpm --filter @ticketya/api run db:migrate:preview
 
   # Better Auth needs a secret. Set it only on the first deploy so pushes keep sessions alive.
-  local secrets_file=""
+  # Global, not local: the EXIT trap runs after `up` returns.
+  secrets_file=""
   if ! wrangler secret list --env preview | jq -e 'any(.[]; .name == "BETTER_AUTH_SECRET")' >/dev/null 2>&1; then
     secrets_file=$(mktemp)
     trap 'rm -f "$secrets_file"' EXIT
