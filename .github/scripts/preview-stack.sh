@@ -115,7 +115,7 @@ up() {
   # Better Auth needs a secret. Set it only on the first deploy so pushes keep sessions alive.
   # Global, not local: the EXIT trap runs after `up` returns.
   secrets_file=""
-  if ! wrangler secret list --env preview | jq -e 'any(.[]; .name == "BETTER_AUTH_SECRET")' >/dev/null 2>&1; then
+  if ! wrangler secret list --env preview 2>/dev/null | jq -e 'any(.[]; .name == "BETTER_AUTH_SECRET")' >/dev/null 2>&1; then
     secrets_file=$(mktemp)
     trap 'rm -f "$secrets_file"' EXIT
     jq -n --arg secret "$(openssl rand -base64 32)" '{BETTER_AUTH_SECRET: $secret}' >"$secrets_file"
