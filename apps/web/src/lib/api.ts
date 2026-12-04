@@ -19,6 +19,11 @@ export function createPosApi(token: string) {
   return hc<AppType>("/", { headers: { Authorization: `Bearer ${token}` } });
 }
 
+/** Linked phone client (`/api/v1/companion/*`), authenticated with the phone token. */
+export function createCompanionApi(token: string) {
+  return hc<AppType>("/", { headers: { Authorization: `Bearer ${token}` } });
+}
+
 /** Authorization header for the activated device, or none when not activated. */
 export async function deviceAuthHeaders(): Promise<Record<string, string>> {
   const device = await getDeviceRegistration();

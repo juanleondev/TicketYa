@@ -4,6 +4,7 @@ import { logger } from "hono/logger";
 import { createAuth } from "./lib/auth";
 import { withDb } from "./middleware/db";
 import { adminRoutes } from "./routes/admin";
+import { companionRoutes } from "./routes/companion";
 import { connectorRoutes } from "./routes/connectors";
 import { fileRoutes } from "./routes/files";
 import { healthRoutes } from "./routes/health";
@@ -19,6 +20,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/connectors", connectorRoutes)
   .route("/v1/admin", adminRoutes)
   .route("/v1/pos", posRoutes)
+  .route("/v1/companion", companionRoutes)
   .route("/v1/files", fileRoutes);
 
 app.notFound((c) => c.json({ error: "Recurso no encontrado." }, 404));

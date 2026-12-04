@@ -8,18 +8,25 @@ const methods: PaymentMethod[] = [
   { id: "card", name: "Tarjeta", kind: "card", requiresReference: false, active: true, sortOrder: 3 },
 ];
 
-const line = (id: string, methodId: string, amount: string, reference = ""): PaymentLine => ({
+const line = (
+  id: string,
+  methodId: string,
+  amount: string,
+  reference = "",
+  voucherId = null as string | null,
+): PaymentLine => ({
   id,
   methodId,
   amount,
   reference,
+  voucherId,
 });
 
 describe("checkPayments", () => {
   it("accepts a single exact cash payment and computes the change", () => {
     const check = checkPayments(4550, [line("a", "cash", "45.50")], methods, "50");
     expect(check.ok).toBe(true);
-    expect(check.payments).toEqual([{ paymentMethodId: "cash", amount: 4550, reference: null }]);
+    expect(check.payments).toEqual([{ paymentMethodId: "cash", amount: 4550, reference: null, voucherId: null }]);
     expect(check.tendered).toBe(5000);
     expect(check.change).toBe(450);
   });
@@ -32,7 +39,7 @@ describe("checkPayments", () => {
     );
     expect(check.ok).toBe(true);
     expect(check.cashAmount).toBe(3000);
-    expect(check.payments[1]).toEqual({ paymentMethodId: "yape", amount: 5000, reference: "123456" });
+    expect(check.payments[1]).toEqual({ paymentMethodId: "yape", amount: 5000, reference: "123456", voucherId: null });
     expect(check.change).toBeNull();
   });
 
@@ -45,6 +52,16 @@ describe("checkPayments", () => {
     const over = checkPayments(10000, [line("a", "card", "120")], methods);
     expect(over.remaining).toBe(-2000);
     expect(over.errors[0]).toMatch(/exceden el total/);
+  });
+
+  it("sends the voucher photo only for methods that accept one", () => {
+    const check = checkPayments(
+      3000,
+      [line("a", "yape", "20", "123456", "photo-yape"), line("b", "cash", "10", "", "photo-left-on-cash")],
+      methods,
+    );
+    expect(check.ok).toBe(true);
+    expect(check.payments.map((payment) => payment.voucherId)).toEqual(["photo-yape", null]);
   });
 
   it("requires the operation number for methods that need it", () => {

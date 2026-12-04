@@ -2,7 +2,7 @@
 
 import { type Cents, formatPEN, newId, type PaymentMethod } from "@ticketya/shared";
 import { LoaderCircle, Plus, X } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,7 +24,9 @@ import {
   type PaymentLine,
   quickTenderOptions,
 } from "@/lib/pos/payments";
+import { acceptsVoucher, discardUnattachedVouchers } from "@/lib/pos/vouchers";
 import { cn } from "@/lib/utils";
+import { VoucherField } from "./voucher-field";
 
 interface PaymentDialogProps {
   open: boolean;
@@ -62,12 +64,16 @@ function PaymentForm({
   const defaultMethod = methods.find((method) => method.kind === "cash") ?? methods[0];
   const [lines, setLines] = useState<PaymentLine[]>(() =>
     total > 0 && defaultMethod
-      ? [{ id: newId(), methodId: defaultMethod.id, amount: centsToInput(total), reference: "" }]
+      ? [{ id: newId(), methodId: defaultMethod.id, amount: centsToInput(total), reference: "", voucherId: null }]
       : [],
   );
   const [tendered, setTendered] = useState("");
   const [showErrors, setShowErrors] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // Photos taken on this register while the dialog is open; the ones no issued note uses are dropped on close.
+  const localPhotos = useRef<string[]>([]);
+  useEffect(() => () => void discardUnattachedVouchers(localPhotos.current), []);
 
   const check = useMemo(() => checkPayments(total, lines, methods, tendered), [total, lines, methods, tendered]);
   const methodById = useMemo(() => new Map(methods.map((method) => [method.id, method])), [methods]);
@@ -81,7 +87,7 @@ function PaymentForm({
     const method = methods.find((m) => !used.has(m.id)) ?? defaultMethod;
     if (!method) return;
     const amount = check.remaining > 0 ? centsToInput(check.remaining) : "";
-    setLines((current) => [...current, { id: newId(), methodId: method.id, amount, reference: "" }]);
+    setLines((current) => [...current, { id: newId(), methodId: method.id, amount, reference: "", voucherId: null }]);
   }
 
   async function confirm(event: FormEvent) {
@@ -175,6 +181,14 @@ function PaymentForm({
                     aria-invalid={error !== undefined}
                   />
                 </div>
+              )}
+              {acceptsVoucher(method) && method && (
+                <VoucherField
+                  value={line.voucherId}
+                  onChange={(voucherId) => updateLine(line.id, { voucherId })}
+                  onLocalPhoto={(voucherId) => localPhotos.current.push(voucherId)}
+                  purpose={`${method.name} · S/ ${line.amount || "0.00"}`}
+                />
               )}
               {error && (
                 <p className="text-destructive text-sm" role="alert">

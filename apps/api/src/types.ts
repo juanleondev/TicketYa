@@ -37,6 +37,10 @@ export interface AppEnv {
     storeId: string;
     /** Set by `requireAgent` on connector ingest routes. */
     connectorId: string;
+    /** Set by `requireCompanion`: the linked phone's `companion_link.id`. */
+    companionLinkId: string;
+    /** Set by `requireCompanion`: when the phone token expires. */
+    companionExpiresAt: Date;
   };
 }
 

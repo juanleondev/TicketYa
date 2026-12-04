@@ -1,4 +1,4 @@
-import { integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { organization, user } from "./auth";
 import { id, tenantId, timestamps } from "./columns";
 
@@ -65,4 +65,36 @@ export const cashierPin = sqliteTable(
     ...timestamps,
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.userId] })],
+);
+
+/**
+ * Phone linked to a register so the seller can take payment voucher photos with
+ * it. The register shows a one-time pairing code (as a QR); the phone claims it
+ * and gets its own token. A register has at most one live link.
+ */
+export const companionLink = sqliteTable(
+  "companion_link",
+  {
+    id: id(),
+    tenantId: tenantId().references(() => organization.id, { onDelete: "cascade" }),
+    registerId: text("register_id")
+      .notNull()
+      .references(() => register.id),
+    /** SHA-256 hex of the pairing code; cleared once claimed. */
+    pairCodeHash: text("pair_code_hash"),
+    pairCodeExpiresAt: integer("pair_code_expires_at", { mode: "timestamp_ms" }).notNull(),
+    /** SHA-256 hex of the phone token, set when the code is claimed. */
+    tokenHash: text("token_hash"),
+    claimedAt: integer("claimed_at", { mode: "timestamp_ms" }),
+    /** When the phone token stops working. */
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
+    revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("companion_link_pair_code_idx").on(t.pairCodeHash),
+    // `requireCompanion` looks links up by the SHA-256 of the bearer token.
+    uniqueIndex("companion_link_token_idx").on(t.tokenHash),
+    index("companion_link_register_idx").on(t.tenantId, t.registerId),
+  ],
 );

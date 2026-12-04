@@ -21,6 +21,7 @@ const {
   domainEvent,
   member,
   paymentMethod,
+  paymentVoucher,
   product,
   register,
   saleNote,
@@ -173,6 +174,7 @@ export async function pushSaleNotes(
             paymentMethodName: methodNameById.get(payment.paymentMethodId) ?? "",
             amount: payment.amount,
             reference: payment.reference ?? null,
+            voucherId: payment.voucherId ?? null,
           }),
         ),
         db
@@ -350,8 +352,14 @@ export async function getSaleNoteDetail(db: Database, tenantId: string, id: stri
         paymentMethodName: saleNotePayment.paymentMethodName,
         amount: saleNotePayment.amount,
         reference: saleNotePayment.reference,
+        voucherId: saleNotePayment.voucherId,
+        uploadedVoucherId: paymentVoucher.id,
       })
       .from(saleNotePayment)
+      .leftJoin(
+        paymentVoucher,
+        and(eq(paymentVoucher.tenantId, tenantId), eq(paymentVoucher.id, saleNotePayment.voucherId)),
+      )
       .where(and(eq(saleNotePayment.tenantId, tenantId), eq(saleNotePayment.saleNoteId, id))),
   ]);
 
@@ -364,7 +372,10 @@ export async function getSaleNoteDetail(db: Database, tenantId: string, id: stri
     voidedByName,
     exportBatchId,
     items: items.map((item) => ({ ...item, reconciledAt: item.reconciledAt?.toISOString() ?? null })),
-    payments,
+    payments: payments.map(({ uploadedVoucherId, ...payment }) => ({
+      ...payment,
+      voucherUploaded: uploadedVoucherId !== null,
+    })),
   };
 }
 

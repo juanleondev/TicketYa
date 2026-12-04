@@ -33,6 +33,8 @@ export const saleNotePaymentInputSchema = z.object({
   amount: cents,
   /** Operation number for Yape/Plin/card, if the seller recorded it. */
   reference: z.string().max(64).nullish(),
+  /** Photo of the payment proof (`PUT /pos/vouchers/:id`), uploaded before or after the note. */
+  voucherId: z.uuid().nullish(),
 });
 export type SaleNotePaymentInput = z.infer<typeof saleNotePaymentInputSchema>;
 
