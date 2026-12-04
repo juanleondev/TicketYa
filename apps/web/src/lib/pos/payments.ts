@@ -1,5 +1,6 @@
 import { type Cents, formatPEN, type PaymentMethod, type SaleNotePaymentInput } from "@ticketya/shared";
 import { parseSoles } from "./money";
+import { acceptsVoucher } from "./vouchers";
 
 /** Payment row as edited in the payment dialog (amounts still as typed). */
 export interface PaymentLine {
@@ -7,6 +8,8 @@ export interface PaymentLine {
   methodId: string;
   amount: string;
   reference: string;
+  /** Photo of the payment proof, for methods that accept one. */
+  voucherId: string | null;
 }
 
 export interface PaymentCheck {
@@ -65,7 +68,9 @@ export function checkPayments(
       if (method?.kind === "cash") cashAmount += amount;
     }
     if (method && amount !== null && amount > 0) {
-      payments.push({ paymentMethodId: method.id, amount, reference: reference || null });
+      // A photo taken before switching the line to cash is not sent.
+      const voucherId = acceptsVoucher(method) ? line.voucherId : null;
+      payments.push({ paymentMethodId: method.id, amount, reference: reference || null, voucherId });
     }
   }
 

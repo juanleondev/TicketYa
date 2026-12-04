@@ -4,7 +4,7 @@ import type { AppEnv } from "../../types";
 import { accountRoutes } from "./account";
 import { adminConnectorRoutes, adminProductRoutes } from "./catalog";
 import { registerRoutes, storeRoutes } from "./registers";
-import { adminSaleNoteRoutes, exportRoutes, unlistedItemRoutes } from "./sales";
+import { adminSaleNoteRoutes, adminVoucherRoutes, exportRoutes, unlistedItemRoutes } from "./sales";
 import { settingsRoutes } from "./settings";
 import { paymentMethodRoutes, sellerRoutes } from "./team";
 
@@ -21,4 +21,5 @@ export const adminRoutes = new Hono<AppEnv>()
   .route("/products", adminProductRoutes)
   .route("/sale-notes", adminSaleNoteRoutes)
   .route("/unlisted-items", unlistedItemRoutes)
-  .route("/exports", exportRoutes);
+  .route("/exports", exportRoutes)
+  .route("/vouchers", adminVoucherRoutes);

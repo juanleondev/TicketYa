@@ -6,10 +6,11 @@ import { nextSaleNoteNumber } from "./numbering";
 /**
  * Stores an issued note with the next number of its series and queues it
  * for sync, all in one Dexie transaction so two quick sales (or two tabs)
- * can never take the same number. Works offline.
+ * can never take the same number. Voucher photos taken on the register are
+ * attached to the note in the same transaction. Works offline.
  */
 export async function issueSaleNote(draft: SaleNoteDraft, printInfo: SaleNotePrintInfo): Promise<LocalSaleNote> {
-  return localDb.transaction("rw", [localDb.saleNotes, localDb.outbox, localDb.meta], async () => {
+  return localDb.transaction("rw", [localDb.saleNotes, localDb.outbox, localDb.meta, localDb.vouchers], async () => {
     const [localLast, bootstrap, device, highest] = await Promise.all([
       getMeta("lastNumber"),
       getMeta("bootstrap"),
@@ -34,6 +35,9 @@ export async function issueSaleNote(draft: SaleNoteDraft, printInfo: SaleNotePri
       attempts: 0,
     });
     await setMeta("lastNumber", number);
+    // Photos taken on this register are uploaded only once a note uses them.
+    const voucherIds = draft.payments.flatMap((payment) => (payment.voucherId ? [payment.voucherId] : []));
+    if (voucherIds.length > 0) await localDb.vouchers.where("id").anyOf(voucherIds).modify({ saleNoteId: note.id });
     return note;
   });
 }

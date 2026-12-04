@@ -409,6 +409,9 @@ export const saleNotePaymentDetailSchema = z.object({
   paymentMethodName: z.string(),
   amount: centsSchema,
   reference: z.string().nullable(),
+  voucherId: z.string().nullable(),
+  /** False while the register has not uploaded the photo yet (e.g. it is offline). */
+  voucherUploaded: z.boolean(),
 });
 export type SaleNotePaymentDetail = z.infer<typeof saleNotePaymentDetailSchema>;
 

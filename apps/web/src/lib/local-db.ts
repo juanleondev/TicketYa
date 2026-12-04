@@ -24,6 +24,16 @@ export interface LocalSaleNote extends SaleNoteInput {
   printInfo?: SaleNotePrintInfo;
 }
 
+/** Voucher photo taken on this register, kept until the sync engine uploads it. */
+export interface LocalVoucher {
+  /** UUIDv7, also the `voucherId` of the payment that uses it. */
+  id: string;
+  blob: Blob;
+  createdAt: string;
+  /** Set when a note using the photo is issued; photos never attached are discarded. */
+  saleNoteId?: string;
+}
+
 export interface OutboxEntry {
   seq?: number;
   type: "sale_note.push";
@@ -75,6 +85,7 @@ export class LocalDb extends Dexie {
   meta!: EntityTable<MetaEntry, "key">;
   sellers!: EntityTable<LocalSeller, "id">;
   paymentMethods!: EntityTable<LocalPaymentMethod, "id">;
+  vouchers!: EntityTable<LocalVoucher, "id">;
 
   constructor() {
     super("ticketya");
@@ -92,6 +103,15 @@ export class LocalDb extends Dexie {
       meta: "key",
       sellers: "id",
       paymentMethods: "id, sortOrder",
+    });
+    this.version(3).stores({
+      products: "id, version, barcode, sku",
+      saleNotes: "id, &[series+number], issuedAt, syncStatus",
+      outbox: "++seq, entityId",
+      meta: "key",
+      sellers: "id",
+      paymentMethods: "id, sortOrder",
+      vouchers: "id, createdAt",
     });
   }
 }

@@ -9,4 +9,5 @@ export * from "./schemas/pos";
 export * from "./schemas/product";
 export * from "./schemas/sale-note";
 export * from "./schemas/sync";
+export * from "./schemas/voucher";
 export * from "./time";

@@ -2,12 +2,14 @@ import { buildSearchText } from "@ticketya/search";
 import type { PosBootstrapResponse, SaleNoteInput, TicketSettings } from "@ticketya/shared";
 import { apiErrorMessage, apiErrorStatus, parseResponse, posApi } from "../api";
 import { getDeviceRegistration } from "../device";
+import { photoFile } from "../image";
 import { getMeta, type LocalSaleNote, localDb, setMeta } from "../local-db";
 import { type OutboxStore, PushHttpError, type PushNotes, processOutbox } from "./outbox";
+import { uploadPendingVouchers } from "./vouchers";
 
 /**
- * POS sync engine: pushes the outbox of issued notes, then pulls bootstrap
- * data, catalog changes and the ticket logo into Dexie. Runs are serialized;
+ * POS sync engine: pushes the outbox of issued notes and their voucher photos,
+ * then pulls bootstrap data, catalog changes and the ticket logo into Dexie. Runs are serialized;
  * a request while running schedules one more run right after.
  */
 
@@ -104,6 +106,10 @@ const pushNotes: PushNotes = async (notes) => {
   }
 };
 
+async function uploadVoucher(id: string, blob: Blob): Promise<void> {
+  await parseResponse(posApi().api.v1.pos.vouchers[":id"].$put({ param: { id }, form: { file: photoFile(blob, id) } }));
+}
+
 async function pullBootstrap(): Promise<Omit<PosBootstrapResponse, "sellers" | "paymentMethods">> {
   const { sellers, paymentMethods, ...bootstrap } = await parseResponse(posApi().api.v1.pos.bootstrap.$get());
   await localDb.transaction("rw", [localDb.meta, localDb.sellers, localDb.paymentMethods], async () => {
@@ -190,6 +196,12 @@ async function syncOnce(): Promise<void> {
     } catch (error) {
       if (errorStatus(error) === 401) throw error;
       firstError = error;
+    }
+    try {
+      await uploadPendingVouchers(uploadVoucher);
+    } catch (error) {
+      if (errorStatus(error) === 401) throw error;
+      firstError ??= error;
     }
     const bootstrap = await pullBootstrap();
     await pullCatalog();

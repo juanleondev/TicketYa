@@ -19,6 +19,7 @@ import { XLSX_CONTENT_TYPE } from "../../lib/xlsx";
 import { createExport, getExportFile, listExports } from "../../services/exports";
 import { getSaleNoteDetail, listSaleNotes, voidSaleNote } from "../../services/sale-notes";
 import { listUnlistedItems, reconcileItem } from "../../services/unlisted-items";
+import { getVoucherFile } from "../../services/vouchers";
 import type { AppEnv } from "../../types";
 
 export const adminSaleNoteRoutes = new Hono<AppEnv>()
@@ -81,3 +82,9 @@ export const exportRoutes = new Hono<AppEnv>()
       "Cache-Control": "no-store",
     });
   });
+
+/** Payment voucher photos attached to sale note payments. */
+export const adminVoucherRoutes = new Hono<AppEnv>().get("/:id/file", async (c) => {
+  const file = await getVoucherFile(c.env, c.get("db"), c.get("tenantId"), c.req.param("id"));
+  return c.body(file.body, 200, { "Content-Type": file.contentType, "Cache-Control": "private, max-age=86400" });
+});

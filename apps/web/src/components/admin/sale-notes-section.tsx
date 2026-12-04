@@ -336,12 +336,15 @@ function SaleNoteDialog({ id, onClose }: { id: string | null; onClose: () => voi
                 <h3 className="mb-1 font-medium text-sm">Pagos</h3>
                 <ul className="grid gap-1 text-sm">
                   {note.payments.map((p) => (
-                    <li key={p.id} className="flex justify-between gap-2">
-                      <span>
-                        {p.paymentMethodName}
-                        {p.reference ? <span className="text-muted-foreground"> · Ref. {p.reference}</span> : null}
-                      </span>
-                      <span className="tabular-nums">{formatPEN(p.amount)}</span>
+                    <li key={p.id} className="grid gap-1.5">
+                      <div className="flex justify-between gap-2">
+                        <span>
+                          {p.paymentMethodName}
+                          {p.reference ? <span className="text-muted-foreground"> · Ref. {p.reference}</span> : null}
+                        </span>
+                        <span className="tabular-nums">{formatPEN(p.amount)}</span>
+                      </div>
+                      {p.voucherId ? <PaymentVoucher voucherId={p.voucherId} uploaded={p.voucherUploaded} /> : null}
                     </li>
                   ))}
                 </ul>
@@ -405,5 +408,25 @@ function SaleNoteDialog({ id, onClose }: { id: string | null; onClose: () => voi
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Photo of the payment proof taken at the register; it may still be on its way from an offline register. */
+function PaymentVoucher({ voucherId, uploaded }: { voucherId: string; uploaded: boolean }) {
+  if (!uploaded) {
+    return <p className="text-muted-foreground text-xs">Comprobante pendiente: la caja lo enviará al sincronizar.</p>;
+  }
+  const src = `/api/v1/admin/vouchers/${voucherId}/file`;
+  return (
+    <a
+      href={src}
+      target="_blank"
+      rel="noreferrer"
+      className="flex w-fit items-center gap-2 rounded-md border p-1 pr-3 text-primary text-xs hover:bg-muted/60"
+    >
+      {/* biome-ignore lint/performance/noImgElement: private photo served by the API with the admin session. */}
+      <img src={src} alt="" className="size-12 rounded object-cover" />
+      Ver comprobante
+    </a>
   );
 }

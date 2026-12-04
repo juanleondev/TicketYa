@@ -83,6 +83,21 @@ http://localhost:3000/pos for the POS.
 The POS keeps working without a connection: notes and the outbox live in
 IndexedDB and are pushed to the API when it is reachable again.
 
+### Testing the linked phone (local)
+
+At the POS, payments with Yape, Plin or transfer can attach a photo of the payment proof,
+taken on the register or with a phone linked through a QR code (`/c`). To use a real phone
+on the same Wi-Fi network, create `apps/web/.env.local` with your computer's LAN IP
+(`ipconfig getifaddr en0` on macOS) and restart `pnpm dev`:
+
+```sh
+DEV_ALLOWED_ORIGINS=192.168.0.10
+NEXT_PUBLIC_COMPANION_ORIGIN=http://192.168.0.10:3000
+```
+
+Keep using the register at http://localhost:3000/pos; the QR code then points the phone to
+`http://<LAN IP>:3000/c`.
+
 ## Catalog providers
 
 Each `rest_api` connector stores `{ "provider": "<name>", "revision": <n> }`

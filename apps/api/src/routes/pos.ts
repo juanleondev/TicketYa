@@ -1,18 +1,35 @@
 import { schema } from "@ticketya/db";
-import type { PosBootstrapResponse, PosSaleNotesResponse, PosSearchResponse } from "@ticketya/shared";
-import { posCatalogQuerySchema, posSaleNotesRequestSchema, posSearchQuerySchema } from "@ticketya/shared";
+import type {
+  CompanionPairResponse,
+  CompanionStatus,
+  PosBootstrapResponse,
+  PosSaleNotesResponse,
+  PosSearchResponse,
+  PosVoucherInboxResponse,
+  VoucherResponse,
+} from "@ticketya/shared";
+import {
+  posCatalogQuerySchema,
+  posSaleNotesRequestSchema,
+  posSearchQuerySchema,
+  posVoucherInboxQuerySchema,
+  voucherIdParamSchema,
+  voucherUploadFormSchema,
+} from "@ticketya/shared";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { fail } from "../lib/errors";
 import { validate } from "../lib/validator";
 import { requireDevice } from "../middleware/device";
 import { pullProducts } from "../services/catalog";
+import { getCompanionStatus, startPairing, unlinkCompanion } from "../services/companion";
 import { listPaymentMethods } from "../services/payment-methods";
 import { listSynonyms } from "../services/products";
 import { pushSaleNotes } from "../services/sale-notes";
 import { semanticSearch } from "../services/semantic";
 import { listPosSellers } from "../services/team";
 import { findSettings, toTicketSettings } from "../services/tenant";
+import { getVoucherFile, listPhoneVouchers, storeVoucher } from "../services/vouchers";
 import type { AppEnv } from "../types";
 
 /** `/api/v1/pos/*`: registered devices (`Authorization: Bearer <deviceToken>`). */
@@ -63,5 +80,51 @@ export const posRoutes = new Hono<AppEnv>()
   })
   .get("/search", validate("query", posSearchQuerySchema), async (c) => {
     const body: PosSearchResponse = await semanticSearch(c.env, c.get("db"), c.get("tenantId"), c.req.valid("query").q);
+    return c.json(body);
+  })
+  // Payment voucher photos: taken on the register, or sent by its linked phone.
+  .put(
+    "/vouchers/:id",
+    validate("param", voucherIdParamSchema),
+    validate("form", voucherUploadFormSchema),
+    async (c) => {
+      const voucher = await storeVoucher(c.env, c.get("db"), {
+        tenantId: c.get("tenantId"),
+        registerId: c.get("registerId"),
+        id: c.req.valid("param").id,
+        source: "register",
+        file: c.req.valid("form").file,
+      });
+      const body: VoucherResponse = { voucher };
+      return c.json(body);
+    },
+  )
+  .get("/vouchers", validate("query", posVoucherInboxQuerySchema), async (c) => {
+    const vouchers = await listPhoneVouchers(
+      c.get("db"),
+      c.get("tenantId"),
+      c.get("registerId"),
+      new Date(c.req.valid("query").since),
+    );
+    const body: PosVoucherInboxResponse = { vouchers };
+    return c.json(body);
+  })
+  .get("/vouchers/:id/file", async (c) => {
+    const file = await getVoucherFile(c.env, c.get("db"), c.get("tenantId"), c.req.param("id"), c.get("registerId"));
+    return c.body(file.body, 200, { "Content-Type": file.contentType, "Cache-Control": "private, max-age=86400" });
+  })
+  // Linked phone of this register.
+  .get("/companion", async (c) => {
+    const body: CompanionStatus = await getCompanionStatus(c.get("db"), c.get("tenantId"), c.get("registerId"));
+    return c.json(body);
+  })
+  .post("/companion/pair", async (c) => {
+    const body: CompanionPairResponse = await startPairing(c.get("db"), c.get("tenantId"), c.get("registerId"));
+    return c.json(body, 201);
+  })
+  .delete("/companion", async (c) => {
+    const db = c.get("db");
+    await unlinkCompanion(db, c.get("tenantId"), c.get("registerId"));
+    const body: CompanionStatus = await getCompanionStatus(db, c.get("tenantId"), c.get("registerId"));
     return c.json(body);
   });
