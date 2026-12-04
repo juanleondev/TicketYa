@@ -252,8 +252,16 @@ staging:
 | D1         | `ticketya-pr-<n>`                                                            |
 | Queue      | `ticketya-ingest-pr-<n>`                                                     |
 
-Each push redeploys the stack and applies the branch's migrations; the workflow
-comments the URL on the PR. Closing the PR deletes the Workers, the database and
+A new preview database starts as a copy of the staging data: the branch's
+migrations create the schema and then the staging rows are imported, so you can
+sign in with a staging user. Sessions, verification tokens and R2 files are not
+copied, and the FTS5 index is rebuilt by the product triggers. If the copy fails
+(for example, the branch drops a column staging still has), the preview starts
+with an empty database and the job logs a warning. Exporting makes the staging
+database unavailable for a few seconds.
+
+Each push redeploys the stack and applies the branch's migrations, keeping the
+preview's data; the workflow comments the URL on the PR. Closing the PR deletes the Workers, the database and
 the queue. The R2 bucket `ticketya-preview-files` and the KV namespace
 `ticketya-preview-config` are shared by all previews. Previews have no Workers
 AI or Vectorize bindings, so the POS uses local search only. PRs from forks get

@@ -2,7 +2,8 @@
 # Deploys or deletes the isolated preview stack of one pull request:
 # ticketya-api-pr-<n> and ticketya-web-pr-<n> Workers, a D1 database and an ingest queue.
 #
-#   preview-stack.sh up <pr-number>     create missing resources, migrate and deploy
+#   preview-stack.sh up <pr-number>     create missing resources, migrate and deploy; a new
+#                                       database starts with a copy of the staging data
 #   preview-stack.sh down <pr-number>   delete the Workers, the database and the queue
 #
 # Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. `up` rewrites the `pr-xxx` and
@@ -29,20 +30,67 @@ wrangler() { (cd "$root/apps/api" && node_modules/.bin/wrangler "$@"); }
 d1_id() { wrangler d1 list --json | jq -r --arg name "$database" '.[] | select(.name == $name) | .uuid'; }
 kv_id() { wrangler kv namespace list | jq -r --arg title "$kv_namespace" '.[] | select(.title == $title) | .id'; }
 
+# Fills the placeholders of the `preview` env from pristine copies of both configs, so it can
+# run again after the database is recreated.
+configure() {
+  local app config database_id kv_namespace_id
+  database_id=$(d1_id)
+  kv_namespace_id=$(kv_id)
+  for app in api web; do
+    config="$root/apps/$app/wrangler.jsonc"
+    [ -f "$config.orig" ] || cp "$config" "$config.orig"
+    sed -e "s/pr-xxx/pr-$pr/g" -e "s/__PREVIEW_D1_ID__/$database_id/" -e "s/__PREVIEW_KV_ID__/$kv_namespace_id/" \
+      "$config.orig" >"$config"
+  done
+}
+
+migrate() { pnpm --filter @ticketya/api run db:migrate:preview; }
+
+# Tables copied from staging: SQLite and D1 internals, the FTS5 index (D1 cannot export
+# virtual tables; the product triggers rebuild it on insert) and the sessions and verification
+# tokens tied to staging are left out.
+tables_query="SELECT name FROM sqlite_master WHERE type = 'table'
+  AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' AND name NOT GLOB 'product_fts*'
+  AND name NOT IN ('d1_migrations', 'session', 'verification')"
+tables() { wrangler d1 execute DB --remote --env "$1" --json --command "$tables_query" | jq -r '.[0].results[].name' | LC_ALL=C sort; }
+
+# Copies the staging rows into the preview database, whose schema comes from this branch's
+# migrations. Only tables that exist in both are copied. The export makes the staging
+# database unavailable for a few seconds.
+seed_from_staging() {
+  local dump table status
+  local args=()
+  while read -r table; do args+=(--table "$table"); done < <(LC_ALL=C comm -12 <(tables staging) <(tables preview))
+  [ ${#args[@]} -gt 0 ] || return 1
+  dump=$(mktemp) || return 1
+  wrangler d1 export DB --remote --env staging --no-schema --skip-confirmation --output "$dump" "${args[@]}" &&
+    wrangler d1 execute DB --remote --env preview --yes --file "$dump"
+  status=$?
+  rm -f "$dump"
+  return "$status"
+}
+
 up() {
-  [ -n "$(d1_id)" ] || wrangler d1 create "$database" --update-config=false
+  local new_database=false
+  if [ -z "$(d1_id)" ]; then
+    wrangler d1 create "$database" --update-config=false
+    new_database=true
+  fi
   [ -n "$(kv_id)" ] || wrangler kv namespace create "$kv_namespace" --update-config=false
   wrangler queues info "$queue" >/dev/null 2>&1 || wrangler queues create "$queue"
   wrangler r2 bucket info "$bucket" >/dev/null 2>&1 || wrangler r2 bucket create "$bucket"
 
-  local database_id kv_namespace_id
-  database_id=$(d1_id)
-  kv_namespace_id=$(kv_id)
-  sed -i.bak -e "s/pr-xxx/pr-$pr/g" -e "s/__PREVIEW_D1_ID__/$database_id/" -e "s/__PREVIEW_KV_ID__/$kv_namespace_id/" \
-    "$root/apps/api/wrangler.jsonc" "$root/apps/web/wrangler.jsonc"
-  rm -f "$root"/apps/{api,web}/wrangler.jsonc.bak
-
-  pnpm --filter @ticketya/api run db:migrate:preview
+  configure
+  migrate
+  # Pushes keep the preview's data; only a new database gets the staging copy. If the copy
+  # fails (for example, the branch drops a column staging still has), start empty instead.
+  if $new_database && ! seed_from_staging; then
+    echo "::warning::Could not copy the staging data; this preview starts with an empty database."
+    wrangler d1 delete "$database" --skip-confirmation
+    wrangler d1 create "$database" --update-config=false
+    configure
+    migrate
+  fi
 
   # Better Auth needs a secret. Set it only on the first deploy so pushes keep sessions alive.
   # Global, not local: the EXIT trap runs after `up` returns.

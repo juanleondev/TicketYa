@@ -50,7 +50,7 @@ jobs:
           body="$marker
           **Preview:** $PREVIEW_URL (commit \`${COMMIT_SHA::7}\`)
 
-          Isolated stack for this PR: its own API, D1 database and queue, with this branch's migrations applied. The database starts empty, so sign up and run the onboarding. It is deleted when the PR is closed."
+          Isolated stack for this PR: its own API, D1 database and queue, with this branch's migrations applied. The database starts as a copy of staging (sign in with your staging user; sessions are not copied) and keeps its data across pushes. Uploaded files and the semantic index are not copied. It is deleted when the PR is closed."
           comment_id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --paginate \
             --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)
           if [ -n "$comment_id" ]; then
