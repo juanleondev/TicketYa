@@ -200,6 +200,16 @@ same ingest Queue as above. Each external API is an adapter implementing
    (`GET /api/v1/admin/cash-movements/summary`) and voids wrong movements; a
    loan with active repayments is voided only after its repayments.
 
+Known limits of phase 1:
+
+- The POS "Caja de hoy" summary only counts the notes and movements recorded
+  in that browser; the admin panel has the full figure per register.
+- Voids do not reach the POS: like voided sale notes, a movement voided by an
+  admin keeps counting on the device until there is a server-to-device sync.
+  A voided loan simply drops out of the bootstrap `openLoans`.
+- Loans of other registers refresh with the bootstrap; an offline register
+  sees the open loans it had cached plus its own.
+
 ## 7. Environments and Cloudflare resources
 
 | Resource  | dev                    | staging                                        | production                                             |
