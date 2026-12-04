@@ -14,7 +14,7 @@ import {
   formatLimaDateTime,
   formatPEN,
 } from "@ticketya/shared";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -58,7 +58,7 @@ function StatusBadge({ movement }: { movement: CashMovement }) {
   if (movement.status === "voided") return <Badge variant="destructive">Anulado</Badge>;
   if (movement.outstanding === null) return <Badge variant="secondary">Activo</Badge>;
   return movement.outstanding > 0 ? (
-    <Badge className="bg-warning/15 text-warning">Por cobrar {formatPEN(movement.outstanding)}</Badge>
+    <Badge className="bg-warning/15 text-warning tabular-nums">Por cobrar {formatPEN(movement.outstanding)}</Badge>
   ) : (
     <Badge className="bg-success/10 text-success">Devuelto</Badge>
   );
@@ -81,11 +81,13 @@ export function CashSection() {
 
   const rangeInvalid = Boolean(from && to && from > to);
   // The summary needs both days; the list also works with an open range.
-  const summary = useCashSummary({ from, to, registerId }, Boolean(from && to) && !rangeInvalid);
-  // "Solo préstamos abiertos" already fixes the type, reason and status.
+  const summaryEnabled = Boolean(from && to) && !rangeInvalid;
+  const summary = useCashSummary({ from, to, registerId }, summaryEnabled);
+  // "Solo préstamos abiertos" already fixes the type, reason and status, and ignores the
+  // dates: a loan from last month that is still owed must not look paid back.
   const filters: CashMovementFilters = {
-    from,
-    to,
+    from: openLoans ? "" : from,
+    to: openLoans ? "" : to,
     registerId,
     userId,
     direction: openLoans ? "" : direction,
@@ -94,7 +96,8 @@ export function CashSection() {
     openLoans,
     page,
   };
-  const movements = useCashMovements(filters, !rangeInvalid);
+  const listEnabled = openLoans || !rangeInvalid;
+  const movements = useCashMovements(filters, listEnabled);
 
   const resetPage =
     <T,>(setter: (value: T) => void) =>
@@ -104,6 +107,11 @@ export function CashSection() {
     };
   const reasonOptions = direction ? CASH_MOVEMENT_REASONS[direction] : cashMovementReasonSchema.options;
   const totalPages = movements.data ? Math.max(1, Math.ceil(movements.data.total / movements.data.pageSize)) : 1;
+  // Voiding with the "Activos" filter can empty the last page: go back to the new last one.
+  const lastPage = movements.data && !movements.isPlaceholderData ? totalPages : null;
+  useEffect(() => {
+    if (lastPage !== null && page > lastPage) setPage(lastPage);
+  }, [page, lastPage]);
 
   return (
     <>
@@ -164,15 +172,20 @@ export function CashSection() {
         {!from || !to ? (
           <p className="text-muted-foreground text-sm">Elige las dos fechas para ver el resumen.</p>
         ) : null}
-        {summary.isPending && from && to && !rangeInvalid ? <LoadingRows rows={2} /> : null}
-        {summary.isError ? <ErrorState error={summary.error} onRetry={() => summary.refetch()} /> : null}
-        {summary.data && summary.data.rows.length === 0 ? (
+        {summary.isPending && summaryEnabled ? <LoadingRows rows={2} /> : null}
+        {summary.isError && summaryEnabled ? (
+          <ErrorState error={summary.error} onRetry={() => summary.refetch()} />
+        ) : null}
+        {/* Without valid dates the previous range is still kept as placeholder data: hide it. */}
+        {summaryEnabled && summary.data && summary.data.rows.length === 0 ? (
           <EmptyState
             title="Sin efectivo en estas fechas"
             description="No hay ventas en efectivo ni movimientos de caja en el rango elegido."
           />
         ) : null}
-        {summary.data && summary.data.rows.length > 0 ? <SummaryTable rows={summary.data.rows} /> : null}
+        {summaryEnabled && summary.data && summary.data.rows.length > 0 ? (
+          <SummaryTable rows={summary.data.rows} />
+        ) : null}
       </section>
 
       <section aria-labelledby="cash-moves-title">
@@ -252,13 +265,22 @@ export function CashSection() {
             Solo préstamos abiertos
           </label>
         </form>
+        {openLoans ? (
+          <p className="-mt-2 mb-4 text-muted-foreground text-sm">
+            Todos los préstamos que aún te deben, de cualquier fecha.
+          </p>
+        ) : null}
 
-        {movements.isPending && !rangeInvalid ? <LoadingRows /> : null}
+        {movements.isPending && listEnabled ? <LoadingRows /> : null}
         {movements.isError ? <ErrorState error={movements.error} onRetry={() => movements.refetch()} /> : null}
         {movements.data && movements.data.cashMovements.length === 0 ? (
           <EmptyState
             title={openLoans ? "No hay préstamos abiertos" : "No hay movimientos de caja"}
-            description="Prueba con otro rango de fechas o quita algún filtro."
+            description={
+              openLoans
+                ? "No hay préstamos por cobrar con la caja y el vendedor elegidos."
+                : "Prueba con otro rango de fechas o quita algún filtro."
+            }
           />
         ) : null}
         {movements.data && movements.data.cashMovements.length > 0 ? (
@@ -379,7 +401,7 @@ function SummaryTable({ rows }: { rows: CashSummaryRow[] }) {
                 {formatSignedPEN(row.expected)}
               </TableCell>
               <TableCell className="text-right tabular-nums">
-                {row.openLoansCount > 0 ? `${row.openLoansCount} · ${formatPEN(row.openLoansAmount)}` : "—"}
+                {row.openLoansCount > 0 ? `${row.openLoansCount} · ${formatPEN(row.openLoansAmount)}` : "Ninguno"}
               </TableCell>
             </TableRow>
           ))}
@@ -418,6 +440,8 @@ function VoidMovementDialog({ movement, onClose }: { movement: CashMovement | nu
       toast.success("Movimiento anulado.");
       close();
     },
+    // A 409 may mean another admin already voided it: refresh the list behind the dialog.
+    onError: () => queryClient.invalidateQueries({ queryKey: CASH_MOVEMENTS_KEY }),
   });
 
   function close() {
@@ -427,7 +451,11 @@ function VoidMovementDialog({ movement, onClose }: { movement: CashMovement | nu
   }
 
   return (
-    <Dialog open={movement !== null} onOpenChange={(open) => (open ? undefined : close())}>
+    <Dialog
+      open={movement !== null}
+      // Stay open while voiding, so an error is not lost behind a closed dialog.
+      onOpenChange={(open) => (open || voidMovement.isPending ? undefined : close())}
+    >
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Anular movimiento</DialogTitle>

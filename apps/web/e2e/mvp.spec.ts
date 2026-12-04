@@ -218,6 +218,17 @@ test("cash movements from the POS add up in the admin panel and can be voided", 
   await expect(loanRow).toContainText(/Por cobrar S\/\s15\.00/);
   await expect(repaymentRow).toContainText(/\+ S\/\s5\.00/);
 
+  // Open loans are listed whatever the dates: a loan still owed must not look paid back.
+  await page.getByLabel("Desde").fill("2020-01-01");
+  await page.getByLabel("Hasta").fill("2020-01-07");
+  await expect(page.getByText("No hay movimientos de caja")).toBeVisible();
+  await expect(page.getByText("Sin efectivo en estas fechas")).toBeVisible();
+  await page.getByLabel("Solo préstamos abiertos").check();
+  await expect(moves.getByRole("row")).toHaveCount(2);
+  await expect(loanRow).toContainText(/Por cobrar S\/\s15\.00/);
+  await page.reload();
+  await expect(dayRow).toBeVisible();
+
   // A loan with active repayments cannot be voided: the API says to void those first.
   const voidDialog = page.getByRole("dialog", { name: "Anular movimiento" });
   const reasonInput = voidDialog.getByLabel("Motivo de la anulación");
@@ -253,7 +264,7 @@ test("cash movements from the POS add up in the admin panel and can be voided", 
     /^\+ S\/\s0\.00$/,
     /^− S\/\s0\.00$/,
     /^S\/\s30\.00$/,
-    "—",
+    "Ninguno",
   ]);
   await page.getByLabel("Solo préstamos abiertos").check();
   await expect(page.getByText("No hay préstamos abiertos")).toBeVisible();
