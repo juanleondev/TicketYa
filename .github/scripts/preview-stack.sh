@@ -29,6 +29,9 @@ wrangler() { (cd "$root/apps/api" && node_modules/.bin/wrangler "$@"); }
 
 d1_id() { wrangler d1 list --json | jq -r --arg name "$database" '.[] | select(.name == $name) | .uuid'; }
 kv_id() { wrangler kv namespace list | jq -r --arg title "$kv_namespace" '.[] | select(.title == $title) | .id'; }
+# `secret list` fails only when the Worker does not exist.
+worker_exists() { wrangler secret list --name "$1" >/dev/null 2>&1; }
+queue_exists() { wrangler queues info "$queue" >/dev/null 2>&1; }
 
 # Fills the placeholders of the `preview` env from pristine copies of both configs, so it can
 # run again after the database is recreated.
@@ -77,7 +80,7 @@ up() {
     new_database=true
   fi
   [ -n "$(kv_id)" ] || wrangler kv namespace create "$kv_namespace" --update-config=false
-  wrangler queues info "$queue" >/dev/null 2>&1 || wrangler queues create "$queue"
+  queue_exists || wrangler queues create "$queue"
   wrangler r2 bucket info "$bucket" >/dev/null 2>&1 || wrangler r2 bucket create "$bucket"
 
   configure
@@ -106,12 +109,17 @@ up() {
   pnpm --filter @ticketya/web run deploy:preview
 }
 
+# Safe to re-run: resources that are already gone are skipped.
 down() {
   local failed=0
   # The web Worker goes first: it depends on the API Worker through its service binding.
-  wrangler delete "$web_worker" --force || failed=1
-  wrangler delete "$api_worker" --force || failed=1
-  wrangler queues delete "$queue" || failed=1
+  if worker_exists "$web_worker"; then wrangler delete "$web_worker" --force || failed=1; fi
+  # Cloudflare refuses to delete a queue's consumer Worker, and a queue still bound to a Worker.
+  if queue_exists && worker_exists "$api_worker"; then
+    wrangler queues consumer remove "$queue" "$api_worker" || failed=1
+  fi
+  if worker_exists "$api_worker"; then wrangler delete "$api_worker" --force || failed=1; fi
+  if queue_exists; then wrangler queues delete "$queue" || failed=1; fi
   if [ -n "$(d1_id)" ]; then wrangler d1 delete "$database" --skip-confirmation || failed=1; fi
   return "$failed"
 }
