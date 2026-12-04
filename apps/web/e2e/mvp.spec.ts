@@ -155,3 +155,106 @@ test("a note issued offline is kept pending and syncs when the connection return
   await page.goto("/admin");
   await expect(page.getByRole("row", { name: new RegExp(noteNumber) })).toContainText(sellerName);
 });
+
+test("cash movements from the POS add up in the admin panel and can be voided", async ({ page }) => {
+  await setupDevice(page, "Elena Seller");
+
+  // A S/ 30.00 sale paid in cash (the default method).
+  await addFreeItem(page, `Cash sale item ${uniqueSuffix()}`, "30.00");
+  const payment = await openPayment(page);
+  await expect(payment.getByText(/^Total a cobrar/)).toContainText(/S\/\s30\.00/);
+  await payment.getByRole("button", { name: "Emitir nota de venta" }).click();
+  const noteNumber = "NV01-00000001";
+  await expect(page.getByText(`Nota ${noteNumber} emitida`)).toBeVisible();
+  await expectNoteSynced(page, noteNumber);
+
+  // A S/ 20.00 loan and a S/ 5.00 repayment of it.
+  await page.getByRole("navigation", { name: "Caja" }).getByRole("link", { name: "Caja" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Movimientos de caja" })).toBeVisible();
+  await page.getByRole("button", { name: "Registrar movimiento" }).click();
+  const dialog = page.getByRole("dialog", { name: "Movimiento de caja" });
+  await dialog.getByLabel("Monto").fill("20");
+  await dialog.getByLabel("¿A quién se le presta?").fill("Pedro");
+  await dialog.getByRole("button", { name: "Registrar salida" }).click();
+  await expect(dialog).toBeHidden();
+  await page
+    .getByRole("list", { name: "Préstamos por cobrar" })
+    .getByRole("button", { name: "Registrar devolución" })
+    .click();
+  await dialog.getByLabel("Monto").fill("5");
+  await dialog.getByRole("button", { name: "Registrar ingreso" }).click();
+  await expect(dialog).toBeHidden();
+  const posMoves = page.getByRole("list", { name: "Movimientos" }).getByRole("listitem");
+  await expect(posMoves).toHaveCount(2);
+  for (const move of await posMoves.all()) await expect(move).toContainText("Enviado", { timeout: 30_000 });
+
+  const posSummary = page.getByRole("region", { name: "Caja de hoy" });
+  await expect(posSummary).toContainText(/Ventas en efectivoS\/\s30\.00/);
+  await expect(posSummary).toContainText(/Ingresos\+ S\/\s5\.00/);
+  await expect(posSummary).toContainText(/Salidas− S\/\s20\.00/);
+  await expect(posSummary).toContainText(/Efectivo esperadoS\/\s15\.00/);
+
+  // The admin panel shows the same figures for the day and register.
+  await page.goto("/admin");
+  await openAdminSection(page, "Movimientos de caja");
+  const dayRow = page.getByRole("region", { name: "Efectivo esperado por día" }).getByRole("row", { name: /Caja 1/ });
+  await expect(dayRow.getByRole("cell")).toHaveText([
+    /^Caja 1 · NV01$/,
+    /^\d{2}\/\d{2}\/\d{4}$/,
+    /^S\/\s30\.00$/,
+    /^\+ S\/\s5\.00$/,
+    /^− S\/\s20\.00$/,
+    /^S\/\s15\.00$/,
+    /^1 · S\/\s15\.00$/,
+  ]);
+
+  const moves = page.getByRole("region", { name: "Movimientos", exact: true });
+  const loanRow = moves.getByRole("row").filter({ has: page.getByRole("cell", { name: "Préstamo", exact: true }) });
+  const repaymentRow = moves
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "Devolución de préstamo", exact: true }) });
+  await expect(loanRow).toContainText("Elena Seller");
+  await expect(loanRow).toContainText("Pedro");
+  await expect(loanRow).toContainText(/Por cobrar S\/\s15\.00/);
+  await expect(repaymentRow).toContainText(/\+ S\/\s5\.00/);
+
+  // A loan with active repayments cannot be voided: the API says to void those first.
+  const voidDialog = page.getByRole("dialog", { name: "Anular movimiento" });
+  const reasonInput = voidDialog.getByLabel("Motivo de la anulación");
+  const confirm = voidDialog.getByRole("button", { name: "Confirmar anulación" });
+  await loanRow.getByRole("button", { name: "Anular", exact: true }).click();
+  await expect(confirm).toBeDisabled();
+  await reasonInput.fill("Recorded by mistake");
+  await confirm.click();
+  await expect(voidDialog.getByRole("alert")).toHaveText("Primero anula las devoluciones de este préstamo.");
+  await voidDialog.getByRole("button", { name: "Cancelar" }).click();
+  await expect(voidDialog).toBeHidden();
+
+  await repaymentRow.getByRole("button", { name: "Anular", exact: true }).click();
+  await reasonInput.fill("Recorded by mistake");
+  await confirm.click();
+  await expect(voidDialog).toBeHidden();
+  await expect(repaymentRow).toContainText("Anulado");
+  await expect(loanRow).toContainText(/Por cobrar S\/\s20\.00/);
+
+  await loanRow.getByRole("button", { name: "Anular", exact: true }).click();
+  await reasonInput.fill("Recorded by mistake");
+  await confirm.click();
+  await expect(voidDialog).toBeHidden();
+  await expect(loanRow).toContainText("Anulado");
+  await expect(loanRow).toContainText("Motivo: Recorded by mistake");
+  await expect(loanRow.getByRole("button", { name: "Anular", exact: true })).toHaveCount(0);
+
+  // Voided movements stop counting; the sale stays.
+  await expect(dayRow.getByRole("cell")).toHaveText([
+    /^Caja 1 · NV01$/,
+    /^\d{2}\/\d{2}\/\d{4}$/,
+    /^S\/\s30\.00$/,
+    /^\+ S\/\s0\.00$/,
+    /^− S\/\s0\.00$/,
+    /^S\/\s30\.00$/,
+    "—",
+  ]);
+  await page.getByLabel("Solo préstamos abiertos").check();
+  await expect(page.getByText("No hay préstamos abiertos")).toBeVisible();
+});
