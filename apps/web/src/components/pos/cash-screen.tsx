@@ -144,12 +144,19 @@ function CashScreen({ bootstrap, seller }: { bootstrap: Bootstrap; seller: Local
   /**
    * Collection state of a loan row. Unknown while the open loans load, and for
    * loans of another register that this token cannot push (they never reach
-   * the bootstrap, so missing from it does not mean paid back).
+   * the bootstrap, so missing from it does not mean paid back). A loan that
+   * left the open loans is "repaid" only when this device recorded repayments
+   * covering it; otherwise it was repaid elsewhere or voided by an admin, and
+   * the POS cannot tell which, so it is just "closed".
    */
   const loanState = (movement: LocalCashMovement): LoanState | null => {
     if (movement.reason !== "loan" || movement.syncStatus === "rejected" || openLoans === undefined) return null;
     if (openLoanIds.has(movement.id)) return "open";
-    return movement.registerId === registerId ? "repaid" : null;
+    if (movement.registerId !== registerId) return null;
+    const repaidHere = (movements ?? [])
+      .filter((m) => m.relatedMovementId === movement.id && m.syncStatus !== "rejected")
+      .reduce((sum, m) => sum + m.amount, 0);
+    return repaidHere >= movement.amount ? "repaid" : "closed";
   };
 
   return (
@@ -280,7 +287,7 @@ function LoansSection({
   );
 }
 
-type LoanState = "open" | "repaid";
+type LoanState = "open" | "repaid" | "closed";
 
 function MovementRow({
   movement,
@@ -311,6 +318,7 @@ function MovementRow({
           <span className="font-medium">{CASH_MOVEMENT_REASON_LABELS[movement.reason]}</span>
           {loanState === "open" && <Badge className="bg-warning/15 text-warning">Por cobrar</Badge>}
           {loanState === "repaid" && <Badge className="bg-success/10 text-success">Devuelto</Badge>}
+          {loanState === "closed" && <Badge variant="secondary">Cerrado</Badge>}
           <Badge className={status.className}>
             <StatusIcon aria-hidden />
             {status.label}
