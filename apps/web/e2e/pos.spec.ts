@@ -15,6 +15,91 @@ test("the admin panel sends visitors without a session to the login page", async
   await expect(page.getByRole("button", { name: "Ingresar" })).toBeVisible();
 });
 
+test("a browser with the previous local database upgrades it without losing pending notes", async ({ page }) => {
+  // A same-origin page without the app, so nothing opens the database before it is seeded.
+  await page.goto("/manifest.webmanifest");
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        indexedDB.deleteDatabase("ticketya");
+        // Dexie `version(2)` is IndexedDB version 20; same stores and indexes as `LocalDb` declares.
+        const request = indexedDB.open("ticketya", 20);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          const products = db.createObjectStore("products", { keyPath: "id" });
+          for (const index of ["version", "barcode", "sku"]) products.createIndex(index, index);
+          const saleNotes = db.createObjectStore("saleNotes", { keyPath: "id" });
+          saleNotes.createIndex("[series+number]", ["series", "number"], { unique: true });
+          saleNotes.createIndex("issuedAt", "issuedAt");
+          saleNotes.createIndex("syncStatus", "syncStatus");
+          db.createObjectStore("outbox", { keyPath: "seq", autoIncrement: true }).createIndex("entityId", "entityId");
+          db.createObjectStore("meta", { keyPath: "key" });
+          db.createObjectStore("sellers", { keyPath: "id" });
+          db.createObjectStore("paymentMethods", { keyPath: "id" }).createIndex("sortOrder", "sortOrder");
+        };
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction(["saleNotes", "outbox"], "readwrite");
+          tx.objectStore("saleNotes").add({
+            id: "0190a1b2-0000-7000-8000-000000000001",
+            series: "NV01",
+            number: 7,
+            registerId: "register-old",
+            issuedAt: "2026-12-02T15:00:00.000Z",
+            syncStatus: "pending",
+            payments: [],
+          });
+          tx.objectStore("outbox").add({
+            type: "sale_note.push",
+            entityId: "0190a1b2-0000-7000-8000-000000000001",
+            createdAt: "2026-12-02T15:00:00.000Z",
+            attempts: 0,
+          });
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+  );
+
+  // Opening the POS opens the database with the current schema.
+  await page.goto("/pos");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Este dispositivo no está registrado como caja" }),
+  ).toBeVisible();
+
+  const upgraded = await page.evaluate(
+    () =>
+      new Promise<{ version: number; stores: string[]; note: unknown; outbox: unknown[] }>((resolve, reject) => {
+        const request = indexedDB.open("ticketya");
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction(["saleNotes", "outbox"], "readonly");
+          const note = tx.objectStore("saleNotes").get("0190a1b2-0000-7000-8000-000000000001");
+          const outbox = tx.objectStore("outbox").getAll();
+          tx.oncomplete = () => {
+            resolve({
+              version: db.version,
+              stores: [...db.objectStoreNames],
+              note: note.result,
+              outbox: outbox.result,
+            });
+            db.close();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+  );
+  expect(upgraded.version).toBe(30);
+  expect(upgraded.stores).toContain("cashMovements");
+  expect(upgraded.note).toMatchObject({ number: 7, syncStatus: "pending" });
+  expect(upgraded.outbox).toEqual([expect.objectContaining({ seq: 1, type: "sale_note.push" })]);
+});
+
 test("a loan recorded offline syncs and is paid back in two parts", async ({ page, context }) => {
   await setupDevice(page, "Rosa Seller");
 
