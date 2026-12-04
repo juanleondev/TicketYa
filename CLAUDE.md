@@ -36,3 +36,11 @@ description. A PR without evidence is not ready for review.
 
 PRs with no visible effect (CI, docs, internal refactors, tests) say "No visual changes" and
 why. API-only changes include the relevant request and response, or the test output, instead.
+
+## Artifacts: always Spanish
+
+Every Artifact generated in this project (analyses, proposals, plans, mockups,
+reports published with the Artifact tool) MUST be written in Spanish (Peru),
+following the product voice in `docs/BRANDING.md`. This overrides the global
+"written artifacts in English" rule for Artifacts only; code, comments, commits,
+PRs and repo docs stay in English.
