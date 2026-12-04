@@ -28,12 +28,19 @@ catalog lives in an on-premise database.
 6. **Excel export** — from the admin panel, by date range, seller and status;
    exported notes are marked as such.
 7. **Offline-first** — sales keep working with no internet and sync later.
+8. **Cash movements** — sellers record cash put into (`float`, loan repayments)
+   or taken out of a register (loans, expenses, owner withdrawals) with a fixed
+   reason and a free note, offline like sale notes. Loans are tracked until
+   paid back (partial repayments allowed). The admin panel shows the expected
+   cash per register and Lima day (cash sales + ins − outs) and voids mistakes.
 
 ### Explicitly out of scope (MVP)
 
 - SUNAT electronic invoicing (the ERP will handle it later).
 - Charging payments / payment gateway integrations.
-- Inventory, stock control and cash register opening/closing.
+- Inventory and stock control.
+- Cash register opening/closing with a counted float (cash sessions, "arqueo"):
+  phase 2, built on top of `cash_movement`. Cash movements alone are in scope.
 
 ### Next phases
 
@@ -134,7 +141,8 @@ Money is stored as **integer céntimos** (PEN).
 - `sale_note_item` — `product_id` (nullable), description snapshot, qty, unit price, discount, line total, `is_unlisted`, `reconciled_product_id`, `reconciled_by`, `reconciled_at`.
 - `sale_note_payment` — `payment_method_id`, amount, optional reference (e.g. Yape operation number).
 - `export_batch` — filters, R2 key, row counts, requested by.
-- `domain_event` — outbox of business events (`sale_note.issued`, `sale_note.voided`, …) for future webhooks.
+- `cash_movement` — UUIDv7 id, `store_id`, `register_id`, `user_id` (seller), `direction` (`in` | `out`), `reason` (`loan`, `expense`, `withdrawal`, `other_out` / `float`, `loan_repayment`, `other_in`), `amount` (positive céntimos), `counterparty`, `note`, `related_movement_id` (a repayment's loan), `status` (`active` | `voided`), `occurred_at` (device time), `received_at` (server time), void audit columns. Never edited.
+- `domain_event` — outbox of business events (`sale_note.issued`, `sale_note.voided`, `cash_movement.recorded`, `cash_movement.voided`, …) for future webhooks.
 - `audit_log` — who did what, from which device.
 
 ### Numbering offline
@@ -176,7 +184,21 @@ same ingest Queue as above. Each external API is an adapter implementing
 ### Reconciliation and export
 
 - Admin sees unlisted items, links them to catalog products (or confirms them as-is).
-- Admin exports a date range to Excel; notes are marked `exported_at`.
+- Admin exports a date range to Excel; notes are marked `exported_at`. The
+  file also lists the cash movements of the range ("Movimientos" sheet), which
+  are never marked.
+
+### Cash movements
+
+1. The seller records an ingreso or salida on the register; it is written to
+   Dexie and the outbox like a sale note and pushed with
+   `POST /api/v1/pos/cash-movements` (idempotent by id).
+2. A loan repayment points to its loan; the server rejects it when the loan is
+   missing, voided or of another store, or when it exceeds what is still owed.
+3. Registers get the store's open loans in the bootstrap (`openLoans`).
+4. The admin panel lists movements, shows the daily expected cash per register
+   (`GET /api/v1/admin/cash-movements/summary`) and voids wrong movements; a
+   loan with active repayments is voided only after its repayments.
 
 ## 7. Environments and Cloudflare resources
 
