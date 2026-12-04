@@ -140,7 +140,17 @@ function CashScreen({ bootstrap, seller }: { bootstrap: Bootstrap; seller: Local
   }
 
   const visible = movements?.slice(0, limit);
-  const openLoanIds = new Map(openLoans?.map((loan) => [loan.id, loan]));
+  const openLoanIds = new Set(openLoans?.map((loan) => loan.id));
+  /**
+   * Collection state of a loan row. Unknown while the open loans load, and for
+   * loans of another register that this token cannot push (they never reach
+   * the bootstrap, so missing from it does not mean paid back).
+   */
+  const loanState = (movement: LocalCashMovement): LoanState | null => {
+    if (movement.reason !== "loan" || movement.syncStatus === "rejected" || openLoans === undefined) return null;
+    if (openLoanIds.has(movement.id)) return "open";
+    return movement.registerId === registerId ? "repaid" : null;
+  };
 
   return (
     <main className="mx-auto grid w-full max-w-6xl flex-1 content-start gap-4 p-4 lg:grid-cols-[24rem_1fr]">
@@ -195,7 +205,7 @@ function CashScreen({ bootstrap, seller }: { bootstrap: Bootstrap; seller: Local
               <MovementRow
                 key={movement.id}
                 movement={movement}
-                openLoan={openLoanIds.get(movement.id)}
+                loanState={loanState(movement)}
                 onPrint={() => print(movement)}
               />
             ))}
@@ -270,13 +280,15 @@ function LoansSection({
   );
 }
 
+type LoanState = "open" | "repaid";
+
 function MovementRow({
   movement,
-  openLoan,
+  loanState,
   onPrint,
 }: {
   movement: LocalCashMovement;
-  openLoan: OpenLoanView | undefined;
+  loanState: LoanState | null;
   onPrint: () => void;
 }) {
   const status = SYNC_STATUS[movement.syncStatus];
@@ -297,13 +309,8 @@ function MovementRow({
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium">{CASH_MOVEMENT_REASON_LABELS[movement.reason]}</span>
-          {movement.reason === "loan" &&
-            movement.syncStatus !== "rejected" &&
-            (openLoan ? (
-              <Badge className="bg-warning/15 text-warning">Por cobrar</Badge>
-            ) : (
-              <Badge className="bg-success/10 text-success">Devuelto</Badge>
-            ))}
+          {loanState === "open" && <Badge className="bg-warning/15 text-warning">Por cobrar</Badge>}
+          {loanState === "repaid" && <Badge className="bg-success/10 text-success">Devuelto</Badge>}
           <Badge className={status.className}>
             <StatusIcon aria-hidden />
             {status.label}
