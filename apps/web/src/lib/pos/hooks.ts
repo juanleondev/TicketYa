@@ -35,6 +35,26 @@ export function useRejectedCount(): number {
   return useLiveQuery(() => localDb.saleNotes.where("syncStatus").equals("rejected").count()) ?? 0;
 }
 
+/** Cash movements waiting in the outbox. */
+export function usePendingCashCount(): number {
+  return useLiveQuery(() => localDb.cashMovements.where("syncStatus").equals("pending").count()) ?? 0;
+}
+
+/** Cash movements the server refused; shown in the header like rejected notes. */
+export function useRejectedCashCount(): number {
+  return useLiveQuery(() => localDb.cashMovements.where("syncStatus").equals("rejected").count()) ?? 0;
+}
+
+/** Every movement recorded on this device, newest first (they are few: loans need the whole history). */
+export function useCashMovements() {
+  return useLiveQuery(() => localDb.cashMovements.orderBy("occurredAt").reverse().toArray());
+}
+
+/** When the stored bootstrap was requested. */
+export function useBootstrapAt() {
+  return useLiveQuery(async () => (await getMeta("bootstrapAt")) ?? null);
+}
+
 export function useLastSyncAt(): string | null {
   return useLiveQuery(async () => (await getMeta("lastSyncAt")) ?? null) ?? null;
 }
