@@ -1,6 +1,8 @@
-import type { PosSaleNotesResponse, SaleNoteInput } from "@ticketya/shared";
+import type { SyncPushResponse } from "@ticketya/shared";
 
-/** Max notes per `POST /api/v1/pos/sale-notes` (`posSaleNotesRequestSchema`). */
+/**
+ * Max records per push (`posSaleNotesRequestSchema`, `posCashMovementsRequestSchema`).
+ */
 export const PUSH_BATCH_SIZE = 50;
 
 /** HTTP failure of a push; network failures are thrown as other errors. */
@@ -14,64 +16,74 @@ export class PushHttpError extends Error {
   }
 }
 
-export interface PendingNote {
-  /** Outbox sequence. */
-  seq: number;
-  /** Undefined when the outbox points to a note that no longer exists. */
-  note: SaleNoteInput | undefined;
+/** What the outbox pushes: sale notes and cash movements, both created on the device. */
+export interface OutboxRecord {
+  id: string;
+  registerId: string;
 }
 
-/** Storage side of the outbox (Dexie in the app, in memory in tests). */
-export interface OutboxStore {
-  /** Oldest outbox entries with `seq > afterSeq` first. */
-  nextBatch(afterSeq: number, limit: number): Promise<PendingNote[]>;
-  markSynced(seqs: number[], noteIds: string[], syncedAt: string): Promise<void>;
-  markRejected(seq: number, noteId: string, reason: string): Promise<void>;
+export interface PendingEntry<T extends OutboxRecord> {
+  /** Outbox sequence. */
+  seq: number;
+  /** Undefined when the outbox points to a record that no longer exists. */
+  record: T | undefined;
+}
+
+/** Storage side of one type of outbox entry (Dexie in the app, in memory in tests). */
+export interface OutboxStore<T extends OutboxRecord> {
+  /** Oldest outbox entries of this store's type with `seq > afterSeq` first. */
+  nextBatch(afterSeq: number, limit: number): Promise<PendingEntry<T>[]>;
+  markSynced(seqs: number[], ids: string[], syncedAt: string): Promise<void>;
+  markRejected(seq: number, id: string, reason: string): Promise<void>;
   /** Keeps the entries for a later attempt. */
   markFailed(seqs: number[]): Promise<void>;
-  /** Removes entries whose note is gone. */
+  /** Removes entries whose record is gone. */
   drop(seqs: number[]): Promise<void>;
 }
 
-export type PushNotes = (notes: SaleNoteInput[]) => Promise<PosSaleNotesResponse>;
+/** Sends one batch; the server answers which ids it stored (or already had) and which it refused. */
+export type PushRecords<T extends OutboxRecord> = (records: T[]) => Promise<SyncPushResponse>;
 
 export interface OutboxResult {
   synced: number;
   rejected: number;
-  /** Notes still pending after this run. */
+  /** Records still pending after this run. */
   failed: number;
 }
 
 export interface ProcessOutboxOptions {
   /**
-   * Register the device token belongs to. Notes issued while the browser was
-   * activated for another register stay pending: the server would reject them
-   * for this token, and they are pushed again once that register is reactivated.
+   * Register the device token belongs to. Records created while the browser
+   * was activated for another register stay pending: the server would reject
+   * them for this token, and they are pushed again once that register is
+   * reactivated.
    */
   registerId?: string;
   now?: () => Date;
 }
 
 /**
- * Pushes the outbox in batches until it is empty. Accepted notes become
- * `synced`, rejected ones `rejected` with the server's reason. Network and
- * server errors stop the run and keep the notes pending (re-thrown so the
- * caller can show them). A 400 means the batch did not validate as a whole;
- * the batch is retried note by note so one bad note cannot block the rest,
- * and a single note that still fails validation is rejected with the message.
+ * Pushes one type of outbox entry in batches until there is none left.
+ * Entries go out in `seq` order, so a loan always reaches the server before
+ * its repayment. Accepted records become `synced`, rejected ones `rejected`
+ * with the server's reason. Network and server errors stop the run and keep
+ * the records pending (re-thrown so the caller can show them). A 400 means
+ * the batch did not validate as a whole; the batch is retried one record at
+ * a time so one bad record cannot block the rest, and a single record that
+ * still fails validation is rejected with the message.
  */
-export async function processOutbox(
-  store: OutboxStore,
-  push: PushNotes,
+export async function processOutbox<T extends OutboxRecord>(
+  store: OutboxStore<T>,
+  push: PushRecords<T>,
   { registerId, now = () => new Date() }: ProcessOutboxOptions = {},
 ): Promise<OutboxResult> {
   const result: OutboxResult = { synced: 0, rejected: 0, failed: 0 };
 
-  async function pushBatch(batch: PendingNote[]): Promise<void> {
-    const notes = batch.flatMap((pending) => (pending.note ? [pending.note] : []));
-    let response: PosSaleNotesResponse;
+  async function pushBatch(batch: PendingEntry<T>[]): Promise<void> {
+    const records = batch.flatMap((pending) => (pending.record ? [pending.record] : []));
+    let response: SyncPushResponse;
     try {
-      response = await push(notes);
+      response = await push(records);
     } catch (error) {
       if (error instanceof PushHttpError && error.status === 400) {
         if (batch.length > 1) {
@@ -79,8 +91,8 @@ export async function processOutbox(
           return;
         }
         const [pending] = batch;
-        if (pending?.note) {
-          await store.markRejected(pending.seq, pending.note.id, error.message);
+        if (pending?.record) {
+          await store.markRejected(pending.seq, pending.record.id, error.message);
           result.rejected++;
           return;
         }
@@ -92,10 +104,10 @@ export async function processOutbox(
 
     const accepted = new Set(response.accepted);
     const rejected = new Map(response.rejected.map((item) => [item.id, item.reason]));
-    const synced: PendingNote[] = [];
+    const synced: PendingEntry<T>[] = [];
     const unanswered: number[] = [];
     for (const pending of batch) {
-      const id = pending.note?.id;
+      const id = pending.record?.id;
       if (!id) continue;
       const reason = rejected.get(id);
       if (accepted.has(id)) synced.push(pending);
@@ -107,7 +119,7 @@ export async function processOutbox(
     if (synced.length > 0) {
       await store.markSynced(
         synced.map((pending) => pending.seq),
-        synced.flatMap((pending) => (pending.note ? [pending.note.id] : [])),
+        synced.flatMap((pending) => (pending.record ? [pending.record.id] : [])),
         now().toISOString(),
       );
       result.synced += synced.length;
@@ -126,10 +138,10 @@ export async function processOutbox(
     if (batch.length === 0) return result;
     afterSeq = Math.max(...batch.map((pending) => pending.seq));
 
-    const orphans = batch.filter((pending) => !pending.note).map((pending) => pending.seq);
+    const orphans = batch.filter((pending) => !pending.record).map((pending) => pending.seq);
     if (orphans.length > 0) await store.drop(orphans);
     const pushable = batch.filter(
-      (pending) => pending.note && (registerId === undefined || pending.note.registerId === registerId),
+      (pending) => pending.record && (registerId === undefined || pending.record.registerId === registerId),
     );
     if (pushable.length > 0) await pushBatch(pushable);
   }

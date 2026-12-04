@@ -1,4 +1,11 @@
-import type { PaymentMethod, PosBootstrapResponse, PosSeller, Product, SaleNoteInput } from "@ticketya/shared";
+import type {
+  CashMovementInput,
+  PaymentMethod,
+  PosBootstrapResponse,
+  PosSeller,
+  Product,
+  SaleNoteInput,
+} from "@ticketya/shared";
 import Dexie, { type EntityTable } from "dexie";
 
 export interface LocalProduct extends Product {
@@ -15,8 +22,11 @@ export interface SaleNotePrintInfo {
   change: number | null;
 }
 
+/** Where a record created on the device stands with the server. */
+export type LocalSyncStatus = "pending" | "synced" | "rejected";
+
 export interface LocalSaleNote extends SaleNoteInput {
-  syncStatus: "pending" | "synced" | "rejected";
+  syncStatus: LocalSyncStatus;
   rejectReason?: string;
   /** ISO time the server accepted the note. */
   syncedAt?: string;
@@ -34,9 +44,20 @@ export interface LocalVoucher {
   saleNoteId?: string;
 }
 
+/** Cash put into or taken out of the drawer on this device; synced through the outbox like notes. */
+export interface LocalCashMovement extends CashMovementInput {
+  syncStatus: LocalSyncStatus;
+  rejectReason?: string;
+  /** ISO time the server accepted the movement. */
+  syncedAt?: string;
+  /** Seller name for the list and the printed voucher. Not sent to the API. */
+  sellerName?: string;
+}
+
 export interface OutboxEntry {
   seq?: number;
-  type: "sale_note.push";
+  /** Each type is pushed by its own `processOutbox` run, in `seq` order. */
+  type: "sale_note.push" | "cash_movement.push";
   entityId: string;
   createdAt: string;
   attempts: number;
@@ -69,6 +90,11 @@ export interface MetaValues {
   lastNumber: number;
   /** Last bootstrap, minus the parts stored in their own tables. */
   bootstrap: Omit<PosBootstrapResponse, "sellers" | "paymentMethods">;
+  /**
+   * ISO time the last bootstrap was requested. Movements synced before it are
+   * already counted in its `openLoans`; later ones are not yet.
+   */
+  bootstrapAt: string;
   /** Ticket logo cached for offline printing. */
   logo: { version: string; dataUrl: string };
   /** ISO time of the last successful sync. */
@@ -77,10 +103,11 @@ export interface MetaValues {
 export type MetaKey = keyof MetaValues;
 export type MetaEntry = { [K in MetaKey]: { key: K; value: MetaValues[K] } }[MetaKey];
 
-/** Register-side database: catalog cache, issued notes, bootstrap data and the sync outbox. */
+/** Register-side database: catalog cache, issued notes, cash movements, bootstrap data and the sync outbox. */
 export class LocalDb extends Dexie {
   products!: EntityTable<LocalProduct, "id">;
   saleNotes!: EntityTable<LocalSaleNote, "id">;
+  cashMovements!: EntityTable<LocalCashMovement, "id">;
   outbox!: EntityTable<OutboxEntry, "seq">;
   meta!: EntityTable<MetaEntry, "key">;
   sellers!: EntityTable<LocalSeller, "id">;
@@ -112,6 +139,16 @@ export class LocalDb extends Dexie {
       sellers: "id",
       paymentMethods: "id, sortOrder",
       vouchers: "id, createdAt",
+    });
+    this.version(4).stores({
+      products: "id, version, barcode, sku",
+      saleNotes: "id, &[series+number], issuedAt, syncStatus",
+      outbox: "++seq, entityId",
+      meta: "key",
+      sellers: "id",
+      paymentMethods: "id, sortOrder",
+      vouchers: "id, createdAt",
+      cashMovements: "id, occurredAt, syncStatus, relatedMovementId",
     });
   }
 }
