@@ -1,6 +1,10 @@
 import type {
+  CashMovementResponse,
+  CashMovementsResponse,
+  CashSummaryResponse,
   ExportBatchResponse,
   PosBootstrapResponse,
+  PosCashMovementsResponse,
   PosSaleNotesResponse,
   SaleNotesResponse,
   SettingsResponse,
@@ -20,8 +24,23 @@ describe("AppType (Hono RPC)", () => {
       InferResponseType<(typeof client.api.v1.pos)["sale-notes"]["$post"], 200>
     >().toEqualTypeOf<PosSaleNotesResponse>();
     expectTypeOf<
+      InferResponseType<(typeof client.api.v1.pos)["cash-movements"]["$post"], 200>
+    >().toEqualTypeOf<PosCashMovementsResponse>();
+    expectTypeOf<InferRequestType<(typeof client.api.v1.pos)["cash-movements"]["$post"]>["json"]>().toHaveProperty(
+      "cashMovements",
+    );
+    expectTypeOf<
       InferResponseType<typeof client.api.v1.admin.settings.$patch, 200>
     >().toEqualTypeOf<SettingsResponse>();
+    expectTypeOf<
+      InferResponseType<(typeof client.api.v1.admin)["cash-movements"]["$get"], 200>
+    >().toEqualTypeOf<CashMovementsResponse>();
+    expectTypeOf<
+      InferResponseType<(typeof client.api.v1.admin)["cash-movements"]["summary"]["$get"], 200>
+    >().toEqualTypeOf<CashSummaryResponse>();
+    expectTypeOf<
+      InferResponseType<(typeof client.api.v1.admin)["cash-movements"][":id"]["void"]["$post"], 200>
+    >().toEqualTypeOf<CashMovementResponse>();
     expectTypeOf<
       InferResponseType<(typeof client.api.v1.admin)["sale-notes"]["$get"], 200>
     >().toEqualTypeOf<SaleNotesResponse>();
