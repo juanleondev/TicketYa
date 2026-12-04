@@ -4,7 +4,14 @@ import { type DeviceRegistration, getMeta, localDb, type MetaKey } from "./local
 export type { DeviceRegistration };
 
 // Cached data that belongs to one register; dropped when the device switches register.
-const REGISTER_SCOPED_META: MetaKey[] = ["catalogCursor", "lastNumber", "bootstrap", "logo", "lastSyncAt"];
+const REGISTER_SCOPED_META: MetaKey[] = [
+  "catalogCursor",
+  "lastNumber",
+  "bootstrap",
+  "bootstrapAt",
+  "logo",
+  "lastSyncAt",
+];
 
 /**
  * Stores the register this browser is activated for. Re-activating the same
