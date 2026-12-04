@@ -189,6 +189,14 @@ describe("POST /api/v1/pos/cash-movements", () => {
     });
   });
 
+  it("treats a repeated id in one batch as a retry, not a second repayment", async () => {
+    const { push, loan, repayment } = await setup();
+    const lent = loan(5000);
+    const full = repayment(lent.id, 5000);
+    expect(await push([lent, full, full])).toEqual({ accepted: [lent.id, full.id, full.id], rejected: [] });
+    expect(await countRows("SELECT count(*) AS n FROM cash_movement WHERE related_movement_id = ?", lent.id)).toBe(1);
+  });
+
   it("rejects repayments of missing, voided, non-loan or other-store movements", async () => {
     const { client, tenantId, onboarding, push, build, loan, repayment } = await setup();
     const expense = build();
@@ -317,7 +325,7 @@ describe("admin cash movements", () => {
       method: "POST",
       json: { reason: "Préstamo duplicado" },
     });
-    expect(voidedLoan.cashMovement.status).toBe("voided");
+    expect(voidedLoan.cashMovement).toMatchObject({ status: "voided", outstanding: 0 });
 
     const again = await client.fetch(`/v1/admin/cash-movements/${lent.id}/void`, {
       method: "POST",

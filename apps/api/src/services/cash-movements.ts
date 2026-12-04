@@ -37,7 +37,12 @@ interface KnownLoan {
 }
 
 /** Fields that must match for a stored movement to count as the same one being retried. */
-function sameMovement(stored: typeof cashMovement.$inferSelect, input: CashMovementInput): boolean {
+type MovementIdentity = Pick<
+  typeof cashMovement.$inferSelect,
+  "registerId" | "userId" | "direction" | "reason" | "amount" | "relatedMovementId"
+>;
+
+function sameMovement(stored: MovementIdentity, input: CashMovementInput): boolean {
   return (
     stored.registerId === input.registerId &&
     stored.userId === input.userId &&
@@ -115,7 +120,7 @@ export async function pushCashMovements(
           .groupBy(cashMovement.relatedMovementId),
   ]);
 
-  const existingById = new Map(existing.map((row) => [row.id, row]));
+  const existingById = new Map<string, MovementIdentity>(existing.map((row) => [row.id, row]));
   const memberIds = new Set(members.map((row) => row.userId));
   const repaidByLoan = new Map(repayments.map((row) => [row.loanId, Number(row.repaid)]));
   const knownLoans = new Map<string, KnownLoan>(
@@ -204,6 +209,8 @@ export async function pushCashMovements(
       }
     }
     result.accepted.push(movement.id);
+    // A repeated id later in the batch is a retry of this one, not a second repayment.
+    existingById.set(movement.id, { ...movement, relatedMovementId: movement.relatedMovementId ?? null });
     // Later repayments in the batch count this one, or may point to this loan.
     if (loan) loan.repaid += movement.amount;
     if (movement.reason === "loan") {
@@ -318,7 +325,9 @@ type CashMovementRow = Awaited<ReturnType<ReturnType<typeof selectCashMovements>
 function toCashMovement({ repaid, ...row }: CashMovementRow): CashMovement {
   return {
     ...row,
-    outstanding: row.reason === "loan" ? outstandingAmount(row.amount, [Number(repaid)]) : null,
+    // A voided loan is not owed anymore.
+    outstanding:
+      row.reason !== "loan" ? null : row.status === "voided" ? 0 : outstandingAmount(row.amount, [Number(repaid)]),
     occurredAt: row.occurredAt.toISOString(),
     receivedAt: row.receivedAt.toISOString(),
     voidedAt: row.voidedAt?.toISOString() ?? null,

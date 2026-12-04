@@ -149,7 +149,7 @@ export const cashMovementSchema = z.object({
   note: z.string().nullable(),
   relatedMovementId: z.string().nullable(),
   status: cashMovementStatusSchema,
-  /** Loans only: `amount` minus active repayments; null for other reasons. */
+  /** Loans only: `amount` minus active repayments (0 once voided); null for other reasons. */
   outstanding: centsSchema.nullable(),
   occurredAt: isoDateTimeSchema,
   receivedAt: isoDateTimeSchema,
