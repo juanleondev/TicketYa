@@ -1,12 +1,27 @@
 import { buildSearchText } from "@ticketya/search";
-import type { PosBootstrapResponse, SaleNoteInput, TicketSettings } from "@ticketya/shared";
+import type {
+  CashMovementInput,
+  PosBootstrapResponse,
+  SaleNoteInput,
+  SyncPushResponse,
+  TicketSettings,
+} from "@ticketya/shared";
+import type { EntityTable, IDType } from "dexie";
 import { apiErrorMessage, apiErrorStatus, parseResponse, posApi } from "../api";
 import { getDeviceRegistration } from "../device";
-import { getMeta, type LocalSaleNote, localDb, setMeta } from "../local-db";
-import { type OutboxStore, PushHttpError, type PushNotes, processOutbox } from "./outbox";
+import {
+  getMeta,
+  type LocalCashMovement,
+  type LocalSaleNote,
+  type LocalSyncStatus,
+  localDb,
+  type OutboxEntry,
+  setMeta,
+} from "../local-db";
+import { type OutboxRecord, type OutboxStore, PushHttpError, type PushRecords, processOutbox } from "./outbox";
 
 /**
- * POS sync engine: pushes the outbox of issued notes, then pulls bootstrap
+ * POS sync engine: pushes the outbox (issued notes, then cash movements), then pulls bootstrap
  * data, catalog changes and the ticket logo into Dexie. Runs are serialized;
  * a request while running schedules one more run right after.
  */
@@ -49,62 +64,110 @@ export function toSaleNoteInput(note: LocalSaleNote): SaleNoteInput {
   return input;
 }
 
-const dexieOutboxStore: OutboxStore = {
-  async nextBatch(afterSeq, limit) {
-    const entries = await localDb.outbox.where("seq").above(afterSeq).limit(limit).toArray();
-    const notes = await localDb.saleNotes.bulkGet(entries.map((entry) => entry.entityId));
-    return entries.map((entry, i) => {
-      const note = notes[i];
-      return { seq: entry.seq ?? 0, note: note ? toSaleNoteInput(note) : undefined };
-    });
-  },
-  async markSynced(seqs, noteIds, syncedAt) {
-    await localDb.transaction("rw", [localDb.saleNotes, localDb.outbox], async () => {
-      await localDb.saleNotes
-        .where("id")
-        .anyOf(noteIds)
-        .modify((note) => {
-          note.syncStatus = "synced";
-          note.syncedAt = syncedAt;
-          delete note.rejectReason;
-        });
-      await localDb.outbox.bulkDelete(seqs);
-    });
-  },
-  async markRejected(seq, noteId, reason) {
-    await localDb.transaction("rw", [localDb.saleNotes, localDb.outbox], async () => {
-      // Another tab may have pushed the same note first; the server stored it, so keep it synced.
-      const note = await localDb.saleNotes.get(noteId);
-      if (note && note.syncStatus !== "synced") {
-        await localDb.saleNotes.update(noteId, { syncStatus: "rejected", rejectReason: reason });
-      }
-      await localDb.outbox.delete(seq);
-    });
-  },
-  async markFailed(seqs) {
-    await localDb.outbox
-      .where("seq")
-      .anyOf(seqs)
-      .modify((entry) => {
-        entry.attempts += 1;
-      });
-  },
-  async drop(seqs) {
-    await localDb.outbox.bulkDelete(seqs);
-  },
-};
+/** The movement as the API expects it, without device-only fields. */
+export function toCashMovementInput(movement: LocalCashMovement): CashMovementInput {
+  const {
+    syncStatus: _status,
+    rejectReason: _reason,
+    syncedAt: _syncedAt,
+    sellerName: _sellerName,
+    ...input
+  } = movement;
+  return input;
+}
 
-const pushNotes: PushNotes = async (notes) => {
+/** Device-side record that goes through the outbox. */
+interface SyncedRecord {
+  id: string;
+  syncStatus: LocalSyncStatus;
+  rejectReason?: string;
+  syncedAt?: string;
+}
+
+/** Outbox store over the entries of one `type`, whose records live in `table`. */
+function dexieOutboxStore<L extends SyncedRecord, T extends OutboxRecord>(
+  type: OutboxEntry["type"],
+  table: EntityTable<L, "id">,
+  toInput: (record: L) => T,
+): OutboxStore<T> {
+  return {
+    async nextBatch(afterSeq, limit) {
+      const entries = await localDb.outbox
+        .where("seq")
+        .above(afterSeq)
+        .filter((entry) => entry.type === type)
+        .limit(limit)
+        .toArray();
+      // Every outboxed record has a string id; TypeScript cannot see that through the generic `L`.
+      const records = await table.bulkGet(entries.map((entry) => entry.entityId as IDType<L, "id">));
+      return entries.map((entry, i) => {
+        const record = records[i];
+        return { seq: entry.seq ?? 0, record: record ? toInput(record) : undefined };
+      });
+    },
+    async markSynced(seqs, ids, syncedAt) {
+      await localDb.transaction("rw", [table, localDb.outbox], async () => {
+        await table
+          .where("id")
+          .anyOf(ids)
+          .modify((record) => {
+            record.syncStatus = "synced";
+            record.syncedAt = syncedAt;
+            delete record.rejectReason;
+          });
+        await localDb.outbox.bulkDelete(seqs);
+      });
+    },
+    async markRejected(seq, id, reason) {
+      await localDb.transaction("rw", [table, localDb.outbox], async () => {
+        // Another tab may have pushed the same record first; the server stored it, so keep it synced.
+        await table
+          .where("id")
+          .equals(id)
+          .modify((record) => {
+            if (record.syncStatus === "synced") return;
+            record.syncStatus = "rejected";
+            record.rejectReason = reason;
+          });
+        await localDb.outbox.delete(seq);
+      });
+    },
+    async markFailed(seqs) {
+      await localDb.outbox
+        .where("seq")
+        .anyOf(seqs)
+        .modify((entry) => {
+          entry.attempts += 1;
+        });
+    },
+    async drop(seqs) {
+      await localDb.outbox.bulkDelete(seqs);
+    },
+  };
+}
+
+const saleNoteOutbox = dexieOutboxStore("sale_note.push", localDb.saleNotes, toSaleNoteInput);
+const cashMovementOutbox = dexieOutboxStore("cash_movement.push", localDb.cashMovements, toCashMovementInput);
+
+/** Turns API errors into `PushHttpError` so `processOutbox` can tell a 400 from a network failure. */
+async function asPushResponse(request: () => Promise<SyncPushResponse>): Promise<SyncPushResponse> {
   try {
-    return await parseResponse(posApi().api.v1.pos["sale-notes"].$post({ json: { saleNotes: notes } }));
+    return await request();
   } catch (error) {
     const status = apiErrorStatus(error);
     if (status !== undefined) throw new PushHttpError(status, apiErrorMessage(error));
     throw error;
   }
-};
+}
+
+const pushSaleNotes: PushRecords<SaleNoteInput> = (saleNotes) =>
+  asPushResponse(() => parseResponse(posApi().api.v1.pos["sale-notes"].$post({ json: { saleNotes } })));
+
+const pushCashMovements: PushRecords<CashMovementInput> = (cashMovements) =>
+  asPushResponse(() => parseResponse(posApi().api.v1.pos["cash-movements"].$post({ json: { cashMovements } })));
 
 async function pullBootstrap(): Promise<Omit<PosBootstrapResponse, "sellers" | "paymentMethods">> {
+  const requestedAt = new Date().toISOString();
   const { sellers, paymentMethods, ...bootstrap } = await parseResponse(posApi().api.v1.pos.bootstrap.$get());
   await localDb.transaction("rw", [localDb.meta, localDb.sellers, localDb.paymentMethods], async () => {
     await localDb.sellers.clear();
@@ -112,6 +175,7 @@ async function pullBootstrap(): Promise<Omit<PosBootstrapResponse, "sellers" | "
     await localDb.paymentMethods.clear();
     await localDb.paymentMethods.bulkPut(paymentMethods);
     await setMeta("bootstrap", bootstrap);
+    await setMeta("bootstrapAt", requestedAt);
   });
   return bootstrap;
 }
@@ -184,12 +248,19 @@ async function syncOnce(): Promise<void> {
   setState({ running: true });
   let firstError: unknown = null;
   try {
-    // A failed push (e.g. server error) must not stop the device from receiving catalog updates.
-    try {
-      await processOutbox(dexieOutboxStore, pushNotes, { registerId: device.registerId });
-    } catch (error) {
-      if (errorStatus(error) === 401) throw error;
-      firstError = error;
+    // A failed push (e.g. server error) must not stop the other push or the device from
+    // receiving catalog updates.
+    const options = { registerId: device.registerId };
+    for (const push of [
+      () => processOutbox(saleNoteOutbox, pushSaleNotes, options),
+      () => processOutbox(cashMovementOutbox, pushCashMovements, options),
+    ]) {
+      try {
+        await push();
+      } catch (error) {
+        if (errorStatus(error) === 401) throw error;
+        firstError ??= error;
+      }
     }
     const bootstrap = await pullBootstrap();
     await pullCatalog();

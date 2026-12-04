@@ -5,7 +5,15 @@ import { CircleAlert, CloudOff, RefreshCw, TriangleAlert, Wifi } from "lucide-re
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { useLastSyncAt, useOnline, usePendingCount, useRejectedCount, useSyncState } from "@/lib/pos/hooks";
+import {
+  useLastSyncAt,
+  useOnline,
+  usePendingCashCount,
+  usePendingCount,
+  useRejectedCashCount,
+  useRejectedCount,
+  useSyncState,
+} from "@/lib/pos/hooks";
 import { runSync } from "@/lib/pos/sync-engine";
 import { cn } from "@/lib/utils";
 
@@ -26,11 +34,13 @@ function formatSince(iso: string, now: number): string {
   return formatLimaDateTime(iso);
 }
 
-/** Connection, pending and rejected notes and last sync, with a manual "sync now" button. */
+/** Connection, pending and rejected notes and cash movements and last sync, with a manual "sync now" button. */
 export function SyncIndicator() {
   const online = useOnline();
   const pending = usePendingCount();
   const rejected = useRejectedCount();
+  const pendingCash = usePendingCashCount();
+  const rejectedCash = useRejectedCashCount();
   const lastSyncAt = useLastSyncAt();
   const { running, lastError } = useSyncState();
   const now = useNow(30_000);
@@ -53,6 +63,11 @@ export function SyncIndicator() {
           {pending === 1 ? "1 nota pendiente" : `${pending} notas pendientes`}
         </span>
       )}
+      {pendingCash > 0 && (
+        <span className="rounded-full bg-muted px-2.5 py-1 font-medium tabular-nums">
+          {pendingCash === 1 ? "1 movimiento pendiente" : `${pendingCash} movimientos pendientes`}
+        </span>
+      )}
       {rejected > 0 && (
         <Link
           href="/pos/history?status=rejected"
@@ -60,6 +75,15 @@ export function SyncIndicator() {
         >
           <CircleAlert className="size-4" aria-hidden />
           {rejected === 1 ? "1 nota rechazada" : `${rejected} notas rechazadas`}
+        </Link>
+      )}
+      {rejectedCash > 0 && (
+        <Link
+          href="/pos/cash"
+          className="inline-flex items-center gap-1.5 rounded-full bg-destructive/10 px-2.5 py-1 font-medium text-destructive tabular-nums hover:bg-destructive/15"
+        >
+          <CircleAlert className="size-4" aria-hidden />
+          {rejectedCash === 1 ? "1 movimiento rechazado" : `${rejectedCash} movimientos rechazados`}
         </Link>
       )}
       <span className="hidden text-muted-foreground xl:inline">{lastSync}</span>
