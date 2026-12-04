@@ -57,19 +57,36 @@ tables_query="SELECT name FROM sqlite_master WHERE type = 'table'
   AND name NOT IN ('d1_migrations', 'session', 'verification')"
 tables() { wrangler d1 execute DB --remote --env "$1" --json --command "$tables_query" | jq -r '.[0].results[].name' | LC_ALL=C sort; }
 
+# Every table, parents before children, from a local database with this branch's migrations.
+table_order() {
+  wrangler d1 migrations apply DB --local >/dev/null &&
+    wrangler d1 execute DB --local --json --command "SELECT m.name AS child, coalesce(f.\"table\", m.name) AS parent
+      FROM sqlite_master m LEFT JOIN pragma_foreign_key_list(m.name) f WHERE m.type = 'table'" |
+    jq -r '.[0].results[] | "\(.parent) \(.child)"' | tsort
+}
+
 # Copies the staging rows into the preview database, whose schema comes from this branch's
 # migrations. Only tables that exist in both are copied. The export makes the staging
 # database unavailable for a few seconds.
 seed_from_staging() {
-  local dump table status
+  local dump sorted order table status
   local args=()
   while read -r table; do args+=(--table "$table"); done < <(LC_ALL=C comm -12 <(tables staging) <(tables preview))
   [ ${#args[@]} -gt 0 ] || return 1
-  dump=$(mktemp) || return 1
-  wrangler d1 export DB --remote --env staging --no-schema --skip-confirmation --output "$dump" "${args[@]}" &&
-    wrangler d1 execute DB --remote --env preview --yes --file "$dump"
+  order=$(table_order) || return 1
+  dump=$(mktemp) && sorted=$(mktemp) || return 1
+  # stdout carries a signed download URL for the dump: keep it out of the (public) CI logs.
+  wrangler d1 export DB --remote --env staging --no-schema --skip-confirmation --output "$dump" "${args[@]}" >/dev/null &&
+    {
+      # The dump has one INSERT per line, sorted by table name. The remote import ignores
+      # `defer_foreign_keys`, so reorder the rows to insert parents before children.
+      echo "PRAGMA defer_foreign_keys = true;"
+      for table in $order; do grep "^INSERT INTO \"$table\" (" "$dump" || true; done
+    } >"$sorted" &&
+    [ "$(grep -c '^INSERT INTO ' "$sorted")" -eq "$(grep -c '^INSERT INTO ' "$dump")" ] &&
+    wrangler d1 execute DB --remote --env preview --yes --file "$sorted"
   status=$?
-  rm -f "$dump"
+  rm -f "$dump" "$sorted"
   return "$status"
 }
 
