@@ -1,11 +1,22 @@
 import { schema } from "@ticketya/db";
-import type { PosBootstrapResponse, PosSaleNotesResponse, PosSearchResponse } from "@ticketya/shared";
-import { posCatalogQuerySchema, posSaleNotesRequestSchema, posSearchQuerySchema } from "@ticketya/shared";
+import type {
+  PosBootstrapResponse,
+  PosCashMovementsResponse,
+  PosSaleNotesResponse,
+  PosSearchResponse,
+} from "@ticketya/shared";
+import {
+  posCashMovementsRequestSchema,
+  posCatalogQuerySchema,
+  posSaleNotesRequestSchema,
+  posSearchQuerySchema,
+} from "@ticketya/shared";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { fail } from "../lib/errors";
 import { validate } from "../lib/validator";
 import { requireDevice } from "../middleware/device";
+import { listOpenLoans, pushCashMovements } from "../services/cash-movements";
 import { pullProducts } from "../services/catalog";
 import { listPaymentMethods } from "../services/payment-methods";
 import { listSynonyms } from "../services/products";
@@ -21,7 +32,7 @@ export const posRoutes = new Hono<AppEnv>()
   .get("/bootstrap", async (c) => {
     const db = c.get("db");
     const tenantId = c.get("tenantId");
-    const [settings, store, register, paymentMethods, sellers, synonyms] = await Promise.all([
+    const [settings, store, register, paymentMethods, sellers, synonyms, openLoans] = await Promise.all([
       findSettings(db, tenantId),
       db.query.store.findFirst({
         where: and(eq(schema.store.tenantId, tenantId), eq(schema.store.id, c.get("storeId"))),
@@ -34,6 +45,7 @@ export const posRoutes = new Hono<AppEnv>()
       listPaymentMethods(db, tenantId, true),
       listPosSellers(db, tenantId),
       listSynonyms(db, tenantId),
+      listOpenLoans(db, tenantId, c.get("storeId")),
     ]);
     if (!settings || !store || !register) fail(404, "El negocio aún no está configurado.");
     const body: PosBootstrapResponse = {
@@ -43,6 +55,7 @@ export const posRoutes = new Hono<AppEnv>()
       paymentMethods,
       sellers,
       synonyms,
+      openLoans,
     };
     return c.json(body);
   })
@@ -58,6 +71,15 @@ export const posRoutes = new Hono<AppEnv>()
         registerId: c.get("registerId"),
         storeId: c.get("storeId"),
       },
+    );
+    return c.json(body);
+  })
+  .post("/cash-movements", validate("json", posCashMovementsRequestSchema), async (c) => {
+    const body: PosCashMovementsResponse = await pushCashMovements(
+      c.get("db"),
+      c.get("tenantId"),
+      c.req.valid("json").cashMovements,
+      { registerId: c.get("registerId"), storeId: c.get("storeId") },
     );
     return c.json(body);
   })

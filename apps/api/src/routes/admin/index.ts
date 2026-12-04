@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { requireAdmin } from "../../middleware/admin";
 import type { AppEnv } from "../../types";
 import { accountRoutes } from "./account";
+import { adminCashMovementRoutes } from "./cash";
 import { adminConnectorRoutes, adminProductRoutes } from "./catalog";
 import { registerRoutes, storeRoutes } from "./registers";
 import { adminSaleNoteRoutes, exportRoutes, unlistedItemRoutes } from "./sales";
@@ -20,5 +21,6 @@ export const adminRoutes = new Hono<AppEnv>()
   .route("/connectors", adminConnectorRoutes)
   .route("/products", adminProductRoutes)
   .route("/sale-notes", adminSaleNoteRoutes)
+  .route("/cash-movements", adminCashMovementRoutes)
   .route("/unlisted-items", unlistedItemRoutes)
   .route("/exports", exportRoutes);
