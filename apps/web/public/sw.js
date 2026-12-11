@@ -16,7 +16,7 @@ const PAGES_CACHE = `ticketya-pages-${VERSION}`;
 const STATIC_CACHE = `ticketya-static-${VERSION}`;
 const CURRENT_CACHES = [PAGES_CACHE, STATIC_CACHE];
 
-const PRECACHE_PAGES = ["/pos", "/pos/history"];
+const PRECACHE_PAGES = ["/pos", "/pos/history", "/pos/cash"];
 const PRECACHE_ASSETS = ["/manifest.webmanifest", "/icon.svg"];
 const NETWORK_TIMEOUT_MS = 4000;
 

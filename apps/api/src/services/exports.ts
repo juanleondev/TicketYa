@@ -1,5 +1,7 @@
 import { type Database, schema } from "@ticketya/db";
 import {
+  CASH_MOVEMENT_DIRECTION_LABELS,
+  CASH_MOVEMENT_REASON_LABELS,
   type CreateExportInput,
   type ExportBatch,
   type ExportFilters,
@@ -17,9 +19,10 @@ import { chunk } from "../lib/chunk";
 import { fail } from "../lib/errors";
 import { buildXlsx, XLSX_CONTENT_TYPE, type XlsxCell } from "../lib/xlsx";
 import type { Bindings } from "../types";
+import { cashMovementFilters } from "./cash-movements";
 import { saleNoteFilters } from "./sale-notes";
 
-const { exportBatch, product, register, saleNote, saleNoteItem, saleNotePayment, store, user } = schema;
+const { cashMovement, exportBatch, product, register, saleNote, saleNoteItem, saleNotePayment, store, user } = schema;
 
 const reconciledProduct = alias(product, "reconciled_product");
 
@@ -27,6 +30,7 @@ export const exportFileKey = (tenantId: string, batchId: string) => `tenants/${t
 
 const DOC_TYPE_LABELS: Record<string, string> = { dni: "DNI", ruc: "RUC", ce: "CE", passport: "Pasaporte" };
 const STATUS_LABELS: Record<string, string> = { issued: "Emitida", voided: "Anulada" };
+const MOVEMENT_STATUS_LABELS: Record<string, string> = { active: "Activo", voided: "Anulado" };
 
 const money = (cents: number): XlsxCell => ({ type: "money", value: fromCents(cents) });
 const date = (value: Date): XlsxCell => ({ type: "date", value: toLimaExcelSerial(value) });
@@ -76,7 +80,9 @@ function markExported(
 /**
  * Generates the .xlsx of the notes matching the filters (sheets "Notas",
  * "Ítems", "Pagos"), stores it in R2, records the `export_batch` and marks the
- * notes as exported. 422 when no note matches.
+ * notes as exported. The "Movimientos" sheet adds the cash movements of the
+ * same Lima days and seller; they are not marked, so every export of a range
+ * lists all of its movements. 422 only when neither a note nor a movement matches.
  *
  * With `onlyNotExported` the notes are claimed (marked with this batch where
  * still unexported) before the file is built, and the file holds only the
@@ -101,10 +107,11 @@ export async function createExport(
   const fileKey = exportFileKey(tenantId, id);
   const claim = filters.onlyNotExported;
   const filterWhere = saleNoteFilters(tenantId, { ...filters, exported: claim ? "no" : undefined });
+  const movementWhere = cashMovementFilters(tenantId, { from: filters.from, to: filters.to, userId: filters.sellerId });
 
   if (claim) {
+    // No candidates still builds a file when the range has cash movements; `buildAndStore` decides.
     const candidates = await db.select({ id: saleNote.id }).from(saleNote).where(filterWhere);
-    if (candidates.length === 0) fail(422, NOTHING_TO_EXPORT);
     const now = new Date();
     await db.batch([
       db
@@ -124,7 +131,7 @@ export async function createExport(
   // Claimed notes are read back by batch id: a concurrent export may have taken some of the candidates.
   const where = claim ? (and(eq(saleNote.tenantId, tenantId), eq(saleNote.exportBatchId, id)) as SQL) : filterWhere;
   try {
-    const noteIds = await buildAndStore(env, db, where, fileKey);
+    const noteIds = await buildAndStore(env, db, where, movementWhere, fileKey);
     const now = new Date();
     if (claim) {
       await db
@@ -155,7 +162,7 @@ export async function createExport(
   return getExport(db, tenantId, id);
 }
 
-const NOTHING_TO_EXPORT = "No hay notas de venta para exportar con esos filtros.";
+const NOTHING_TO_EXPORT = "No hay notas de venta ni movimientos de caja para exportar con esos filtros.";
 
 /** Gives the claimed notes back; the batch row is removed when nothing was claimed (`discard`), else marked failed. */
 async function releaseClaim(db: Database, tenantId: string, batchId: string, discard: boolean): Promise<void> {
@@ -173,11 +180,16 @@ async function releaseClaim(db: Database, tenantId: string, batchId: string, dis
   ]);
 }
 
-/** Builds the workbook of the notes matching `where`, uploads it and returns their IDs (422 when none). */
+/**
+ * Builds the workbook of the notes matching `where` and the cash movements
+ * matching `movementWhere`, uploads it and returns the note IDs (422 when
+ * neither a note nor a movement matches).
+ */
 async function buildAndStore(
   env: Pick<Bindings, "FILES">,
   db: Database,
   where: SQL,
+  movementWhere: SQL,
   fileKey: string,
 ): Promise<string[]> {
   const order = [asc(saleNote.issuedAt), asc(saleNote.series), asc(saleNote.number)];
@@ -209,9 +221,8 @@ async function buildAndStore(
     .innerJoin(user, eq(user.id, saleNote.sellerId))
     .where(where)
     .orderBy(...order);
-  if (notes.length === 0) fail(422, NOTHING_TO_EXPORT);
 
-  const [items, payments] = await Promise.all([
+  const [items, payments, movements] = await Promise.all([
     db
       .select({
         saleNoteId: saleNoteItem.saleNoteId,
@@ -248,7 +259,25 @@ async function buildAndStore(
       .innerJoin(saleNote, eq(saleNote.id, saleNotePayment.saleNoteId))
       .where(where)
       .orderBy(...order),
+    db
+      .select({
+        occurredAt: cashMovement.occurredAt,
+        registerName: register.name,
+        userName: user.name,
+        direction: cashMovement.direction,
+        reason: cashMovement.reason,
+        counterparty: cashMovement.counterparty,
+        amount: cashMovement.amount,
+        status: cashMovement.status,
+        note: cashMovement.note,
+      })
+      .from(cashMovement)
+      .innerJoin(register, eq(register.id, cashMovement.registerId))
+      .innerJoin(user, eq(user.id, cashMovement.userId))
+      .where(movementWhere)
+      .orderBy(asc(cashMovement.occurredAt), asc(cashMovement.id)),
   ]);
+  if (notes.length === 0 && movements.length === 0) fail(422, NOTHING_TO_EXPORT);
   // Notes synced between the queries are left for the next export.
   const noteIds = new Set(notes.map((note) => note.id));
 
@@ -345,6 +374,31 @@ async function buildAndStore(
           money(payment.amount),
           payment.reference,
         ]),
+    },
+    {
+      name: "Movimientos",
+      columns: [
+        { header: "Fecha", width: 17 },
+        { header: "Caja", width: 12 },
+        { header: "Vendedor", width: 20 },
+        { header: "Tipo", width: 10 },
+        { header: "Motivo", width: 22 },
+        { header: "Persona", width: 20 },
+        { header: "Monto", width: 12 },
+        { header: "Estado", width: 10 },
+        { header: "Nota", width: 30 },
+      ],
+      rows: movements.map((movement) => [
+        date(movement.occurredAt),
+        movement.registerName,
+        movement.userName,
+        CASH_MOVEMENT_DIRECTION_LABELS[movement.direction],
+        CASH_MOVEMENT_REASON_LABELS[movement.reason],
+        movement.counterparty,
+        money(movement.amount),
+        MOVEMENT_STATUS_LABELS[movement.status] ?? movement.status,
+        movement.note,
+      ]),
     },
   ]);
 

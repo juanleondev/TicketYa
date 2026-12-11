@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { createDb } from "@ticketya/db";
 import type {
+  CashMovementInput,
   ExportBatchResponse,
   ExportsResponse,
   PaymentMethodsResponse,
@@ -49,7 +50,38 @@ async function setup() {
     json: { saleNotes: [...notes, outOfRange] },
   });
   expect((await response.json<{ accepted: string[] }>()).accepted).toHaveLength(3);
-  return { ...owner, notes, outOfRange, seller };
+
+  const movement = (overrides: Partial<CashMovementInput>): CashMovementInput => ({
+    id: newId(),
+    storeId: onboarding.storeId,
+    registerId: onboarding.registerId,
+    userId: seller.id,
+    direction: "out",
+    reason: "loan",
+    amount: 2500,
+    counterparty: "Rosa",
+    note: "Para el pasaje",
+    occurredAt: "2026-12-01T18:00:00-05:00",
+    ...overrides,
+  });
+  const movements = await deviceFetch(token, "/v1/pos/cash-movements", {
+    method: "POST",
+    json: {
+      cashMovements: [
+        movement({}),
+        movement({
+          direction: "in",
+          reason: "float",
+          amount: 5000,
+          counterparty: null,
+          note: "Fuera de rango",
+          occurredAt: "2026-12-02T08:00:00-05:00",
+        }),
+      ],
+    },
+  });
+  expect((await movements.json<{ accepted: string[] }>()).accepted).toHaveLength(2);
+  return { ...owner, token, notes, outOfRange, seller, movement };
 }
 
 describe("Excel exports", () => {
@@ -84,7 +116,7 @@ describe("Excel exports", () => {
     expect(download.headers.get("content-disposition")).toBe('attachment; filename="notas-2026-11-30_2026-12-01.xlsx"');
     const files = unzipSync(new Uint8Array(await download.arrayBuffer()));
     const read = (name: string) => strFromU8(files[name] ?? new Uint8Array());
-    expect(read("xl/workbook.xml")).toMatch(/name="Notas".*name="Ítems".*name="Pagos"/);
+    expect(read("xl/workbook.xml")).toMatch(/name="Notas".*name="Ítems".*name="Pagos".*name="Movimientos"/);
 
     const notesSheet = read("xl/worksheets/sheet1.xml");
     expect(notesSheet).toContain(">Vendedor<");
@@ -106,17 +138,37 @@ describe("Excel exports", () => {
     const paymentsSheet = read("xl/worksheets/sheet3.xml");
     expect(paymentsSheet).toContain(">Yape<");
     expect(paymentsSheet).toContain(">OP-123<");
+    const movementsSheet = read("xl/worksheets/sheet4.xml");
+    expect(movementsSheet).toContain(">Motivo<");
+    expect(movementsSheet).toContain(">Salida<");
+    expect(movementsSheet).toContain(">Préstamo<");
+    expect(movementsSheet).toContain(">Rosa<");
+    expect(movementsSheet).toContain(">Activo<");
+    expect(movementsSheet).toContain(">Para el pasaje<");
+    expect(movementsSheet).toContain('s="2"><v>25</v>');
+    expect(movementsSheet).not.toContain(">Fuera de rango<");
 
     const { exports } = await client.json<ExportsResponse>("/v1/admin/exports");
     expect(exports.map((e) => e.id)).toEqual([exportBatch.id]);
 
-    // Already exported notes are skipped by default.
-    const again = await client.fetch("/v1/admin/exports", {
+    // Already exported notes are skipped by default; the range's cash movements still make a file.
+    const again = await client.json<ExportBatchResponse>(
+      "/v1/admin/exports",
+      { method: "POST", json: { from: "2026-11-30", to: "2026-12-01" } },
+      201,
+    );
+    expect(again.exportBatch.noteCount).toBe(0);
+    const againFile = await client.fetch(`/v1/admin/exports/${again.exportBatch.id}/download`);
+    const againFiles = unzipSync(new Uint8Array(await againFile.arrayBuffer()));
+    expect(strFromU8(againFiles["xl/worksheets/sheet4.xml"] ?? new Uint8Array())).toContain(">Para el pasaje<");
+
+    // Nothing at all in the range is still a 422.
+    const empty = await client.fetch("/v1/admin/exports", {
       method: "POST",
-      json: { from: "2026-11-30", to: "2026-12-01" },
+      json: { from: "2026-01-01", to: "2026-01-02" },
     });
-    expect(again.status).toBe(422);
-    expect(await again.json()).toEqual({ error: expect.any(String) });
+    expect(empty.status).toBe(422);
+    expect(await empty.json()).toEqual({ error: expect.any(String) });
     const all = await client.json<ExportBatchResponse>(
       "/v1/admin/exports",
       { method: "POST", json: { from: "2026-11-30", to: "2026-12-02", onlyNotExported: false } },
@@ -134,12 +186,22 @@ describe("Excel exports", () => {
     });
     expect(bySeller.status).toBe(422);
 
+    // A movement recorded by the owner is left out of the seller's export.
+    const byOwner = a.movement({ userId: a.userId, reason: "expense", counterparty: null, note: "Gasto del dueño" });
+    await deviceFetch(a.token, "/v1/pos/cash-movements", { method: "POST", json: { cashMovements: [byOwner] } });
+
     const { exportBatch } = await a.client.json<ExportBatchResponse>(
       "/v1/admin/exports",
       { method: "POST", json: { from: "2026-11-30", to: "2026-12-02", sellerId: a.seller.id } },
       201,
     );
     expect(exportBatch.noteCount).toBe(3);
+    const download = await a.client.fetch(`/v1/admin/exports/${exportBatch.id}/download`);
+    const files = unzipSync(new Uint8Array(await download.arrayBuffer()));
+    const movementsSheet = strFromU8(files["xl/worksheets/sheet4.xml"] ?? new Uint8Array());
+    expect(movementsSheet).toContain(">Para el pasaje<");
+    expect(movementsSheet).toContain(">Fuera de rango<");
+    expect(movementsSheet).not.toContain(">Gasto del dueño<");
     expect((await b.client.fetch(`/v1/admin/exports/${exportBatch.id}/download`)).status).toBe(404);
     expect((await b.client.json<ExportsResponse>("/v1/admin/exports")).exports).toEqual([]);
   });

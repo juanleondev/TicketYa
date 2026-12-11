@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import type { CashMovementDirection, CashMovementReason, CashMovementStatus } from "@ticketya/shared";
 import { adminApi, parseResponse } from "@/lib/api";
 
 export function useSellers() {
@@ -14,5 +15,65 @@ export function useRegisters() {
   return useQuery({
     queryKey: ["admin", "registers"],
     queryFn: () => parseResponse(adminApi.api.v1.admin.registers.$get()),
+  });
+}
+
+/** Filters of the cash movements list; `""` means "any". */
+export interface CashMovementFilters {
+  from: string;
+  to: string;
+  registerId: string;
+  userId: string;
+  direction: "" | CashMovementDirection;
+  reason: "" | CashMovementReason;
+  status: "" | CashMovementStatus;
+  /** Only active loans with something still to pay back. */
+  openLoans: boolean;
+  page: number;
+}
+
+export const CASH_MOVEMENTS_KEY = ["admin", "cash-movements"] as const;
+export const CASH_SUMMARY_KEY = ["admin", "cash-summary"] as const;
+
+export function useCashMovements(filters: CashMovementFilters, enabled = true) {
+  return useQuery({
+    queryKey: [...CASH_MOVEMENTS_KEY, filters],
+    queryFn: () =>
+      parseResponse(
+        adminApi.api.v1.admin["cash-movements"].$get({
+          query: {
+            page: String(filters.page),
+            ...(filters.from ? { from: filters.from } : {}),
+            ...(filters.to ? { to: filters.to } : {}),
+            ...(filters.registerId ? { registerId: filters.registerId } : {}),
+            ...(filters.userId ? { userId: filters.userId } : {}),
+            ...(filters.direction ? { direction: filters.direction } : {}),
+            ...(filters.reason ? { reason: filters.reason } : {}),
+            ...(filters.status ? { status: filters.status } : {}),
+            ...(filters.openLoans ? { openLoans: "true" } : {}),
+          },
+        }),
+      ),
+    enabled,
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** Expected cash per register and Lima day; both days are required by the API. */
+export function useCashSummary(filters: { from: string; to: string; registerId: string }, enabled = true) {
+  return useQuery({
+    queryKey: [...CASH_SUMMARY_KEY, filters],
+    queryFn: () =>
+      parseResponse(
+        adminApi.api.v1.admin["cash-movements"].summary.$get({
+          query: {
+            from: filters.from,
+            to: filters.to,
+            ...(filters.registerId ? { registerId: filters.registerId } : {}),
+          },
+        }),
+      ),
+    enabled,
+    placeholderData: (previous) => previous,
   });
 }

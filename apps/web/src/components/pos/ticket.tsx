@@ -1,10 +1,11 @@
+import type { TicketWidth } from "@ticketya/shared";
 import type { ReactNode } from "react";
 import type { TicketData } from "@/lib/pos/ticket";
 
 // Printable width inside the paper's hardware margins.
 const CONTENT_WIDTH = { "58": "48mm", "80": "72mm" } as const;
 
-function Row({ label, value, strong }: { label: ReactNode; value: ReactNode; strong?: boolean }) {
+export function Row({ label, value, strong }: { label: ReactNode; value: ReactNode; strong?: boolean }) {
   return (
     <div className={strong ? "flex justify-between gap-2 font-bold text-[1.15em]" : "flex justify-between gap-2"}>
       <span className="min-w-0 break-words">{label}</span>
@@ -13,25 +14,45 @@ function Row({ label, value, strong }: { label: ReactNode; value: ReactNode; str
   );
 }
 
-const Divider = () => <div className="my-1.5 border-black border-t border-dashed" />;
+export const Divider = () => <div className="my-1.5 border-black border-t border-dashed" />;
 
-/** Thermal ticket (58/80 mm) of a sale note. Plain black on white so it prints the same everywhere. */
-export function Ticket({ data }: { data: TicketData }) {
+/** Thermal paper (58/80 mm). Plain black on white so it prints the same everywhere. */
+export function TicketPaper({ width, children }: { width: TicketWidth; children: ReactNode }) {
   return (
     <div
       className="bg-white px-[2mm] py-[3mm] font-mono text-black leading-snug"
-      style={{ width: CONTENT_WIDTH[data.width], fontSize: data.width === "58" ? "10px" : "12px" }}
+      style={{ width: CONTENT_WIDTH[width], fontSize: width === "58" ? "10px" : "12px" }}
     >
-      <header className="text-center">
-        {data.logoDataUrl && (
-          // biome-ignore lint/performance/noImgElement: data URL cached for offline printing; next/image does not apply.
-          <img src={data.logoDataUrl} alt="" className="mx-auto mb-1 max-h-[18mm] max-w-full object-contain" />
-        )}
-        <p className="font-bold text-[1.2em] uppercase">{data.businessName}</p>
-        {data.ruc && <p>RUC {data.ruc}</p>}
-        {data.address && <p>{data.address}</p>}
-        {data.phone && <p>Tel. {data.phone}</p>}
-      </header>
+      {children}
+    </div>
+  );
+}
+
+/** Logo and business data at the top of every printed document. */
+export function TicketHeader({
+  data,
+}: {
+  data: Pick<TicketData, "logoDataUrl" | "businessName" | "ruc" | "address" | "phone">;
+}) {
+  return (
+    <header className="text-center">
+      {data.logoDataUrl && (
+        // biome-ignore lint/performance/noImgElement: data URL cached for offline printing; next/image does not apply.
+        <img src={data.logoDataUrl} alt="" className="mx-auto mb-1 max-h-[18mm] max-w-full object-contain" />
+      )}
+      <p className="font-bold text-[1.2em] uppercase">{data.businessName}</p>
+      {data.ruc && <p>RUC {data.ruc}</p>}
+      {data.address && <p>{data.address}</p>}
+      {data.phone && <p>Tel. {data.phone}</p>}
+    </header>
+  );
+}
+
+/** Thermal ticket of a sale note. */
+export function Ticket({ data }: { data: TicketData }) {
+  return (
+    <TicketPaper width={data.width}>
+      <TicketHeader data={data} />
       <Divider />
       <div className="text-center">
         <p className="font-bold">NOTA DE VENTA</p>
@@ -79,6 +100,6 @@ export function Ticket({ data }: { data: TicketData }) {
         {data.footer && <p className="whitespace-pre-line">{data.footer}</p>}
         <p className="text-[0.9em]">Documento no válido como comprobante de pago</p>
       </footer>
-    </div>
+    </TicketPaper>
   );
 }

@@ -3,6 +3,7 @@
  * <deviceToken>`). See docs/mvp-contract.md.
  */
 import { z } from "zod";
+import { posOpenLoanSchema } from "./cash-movement";
 import { paymentMethodSchema, ticketSettingsSchema } from "./common";
 import { syncPullQuerySchema, syncPullResponseSchema, syncPushRequestSchema, syncPushResponseSchema } from "./sync";
 
@@ -42,6 +43,8 @@ export const posBootstrapResponseSchema = z.object({
   sellers: z.array(posSellerSchema),
   /** Tenant synonym groups for `expandQuery` from @ticketya/search. */
   synonyms: z.array(z.array(z.string())),
+  /** Active loans of the device's store still owing money, oldest first. */
+  openLoans: z.array(posOpenLoanSchema),
 });
 export type PosBootstrapResponse = z.infer<typeof posBootstrapResponseSchema>;
 

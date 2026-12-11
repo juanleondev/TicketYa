@@ -1,6 +1,15 @@
 "use client";
 
-import { History, LoaderCircle, Lock, MonitorSmartphone, ShieldAlert, ShoppingCart, UserRound } from "lucide-react";
+import {
+  History,
+  LoaderCircle,
+  Lock,
+  MonitorSmartphone,
+  ShieldAlert,
+  ShoppingCart,
+  UserRound,
+  Wallet,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
@@ -75,6 +84,7 @@ function PosHeader({ businessName, registerName }: { businessName: string; regis
   const links = [
     { href: "/pos", label: "Vender", icon: ShoppingCart },
     { href: "/pos/history", label: "Historial", icon: History },
+    { href: "/pos/cash", label: "Caja", icon: Wallet },
   ] as const;
 
   return (

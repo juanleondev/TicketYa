@@ -217,17 +217,23 @@ function CreateRegisterDialog({
 function ActivateDialog({ register, onClose }: { register: AdminRegister | null; onClose: () => void }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  // Unsent notes of another register stay on this browser until that register is activated here again.
-  const otherRegisterPending =
-    useLiveQuery(
-      () =>
-        localDb.saleNotes
-          .where("syncStatus")
-          .equals("pending")
-          .filter((note) => note.registerId !== register?.id)
-          .count(),
-      [register?.id],
-    ) ?? 0;
+  // Unsent notes and cash movements of another register stay on this browser until that register is activated here again.
+  const otherRegisterPending = useLiveQuery(async () => {
+    const ofOtherRegister = (record: { registerId: string }) => record.registerId !== register?.id;
+    const [notes, movements] = await Promise.all([
+      localDb.saleNotes.where("syncStatus").equals("pending").filter(ofOtherRegister).count(),
+      localDb.cashMovements.where("syncStatus").equals("pending").filter(ofOtherRegister).count(),
+    ]);
+    return { notes, movements };
+  }, [register?.id]) ?? { notes: 0, movements: 0 };
+  const countOf = (count: number, one: string, many: string) =>
+    count === 0 ? null : count === 1 ? `1 ${one}` : `${count} ${many}`;
+  const otherRegisterUnsent = [
+    countOf(otherRegisterPending.notes, "nota", "notas"),
+    countOf(otherRegisterPending.movements, "movimiento de caja", "movimientos de caja"),
+  ]
+    .filter(Boolean)
+    .join(" y ");
 
   const activate = useMutation({
     mutationFn: async (target: AdminRegister) => {
@@ -263,11 +269,10 @@ function ActivateDialog({ register, onClose }: { register: AdminRegister | null;
               : ""}
           </DialogDescription>
         </DialogHeader>
-        {otherRegisterPending > 0 ? (
+        {otherRegisterUnsent ? (
           <p role="alert" className="rounded-lg bg-warning/15 p-3 text-sm text-warning">
-            Este navegador tiene{" "}
-            {otherRegisterPending === 1 ? "1 nota sin enviar" : `${otherRegisterPending} notas sin enviar`} de otra
-            caja. No se perderán: se enviarán cuando vuelvas a activar esa caja en este navegador.
+            Este navegador tiene {otherRegisterUnsent} sin enviar de otra caja. No se perderán: se enviarán cuando
+            vuelvas a activar esa caja en este navegador.
           </p>
         ) : null}
         <DialogFooter>
