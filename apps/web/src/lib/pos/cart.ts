@@ -34,7 +34,13 @@ export interface CartState {
 }
 
 export type CartAction =
-  | { type: "addProduct"; id: string; product: Pick<Product, "id" | "name" | "price" | "sku" | "unit"> }
+  | {
+      type: "addProduct";
+      id: string;
+      product: Pick<Product, "id" | "name" | "price" | "sku" | "unit">;
+      /** The price was just read from the store's system: it replaces the one of an existing line. */
+      livePrice?: boolean;
+    }
   | { type: "addFree"; id: string; description: string; unitPrice: Cents }
   | { type: "setQuantity"; id: string; quantity: number }
   | { type: "setUnitPrice"; id: string; unitPrice: Cents }
@@ -78,8 +84,14 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
     case "addProduct": {
       // Scanning the same product again adds one more unit to its line.
       const existing = state.items.find((item) => item.productId === action.product.id);
-      if (existing) return updateItem(state, existing.id, (item) => ({ ...item, quantity: item.quantity + 1 }));
       const { product } = action;
+      if (existing) {
+        return updateItem(state, existing.id, (item) => ({
+          ...item,
+          quantity: item.quantity + 1,
+          unitPrice: action.livePrice ? product.price : item.unitPrice,
+        }));
+      }
       const item: CartItem = {
         id: action.id,
         productId: product.id,

@@ -21,6 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
 import { EmptyState, ErrorState, Field, LoadingRows, PageHeader, Spinner } from "./common";
 import { ProductSearch } from "./product-search";
+import { SusiiDialog } from "./susii-dialog";
 
 const RUN_STATUS = {
   running: { label: "En curso", variant: "outline" },
@@ -63,6 +64,7 @@ function ConnectorsPanel() {
   const [runsFor, setRunsFor] = useState<AdminConnector | null>(null);
   const [creating, setCreating] = useState(false);
   const [agentToken, setAgentToken] = useState<string | null>(null);
+  const [susiiOpen, setSusiiOpen] = useState(false);
 
   const connectors = useQuery({
     queryKey: ["admin", "connectors"],
@@ -82,9 +84,12 @@ function ConnectorsPanel() {
     onError: (error) => toast.error(apiErrorMessage(error, "No se pudo iniciar la sincronización.")),
   });
 
+  const susii = connectors.data?.connectors.find((connector) => connector.provider === "susii");
+
   return (
     <div className="grid gap-4">
-      <div className="flex justify-end">
+      <div className="flex flex-wrap justify-end gap-2">
+        {connectors.data && !susii ? <Button onClick={() => setSusiiOpen(true)}>Conectar Susii</Button> : null}
         <Button variant="outline" onClick={() => setCreating(true)}>
           Agregar agente SQL Server
         </Button>
@@ -110,13 +115,19 @@ function ConnectorsPanel() {
                 ) : null}
               </CardTitle>
               <CardDescription>
-                {connector.provider ? `Proveedor: ${connector.provider}. ` : ""}
+                {connector.provider && !connector.live ? `Proveedor: ${connector.provider}. ` : ""}
                 {connector.lastSyncAt
                   ? `Última sincronización: ${formatLimaDateTime(connector.lastSyncAt)}`
                   : "Sin sincronizar todavía"}
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3">
+              {connector.live ? (
+                <p className="text-sm">
+                  Las cajas buscan primero en {connector.name}. Si no responde en{" "}
+                  {(connector.live.timeoutMs / 1000).toLocaleString("es-PE")} s, muestran esta copia.
+                </p>
+              ) : null}
               {connector.lastRun ? (
                 <p className="flex flex-wrap items-center gap-2 text-sm">
                   <RunBadge status={connector.lastRun.status} />
@@ -129,7 +140,10 @@ function ConnectorsPanel() {
               ) : null}
               <div className="flex flex-wrap gap-2">
                 {canSync ? (
-                  <Button disabled={running || sync.isPending} onClick={() => sync.mutate(connector.id)}>
+                  <Button
+                    disabled={running || sync.isPending || connector.status === "paused"}
+                    onClick={() => sync.mutate(connector.id)}
+                  >
                     {running || (sync.isPending && sync.variables === connector.id) ? <Spinner /> : null}
                     {running ? "Sincronizando…" : "Sincronizar ahora"}
                   </Button>
@@ -141,12 +155,18 @@ function ConnectorsPanel() {
                 <Button variant="outline" onClick={() => setRunsFor(connector)}>
                   Ver ejecuciones
                 </Button>
+                {connector.live ? (
+                  <Button variant="outline" onClick={() => setSusiiOpen(true)}>
+                    Configurar
+                  </Button>
+                ) : null}
               </div>
             </CardContent>
           </Card>
         );
       })}
 
+      {susiiOpen ? <SusiiDialog connector={susii ?? null} onClose={() => setSusiiOpen(false)} /> : null}
       <RunsDialog connector={runsFor} onClose={() => setRunsFor(null)} />
       <CreateAgentDialog
         open={creating}

@@ -2,12 +2,20 @@ import type {
   ConnectorsResponse,
   CreateConnectorResponse,
   ProductSearchResponse,
+  SaveSusiiConnectorResponse,
+  SusiiPreviewResponse,
   SyncRunsResponse,
   TriggerSyncResponse,
 } from "@ticketya/shared";
-import { createConnectorRequestSchema, productSearchQuerySchema, syncRunsQuerySchema } from "@ticketya/shared";
+import {
+  createConnectorRequestSchema,
+  productSearchQuerySchema,
+  saveSusiiConnectorRequestSchema,
+  susiiPreviewRequestSchema,
+  syncRunsQuerySchema,
+} from "@ticketya/shared";
 import { Hono } from "hono";
-import { ProviderNotConfiguredError } from "../../connectors";
+import { ProviderNotConfiguredError, SourceError } from "../../connectors";
 import { fail } from "../../lib/errors";
 import { validate } from "../../lib/validator";
 import {
@@ -16,10 +24,18 @@ import {
   hasRunningSync,
   listConnectors,
   listRuns,
+  previewSusii,
+  saveSusiiConnector,
   startConnectorSync,
 } from "../../services/connectors";
 import { searchProducts } from "../../services/products";
 import type { AppEnv } from "../../types";
+
+/** Failures of the external system reach the admin with their own message. */
+function failWithSource(error: unknown): never {
+  if (error instanceof SourceError) fail(422, error.message);
+  throw error;
+}
 
 /** Catalog connectors, their sync runs and manual syncs. */
 export const adminConnectorRoutes = new Hono<AppEnv>()
@@ -30,6 +46,22 @@ export const adminConnectorRoutes = new Hono<AppEnv>()
   .post("/", validate("json", createConnectorRequestSchema), async (c) => {
     const body: CreateConnectorResponse = await createConnector(c.get("db"), c.get("tenantId"), c.req.valid("json"));
     return c.json(body, 201);
+  })
+  .post("/susii/preview", validate("json", susiiPreviewRequestSchema), async (c) => {
+    const body: SusiiPreviewResponse = await previewSusii(
+      c.env,
+      c.get("db"),
+      c.get("tenantId"),
+      c.req.valid("json"),
+    ).catch(failWithSource);
+    return c.json(body);
+  })
+  .put("/susii", validate("json", saveSusiiConnectorRequestSchema), async (c) => {
+    const connector = await saveSusiiConnector(c.env, c.get("db"), c.get("tenantId"), c.req.valid("json")).catch(
+      failWithSource,
+    );
+    const body: SaveSusiiConnectorResponse = { connector };
+    return c.json(body);
   })
   .post("/:id/sync", async (c) => {
     const db = c.get("db");
@@ -46,7 +78,7 @@ export const adminConnectorRoutes = new Hono<AppEnv>()
       return c.json(body, 202);
     } catch (error) {
       if (error instanceof ProviderNotConfiguredError) fail(400, "El proveedor del catálogo no está configurado.");
-      throw error;
+      failWithSource(error);
     }
   })
   .get("/:id/runs", validate("query", syncRunsQuerySchema), async (c) => {

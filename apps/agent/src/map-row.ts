@@ -11,6 +11,7 @@ export function mapRow(row: Row): ProductInput {
     externalId: String(row.externalId).trim(),
     sku: optionalString(row.sku),
     barcode: optionalString(row.barcode),
+    alias: optionalString(row.alias),
     name: String(row.name ?? "").trim(),
     description: optionalString(row.description),
     brand: optionalString(row.brand),

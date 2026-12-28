@@ -118,6 +118,9 @@ in its config. The provider name selects a `CatalogProvider` in
   older than 10 minutes. Today the interface returns a full snapshot; paginate
   inside the adapter and respect the vendor's rate limits. An incremental
   `fetchChanges(since)` is planned (see [docs/STACK.md](docs/STACK.md)).
+- **Susii (`susii`)**: `apps/api/src/connectors/susii.ts`, connected from
+  `/admin/catalog` ("Conectar Susii"). It is also searched live, see
+  [Live search](#live-search).
 - **SQL Server agent (first customer)**: the store agent reads the database
   and pushes batches to `/api/v1/connectors/:id/ingest`. The agent is outbound
   only and does not need any route into the Worker. Its queries map columns to
@@ -126,6 +129,33 @@ in its config. The provider name selects a `CatalogProvider` in
 Every provider ends in the same ingest queue, so the upsert, soft-delete and
 embedding rules are shared. Products that did not change keep their version,
 so registers only pull real changes.
+
+## Live search
+
+When a tenant has an active Susii connector, registers search **the store's own
+system first** and use the synced copy only as a fallback:
+
+1. The POS asks `GET /api/v1/pos/live-search?q=` after a 300 ms pause.
+2. If the source answers within the connector's `timeoutMs` (1.5 s by default),
+   its products, prices and stock are shown. Differences with the copy are sent
+   to the ingest queue. Products the copy did not have are registered at once,
+   so a sale note can reference them.
+3. If it fails or takes longer, the POS shows the copy in IndexedDB and says how
+   old it is. For the next 30 seconds searches use the copy without waiting,
+   while a background request checks whether the source is back.
+4. If the source has nothing with that text, the POS shows similar products of
+   the copy (typos, synonyms) and asks the source for their current price.
+
+Susii's API has no public documentation, so the admin picks the sale price and
+stock fields from a sample of real products when connecting. The token is stored
+encrypted (AES-GCM, key derived from `BETTER_AUTH_SECRET`): if that secret
+changes, enter the token again. A preview copies the staging database but has its
+own secret, so its Susii connector also asks for the token.
+
+To develop without a Susii account, run `node apps/api/scripts/fake-susii.mjs`,
+add `SUSII_API_URL=http://localhost:8799` to `apps/api/.dev.vars` and connect
+with business `1` and token `demo-token`. The script header lists how to make it
+slow, change prices or add products.
 
 ## Devices, sellers and PINs
 

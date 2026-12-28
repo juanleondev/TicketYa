@@ -5,13 +5,19 @@ import {
   newId,
   type RestApiConnectorConfig,
   restApiConnectorConfigSchema,
+  type SaveSusiiConnectorRequest,
+  type SusiiPreviewRequest,
+  type SusiiPreviewResponse,
   type SyncRun,
 } from "@ticketya/shared";
 import { and, desc, eq, gt, isNull, lte, or } from "drizzle-orm";
-import { getCatalogProvider, ProviderNotConfiguredError } from "../connectors";
+import { getCatalogProvider, ProviderNotConfiguredError, type SourceEnv } from "../connectors";
+import { mapSusiiRows, numericFields, sampleSusii, suggestFields } from "../connectors/susii";
+import { openSusiiConfig } from "../connectors/susii-provider";
 import { chunk } from "../lib/chunk";
 import { fail } from "../lib/errors";
 import { sha256Hex } from "../lib/hash";
+import { encryptSecret } from "../lib/secret-box";
 import { randomToken } from "../lib/tokens";
 import type { Bindings, IngestMessage } from "../types";
 
@@ -43,7 +49,7 @@ export function toSyncRun(row: SyncRunRow): SyncRun {
   };
 }
 
-function parseConfig(row: Pick<ConnectorRow, "config">): RestApiConnectorConfig | null {
+export function parseConfig(row: Pick<ConnectorRow, "config">): RestApiConnectorConfig | null {
   if (!row.config) return null;
   try {
     const parsed = restApiConnectorConfigSchema.safeParse(JSON.parse(row.config));
@@ -62,13 +68,22 @@ async function lastRunOf(db: Database, tenantId: string, connectorId: string): P
 }
 
 function toAdminConnector(row: ConnectorRow, lastRun: SyncRunRow | undefined): AdminConnector {
+  const config = row.type === "rest_api" ? parseConfig(row) : null;
   return {
     id: row.id,
     name: row.name,
     type: row.type,
     status: row.status,
     storeId: row.storeId,
-    provider: row.type === "rest_api" ? (parseConfig(row)?.provider ?? null) : null,
+    provider: config?.provider ?? null,
+    live: config?.susii
+      ? {
+          timeoutMs: config.timeoutMs ?? 1500,
+          businessId: config.susii.businessId,
+          priceField: config.susii.priceField,
+          stockField: config.susii.stockField,
+        }
+      : null,
     lastSyncAt: row.lastSyncAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     lastRun: lastRun ? toSyncRun(lastRun) : null,
@@ -127,6 +142,121 @@ export async function createConnector(
   return { connector: toAdminConnector(row, undefined), agentToken: null };
 }
 
+/** The tenant's Susii connector (at most one). */
+async function findSusii(db: Database, tenantId: string): Promise<ConnectorRow | undefined> {
+  const rows = await db
+    .select()
+    .from(connector)
+    .where(and(eq(connector.tenantId, tenantId), eq(connector.type, "rest_api")));
+  return rows.find((row) => parseConfig(row)?.provider === "susii");
+}
+
+type SusiiEnv = Pick<Bindings, "INGEST_QUEUE" | "BETTER_AUTH_SECRET" | "SUSII_API_URL">;
+
+/** The token the admin typed, or the one already stored. */
+async function susiiToken(
+  env: SusiiEnv,
+  tenantId: string,
+  typed: string | undefined,
+  row: ConnectorRow | undefined,
+): Promise<string> {
+  if (typed) return typed;
+  const config = row ? parseConfig(row) : null;
+  if (!config) fail(400, "Ingresa el token de Susii.");
+  return (await openSusiiConfig(config, { env, tenantId })).account.token;
+}
+
+/** Checks the credentials and returns sample products for the admin to pick the price field. */
+export async function previewSusii(
+  env: SusiiEnv,
+  db: Database,
+  tenantId: string,
+  input: SusiiPreviewRequest,
+): Promise<SusiiPreviewResponse> {
+  const token = await susiiToken(env, tenantId, input.token, await findSusii(db, tenantId));
+  const { rows } = await sampleSusii(env.SUSII_API_URL, { businessId: input.businessId, token });
+  const sample = rows.slice(0, 5).map((row) => ({
+    name: String(row.name ?? "Sin nombre"),
+    code: row.code == null ? null : String(row.code),
+    values: numericFields(row),
+  }));
+  const fields = [...new Set(sample.flatMap((item) => Object.keys(item.values)))];
+  const suggested = suggestFields(fields);
+  return { fields, suggestedPriceField: suggested.price, suggestedStockField: suggested.stock, products: sample };
+}
+
+/**
+ * Connects Susii or updates its settings, and starts a sync. The trial catalog
+ * is retired: a store with its real products must not sell the sample ones.
+ */
+export async function saveSusiiConnector(
+  env: SusiiEnv,
+  db: Database,
+  tenantId: string,
+  input: SaveSusiiConnectorRequest,
+): Promise<AdminConnector> {
+  const existing = await findSusii(db, tenantId);
+  const token = await susiiToken(env, tenantId, input.token, existing);
+  const { authScheme, rows } = await sampleSusii(env.SUSII_API_URL, { businessId: input.businessId, token });
+  if (rows.length > 0 && mapSusiiRows(rows, input).length === 0) {
+    fail(422, "Ese campo no trae el precio de los productos. Elige otro.");
+  }
+
+  const config: RestApiConnectorConfig = {
+    ...((existing && parseConfig(existing)) ?? { revision: 0 }),
+    provider: "susii",
+    timeoutMs: input.timeoutMs,
+    susii: {
+      businessId: input.businessId,
+      token: await encryptSecret(env.BETTER_AUTH_SECRET, tenantId, token),
+      authScheme,
+      priceField: input.priceField,
+      stockField: input.stockField,
+    },
+  };
+  const values = { config: JSON.stringify(config), status: "active" as const };
+  const [row] = existing
+    ? await db
+        .update(connector)
+        .set(values)
+        .where(and(eq(connector.tenantId, tenantId), eq(connector.id, existing.id)))
+        .returning()
+    : await db
+        .insert(connector)
+        .values({ id: newId(), tenantId, name: "Susii", type: "rest_api", ...values })
+        .returning();
+  if (!row) throw new Error("Susii connector not saved");
+
+  if (!existing) await retireTrialCatalog(env, db, tenantId);
+  if (!(await hasRunningSync(db, tenantId, row.id))) {
+    // The credentials just worked; a failure here is recorded in the run and retried by the cron.
+    await startConnectorSync(env, db, row).catch((error) => console.error("First Susii sync failed", error));
+  }
+  const saved = await getConnector(db, tenantId, row.id);
+  return toAdminConnector(saved, await lastRunOf(db, tenantId, row.id));
+}
+
+/** Pauses the mock connector and removes its products, through the queue like any other change. */
+async function retireTrialCatalog(env: Pick<Bindings, "INGEST_QUEUE">, db: Database, tenantId: string): Promise<void> {
+  const rows = await db
+    .select()
+    .from(connector)
+    .where(and(eq(connector.tenantId, tenantId), eq(connector.type, "rest_api"), eq(connector.status, "active")));
+  for (const row of rows) {
+    if (parseConfig(row)?.provider !== "mock") continue;
+    await db
+      .update(connector)
+      .set({ status: "paused" })
+      .where(and(eq(connector.tenantId, tenantId), eq(connector.id, row.id)));
+    // A full snapshot without products: the consumer deletes the ones it had.
+    await env.INGEST_QUEUE.send({
+      tenantId,
+      connectorId: row.id,
+      batch: { mode: "full", runId: newId(), index: 0, final: true, totalBatches: 1, products: [] },
+    });
+  }
+}
+
 export async function listRuns(db: Database, tenantId: string, connectorId: string, limit: number): Promise<SyncRun[]> {
   const rows = await db
     .select()
@@ -153,7 +283,7 @@ export async function markRunFailed(db: Database, tenantId: string, runId: strin
  * unknown providers.
  */
 export async function startConnectorSync(
-  env: Pick<Bindings, "INGEST_QUEUE">,
+  env: Pick<Bindings, "INGEST_QUEUE"> & SourceEnv,
   db: Database,
   row: ConnectorRow,
 ): Promise<SyncRun> {
@@ -178,7 +308,7 @@ export async function startConnectorSync(
 
   try {
     if (!config) throw new ProviderNotConfiguredError();
-    const products = await getCatalogProvider(config.provider).fetchProducts(config);
+    const products = await getCatalogProvider(config.provider).fetchProducts(config, { env, tenantId: row.tenantId });
     const batches = products.length > 0 ? chunk(products, SYNC_BATCH_SIZE) : [[]];
     for (const [i, part] of batches.entries()) {
       const message: IngestMessage = {

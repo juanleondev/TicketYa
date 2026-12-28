@@ -232,7 +232,7 @@ export type PaymentMethodResponse = z.infer<typeof paymentMethodResponseSchema>;
 // ---------------------------------------------------------------------------
 // Connectors and catalog sync
 
-export const restApiProviderSchema = z.enum(["mock"]);
+export const restApiProviderSchema = z.enum(["mock", "susii"]);
 export type RestApiProvider = z.infer<typeof restApiProviderSchema>;
 
 export const syncRunSchema = z.object({
@@ -257,6 +257,15 @@ export const adminConnectorSchema = z.object({
   storeId: z.string().nullable(),
   /** `config.provider` of `rest_api` connectors (e.g. `mock`); null for agents. */
   provider: z.string().nullable(),
+  /** Live search settings; null when the source cannot be searched live. */
+  live: z
+    .object({
+      timeoutMs: z.number().int(),
+      businessId: z.string(),
+      priceField: z.string(),
+      stockField: z.string().nullable(),
+    })
+    .nullable(),
   lastSyncAt: isoDateTimeSchema.nullable(),
   createdAt: isoDateTimeSchema,
   /** Most recent run by `startedAt`, if any. */
@@ -276,10 +285,51 @@ export const createConnectorRequestSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("rest_api"),
     name: z.string().trim().min(1).max(100),
-    provider: restApiProviderSchema,
+    provider: z.literal("mock"),
   }),
 ]);
 export type CreateConnectorRequest = z.infer<typeof createConnectorRequestSchema>;
+
+const susiiTokenSchema = z.string().trim().min(1).max(500);
+const susiiBusinessIdSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{1,12}$/);
+
+/**
+ * `POST /admin/connectors/susii/preview`: reads a few products to check the
+ * credentials. Without `token`, uses the stored one.
+ */
+export const susiiPreviewRequestSchema = z.object({
+  businessId: susiiBusinessIdSchema,
+  token: susiiTokenSchema.optional(),
+});
+export type SusiiPreviewRequest = z.infer<typeof susiiPreviewRequestSchema>;
+
+export const susiiPreviewResponseSchema = z.object({
+  /** Fields holding a number in the sample; the admin picks the sale price and the stock. */
+  fields: z.array(z.string()),
+  suggestedPriceField: z.string().nullable(),
+  suggestedStockField: z.string().nullable(),
+  products: z.array(
+    z.object({ name: z.string(), code: z.string().nullable(), values: z.record(z.string(), z.number()) }),
+  ),
+});
+export type SusiiPreviewResponse = z.infer<typeof susiiPreviewResponseSchema>;
+
+/** `PUT /admin/connectors/susii`: connects Susii, or updates the tenant's Susii connector. */
+export const saveSusiiConnectorRequestSchema = z.object({
+  businessId: susiiBusinessIdSchema,
+  /** Omitted to keep the stored token. */
+  token: susiiTokenSchema.optional(),
+  priceField: z.string().min(1).max(200),
+  stockField: z.string().min(1).max(200).nullable(),
+  timeoutMs: z.number().int().min(500).max(10_000),
+});
+export type SaveSusiiConnectorRequest = z.infer<typeof saveSusiiConnectorRequestSchema>;
+
+export const saveSusiiConnectorResponseSchema = z.object({ connector: adminConnectorSchema });
+export type SaveSusiiConnectorResponse = z.infer<typeof saveSusiiConnectorResponseSchema>;
 
 export const createConnectorResponseSchema = z.object({
   connector: adminConnectorSchema,

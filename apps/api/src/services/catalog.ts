@@ -26,6 +26,7 @@ export async function pullProducts(db: Database, tenantId: string, query: SyncPu
       externalId: row.externalId,
       sku: row.sku,
       barcode: row.barcode,
+      alias: row.alias,
       name: row.name,
       brand: row.brand,
       category: row.category,
@@ -72,6 +73,7 @@ type ExistingProduct = Pick<
   | "externalId"
   | "sku"
   | "barcode"
+  | "alias"
   | "name"
   | "description"
   | "brand"
@@ -82,12 +84,14 @@ type ExistingProduct = Pick<
   | "sourceUpdatedAt"
   | "deletedAt"
   | "embeddingStatus"
+  | "version"
 >;
 
 function productValues(input: ProductInput) {
   return {
     sku: input.sku ?? null,
     barcode: input.barcode ?? null,
+    alias: input.alias ?? null,
     name: input.name,
     description: input.description ?? null,
     brand: input.brand ?? null,
@@ -111,10 +115,13 @@ function sameEmbeddingText(prev: ExistingProduct, next: ReturnType<typeof produc
 
 function sameContent(prev: ExistingProduct, next: ReturnType<typeof productValues>): boolean {
   return (
+    // Rows registered by a live search have no version yet: registers have not pulled them.
+    prev.version > 0 &&
     prev.deletedAt === null &&
     sameEmbeddingText(prev, next) &&
     prev.sku === next.sku &&
     prev.barcode === next.barcode &&
+    prev.alias === next.alias &&
     prev.unit === next.unit &&
     prev.price === next.price &&
     prev.active === next.active &&
@@ -145,6 +152,7 @@ export async function upsertProducts(
         externalId: product.externalId,
         sku: product.sku,
         barcode: product.barcode,
+        alias: product.alias,
         name: product.name,
         description: product.description,
         brand: product.brand,
@@ -155,6 +163,7 @@ export async function upsertProducts(
         sourceUpdatedAt: product.sourceUpdatedAt,
         deletedAt: product.deletedAt,
         embeddingStatus: product.embeddingStatus,
+        version: product.version,
       })
       .from(product)
       .where(
@@ -204,6 +213,74 @@ export async function upsertProducts(
   }
   await runBatches(db, statements);
   return changed.length;
+}
+
+/**
+ * Matches products just read from the source with their rows, by `externalId`.
+ * Unknown ones are inserted with version 0, so a sale note can reference them
+ * at once; only the ingest consumer may hand out real versions (see
+ * `max_concurrency` in wrangler.jsonc). `stale` are the products the caller
+ * must enqueue for ingest because the copy is missing or outdated.
+ */
+export async function registerLiveProducts(
+  db: Database,
+  tenantId: string,
+  connectorId: string,
+  products: ProductInput[],
+): Promise<{ ids: Map<string, string>; stale: ProductInput[] }> {
+  const ids = new Map<string, string>();
+  const stale: ProductInput[] = [];
+  if (products.length === 0) return { ids, stale };
+
+  const find = async (externalIds: string[]) => {
+    const rows = [];
+    for (const part of chunk(externalIds, IN_CHUNK)) {
+      rows.push(
+        ...(await db
+          .select()
+          .from(product)
+          .where(
+            and(
+              eq(product.tenantId, tenantId),
+              eq(product.connectorId, connectorId),
+              inArray(product.externalId, part),
+            ),
+          )),
+      );
+    }
+    return rows;
+  };
+
+  const existing = new Map((await find(products.map((p) => p.externalId))).map((row) => [row.externalId, row]));
+  const missing: ProductInput[] = [];
+  for (const input of products) {
+    const prev = existing.get(input.externalId);
+    if (prev) ids.set(input.externalId, prev.id);
+    else missing.push(input);
+    if (!prev || !sameContent(prev, productValues(input))) stale.push(input);
+  }
+  if (missing.length > 0) {
+    await runBatches(
+      db,
+      missing.map((input) =>
+        db
+          .insert(product)
+          .values({
+            id: crypto.randomUUID(),
+            tenantId,
+            connectorId,
+            externalId: input.externalId,
+            ...productValues(input),
+            searchText: buildSearchText(input),
+            version: 0,
+          })
+          // Another register may have found the same product at the same time.
+          .onConflictDoNothing(),
+      ),
+    );
+    for (const row of await find(missing.map((p) => p.externalId))) ids.set(row.externalId, row.id);
+  }
+  return { ids, stale };
 }
 
 /**

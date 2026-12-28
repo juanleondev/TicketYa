@@ -9,6 +9,7 @@ function product(id: string, fields: Partial<Product> & { name: string }): Produ
     externalId: id,
     sku: null,
     barcode: null,
+    alias: null,
     brand: null,
     category: null,
     unit: "unit",

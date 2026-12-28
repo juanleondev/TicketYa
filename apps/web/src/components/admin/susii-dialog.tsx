@@ -1,0 +1,227 @@
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type AdminConnector, formatPEN, type SusiiPreviewResponse, toCents } from "@ticketya/shared";
+import { useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
+import { Field, Spinner } from "./common";
+
+const DEFAULT_TIMEOUT_MS = 1500;
+const TIMEOUTS = [1000, 1500, 2000, 3000, 5000];
+
+/**
+ * Connects Susii, or changes its settings, in two steps: credentials, then a
+ * sample of real products where the admin confirms which field is the price.
+ */
+export function SusiiDialog({ connector, onClose }: { connector: AdminConnector | null; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const settings = connector?.live ?? null;
+  const [businessId, setBusinessId] = useState(settings?.businessId ?? "");
+  const [token, setToken] = useState("");
+  const [timeoutMs, setTimeoutMs] = useState(settings?.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const [sample, setSample] = useState<SusiiPreviewResponse | null>(null);
+  const [priceField, setPriceField] = useState("");
+  const [stockField, setStockField] = useState("");
+
+  const credentials = { businessId: businessId.trim(), token: token.trim() || undefined };
+
+  const preview = useMutation({
+    mutationFn: () => parseResponse(adminApi.api.v1.admin.connectors.susii.preview.$post({ json: credentials })),
+    onSuccess: (data) => {
+      const known = (field: string | null | undefined) => (field && data.fields.includes(field) ? field : null);
+      setSample(data);
+      setPriceField(known(settings?.priceField) ?? data.suggestedPriceField ?? "");
+      setStockField(settings ? (known(settings.stockField) ?? "") : (data.suggestedStockField ?? ""));
+    },
+    onError: (error) => toast.error(apiErrorMessage(error, "No se pudo conectar con Susii.")),
+  });
+
+  const save = useMutation({
+    mutationFn: () =>
+      parseResponse(
+        adminApi.api.v1.admin.connectors.susii.$put({
+          json: { ...credentials, priceField, stockField: stockField || null, timeoutMs },
+        }),
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "connectors"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "products"] });
+      toast.success(connector ? "Cambios guardados." : "Susii conectado. Estamos copiando tu catálogo.");
+      onClose();
+    },
+    onError: (error) => toast.error(apiErrorMessage(error, "No se pudo guardar la conexión.")),
+  });
+
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{connector ? "Configurar Susii" : "Conectar Susii"}</DialogTitle>
+          <DialogDescription>
+            {sample
+              ? "Compara estos productos con lo que ves en Susii antes de guardar."
+              : "Tus cajas buscarán primero en Susii y guardarán una copia por si no responde."}
+          </DialogDescription>
+        </DialogHeader>
+
+        {sample === null ? (
+          <form
+            className="grid gap-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              preview.mutate();
+            }}
+          >
+            <Field label="Código de negocio" htmlFor="susii-business">
+              <Input
+                id="susii-business"
+                inputMode="numeric"
+                autoComplete="off"
+                value={businessId}
+                onChange={(event) => setBusinessId(event.target.value)}
+                className="h-10"
+              />
+            </Field>
+            <Field label={connector ? "Token (déjalo vacío para mantener el actual)" : "Token"} htmlFor="susii-token">
+              <Input
+                id="susii-token"
+                type="password"
+                autoComplete="off"
+                value={token}
+                onChange={(event) => setToken(event.target.value)}
+                className="h-10"
+              />
+            </Field>
+            {connector ? null : (
+              <p className="text-muted-foreground text-sm">
+                Al conectar Susii se retira el catálogo de prueba. Tus notas de venta no cambian.
+              </p>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={onClose}>
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={!/^\d+$/.test(businessId.trim()) || (!connector && !token.trim()) || preview.isPending}
+              >
+                {preview.isPending ? <Spinner /> : null}
+                Probar conexión
+              </Button>
+            </DialogFooter>
+          </form>
+        ) : (
+          <form
+            className="grid gap-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              save.mutate();
+            }}
+          >
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Precio de venta" htmlFor="susii-price">
+                <NativeSelect
+                  id="susii-price"
+                  value={priceField}
+                  onChange={(event) => setPriceField(event.target.value)}
+                  className="h-10 w-full"
+                >
+                  <option value="">Elige el campo…</option>
+                  {sample.fields.map((field) => (
+                    <option key={field} value={field}>
+                      {field}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+              <Field label="Stock" htmlFor="susii-stock">
+                <NativeSelect
+                  id="susii-stock"
+                  value={stockField}
+                  onChange={(event) => setStockField(event.target.value)}
+                  className="h-10 w-full"
+                >
+                  <option value="">No mostrar</option>
+                  {sample.fields.map((field) => (
+                    <option key={field} value={field}>
+                      {field}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+            </div>
+            <div className="overflow-x-auto rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Producto</TableHead>
+                    <TableHead className="text-right">Precio</TableHead>
+                    <TableHead className="text-right">Stock</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {sample.products.map((product) => {
+                    const price = product.values[priceField];
+                    return (
+                      <TableRow key={`${product.code}-${product.name}`}>
+                        <TableCell className="whitespace-normal">
+                          {product.name}
+                          <span className="block text-muted-foreground text-xs">{product.code}</span>
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {price === undefined ? "—" : formatPEN(toCents(price))}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">{product.values[stockField] ?? "—"}</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+            {sample.products.length === 0 ? (
+              <p className="text-sm text-warning">
+                Susii no tiene productos en este negocio. Crea al menos uno para elegir el precio.
+              </p>
+            ) : null}
+            <Field label="Cuánto esperar a Susii antes de usar la copia" htmlFor="susii-timeout">
+              <NativeSelect
+                id="susii-timeout"
+                value={String(timeoutMs)}
+                onChange={(event) => setTimeoutMs(Number(event.target.value))}
+                className="h-10 w-full"
+              >
+                {TIMEOUTS.map((value) => (
+                  <option key={value} value={value}>
+                    {(value / 1000).toLocaleString("es-PE")} s
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setSample(null)}>
+                Atrás
+              </Button>
+              <Button type="submit" disabled={priceField === "" || save.isPending}>
+                {save.isPending ? <Spinner /> : null}
+                {connector ? "Guardar" : "Conectar"}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

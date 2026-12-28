@@ -82,6 +82,8 @@ export const product = sqliteTable(
     externalId: text("external_id").notNull(),
     sku: text("sku"),
     barcode: text("barcode"),
+    /** Second code in the source system, e.g. the supplier's code. */
+    alias: text("alias"),
     name: text("name").notNull(),
     description: text("description"),
     brand: text("brand"),

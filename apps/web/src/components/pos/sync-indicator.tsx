@@ -17,7 +17,7 @@ import {
 import { runSync } from "@/lib/pos/sync-engine";
 import { cn } from "@/lib/utils";
 
-function useNow(intervalMs: number): number {
+export function useNow(intervalMs: number): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
@@ -26,7 +26,7 @@ function useNow(intervalMs: number): number {
   return now;
 }
 
-function formatSince(iso: string, now: number): string {
+export function formatSince(iso: string, now: number): string {
   const minutes = Math.floor((now - new Date(iso).getTime()) / 60_000);
   if (minutes < 1) return "hace un momento";
   if (minutes < 60) return `hace ${minutes} min`;

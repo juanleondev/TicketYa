@@ -8,6 +8,7 @@ const PORT = 3000;
 // (service worker registered, OpenNext request handling) instead of `next dev`.
 const PROD = process.env.E2E_TARGET === "prod";
 const API_PORT = 8787;
+const SUSII_PORT = 8799;
 // E2E runs get their own local D1/R2/KV/Queue state so they never touch `pnpm dev` data.
 const API_PERSIST_DIR = ".wrangler/e2e";
 
@@ -52,6 +53,15 @@ export default defineConfig({
   ],
   webServer: [
     {
+      // Stand-in for the Susii API (live search).
+      name: "susii",
+      cwd: "../api",
+      command: "node scripts/fake-susii.mjs",
+      port: SUSII_PORT,
+      env: { PORT: String(SUSII_PORT) },
+      reuseExistingServer: !process.env.CI,
+    },
+    {
       // The API Worker on Miniflare, after applying the D1 migrations to the e2e state.
       name: "api",
       cwd: "../api",
@@ -60,7 +70,7 @@ export default defineConfig({
         // refuses to replace an entry for several minutes, so start from an empty registry.
         `rm -rf ${REGISTRY_DIR}`,
         `pnpm exec wrangler d1 migrations apply DB --local --persist-to ${API_PERSIST_DIR}`,
-        `pnpm exec wrangler dev --port ${API_PORT} --persist-to ${API_PERSIST_DIR}`,
+        `pnpm exec wrangler dev --port ${API_PORT} --persist-to ${API_PERSIST_DIR} --var SUSII_API_URL:http://localhost:${SUSII_PORT}`,
       ].join(" && "),
       url: `http://localhost:${API_PORT}/api/health`,
       env: serverEnv,

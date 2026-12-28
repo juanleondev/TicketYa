@@ -7,6 +7,8 @@ export const productInputSchema = z.object({
   externalId: z.string().min(1).max(128),
   sku: z.string().max(64).nullish(),
   barcode: z.string().max(64).nullish(),
+  /** Second code of the product in the source system, e.g. the supplier's code. Searchable. */
+  alias: z.string().max(64).nullish(),
   name: z.string().min(1).max(300),
   description: z.string().max(2000).nullish(),
   brand: z.string().max(120).nullish(),
@@ -24,6 +26,7 @@ export const productSchema = z.object({
   externalId: z.string(),
   sku: z.string().nullable(),
   barcode: z.string().nullable(),
+  alias: z.string().nullable(),
   name: z.string(),
   brand: z.string().nullable(),
   category: z.string().nullable(),

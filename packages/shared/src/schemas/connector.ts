@@ -45,5 +45,19 @@ export type IngestResponse = z.infer<typeof ingestResponseSchema>;
 export const restApiConnectorConfigSchema = z.looseObject({
   provider: z.string().min(1),
   revision: z.number().int().nonnegative().default(0),
+  /** How long a register waits for the live source before it shows the synced copy. */
+  timeoutMs: z.number().int().min(500).max(10_000).optional(),
+  /** Settings of the `susii` provider. */
+  susii: z
+    .object({
+      businessId: z.string().min(1),
+      /** API token, encrypted with `encryptSecret`. */
+      token: z.string().min(1),
+      authScheme: z.enum(["Token", "Bearer"]),
+      /** Paths (`a.0.b`) of the sale price and the stock in a Susii product, picked by the admin. */
+      priceField: z.string().min(1),
+      stockField: z.string().min(1).nullable(),
+    })
+    .optional(),
 });
 export type RestApiConnectorConfig = z.infer<typeof restApiConnectorConfigSchema>;
