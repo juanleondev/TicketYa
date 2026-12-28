@@ -130,7 +130,9 @@ Ingest processing (queue consumer, `apps/api/src/queues/ingest.ts`):
   `expected_batches`, never just because the `final` batch arrived.
 - Finalizing a `full` run soft-deletes the connector's products not seen in the
   run (each with its own new version), removes their vectors, marks the run
-  `succeeded` with `deleted` and sets `connector.lastSyncAt`. Only the
+  `succeeded` with `deleted` and sets `connector.lastSyncAt`. An `incremental`
+  run sets `lastSyncAt` only for `sqlserver_agent`: in a `rest_api` connector it
+  just refreshes what a live search returned. Only the
   connector's latest run deletes: an older run finishing late is marked
   `succeeded` with `deleted: 0`. A product restored by a later snapshot goes
   back to `embedding_status = pending`. A batch error marks the run `failed` (it
