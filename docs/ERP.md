@@ -41,8 +41,7 @@ the document, its lines, the stock movements and the balances. All of it must
 happen in **one transaction with row locks**, or two users can sell the same unit
 or take the same number. D1 only offers `batch()`: a fixed list of statements
 sent at once, with no way to read, decide in code and write inside the same
-transaction. Postgres also has exact decimals (`numeric`), triggers and
-composite foreign keys, which the rules below rely on.
+transaction. Postgres also has exact decimals (`numeric`) and row locks.
 
 TicketYa stays on D1: registers create their own ids and numbers, so it does not
 need interactive transactions.
@@ -112,7 +111,7 @@ Rules:
 | ----------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Products, prices, stock                         | ERP → TicketYa | TicketYa asks through a service binding: changes since a cursor, a full copy at night, and the current data of a product when it is opened |
 | Sale issued, sale voided, free-text item linked | TicketYa → ERP | `domain_event` outbox → Queue → ERP                                                                                                        |
-| Document status                                 | ERP → TicketYa | Outbox → Queue → TicketYa                                                                                                                  |
+| Document status, receipts                       | ERP → TicketYa | Outbox → Queue → TicketYa                                                                                                                  |
 
 - Every message has an id, a type, a version, the tenant and a time. A message
   built from an outbox row uses the row's id, so sending it again keeps the id.
@@ -120,11 +119,33 @@ Rules:
   same transaction as its effect and ignores repeats. A sale also gives one
   document at most per sale note id. A void that arrives before its sale is kept
   and applied when the sale arrives.
-- A message that cannot be processed goes to a review list or a dead-letter queue
-  with its reason, never to the bin, and never blocks the next one.
-- Queues accept at most 128 KB per message and, on the Workers Free plan, keep them
-  for 24 hours. The outbox row is what guarantees delivery, not the queue: it must
-  be possible to send any row again.
+- **Older news never replaces newer.** Two different messages about the same thing can
+  arrive in the wrong order: a document accepted, then pending; a free-text item linked to
+  product B, then to A. The receiver keeps the revision or time of the last one it applied
+  and ignores anything older. Changing or removing a link reverses the earlier stock
+  movement; a voided sale moves nothing.
+- **The outbox guarantees delivery, not the queue.** Queues lose what they hold after 24
+  hours on the Workers Free plan (14 days at most on Paid), dead-letter queues included.
+  So an outbox row counts as delivered only when the other side **confirms** it with a
+  receipt, not when it is queued. Rows without a receipt are sent again on their own until
+  they get one, even weeks later.
+- Queues accept at most 128 KB per message. A larger one, such as a sale with hundreds of
+  items, goes straight to the ERP through the service binding.
+- A message that cannot be processed never blocks the next one. The ERP keeps it in a
+  review list with its reason and says so in the receipt. If the ERP or Neon is down, the
+  sender still has the row, unconfirmed, and shows it.
+- **Only sales issued after the ERP was enabled for their branch are sent.**
+  `domain_event` already holds every past sale of every tenant, never marked as published;
+  sending those would take their stock out again.
+- A sale made at the register already happened: the ERP always accepts it, even if the
+  balance goes negative. Blocking for lack of stock applies only to documents typed in the
+  ERP.
+- **No call between the two APIs may be reachable from the Internet**, in either direction,
+  including the catalog and stock feed. Both have a `workers.dev` URL and both web apps
+  forward `/api/*`, so what one product calls on the other is a method of a named
+  `WorkerEntrypoint`, used only through the binding, never a Hono route.
+- Sale prices sent to the register have at most 2 decimals. The ERP rejects more when the
+  price is saved, because the register would charge the rounded one.
 - The amounts of a sale come from TicketYa in céntimos and are **not recomputed**
   by the ERP: rounding a line again could differ by a céntimo.
 
@@ -151,8 +172,9 @@ These rules apply to every ERP pull request.
 - Ledgers (stock movements, audit log, send attempts) also reject `UPDATE`.
 - Foreign keys are `on delete restrict`, never `cascade`.
 - Unique keys of entities that can be soft-deleted are partial
-  (`where deleted_at is null`). Document series and numbers are the exception: they are
-  unique forever and never reused.
+  (`where deleted_at is null`), with two exceptions that are unique forever: document
+  series and numbers, which are never reused, and keys a foreign key points to, such as
+  `(tenant_id, id)`, because Postgres does not accept a partial index there.
 - Voiding adds a reversing record. It never changes or removes the original.
 - Migrations never drop a column or table that holds data.
 - Tests create their own database and drop it, instead of deleting rows.
@@ -186,17 +208,20 @@ Proposed flow (C), to build in task A6:
 3. The callback checks `state` against the cookie. `erp-api` redeems the code through the
    service binding, and TicketYa returns a new ERP session token, storing only its hash.
 4. `erp-web` keeps the token in a host-only cookie: `HttpOnly`, `Secure`, `SameSite=Lax`.
+   This cookie and the `state` one **must have the `__Host-` prefix**, and writes must check
+   `Origin`. Otherwise another Worker of the account, such as a preview, could plant its own
+   cookies for the whole of `jjleoncamilo.workers.dev`, and `SameSite` does not separate hosts
+   of one site.
 5. On each request `erp-api` asks TicketYa, through the binding, who the token belongs to.
    The answer may be cached for 60 seconds at most. ERP roles and branches are the ERP's.
-   Signing out of TicketYa, or losing the membership, ends the ERP session too.
+   Signing out of either product ends both sessions: if the ERP only dropped its cookie, the
+   next person on that computer would be signed back in at step 1. Losing the membership
+   also ends the ERP session.
 
 Notes for A6:
 
 - `localhost:3000` and `localhost:3001` share cookies, because cookies ignore the port:
   the ERP cookie needs its own name.
-- The endpoints that redeem codes and check tokens must not be reachable from the
-  Internet. `apps/api` has a `workers.dev` URL and `apps/web` forwards `/api/*`, so expose
-  them as a named `WorkerEntrypoint` used only through the binding, not as Hono routes.
 - `apps/api` and `apps/erp-api` bind to each other. A binding needs its target to exist, so
   the first deploy of an environment, and of each preview, has to create one of them first.
 
@@ -215,6 +240,9 @@ Notes for A6:
 - **Transactions**: everything that touches stock, numbers or balances uses the transaction
   helper with row locks. Never read, change in memory and write back without a lock. Never
   call the PSE or any other service inside a transaction.
+- **Time**: timestamps are UTC. Document dates, exchange rates and reports use the day in
+  Lima, with the helpers of `packages/shared/src/time.ts`: at 7 p.m. in Lima it is already
+  tomorrow in UTC.
 - **Repeats**: a write that a retry could duplicate accepts an idempotency key.
 - **Errors**: `{ error }` in Spanish, with the status codes of
   [mvp-contract.md](mvp-contract.md). Every write leaves an audit row.
@@ -231,7 +259,7 @@ Notes for A6:
 | PSE        | Fake adapter                     | Provider's test account  | Provider         |
 
 Names of cloud resources are proposals until the deploy task (A4) creates them. Neon's
-hours are counted per project, so staging must not share production's. Credentials
+hours are counted per project, so staging and previews must not share production's. Credentials
 live only in Worker and GitHub secrets.
 
 ## 9. Glossary
