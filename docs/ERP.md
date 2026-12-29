@@ -152,9 +152,13 @@ Rules:
   would take their stock out again. The cut-off uses the time TicketYa **received** the sale,
   not the register's clock. A sale received later but issued earlier is shown for someone to
   decide, never skipped in silence: it may have been offline, or that clock may be wrong.
-- Voids and links of a sale that was not sent are not sent either. For a void, TicketYa tells
+  While it waits for that decision, its voids and links wait with it.
+- Voids and links of a sale left out for good are not sent. For a void, TicketYa tells
   the user to enter the returned goods in the ERP. A link needs nothing: those goods had left
   before the opening count.
+- **A count settles everything that left before it.** A sale, a link or a link change that
+  arrives after its product was counted, for goods sold before that count, is recorded
+  without changing the counted balance. Otherwise those goods would leave twice.
 - A sale line carries the ERP's product id (`product.external_id` in TicketYa). A line of a
   product that came from another source goes to the ERP's review list.
 - The catalog cursor must be safe with concurrent writes: in Postgres a change with a lower
@@ -195,8 +199,8 @@ These rules apply to every ERP pull request.
 - Ledgers (stock movements, audit log, send attempts) also reject `UPDATE`.
 - Foreign keys are `on delete restrict`, never `cascade`.
 - Unique keys of entities that can be soft-deleted are partial
-  (`where deleted_at is null`), with two exceptions that are unique forever: document
-  series and numbers, which are never reused, and keys a foreign key points to, such as
+  (`where deleted_at is null`), with two exceptions that are unique forever: series
+  and numbers of the documents **we** issue, which are never reused, and keys a foreign key points to, such as
   `(tenant_id, id)`, because Postgres does not accept a partial index there.
 - Voiding adds a reversing record. It never changes or removes the original.
 - Migrations never drop a column or table that holds data.
@@ -207,7 +211,8 @@ These rules apply to every ERP pull request.
   the backup task (A8):
   1. Bring back from the PSE, and from TicketYa's copies, the documents issued since the
      backup and attach them to their sales, so that no sale gets a second document.
-  2. TicketYa sends again every row that was not confirmed before the backup was taken.
+  2. TicketYa sends again every row that was not confirmed before the backup was taken, except
+     those the rules above leave out: sales from before the ERP was enabled and their rows.
   3. Series, status revisions and catalog versions continue above the highest value known
      to the PSE or TicketYa. Document numbers typed in the ERP may be missing from both:
      leave a gap.
@@ -296,7 +301,9 @@ Notes for A6:
 
 Names of cloud resources are proposals until the deploy task (A4) creates them. Neon's
 hours are counted per project, so staging and previews must not share production's. Credentials
-live only in Worker and GitHub secrets.
+live only in Worker and GitHub secrets, except each company's PSE account: it is stored per
+tenant, encrypted with a key that is a Worker secret, so one company can never issue with
+another's.
 
 ## 9. Glossary
 
