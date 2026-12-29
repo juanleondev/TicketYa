@@ -108,7 +108,7 @@ Nothing in the repository depends on Neon yet. Once, with the Neon account:
    Peru (AWS São Paulo, `sa-east-1`).
 2. In both, a **database** `erp`, compute fixed at 0.25 CU (minimum and maximum) and scale to zero on.
 3. In both, a **role for the API** that cannot delete rows or change tables. In the SQL editor, with
-   the role that runs the migrations, before the first migration:
+   the database `erp` selected and the role that runs the migrations, before the first migration:
 
    ```sql
    CREATE ROLE erp_app LOGIN PASSWORD '<generated>';
