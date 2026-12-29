@@ -76,7 +76,9 @@ async function queryLive(
     const { account, mapping } = await openSusiiConfig(source.config, { env, tenantId });
     const signal = AbortSignal.timeout(source.config.timeoutMs ?? DEFAULT_LIVE_TIMEOUT_MS);
     const pages: SusiiRow[][] = await Promise.all(
-      queries.map((query) => querySusiiRows(env.SUSII_API_URL, account, query, signal)),
+      queries.map((query) =>
+        querySusiiRows(env.SUSII_API_URL, account, { ...query, page_size: String(LIVE_LIMIT) }, signal),
+      ),
     );
     const rows = pages.flat();
     if (rows.length > 0 && !hasPriceField(rows, mapping)) {

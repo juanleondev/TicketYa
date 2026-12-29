@@ -4,8 +4,9 @@ import { SourceError } from "./types";
 /**
  * Client of the Susii sales system (https://sistema.susii.com). Its API has no
  * public documentation: what is known comes from exploring it with Rodafe's
- * account (`products/products/?business=<id>`, `search` matches code, alias and
- * name, `code` matches the code). The fields that carry the sale price and the
+ * account (`products/products/?business=<id>&page=&page_size=`, `search` matches
+ * code, alias and name, `code` matches the code; `selling_price`, `buy_price` and
+ * `quantity` in `currency_code`). The fields that carry the sale price and the
  * stock are therefore picked by the admin from a real sample instead of being
  * assumed here.
  */
@@ -14,6 +15,8 @@ const DEFAULT_BASE_URL = "https://api.susii.com";
 const PRODUCTS_PATH = "/products/products/";
 /** Safety net against a pagination that never ends. */
 const MAX_PAGES = 200;
+/** Largest page the API gives. */
+const MAX_PAGE_SIZE = 100;
 const SYNC_TIMEOUT_MS = 20_000;
 
 export type SusiiAuthScheme = "Token" | "Bearer";
@@ -39,19 +42,25 @@ export interface SusiiProduct {
 
 interface Page {
   rows: SusiiRow[];
-  next: string | null;
+  /** Size the API applied; searches add one more row to tell that there is another page. */
+  pageSize: number;
+  /** Total of products; null in searches, where the API skips counting. */
+  count: number | null;
 }
 
 const isObject = (value: unknown): value is SusiiRow =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** Lists come either as a plain array or as `{ results, next }` pages. */
 function parsePage(body: unknown): Page {
-  if (Array.isArray(body)) return { rows: body.filter(isObject), next: null };
-  if (isObject(body) && Array.isArray(body.results)) {
-    return { rows: body.results.filter(isObject), next: typeof body.next === "string" ? body.next : null };
+  if (!isObject(body) || !Array.isArray(body.results)) {
+    throw new SourceError("Susii respondió con un formato que no reconocemos.");
   }
-  throw new SourceError("Susii respondió con un formato que no reconocemos.");
+  const rows = body.results.filter(isObject);
+  return {
+    rows,
+    pageSize: typeof body.page_size === "number" ? body.page_size : rows.length,
+    count: typeof body.count === "number" ? body.count : null,
+  };
 }
 
 async function getPage(account: SusiiAccount, url: URL, signal: AbortSignal): Promise<Page> {
@@ -83,31 +92,31 @@ function productsUrl(baseUrl: string | undefined, account: SusiiAccount, params:
   return url;
 }
 
-/** Whole catalog, following the pages. */
+/** Whole catalog, page by page. Pages carry no link to the next one, only the total. */
 export async function fetchSusiiRows(baseUrl: string | undefined, account: SusiiAccount): Promise<SusiiRow[]> {
-  const first = productsUrl(baseUrl, account);
-  const rows: SusiiRow[] = [];
-  let url: URL | null = first;
-  for (let page = 0; url; page++) {
-    // An incomplete snapshot would delete the products of the missing pages.
-    if (page >= MAX_PAGES) throw new SourceError("El catálogo de Susii tiene demasiadas páginas.");
+  const rows = new Map<unknown, SusiiRow>();
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const url = productsUrl(baseUrl, account, {
+      page: String(page),
+      page_size: String(MAX_PAGE_SIZE),
+      // Stable order, so products created meanwhile do not hide others.
+      ordering: "-pk",
+    });
     const result = await getPage(account, url, AbortSignal.timeout(SYNC_TIMEOUT_MS));
-    rows.push(...result.rows);
-    if (!result.next) break;
-    const next: URL = new URL(result.next, first);
-    // Behind a proxy the API may report its links as http.
-    if (next.host !== first.host) throw new SourceError("Susii respondió con un formato que no reconocemos.");
-    next.protocol = first.protocol;
-    url = next;
+    for (const row of result.rows) rows.set(row.id, row);
+    const more = result.count === null ? result.rows.length > result.pageSize : rows.size < result.count;
+    if (!more) return [...rows.values()];
+    // An incomplete snapshot would delete the products of the missing pages.
+    if (result.rows.length === 0) throw new SourceError("Susii no devolvió el catálogo completo.");
   }
-  return rows;
+  throw new SourceError("El catálogo de Susii tiene demasiadas páginas.");
 }
 
 /** First page of a live query: `search` (code, alias and name) or an exact `code`. */
 export async function querySusiiRows(
   baseUrl: string | undefined,
   account: SusiiAccount,
-  params: { search: string } | { code: string },
+  params: ({ search: string } | { code: string }) & { page_size: string },
   signal: AbortSignal,
 ): Promise<SusiiRow[]> {
   return (await getPage(account, productsUrl(baseUrl, account, params), signal)).rows;
@@ -146,10 +155,16 @@ function readPath(row: SusiiRow, path: string): unknown {
   }, row);
 }
 
-// Numbers that are never a price or a stock.
-const IGNORED_FIELD = /(^|[._])(id|pk|code|alias|barcode|business|category|brand|unit|user|order|position|type)$/i;
+// Numbers that are never a price or a stock, such as `min_quantity`.
+const IGNORED_FIELD =
+  /(^|[._])(id|pk|code|alias|barcode|business|category|brand|unit|user|order|position|type)$|(^|[._])(min|max)_/i;
 
-/** Every numeric field of a product with its path, looking inside nested objects and lists. */
+/** What the store paid. Registers must never show it, so it cannot be picked as the price. */
+export function isPurchaseField(path: string): boolean {
+  return /cost|purchase|buy|compra/i.test(path);
+}
+
+/** Every numeric field a price or a stock can come from with its path, looking inside nested objects and lists. */
 export function numericFields(value: unknown, prefix = "", depth = 0): Record<string, number> {
   const fields: Record<string, number> = {};
   if (depth > 3 || typeof value !== "object" || value === null) return fields;
@@ -158,17 +173,15 @@ export function numericFields(value: unknown, prefix = "", depth = 0): Record<st
     const path = prefix ? `${prefix}.${key}` : String(key);
     const amount = toNumber(child);
     if (amount !== null) {
-      if (!IGNORED_FIELD.test(path)) fields[path] = amount;
+      if (!IGNORED_FIELD.test(path) && !isPurchaseField(path)) fields[path] = amount;
     } else Object.assign(fields, numericFields(child, path, depth + 1));
   }
   return fields;
 }
 
-const PURCHASE = /cost|purchase|buy|compra/i;
-
-/** Best guess for the admin to confirm; never a purchase price. */
+/** Best guess for the admin to confirm. */
 export function suggestFields(fields: string[]): { price: string | null; stock: string | null } {
-  const prices = fields.filter((field) => /price|precio/i.test(field) && !PURCHASE.test(field));
+  const prices = fields.filter((field) => /price|precio/i.test(field));
   return {
     price: prices.find((field) => /sale|sell|venta/i.test(field)) ?? prices[0] ?? null,
     stock: fields.find((field) => /stock|quantity|existenc/i.test(field)) ?? null,

@@ -28,9 +28,10 @@ const row = (id: number, code: string, alias: string, name: string, price: strin
   code,
   alias,
   name,
-  purchase_price: "1.00",
-  sale_price: price,
-  stock: "3.000",
+  buy_price: "1.00",
+  selling_price: price,
+  quantity: "3.000",
+  min_quantity: "9.000",
   is_active: true,
 });
 
@@ -66,11 +67,11 @@ beforeEach(() => {
         (!code || item.code === code),
     );
     const page = Number(url.searchParams.get("page") ?? 1);
-    const next = new URL(url);
-    next.searchParams.set("page", String(page + 1));
     return Response.json({
-      next: page * 2 < matches.length ? next.href : null,
-      results: matches.slice(page * 2 - 2, page * 2),
+      skipped_count: search !== undefined,
+      page_size: 2,
+      count: search === undefined ? matches.length : null,
+      results: matches.slice(page * 2 - 2, page * 2 + (search === undefined ? 0 : 1)),
     });
   });
 });
@@ -86,7 +87,7 @@ async function deliver(messages: IngestMessage[]) {
   await getQueueResult(batch, ctx);
 }
 
-const settings = { businessId: "1", priceField: "sale_price", stockField: "stock", timeoutMs: 500 };
+const settings = { businessId: "1", priceField: "selling_price", stockField: "quantity", timeoutMs: 500 };
 
 /** Owner connected to Susii, with its catalog already copied. */
 async function connectedOwner() {
@@ -125,17 +126,17 @@ describe("susii mapping", () => {
     const fields = numericFields({
       id: 5,
       code: "123",
-      purchase_price: "1.00",
+      buy_price: "1.00",
       prices: [{ id: 1, price: "2.50" }],
       stock: 4,
     });
-    expect(fields).toEqual({ purchase_price: 1, "prices.0.price": 2.5, stock: 4 });
+    expect(fields).toEqual({ "prices.0.price": 2.5, stock: 4 });
     expect(suggestFields(Object.keys(fields))).toEqual({ price: "prices.0.price", stock: "stock" });
-    expect(suggestFields(["purchase_price"])).toEqual({ price: null, stock: null });
+    expect(suggestFields(["weight"])).toEqual({ price: null, stock: null });
   });
 
   it("converts dollars to soles and skips prices it cannot convert", () => {
-    const mapping = { priceField: "sale_price", stockField: "stock", usdRate: null };
+    const mapping = { priceField: "selling_price", stockField: "quantity", usdRate: null };
     const withRate = { ...mapping, usdRate: 3.755 };
     const base = row(1, "A", "B", "Item", "10.50");
     expect(mapSusiiRow(base, mapping)).toMatchObject({ input: { price: 1050, alias: "B", externalId: "1" }, stock: 3 });
@@ -146,7 +147,7 @@ describe("susii mapping", () => {
     });
     expect(mapSusiiRow(base, withRate)?.input).toMatchObject({ price: 1050, priceUsd: null });
     expect(mapSusiiRow({ ...base, currency_code: "EUR" }, withRate)).toBeNull();
-    expect(mapSusiiRow({ ...base, sale_price: null }, withRate)).toBeNull();
+    expect(mapSusiiRow({ ...base, selling_price: null }, withRate)).toBeNull();
   });
 });
 
@@ -157,8 +158,8 @@ describe("connecting susii", () => {
       method: "POST",
       json: { businessId: "1", token: TOKEN },
     });
-    expect(preview).toMatchObject({ suggestedPriceField: "sale_price", suggestedStockField: "stock" });
-    expect(preview.products[0]).toMatchObject({ code: "ROD-018", values: { sale_price: 10.5 } });
+    expect(preview).toMatchObject({ suggestedPriceField: "selling_price", suggestedStockField: "quantity" });
+    expect(preview.products[0]).toMatchObject({ code: "ROD-018", values: { selling_price: 10.5 } });
 
     const wrong = await client.fetch("/v1/admin/connectors/susii/preview", {
       method: "POST",
@@ -183,6 +184,13 @@ describe("connecting susii", () => {
     ]);
     const trial = await getConnector(db, tenantId, onboarding.connectorId);
     expect(trial.status).toBe("paused");
+
+    // The purchase price can never become the price of the register.
+    const purchase = await client.fetch("/v1/admin/connectors/susii", {
+      method: "PUT",
+      json: { ...settings, priceField: "buy_price" },
+    });
+    expect(purchase.status).toBe(422);
 
     // Settings can change without typing the token again, on the same connector.
     await client.json("/v1/admin/connectors/susii", { method: "PUT", json: { ...settings, timeoutMs: 3000 } });
@@ -221,9 +229,9 @@ describe("live search", () => {
 
     catalog.push(row(4, "ROD-022", "PR-2077", "Plumilla 22", "32.00"));
     const second = catalog[1];
-    if (second) second.sale_price = "30.00";
+    if (second) second.selling_price = "30.00";
     const syncedAt = (await getConnector(db, tenantId, connector.id)).lastSyncAt;
-    // Only the first page (2 rows) of the source is used, so search precisely.
+    // Only the first page of the source is used, so search precisely.
     const added = await search(tenantId, "plumilla 22");
     const changed = await search(tenantId, "plumilla 20");
     expect(changed.result.products[0]?.price).toBe(3000);
@@ -279,7 +287,7 @@ describe("live search", () => {
 
   it("sells products in dollars at the admin's exchange rate, live and in the copy", async () => {
     const { client, tenantId, connector } = await connectedOwner();
-    Object.assign(catalog[2] as object, { currency_code: "USD", sale_price: "4.00" });
+    Object.assign(catalog[2] as object, { currency_code: "USD", selling_price: "4.00" });
     const saveRate = (usdRate: number) =>
       client.fetch("/v1/admin/connectors/susii", { method: "PUT", json: { ...settings, usdRate } });
     expect((await saveRate(375)).status).toBe(400);
@@ -304,7 +312,7 @@ describe("live search", () => {
     const { products } = await pullProducts(db, tenantId, { cursor: 0, limit: 1000 });
     const filter = products.find((item) => item.sku === "ROD-104");
     const third = catalog[2];
-    if (third) third.sale_price = "8.00";
+    if (third) third.selling_price = "8.00";
     const { queue } = createFakeQueue();
     const confirm = (tenant: string) =>
       liveProducts({ ...env, INGEST_QUEUE: queue }, db, tenant, [filter?.id ?? ""], () => {});
@@ -314,7 +322,7 @@ describe("live search", () => {
 
   it("does not empty the copy when the price field disappears", async () => {
     const { tenantId, connector } = await connectedOwner();
-    for (const item of catalog) Object.assign(item, { sale_price: undefined });
+    for (const item of catalog) Object.assign(item, { selling_price: undefined });
     const { queue, sent } = createFakeQueue();
     await expect(
       startConnectorSync({ ...env, INGEST_QUEUE: queue }, db, await getConnector(db, tenantId, connector.id)),

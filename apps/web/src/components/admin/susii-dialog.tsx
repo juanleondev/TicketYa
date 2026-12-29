@@ -48,7 +48,9 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
       const known = (field: string | null | undefined) => (field && data.fields.includes(field) ? field : null);
       setSample(data);
       setPriceField(known(settings?.priceField) ?? data.suggestedPriceField ?? "");
-      setStockField(settings ? (known(settings.stockField) ?? "") : (data.suggestedStockField ?? ""));
+      // "No mostrar" is kept; a field that is no longer offered goes back to the suggested one.
+      const hidden = settings !== null && settings.stockField === null;
+      setStockField(hidden ? "" : (known(settings?.stockField) ?? data.suggestedStockField ?? ""));
     },
     onError: (error) => toast.error(apiErrorMessage(error, "No se pudo conectar con Susii.")),
   });

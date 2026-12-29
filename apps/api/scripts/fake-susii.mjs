@@ -8,7 +8,6 @@
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.PORT ?? 8799);
-const PAGE_SIZE = 10;
 
 const startingCatalog = [
   ["ROD-014", "PR-1898", 'Plumilla limpiaparabrisas 14"', "STP", "9.00", 6],
@@ -40,9 +39,12 @@ function product(id, code, alias, name, brand, price, stock) {
     alias,
     name,
     brand: { id, name: brand },
-    purchase_price: (Number(price) * 0.6).toFixed(2),
-    sale_price: price,
-    stock: `${stock}.000`,
+    currency_code: "PEN",
+    buy_price: (Number(price) * 0.6).toFixed(4),
+    selling_price: Number(price).toFixed(4),
+    includes_tax: true,
+    min_quantity: null,
+    quantity: `${stock}.0000000000`,
     is_active: true,
   };
 }
@@ -69,7 +71,7 @@ createServer(async (request, response) => {
     }
     if (params.has("delay")) delay = Number(params.get("delay"));
     const known = catalog.find((item) => item.code === params.get("code"));
-    if (known) known.sale_price = params.get("price");
+    if (known) known.selling_price = params.get("price");
     if (params.has("add")) {
       const code = params.get("add");
       catalog.push(product(catalog.length + 1, code, code, params.get("name"), "NGK", params.get("price"), 12));
@@ -90,12 +92,13 @@ createServer(async (request, response) => {
       (!params.has("code") || item.code === params.get("code")),
   );
   const page = Number(params.get("page") ?? 1);
-  const end = page * PAGE_SIZE;
-  const next = new URL(url);
-  next.searchParams.set("page", String(page + 1));
+  const size = Math.min(Number(params.get("page_size") ?? 25), 100);
+  // Searches skip the count and return one more row when there is another page.
+  const counted = !params.has("search");
   send(200, {
-    count: matches.length,
-    next: end < matches.length ? next.href : null,
-    results: matches.slice(end - PAGE_SIZE, end),
+    skipped_count: !counted,
+    page_size: size,
+    count: counted ? matches.length : null,
+    results: matches.slice((page - 1) * size, page * size + (counted ? 0 : 1)),
   });
 }).listen(PORT, () => console.log(`Fake Susii API on http://localhost:${PORT}`));

@@ -27,7 +27,7 @@ test("the POS searches Susii first and falls back to its copy", async ({ page },
   await expect(page.getByText(/Susii rechazó el token/)).toBeVisible();
   await dialog.getByLabel("Token").fill("demo-token");
   await dialog.getByRole("button", { name: "Probar conexión" }).click();
-  await expect(dialog.getByLabel("Precio de venta")).toHaveValue("sale_price");
+  await expect(dialog.getByLabel("Precio de venta")).toHaveValue("selling_price");
   await dialog.getByLabel(/Tipo de cambio/).fill("3.75");
   await dialog.getByRole("button", { name: "Conectar", exact: true }).click();
   await expect(page.getByText("16 recibidos")).toBeVisible({ timeout: 60_000 });

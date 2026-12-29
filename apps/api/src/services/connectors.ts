@@ -12,7 +12,14 @@ import {
 } from "@ticketya/shared";
 import { and, desc, eq, gt, isNull, lte, or } from "drizzle-orm";
 import { getCatalogProvider, ProviderNotConfiguredError, type SourceEnv } from "../connectors";
-import { hasPrice, numericFields, sampleSusii, suggestFields, susiiCurrency } from "../connectors/susii";
+import {
+  hasPrice,
+  isPurchaseField,
+  numericFields,
+  sampleSusii,
+  suggestFields,
+  susiiCurrency,
+} from "../connectors/susii";
 import { openSusiiConfig } from "../connectors/susii-provider";
 import { chunk } from "../lib/chunk";
 import { fail } from "../lib/errors";
@@ -176,7 +183,10 @@ export async function previewSusii(
 ): Promise<SusiiPreviewResponse> {
   const token = await susiiToken(env, tenantId, input.token, await findSusii(db, tenantId));
   const { rows } = await sampleSusii(env.SUSII_API_URL, { businessId: input.businessId, token });
-  const sample = rows.slice(0, 5).map((row) => ({
+  // Dollar prices, if any, must be in the sample: they show whether the exchange rate is right.
+  const dollars = rows.filter((row) => susiiCurrency(row) === "USD").slice(0, 2);
+  const others = rows.filter((row) => !dollars.includes(row)).slice(0, 5 - dollars.length);
+  const sample = [...others, ...dollars].map((row) => ({
     name: String(row.name ?? "Sin nombre"),
     code: row.code == null ? null : String(row.code),
     currency: susiiCurrency(row),
@@ -197,6 +207,7 @@ export async function saveSusiiConnector(
   tenantId: string,
   input: SaveSusiiConnectorRequest,
 ): Promise<AdminConnector> {
+  if (isPurchaseField(input.priceField)) fail(422, "Ese es el precio de compra. Elige el precio de venta.");
   const existing = await findSusii(db, tenantId);
   const token = await susiiToken(env, tenantId, input.token, existing);
   const { authScheme, rows } = await sampleSusii(env.SUSII_API_URL, { businessId: input.businessId, token });
