@@ -36,7 +36,7 @@ export const salePaymentSchema = z.object({
   id: z.uuid(),
   kind: z.enum(["cash", "wallet", "card", "transfer", "other"]),
   /** Name of the method at the store, e.g. "Yape". */
-  methodName: z.string().max(200),
+  methodName: z.string(),
   amount: centsSchema,
   /** Operation number, if the seller recorded it. */
   reference: z.string().max(64).nullable(),

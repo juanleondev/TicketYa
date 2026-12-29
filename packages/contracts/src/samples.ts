@@ -260,6 +260,19 @@ export const samples = {
     },
   },
 
+  /** Voided in the ERP; the customer never asked for a document. */
+  saleVoidedWithoutDocument: {
+    ...envelope(10, "2026-12-05T15:00:00.000Z"),
+    type: "document.status",
+    data: {
+      saleNoteId: PLAIN_SALE,
+      revision: 1,
+      document: null,
+      void: { requestId: null, state: "accepted", reason: null },
+      creditNotes: [],
+    },
+  },
+
   /** The sale reached the ERP but its RUC is wrong. */
   receiptInReview: {
     ...envelope(9, "2026-12-02T15:00:40.000Z"),

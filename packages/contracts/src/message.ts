@@ -30,7 +30,7 @@ const envelopeSchema = z.object({
   type: z.string(),
   version: z.number().int().positive(),
   tenantId: idSchema,
-  /** When it happened, not when it was sent. */
+  /** When the sender recorded it, not when it was sent. A sale's own date is its `issuedAt`. */
   occurredAt: timestampSchema,
   data: z.unknown(),
 });
@@ -77,7 +77,11 @@ function describe(error: z.ZodError): string {
  */
 export function parseMessage(input: unknown): Message {
   const envelope = envelopeSchema.safeParse(input);
-  if (!envelope.success) throw new ContractError("invalid_envelope", `Invalid message: ${describe(envelope.error)}`);
+  if (!envelope.success) {
+    const readable = z.object({ id: z.uuid() }).safeParse(input);
+    const messageId = readable.success ? readable.data.id : null;
+    throw new ContractError("invalid_envelope", `Invalid message: ${describe(envelope.error)}`, messageId);
+  }
   const { id, type, version, data } = envelope.data;
 
   if (!Object.hasOwn(messageSchemas, type)) {

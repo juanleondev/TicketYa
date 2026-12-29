@@ -61,12 +61,21 @@ describe("envelope", () => {
     expect(error.message).toContain(field);
   });
 
+  it("keeps the id of a message whose envelope is wrong, so it can be answered", () => {
+    expect(failure({ ...sale, tenantId: "" }).messageId).toBe(sale.id);
+    expect(failure({ ...sale, id: "x" }).messageId).toBeNull();
+  });
+
   it.each([null, undefined, "text", [], {}])("rejects %j", (input) => {
     expect(failure(input).code).toBe("invalid_envelope");
   });
 });
 
 describe("catalog", () => {
+  it("always gives a cursor, or the next sync would start over", () => {
+    expect(failure(withData(samples.catalogChanges, { cursor: null })).code).toBe("invalid_data");
+  });
+
   it("never carries a cost, even if the sender includes one", () => {
     const [product] = samples.catalogChanges.data.products;
     const message = createMessage(
@@ -155,6 +164,10 @@ describe("sale issued", () => {
     expect(error.message).toContain(`${path}:`);
   });
 
+  it("accepts names of any length, as TicketYa does", () => {
+    expect(() => parseMessage(withData(sale, { seller: { id: "s", name: "a".repeat(1000) } }))).not.toThrow();
+  });
+
   it("accepts a wrong RUC, so the sale reaches the ERP's review instead of being lost", () => {
     const customer = { docType: "ruc", docNumber: "123", name: null };
     expect(parseMessage(withData(sale, { customer })).data).toMatchObject({ customer });
@@ -180,6 +193,12 @@ describe("document status", () => {
     ["a rejected void without a reason", { void: { requestId: null, state: "rejected", reason: null } }],
     ["a public PDF link", { document: { ...document, pdfPath: "https://files.example/1.pdf" } }],
     ["a PDF path to another host", { document: { ...document, pdfPath: "//files.example/1.pdf" } }],
+    ["a PDF path with a backslash", { document: { ...document, pdfPath: "/\\files.example/1.pdf" } }],
+    ["a PDF path that climbs", { document: { ...document, pdfPath: "/v1/../admin" } }],
+    [
+      "a void sale whose document is still valid",
+      { void: { requestId: null, state: "accepted", reason: null }, creditNotes: [] },
+    ],
   ])("rejects %s", (_name, change) => {
     expect(failure(withData(status, change)).code).toBe("invalid_data");
   });

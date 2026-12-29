@@ -9,8 +9,8 @@ export const timestampSchema = z.iso.datetime({ offset: true });
 /** TicketYa ids that are not always UUIDs (tenant, store, register, user). */
 export const idSchema = z.string().min(1).max(128);
 
-/** Id and the name it had when the message was built, so it can be shown without asking for it. */
-export const namedRefSchema = z.object({ id: idSchema, name: z.string().max(300) });
+/** Id and the name it had when the message was built. No length limit: TicketYa has none for people's names. */
+export const namedRefSchema = z.object({ id: idSchema, name: z.string() });
 
 /** Only the SUNAT documents a sale can ask for. */
 export const documentTypeSchema = z.enum(["boleta", "factura"]);

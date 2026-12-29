@@ -60,8 +60,8 @@ export type CatalogLookupRequest = z.infer<typeof catalogLookupRequestSchema>;
 /** `catalog.changes` v1: one page of changes. */
 export const catalogChangesV1Schema = z.object({
   products: z.array(catalogProductSchema).max(500),
-  /** Opaque: store it and send it back in the next request. */
-  cursor: z.string().min(1).max(200).nullable(),
+  /** Opaque: store it and send it back in the next request. Without changes, the one of the request. */
+  cursor: z.string().min(1).max(200),
   hasMore: z.boolean(),
 });
 export type CatalogChangesV1 = z.infer<typeof catalogChangesV1Schema>;

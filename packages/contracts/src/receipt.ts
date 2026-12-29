@@ -3,7 +3,8 @@ import { z } from "zod";
 
 /**
  * `message.receipt` v1: the other side stored the message, so its sender can
- * stop sending it. A message without a receipt is sent again.
+ * stop sending it. A message without a receipt is sent again, and a repeated
+ * message is answered again. A receipt itself is never answered nor sent again.
  */
 export const receiptV1Schema = z
   .object({

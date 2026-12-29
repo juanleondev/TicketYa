@@ -13,13 +13,14 @@ export const documentStateSchema = z.enum(["pending", "in_review", "accepted", "
 export type DocumentState = z.infer<typeof documentStateSchema>;
 
 /**
- * Path of the PDF in `erp-api`. Not a full link: TicketYa checks who asks and
- * reads the file through the service binding, so no public URL exists.
+ * Path of the PDF in the ERP, served only through the named `WorkerEntrypoint`,
+ * never as a public route. TicketYa checks who asks and reads the file through
+ * the service binding, so no public URL exists.
  */
 const pdfPathSchema = z
   .string()
   .max(300)
-  .regex(/^\/(?!\/)/, "Must be a path that starts with a single /");
+  .regex(/^(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$/, "Must be a path, not a link");
 
 const numberFields = {
   /** SUNAT series, e.g. `F001`. Null until the document gets its number. */
@@ -58,17 +59,23 @@ export const documentStatusV1Schema = z
     saleNoteId: z.uuid(),
     /** Grows by at least 1 with every change of anything below, per sale. */
     revision: z.number().int().positive(),
-    document: z.object({
-      id: z.uuid(),
-      type: documentTypeSchema,
-      ...numberFields,
-      state: documentStateSchema,
-      /** Why it was rejected or is in review, in Spanish: the user reads it. */
-      reason: z.string().max(1000).nullable(),
-      /** Text of the QR code of the printed document. */
-      qrText: z.string().max(500).nullable(),
-      issuedAt: timestampSchema.nullable(),
-    }),
+    /**
+     * The live document. Null when the sale has none, e.g. it was voided and
+     * never asked for one. Its id changes when a new document replaces a rejected one.
+     */
+    document: z
+      .object({
+        id: z.uuid(),
+        type: documentTypeSchema,
+        ...numberFields,
+        state: documentStateSchema,
+        /** Why it was rejected or is in review, in Spanish: the user reads it. */
+        reason: z.string().max(1000).nullable(),
+        /** Text of the QR code of the printed document. */
+        qrText: z.string().max(500).nullable(),
+        issuedAt: timestampSchema.nullable(),
+      })
+      .nullable(),
     /**
      * Void of the whole sale, by voiding the document or with a credit note for
      * its full amount. Null when nobody asked for one. A partial credit note
@@ -78,21 +85,29 @@ export const documentStatusV1Schema = z
     creditNotes: z.array(creditNoteStatusSchema).max(100),
   })
   .superRefine((status, ctx) => {
-    const { document } = status;
     const issue = (path: string[], message: string) => ctx.addIssue({ code: "custom", path, message });
-    const issued = ["accepted", "rejected", "voided"].includes(document.state);
+    if (status.void?.state === "rejected" && !status.void.reason) {
+      issue(["void", "reason"], "Required when the void is rejected");
+    }
+
+    const { document } = status;
+    if (!document) return;
+    const isVoid = status.void?.state === "accepted";
     if ((document.series === null) !== (document.number === null)) {
       issue(["document", "number"], "Series and number go together");
     }
-    if (issued && document.number === null) issue(["document", "number"], `Required when ${document.state}`);
+    if (["accepted", "rejected", "voided"].includes(document.state) && document.number === null) {
+      issue(["document", "number"], `Required when ${document.state}`);
+    }
     if (["rejected", "in_review"].includes(document.state) && !document.reason) {
       issue(["document", "reason"], `Required when ${document.state}`);
     }
-    if (["voided", "cancelled"].includes(document.state) && status.void?.state !== "accepted") {
+    if (["voided", "cancelled"].includes(document.state) && !isVoid) {
       issue(["void"], `Must be accepted when the document is ${document.state}`);
     }
-    if (status.void?.state === "rejected" && !status.void.reason) {
-      issue(["void", "reason"], "Required when the void is rejected");
+    // Otherwise the sale would be void in TicketYa with its document still valid at SUNAT.
+    if (document.state === "accepted" && isVoid && !status.creditNotes.some((note) => note.state === "accepted")) {
+      issue(["creditNotes"], "Needs an accepted credit note when the sale is void and its document is not");
     }
   });
 export type DocumentStatusV1 = z.infer<typeof documentStatusV1Schema>;
