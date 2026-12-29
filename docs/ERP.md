@@ -112,22 +112,25 @@ Rules:
 | ----------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Products, prices, stock                         | ERP → TicketYa | TicketYa asks through a service binding: changes since a cursor, a full copy at night, and the current data of a product when it is opened |
 | Sale issued, sale voided, free-text item linked | TicketYa → ERP | `domain_event` outbox → Queue → ERP                                                                                                        |
-| Document status, receipts                       | ERP → TicketYa | Outbox → Queue → TicketYa                                                                                                                  |
+| Document status                                 | ERP → TicketYa | Outbox → Queue → TicketYa                                                                                                                  |
+| Receipt of a message                            | Both ways      | Straight to the queue                                                                                                                      |
 
 - Every message has an id, a type, a version, the tenant and a time. A message
   built from an outbox row uses the row's id, so sending it again keeps the id.
 - **Delivery is at least once and unordered.** The receiver stores the id in the
   same transaction as its effect and does not apply it twice. Repeats can also have
-  different ids, so a sale is recorded once and voided once per sale note id.
+  different ids, so a sale is recorded once, and voided once unless the earlier void was refused.
 - **One live document at most per sale note.** A new one may only replace one that SUNAT
-  rejected, whose number is used up, and does not move stock again.
+  rejected, that missed its deadline or that was formally replaced. It takes over the old
+  one's debt and payments and does not move stock again. Which cases allow it is decided in
+  `docs/erp/einvoicing.md`.
 - A void or a link that arrives before its sale is kept and applied when the sale arrives.
 - **Older news never replaces newer.** Two different messages about the same thing can
   arrive in the wrong order: a document accepted, then pending; a free-text item linked to
   product B, then to A. The receiver keeps the revision or time of the last one it applied
   and ignores anything older. Changing or removing a link reverses the earlier stock
-  movement. Voiding a sale also reverses the movements of its links, and linking an item of
-  a voided sale moves no stock.
+  movement. Voiding a sale also reverses the movements of its links, and adding, changing or
+  removing a link of a voided sale moves no stock.
 - **The outbox guarantees delivery, not the queue.** Queues lose what they hold after 24
   hours on the Workers Free plan (14 days at most on Paid), dead-letter queues included.
   So an outbox row counts as delivered only when the other side **confirms** it with a
@@ -140,12 +143,14 @@ Rules:
 - A message that cannot be processed never blocks the next one. The ERP keeps it in a
   review list with its reason and says so in the receipt. If the ERP or Neon is down, the
   sender still has the row, unconfirmed, and shows it.
-- **Only sales issued after the ERP was enabled for their branch are sent.**
-  `domain_event` already holds every past sale of every tenant, never marked as published;
-  sending those would take their stock out again. Voids and links of a sale that was not
-  sent are not sent either: TicketYa tells the user to adjust the stock in the ERP. A sale
-  issued before that moment but received after it is shown for someone to decide, never
-  skipped in silence: it may have been offline, or the register's clock may be wrong.
+- **Sales from before the ERP was enabled for their branch are not sent.** `domain_event`
+  already holds every past sale of every tenant, never marked as published; sending those
+  would take their stock out again. The cut-off uses the time TicketYa **received** the sale,
+  not the register's clock. A sale received later but issued earlier is shown for someone to
+  decide, never skipped in silence: it may have been offline, or that clock may be wrong.
+- Voids and links of a sale that was not sent are not sent either. For a void, TicketYa tells
+  the user to enter the returned goods in the ERP. A link needs nothing: those goods had left
+  before the opening count.
 - A sale line carries the ERP's product id (`product.external_id` in TicketYa). A line of a
   product that came from another source goes to the ERP's review list.
 - The catalog cursor must be safe with concurrent writes: in Postgres a change with a lower
@@ -165,13 +170,13 @@ Rules:
 
 ### When something is down
 
-| Down                  | What still works                                                                                        | What waits, and what recovers it                                                            |
-| --------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Internet at the store | Selling from the register's copy, printing the sale note                                                | Sale notes wait in the register's outbox. Documents are issued after reconnecting.          |
-| TicketYa API          | The register sells as if it were offline. The ERP works for users already checked, for at most a minute | New ERP sign-ins and session checks fail closed                                             |
-| ERP API               | Selling, searching the copy, everything in TicketYa                                                     | Live stock says "sin confirmar". Sales wait in the outbox and the queue.                    |
-| Neon                  | The same as with the ERP down                                                                           | ERP screens show an error; nothing is half written. Sales are sent again later.             |
-| PSE or SUNAT          | Everything. Documents get their number and stock moves                                                  | The document stays "pendiente" and is retried. Users are alerted before the legal deadline. |
+| Down                  | What still works                                                                                                 | What waits, and what recovers it                                                            |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Internet at the store | Selling from the register's copy, printing the sale note                                                         | Sale notes wait in the register's outbox. Documents are issued after reconnecting.          |
+| TicketYa API          | The register sells as if it were offline. The ERP works for users already checked, for at most a minute          | New ERP sign-ins and session checks fail closed                                             |
+| ERP API               | Selling, searching the copy, everything in TicketYa                                                              | Live stock says "sin confirmar". Sales wait in the outbox and the queue.                    |
+| Neon                  | The same as with the ERP down                                                                                    | ERP screens show an error; nothing is half written. Sales are sent again later.             |
+| PSE or SUNAT          | Everything except despatch guides: goods wait for SUNAT's acceptance. Documents get their number and stock moves | The document stays "pendiente" and is retried. Users are alerted before the legal deadline. |
 
 The register never waits for the ERP to finish a sale.
 
@@ -194,8 +199,14 @@ These rules apply to every ERP pull request.
 - Tests create their own database and drop it, instead of deleting rows.
 - TicketYa code touched for the ERP does not add hard deletes of business data.
 - Our own daily backup, with a restore test, does not depend on the Neon plan.
-- After restoring a backup, TicketYa sends again every row since that backup, confirmed or
-  not, and each series continues after the last number the PSE has.
+- **Restoring a backup is more than loading it.** The steps, to be written and tested with
+  the backup task (A8):
+  1. Bring back from the PSE, and from TicketYa's copies, the documents issued since the
+     backup and attach them to their sales, so that no sale gets a second document.
+  2. TicketYa sends again every row that was not confirmed before the backup was taken.
+  3. Series, status revisions and catalog versions continue above the highest value known
+     to the PSE or TicketYa. Document numbers typed in the ERP may be missing from both:
+     leave a gap.
 
 ## 6. Sign-in shared by both products
 
@@ -252,7 +263,9 @@ Notes for A6:
 - **Ids**: UUIDv7. `tenant_id text` on every table. Parents have
   `unique (tenant_id, id)` and children reference `(tenant_id, parent_id)`, so a reference
   to another tenant's row is impossible. That does not protect reads: **every query filters
-  by tenant and leaves out deleted rows**, and is tested with two tenants.
+  by tenant**, and is tested with two tenants. Lists and pickers leave out deleted rows; the
+  catalog feed, history and lookups by id include them, or a deleted product would stay on
+  sale at the registers.
 - **Amounts**: `numeric`, never floats. Totals have 2 decimals, unit prices and costs 7,
   quantities 4. Arithmetic goes through one shared decimal helper. Messages carry integer
   céntimos for amounts that come from TicketYa.
