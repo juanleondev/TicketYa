@@ -149,12 +149,15 @@ Rules:
   not the register's clock. A sale received later but issued earlier is shown for someone to
   decide, never skipped in silence: it may have been offline, or that clock may be wrong.
   While it waits for that decision, its voids and links wait with it.
+  A branch is enabled **before** its opening count starts, so that no sale falls in between.
 - Voids and links of a sale left out for good are not sent. For a void, TicketYa tells
-  the user to enter the returned goods in the ERP. A link needs nothing: those goods had left
+  the user to enter the goods in the ERP if they came back after the opening count. A link needs nothing: those goods had left
   before the opening count.
-- **A count settles everything that left before it.** A sale, a link or a link change that
-  arrives after its product was counted, for goods sold before that count, is recorded
-  without changing the counted balance. Otherwise those goods would leave twice.
+- **A count already includes every movement of goods that happened before it.** Whatever the
+  ERP applies after a count (a late sale, a link, a void, a line solved in review) changes the
+  counted balance only if the goods left or came back after the count, whenever the message
+  arrived. The register's clock alone never decides that: doubtful cases are listed for
+  someone to confirm. The method is designed with the counts (task C4).
 - A sale line carries the ERP's product id (`product.external_id` in TicketYa). A line of a
   product that came from another source goes to the ERP's review list.
 - The catalog cursor must be safe with concurrent writes: in Postgres a change with a lower
