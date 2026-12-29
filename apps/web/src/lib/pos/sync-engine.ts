@@ -34,13 +34,11 @@ export interface SyncState {
   lastError: string | null;
   /** The server rejected the device token (re-activation needed). */
   unauthorized: boolean;
-  /** An admin deactivated the register: it sends what it has but must not sell. */
-  deactivated: boolean;
 }
 
 const CATALOG_PAGE_SIZE = 500;
 
-let state: SyncState = { running: false, lastError: null, unauthorized: false, deactivated: false };
+let state: SyncState = { running: false, lastError: null, unauthorized: false };
 const listeners = new Set<() => void>();
 
 function setState(patch: Partial<SyncState>) {
@@ -59,9 +57,7 @@ export function getSyncState(): SyncState {
 
 /** Forgets the outcome of earlier runs, e.g. after the device was activated again. */
 export function resetSyncState(): void {
-  if (state.lastError !== null || state.unauthorized || state.deactivated) {
-    setState({ lastError: null, unauthorized: false, deactivated: false });
-  }
+  if (state.lastError !== null || state.unauthorized) setState({ lastError: null, unauthorized: false });
 }
 
 /** The note as the API expects it, without device-only fields. */
@@ -186,6 +182,7 @@ async function pullBootstrap(): Promise<Omit<PosBootstrapResponse, "sellers" | "
     await localDb.paymentMethods.bulkPut(paymentMethods);
     await setMeta("bootstrap", bootstrap);
     await setMeta("bootstrapAt", requestedAt);
+    await localDb.meta.delete("deactivated");
   });
   return bootstrap;
 }
@@ -237,6 +234,13 @@ function errorStatus(error: unknown): number | undefined {
   return error instanceof PushHttpError ? error.status : apiErrorStatus(error);
 }
 
+/** A 403 answered by the API itself, not by a proxy in front of it. */
+function isDeactivatedError(error: unknown): boolean {
+  if (apiErrorStatus(error) !== 403) return false;
+  const data = (error as { detail?: { data?: { error?: unknown } } }).detail?.data;
+  return typeof data?.error === "string";
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof PushHttpError ? error.message : apiErrorMessage(error, "No se pudo sincronizar.");
 }
@@ -257,7 +261,6 @@ async function syncOnce(): Promise<void> {
   if (typeof navigator !== "undefined" && !navigator.onLine) return;
   setState({ running: true });
   let firstError: unknown = null;
-  let deactivated = false;
   try {
     // A failed push (e.g. server error) must not stop the other push or the device from
     // receiving catalog updates.
@@ -280,10 +283,15 @@ async function syncOnce(): Promise<void> {
       firstError ??= error;
     }
     // The pushes above still work for a deactivated register; the bootstrap answers 403.
-    const bootstrap = await pullBootstrap().catch((error) => {
-      deactivated = errorStatus(error) === 403;
-      throw error;
+    const bootstrap = await pullBootstrap().catch(async (error) => {
+      if (!isDeactivatedError(error)) throw error;
+      await setMeta("deactivated", true);
+      return null;
     });
+    if (!bootstrap) {
+      setState({ running: false, lastError: firstError ? errorMessage(firstError) : null, unauthorized: false });
+      return;
+    }
     await pullCatalog();
     await syncLogo(bootstrap.settings).catch((error) => console.warn("Logo download failed", error));
     await setMeta("lastSyncAt", new Date().toISOString());
@@ -294,7 +302,6 @@ async function syncOnce(): Promise<void> {
     running: false,
     lastError: firstError ? errorMessage(firstError) : null,
     unauthorized: firstError !== null && errorStatus(firstError) === 401,
-    deactivated,
   });
 }
 

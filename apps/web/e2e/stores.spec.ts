@@ -113,6 +113,8 @@ test("a register deactivated while offline sends its sales and then stops sellin
   await page.context().setOffline(true);
   await sell(page, "Offline hinge", "9.00", "NV01-00000001");
   await expect(page.getByText("1 nota pendiente")).toBeVisible();
+  // A second customer is being served when the register goes off.
+  await addFreeItem(page, "Held hinge", "4.00");
 
   // The owner deactivates the register from another computer.
   const office = await browser.newPage();
@@ -127,12 +129,28 @@ test("a register deactivated while offline sends its sales and then stops sellin
   await expect(register).toContainText("Inactiva");
 
   await page.context().setOffline(false);
+  await expect(page.getByText("Termina esta venta.")).toBeVisible({ timeout: 30_000 });
+  const payment = await openPayment(page);
+  await payment.getByRole("button", { name: "Emitir nota de venta" }).click();
   await expect(page.getByRole("heading", { name: "Esta caja está desactivada" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Todas sus ventas y movimientos ya se enviaron.")).toBeVisible();
+  // History stays readable, and a failed sync does not bring the sale screen back.
+  await page.getByRole("navigation", { name: "Caja" }).getByRole("link", { name: "Historial" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Historial de notas" })).toBeVisible();
+  await page.route("**/api/v1/pos/**", (route) => route.abort());
+  await page.getByRole("navigation", { name: "Caja" }).getByRole("link", { name: "Vender" }).click();
+  await page.getByRole("button", { name: "Reintentar" }).click();
+  await expect(page.getByText("Error al sincronizar")).toBeAttached();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Esta caja está desactivada" })).toBeVisible();
+  await page.unroute("**/api/v1/pos/**");
+
   // A reload: the panel keeps the list it loaded before for a few seconds.
   await openAdminSection(office, "Notas de venta");
   await office.reload();
-  await expect(office.getByRole("row", { name: /NV01-00000001/ })).toBeVisible();
+  for (const number of [1, 2]) {
+    await expect(office.getByRole("row", { name: new RegExp(`NV01-0000000${number}`) })).toBeVisible();
+  }
 
   // Reactivated, the same device sells again without activating it.
   await openAdminSection(office, "Cajas");

@@ -19,11 +19,11 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { useDeviceRegistration } from "@/lib/device";
 import {
   useBootstrap,
+  useDeactivated,
   useOnline,
-  usePendingCashCount,
-  usePendingCount,
   useSyncScheduler,
   useSyncState,
+  useUnsentCounts,
 } from "@/lib/pos/hooks";
 import { runSync } from "@/lib/pos/sync-engine";
 import { cn } from "@/lib/utils";
@@ -60,17 +60,17 @@ function RegisteredPos({ children }: { children: ReactNode }) {
   useSyncScheduler();
   const bootstrap = useBootstrap();
   const sync = useSyncState();
+  const deactivated = useDeactivated();
 
-  if (bootstrap === undefined) {
+  if (bootstrap === undefined || deactivated === undefined) {
     return (
       <CenteredScreen>
         <LoaderCircle className="size-8 animate-spin text-muted-foreground" aria-label="Cargando" />
       </CenteredScreen>
     );
   }
+  if (bootstrap === null && deactivated) return <DeactivatedScreen />;
   if (bootstrap === null) return sync.unauthorized ? <UnauthorizedScreen /> : <PreparingScreen />;
-
-  if (sync.deactivated) return <DeactivatedScreen />;
 
   // A rejected token only stops syncing: the seller, the cart in progress and
   // issuing notes (Dexie only) keep working, and the notes wait in the outbox.
@@ -79,8 +79,8 @@ function RegisteredPos({ children }: { children: ReactNode }) {
       <PrintProvider>
         <div className="flex min-h-dvh flex-col">
           <PosHeader businessName={bootstrap.settings.businessName} registerName={bootstrap.register.name} />
-          {sync.unauthorized && <UnauthorizedBanner />}
-          {children}
+          {sync.unauthorized && !deactivated && <UnauthorizedBanner />}
+          {deactivated ? <DeactivatedContent>{children}</DeactivatedContent> : children}
         </div>
       </PrintProvider>
     </PosSessionProvider>
@@ -179,8 +179,8 @@ function UnauthorizedScreen() {
       <div className="max-w-md space-y-2">
         <h1 className="font-semibold text-2xl">Este dispositivo ya no está autorizado</h1>
         <p className="text-muted-foreground">
-          La caja fue desactivada o se activó en otro dispositivo. Pide a un administrador que la active de nuevo en
-          este equipo. Las notas pendientes se guardan y se enviarán al reactivarla.
+          La caja se activó en otro dispositivo. Pide a un administrador que la active de nuevo en este equipo. Las
+          notas pendientes se guardan y se enviarán al reactivarla.
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-3">
@@ -195,12 +195,33 @@ function UnauthorizedScreen() {
   );
 }
 
-/** An admin turned the register off: selling on would create notes nobody expects. */
+/**
+ * An admin turned the register off. A sale already in the cart can be finished (the customer may
+ * have paid); then there is no selling. History and cash stay readable.
+ */
+function DeactivatedContent({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const { cart } = usePosSession();
+  if (pathname === "/pos" && cart.items.length === 0) return <DeactivatedScreen />;
+  return (
+    <>
+      <Alert className="rounded-none border-x-0 border-t-0 bg-warning/15 text-warning">
+        <ShieldAlert aria-hidden />
+        <AlertTitle>Esta caja está desactivada</AlertTitle>
+        <AlertDescription className="text-warning">
+          {pathname === "/pos"
+            ? "Termina esta venta. Después no podrás hacer otra hasta que un administrador la reactive."
+            : "Puedes revisar lo registrado, pero no vender hasta que un administrador la reactive."}
+        </AlertDescription>
+      </Alert>
+      {children}
+    </>
+  );
+}
+
 function DeactivatedScreen() {
   const { running } = useSyncState();
-  const notes = usePendingCount();
-  const movements = usePendingCashCount();
-  const pending = notes + movements;
+  const unsent = useUnsentCounts();
 
   return (
     <CenteredScreen>
@@ -209,12 +230,16 @@ function DeactivatedScreen() {
       </span>
       <div className="max-w-md space-y-2">
         <h1 className="font-semibold text-2xl">Esta caja está desactivada</h1>
-        <p className="text-muted-foreground">
-          {pending === 0
-            ? "Todas sus ventas y movimientos ya se enviaron."
-            : `Quedan ${pending} registros por enviar: están guardados aquí y se enviarán cuando haya conexión.`}{" "}
-          Para volver a vender, un administrador debe reactivarla desde Cajas.
-        </p>
+        {unsent && unsent.pending > 0 ? (
+          <p>Por enviar: {unsent.pending}. Están guardados aquí y se enviarán cuando haya conexión.</p>
+        ) : null}
+        {unsent && unsent.rejected > 0 ? (
+          <p className="text-destructive">Rechazados: {unsent.rejected}. Revísalos en Historial y en Caja.</p>
+        ) : null}
+        {unsent && unsent.pending + unsent.rejected === 0 ? (
+          <p>Todas sus ventas y movimientos ya se enviaron.</p>
+        ) : null}
+        <p className="text-muted-foreground">Para volver a vender, un administrador debe reactivarla desde Cajas.</p>
       </div>
       <div className="flex flex-wrap justify-center gap-3">
         <Link href="/admin/registers" className={cn(buttonVariants({ size: "lg" }), "h-12 px-6 text-base")}>

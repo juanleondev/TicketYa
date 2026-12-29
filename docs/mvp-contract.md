@@ -244,7 +244,7 @@ Semantic search errors are logged and return `{ available: true, productIds: [] 
 - `local-db.ts` (Dexie version 3): tables `products`, `saleNotes`, `outbox`,
   `meta`, `sellers`, `paymentMethods`, `vouchers` (photos taken on the register,
   attached to a note when it is issued and deleted once uploaded by the sync engine); typed `meta` keys via `MetaValues`
-  (`device`, `catalogCursor`, `lastNumber`, `bootstrap`, `logo`, `lastSyncAt`)
+  (`device`, `catalogCursor`, `lastNumber`, `bootstrap`, `logo`, `lastSyncAt`, `deactivated`)
   with `getMeta` / `setMeta`. The POS agent may add tables/indexes in a new
   Dexie version but must keep the `device` meta entry shape used by `device.ts`.
 - Numbering: next number = max(`meta.lastNumber`, highest local note of the

@@ -256,7 +256,8 @@ Risks found while building the MVP:
    attempt limit, server-side verification when online. Decide before the
    production launch.
 7. **Device token lifecycle** — the token lives in the browser's IndexedDB and
-   is cut off by re-activating or deactivating the register from Cajas.
+   is cut off by activating the register on another device. A deactivated register
+   can only send what it already recorded.
 8. **Synchronous Excel export** — exports are built inside one Worker request.
    Large date ranges may hit Worker CPU or memory limits; move them to Queues
    (as planned above) when that happens.
