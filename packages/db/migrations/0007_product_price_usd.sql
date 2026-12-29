@@ -1,0 +1,1 @@
+ALTER TABLE `product` ADD `price_usd` integer;

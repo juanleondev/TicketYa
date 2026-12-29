@@ -39,6 +39,7 @@ export interface SearchableProduct {
   name: string;
   sku?: string | null;
   barcode?: string | null;
+  alias?: string | null;
   brand?: string | null;
   category?: string | null;
 }
@@ -46,6 +47,8 @@ export interface SearchableProduct {
 /** Builds the single normalized string indexed for a product. */
 export function buildSearchText(product: SearchableProduct): string {
   return normalizeText(
-    [product.name, product.brand, product.category, product.sku, product.barcode].filter(Boolean).join(" "),
+    [product.name, product.brand, product.category, product.sku, product.barcode, product.alias]
+      .filter(Boolean)
+      .join(" "),
   );
 }

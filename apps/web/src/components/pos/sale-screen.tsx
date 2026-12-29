@@ -3,6 +3,7 @@
 import {
   formatPEN,
   formatSaleNoteNumber,
+  formatUSD,
   newId,
   type PosBootstrapResponse,
   type Product,
@@ -18,15 +19,20 @@ import { posApi } from "@/lib/api";
 import { buildSaleNoteDraft, cartTotals } from "@/lib/pos/cart";
 import { useCatalogIndex, useOnline, usePaymentMethods } from "@/lib/pos/hooks";
 import { issueSaleNote } from "@/lib/pos/issue";
+import { LIVE_MIN_LENGTH, liveHits } from "@/lib/pos/live-search";
 import { parseSoles } from "@/lib/pos/money";
 import type { PaymentCheck } from "@/lib/pos/payments";
 import { appendSemanticHits, looksLikeBarcode, type SearchHit } from "@/lib/pos/search";
 import { runSync } from "@/lib/pos/sync-engine";
+import { lookupCode, useSourceSearch } from "@/lib/pos/use-live-search";
 import { CartPanel } from "./cart-panel";
 import { CustomerDialog } from "./customer-dialog";
 import { PaymentDialog } from "./payment-dialog";
 import { usePosSession } from "./pos-context";
 import { usePrintNote } from "./print-provider";
+import { ProductDialog } from "./product-dialog";
+import { ScanStatus, SearchSourceStatus } from "./search-source-status";
+import { formatSince, useNow } from "./sync-indicator";
 
 type Bootstrap = Omit<PosBootstrapResponse, "sellers" | "paymentMethods">;
 
@@ -73,10 +79,12 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
   const [freePrice, setFreePrice] = useState("");
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
+  const [scanning, setScanning] = useState<string | null>(null);
+  const [opened, setOpened] = useState<Product | null>(null);
 
   const deferredQuery = useDeferredValue(query);
   const semantic = useSemanticIds(query, online);
-  const hits = useMemo<SearchHit[]>(() => {
+  const copyHits = useMemo<SearchHit[]>(() => {
     if (!index) return [];
     const local = index.search(deferredQuery, bootstrap.synonyms);
     return semantic && semantic.query === deferredQuery ? appendSemanticHits(local, semantic.ids, index) : local;
@@ -85,12 +93,38 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
   const total = cartTotals(cart).total;
   const trimmedQuery = query.trim();
 
+  // Missing in bootstraps stored before the live search existed.
+  const liveSettings = bootstrap.liveSearch ?? null;
+  const sharedCatalogs = bootstrap.sharedCatalogs ?? false;
+  const source = useSourceSearch(query, liveSettings);
+  const hits = useMemo<SearchHit[]>(
+    () => (source.status === "live" ? liveHits(source.products, trimmedQuery) : copyHits),
+    [source.status, source.products, trimmedQuery, copyHits],
+  );
+  const now = useNow(30_000);
+  const copyAge = liveSettings?.copySyncedAt ? formatSince(liveSettings.copySyncedAt, now) : null;
+
   function focusSearch() {
     searchRef.current?.focus();
   }
 
-  function addProduct(product: Product) {
-    dispatch({ type: "addProduct", id: newId(), product });
+  function addToCart(product: Product, livePrice: boolean) {
+    const line = cart.items.find((item) => item.productId === product.id);
+    if (livePrice && line && line.unitPrice !== product.price) {
+      toast.info(`${product.name}: ahora cuesta ${formatPEN(product.price)}.`);
+    }
+    dispatch({ type: "addProduct", id: newId(), product, livePrice });
+  }
+
+  /** A tap opens the product when there is more to know about it; otherwise it is added right away. */
+  function selectHit(hit: SearchHit) {
+    if (liveSettings || sharedCatalogs) setOpened(hit.product);
+    else addSelected(hit.product, false);
+  }
+
+  function addSelected(product: Product, livePrice: boolean) {
+    addToCart(product, livePrice);
+    setOpened(null);
     setQuery("");
     setFreePrice("");
     focusSearch();
@@ -110,6 +144,27 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
     focusSearch();
   }
 
+  /** The field is free again right away, so the next product can be scanned meanwhile. */
+  async function addScanned(code: string) {
+    if (!index) return;
+    setQuery("");
+    setFreePrice("");
+    setScanning(code);
+    const found = await lookupCode(code, index, liveSettings, online);
+    setScanning((current) => (current === code ? null : current));
+    if (found) {
+      addToCart(found.product, found.live !== undefined);
+      const stock = found.live?.stock ?? null;
+      if (stock !== null && stock <= 0) {
+        toast.warning(`${found.product.name}: sin stock en ${liveSettings?.source}.`);
+      }
+    } else {
+      toast.error(`No se encontró el código ${code}.`);
+      // Leave the code at hand to add it as a free item, unless the seller moved on.
+      setQuery((current) => (current === "" ? code : current));
+    }
+  }
+
   // Barcode scanners type the code and press Enter.
   function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Escape") {
@@ -118,12 +173,9 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
     }
     if (event.key !== "Enter" || !index) return;
     event.preventDefault();
-    const exact = index.findExact(query);
-    if (exact) addProduct(exact);
-    else if (looksLikeBarcode(query)) {
-      toast.error(`No se encontró el código ${query.trim()}.`);
-      event.currentTarget.select();
-    }
+    // Read from the field: a scanner may be faster than the last render.
+    const typed = event.currentTarget.value.trim();
+    if (index.findExact(typed) || looksLikeBarcode(typed)) void addScanned(typed);
   }
 
   async function issue(check: PaymentCheck) {
@@ -222,7 +274,23 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
           </form>
         )}
 
-        <SearchResults index={index} query={trimmedQuery} hits={hits} onAdd={addProduct} />
+        {liveSettings && scanning !== null && trimmedQuery === "" ? (
+          <ScanStatus code={scanning} source={liveSettings.source} online={online} />
+        ) : null}
+        {liveSettings && trimmedQuery.length >= LIVE_MIN_LENGTH ? (
+          <SearchSourceStatus
+            status={source.status}
+            source={liveSettings.source}
+            query={trimmedQuery}
+            count={hits.length}
+            skipped={source.skipped > 0}
+            copyAge={copyAge}
+            online={online}
+            onAsk={() => void source.ask()}
+          />
+        ) : null}
+
+        <SearchResults index={index} query={trimmedQuery} hits={hits} onSelect={selectHit} />
       </section>
 
       <div className="lg:sticky lg:top-20 lg:self-start">
@@ -237,6 +305,15 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
         </div>
       )}
 
+      <ProductDialog
+        product={opened}
+        settings={liveSettings}
+        shared={sharedCatalogs}
+        online={online}
+        copyAge={copyAge}
+        onClose={() => setOpened(null)}
+        onAdd={addSelected}
+      />
       <PaymentDialog
         open={paymentOpen}
         onOpenChange={setPaymentOpen}
@@ -258,12 +335,12 @@ function SearchResults({
   index,
   query,
   hits,
-  onAdd,
+  onSelect,
 }: {
   index: ReturnType<typeof useCatalogIndex>;
   query: string;
   hits: SearchHit[];
-  onAdd: (product: Product) => void;
+  onSelect: (hit: SearchHit) => void;
 }) {
   if (!index) {
     return (
@@ -304,31 +381,43 @@ function SearchResults({
 
   return (
     <ul className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-3" aria-label="Resultados">
-      {hits.map(({ product, match }) => (
-        <li key={product.id}>
-          <button
-            type="button"
-            onClick={() => onAdd(product)}
-            className="flex h-full min-h-20 w-full flex-col items-start gap-1 rounded-xl border bg-card p-3 text-left shadow-xs transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px data-[match=exact]:border-primary data-[match=exact]:bg-secondary/60"
-            data-match={match}
-          >
-            <span className="flex w-full items-start justify-between gap-2">
-              <span className="font-medium leading-snug">{product.name}</span>
-              <span className="shrink-0 font-semibold text-primary tabular-nums">{formatPEN(product.price)}</span>
-            </span>
-            <span className="flex flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
-              {match === "exact" && <Badge>Código exacto</Badge>}
-              {match === "semantic" && (
-                <Badge variant="secondary">
-                  <Sparkles aria-hidden />
-                  Sugerido
-                </Badge>
-              )}
-              {[product.brand, product.sku, product.unit].filter(Boolean).join(" · ")}
-            </span>
-          </button>
-        </li>
-      ))}
+      {hits.map((hit) => {
+        const { product, match, live } = hit;
+        return (
+          <li key={product.id}>
+            <button
+              type="button"
+              onClick={() => onSelect(hit)}
+              className="flex h-full min-h-20 w-full flex-col items-start gap-1 rounded-xl border bg-card p-3 text-left shadow-xs transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px data-[match=exact]:border-primary data-[match=exact]:bg-secondary/60"
+              data-match={match}
+            >
+              <span className="flex w-full items-start justify-between gap-2">
+                <span className="font-medium leading-snug">{product.name}</span>
+                <span className="shrink-0 text-right tabular-nums">
+                  <span className="block font-semibold text-primary">{formatPEN(product.price)}</span>
+                  {/* Products stored before this field existed do not have it. */}
+                  {product.priceUsd != null && (
+                    <span className="block text-muted-foreground text-xs">Original {formatUSD(product.priceUsd)}</span>
+                  )}
+                </span>
+              </span>
+              <span className="flex flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
+                {match === "exact" && <Badge>Código exacto</Badge>}
+                {match === "semantic" && (
+                  <Badge variant="secondary">
+                    <Sparkles aria-hidden />
+                    Sugerido
+                  </Badge>
+                )}
+                {live && live.stock !== null && (
+                  <Badge className="bg-success/10 text-success tabular-nums">Stock {live.stock}</Badge>
+                )}
+                {[product.brand, product.sku, product.unit].filter(Boolean).join(" · ")}
+              </span>
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

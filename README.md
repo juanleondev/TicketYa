@@ -118,6 +118,9 @@ in its config. The provider name selects a `CatalogProvider` in
   older than 10 minutes. Today the interface returns a full snapshot; paginate
   inside the adapter and respect the vendor's rate limits. An incremental
   `fetchChanges(since)` is planned (see [docs/STACK.md](docs/STACK.md)).
+- **Susii (`susii`)**: `apps/api/src/connectors/susii.ts`, connected from
+  `/admin/catalog` ("Conectar Susii"). It also confirms prices and stock live, see
+  [Live search](#live-search).
 - **SQL Server agent (first customer)**: the store agent reads the database
   and pushes batches to `/api/v1/connectors/:id/ingest`. The agent is outbound
   only and does not need any route into the Worker. Its queries map columns to
@@ -126,6 +129,54 @@ in its config. The provider name selects a `CatalogProvider` in
 Every provider ends in the same ingest queue, so the upsert, soft-delete and
 embedding rules are shared. Products that did not change keep their version,
 so registers only pull real changes.
+
+## Live search
+
+Registers search **their own copy of the catalog first**, so results show up while
+typing, also offline. Online, Workers AI adds similar products ("Sugerido"). When the
+tenant has an active Susii connector, the store's own system confirms what is sold:
+
+1. Opening a product asks `POST /api/v1/pos/live-products` for its current price and
+   stock, within the connector's `timeoutMs` (1.5 s by default). The product view shows
+   the copy meanwhile, then says if it is in stock, sold out, or could not be confirmed.
+   Stock is informative: the seller can still add the product.
+2. A scanned code goes straight to the sale note, with its price confirmed the same way.
+   After a failure, scans use the copy for 30 seconds instead of waiting again.
+3. "Buscar en Susii" asks `GET /api/v1/pos/live-search?q=` for products the copy does
+   not have yet. They are registered at once, so a sale note can reference them.
+
+Differences between the source and the copy are sent to the ingest queue. Tenants
+without a live source add products with one tap, without the product view.
+
+### Other businesses
+
+Two businesses can agree to see each other's products (`catalog_share`). An owner creates
+a one-time code in Catálogo › Otros negocios, valid for 24 hours; the other owner enters
+it, sees who sent it, and accepts. Either side can end it at any time. From then on, the
+product view shows up to 3 products of each partner (`GET /api/v1/pos/products/:id/elsewhere`):
+
+- `same`: equal barcode, or equal code plus a word of the name in common.
+- `similar`: by meaning (Vectorize, cosine 0.7 or more) or most words of the name.
+
+Name, brand, unit, sale price and stock are shared, never codes, ids, costs or sales. The
+partner's own system confirms price and stock; sold out products are left out, and without
+an answer the saved price is shown with "Stock sin confirmar".
+
+Susii's API has no public documentation, so the admin picks the sale price and
+stock fields from a sample of real products when connecting. The token is stored
+encrypted (AES-GCM, key derived from `BETTER_AUTH_SECRET`): if that secret
+changes, enter the token again. A preview copies the staging database but has its
+own secret, so its Susii connector also asks for the token.
+
+Prices in dollars are converted to soles with the exchange rate the admin sets in the
+same dialog (`usdRate`), rounded to the céntimo. The product keeps the original price
+in `priceUsd`, shown in the results and the cart; the sale note is always in soles.
+Without a rate those products are not sold.
+
+To develop without a Susii account, run `node apps/api/scripts/fake-susii.mjs`,
+add `SUSII_API_URL=http://localhost:8799` to `apps/api/.dev.vars` and connect
+with business `1` and token `demo-token`. The script header lists how to make it
+slow, change prices or add products.
 
 ## Devices, sellers and PINs
 

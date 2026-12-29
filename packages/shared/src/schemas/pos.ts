@@ -4,7 +4,8 @@
  */
 import { z } from "zod";
 import { posOpenLoanSchema } from "./cash-movement";
-import { paymentMethodSchema, ticketSettingsSchema } from "./common";
+import { isoDateTimeSchema, paymentMethodSchema, ticketSettingsSchema } from "./common";
+import { productSchema } from "./product";
 import { syncPullQuerySchema, syncPullResponseSchema, syncPushRequestSchema, syncPushResponseSchema } from "./sync";
 
 // ---------------------------------------------------------------------------
@@ -45,6 +46,18 @@ export const posBootstrapResponseSchema = z.object({
   synonyms: z.array(z.array(z.string())),
   /** Active loans of the device's store still owing money, oldest first. */
   openLoans: z.array(posOpenLoanSchema),
+  /** Set when the store's own system can confirm price and stock (`POST /pos/live-products`). */
+  liveSearch: z
+    .object({
+      /** Name shown to the seller, e.g. `Susii`. */
+      source: z.string(),
+      timeoutMs: z.number().int().positive(),
+      /** When the synced copy was last refreshed from the source. */
+      copySyncedAt: isoDateTimeSchema.nullable(),
+    })
+    .nullable(),
+  /** Whether other businesses share their catalog with this one (`GET /pos/products/:id/elsewhere`). */
+  sharedCatalogs: z.boolean(),
 });
 export type PosBootstrapResponse = z.infer<typeof posBootstrapResponseSchema>;
 
@@ -83,3 +96,51 @@ export type SemanticSearchResult = z.infer<typeof semanticSearchResultSchema>;
 
 export const posSearchResponseSchema = semanticSearchResultSchema;
 export type PosSearchResponse = z.infer<typeof posSearchResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Live search (the store's own system)
+
+export const posLiveSearchQuerySchema = z.object({ q: z.string().trim().min(2).max(200) });
+export type PosLiveSearchQuery = z.infer<typeof posLiveSearchQuerySchema>;
+
+/** `POST /pos/live-products`: current price and stock of products the device already knows. */
+export const posLiveProductsRequestSchema = z.object({ productIds: z.array(z.string().min(1)).min(1).max(6) });
+export type PosLiveProductsRequest = z.infer<typeof posLiveProductsRequestSchema>;
+
+/** Always registered in the server, so a sale note can reference its `id` right away. */
+export const liveProductSchema = productSchema.omit({ version: true, deleted: true, active: true }).extend({
+  /** Informative only; null when the source does not report it. */
+  stock: z.number().nullable(),
+});
+export type LiveProduct = z.infer<typeof liveProductSchema>;
+
+/** `available: false` when the source failed or timed out: the device then uses its synced copy. */
+export const posLiveSearchResponseSchema = z.object({
+  available: z.boolean(),
+  products: z.array(liveProductSchema),
+  /** Matches of the source left out because they have no price in soles. Omitted when there are none. */
+  skipped: z.number().int().positive().optional(),
+});
+export type PosLiveSearchResponse = z.infer<typeof posLiveSearchResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// The same or a similar product in businesses that share their catalog
+
+/** Only what the other business agreed to show: never its codes, ids or purchase prices. */
+export const elsewhereProductSchema = z.object({
+  businessName: z.string(),
+  name: z.string(),
+  brand: z.string().nullable(),
+  unit: z.string().nullable(),
+  /** Sale price. */
+  price: productSchema.shape.price,
+  priceUsd: productSchema.shape.priceUsd,
+  /** Null when that business's system did not confirm it; products known to be sold out are left out. */
+  stock: z.number().nullable(),
+  /** `same`: the code matches; `similar`: by name or meaning. */
+  match: z.enum(["same", "similar"]),
+});
+export type ElsewhereProduct = z.infer<typeof elsewhereProductSchema>;
+
+export const posElsewhereResponseSchema = z.object({ products: z.array(elsewhereProductSchema) });
+export type PosElsewhereResponse = z.infer<typeof posElsewhereResponseSchema>;

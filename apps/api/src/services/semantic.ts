@@ -87,6 +87,37 @@ export async function removeProductVectors(env: SemanticBindings, ids: string[])
   for (const part of chunk(ids, 500)) await env.VECTORIZE.deleteByIds(part);
 }
 
+/** Lowest cosine similarity for a product of another business to count as similar. */
+const SIMILAR_MIN_SCORE = 0.7;
+
+/**
+ * Products of each tenant that mean about the same as `text`, best first. The
+ * text is embedded once. Empty without the bindings or on failure.
+ */
+export async function similarProductIds(
+  env: SemanticBindings,
+  tenantIds: string[],
+  text: string,
+  topK: number,
+): Promise<Map<string, string[]>> {
+  const { AI: ai, VECTORIZE: index } = env;
+  if (!ai || !index) return new Map();
+  try {
+    const [vector] = await embed(ai, [text]);
+    if (!vector) return new Map();
+    const entries = await Promise.all(
+      tenantIds.map(async (tenantId): Promise<[string, string[]]> => {
+        const { matches } = await index.query(vector, { topK, namespace: tenantId });
+        return [tenantId, matches.filter((match) => match.score >= SIMILAR_MIN_SCORE).map((match) => match.id)];
+      }),
+    );
+    return new Map(entries);
+  } catch (error) {
+    console.error("Similar products failed", { error });
+    return new Map();
+  }
+}
+
 /**
  * Semantic product search shared by the POS and the admin panel: best match
  * first, at most 20, only active and non-deleted products of the tenant.

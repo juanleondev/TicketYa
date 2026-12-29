@@ -5,6 +5,7 @@ export * from "./pin";
 export * from "./sale-note";
 export * from "./schemas/admin";
 export * from "./schemas/cash-movement";
+export * from "./schemas/catalog-share";
 export * from "./schemas/common";
 export * from "./schemas/connector";
 export * from "./schemas/pos";

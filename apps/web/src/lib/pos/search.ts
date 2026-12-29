@@ -8,6 +8,8 @@ export type SearchMatch = "exact" | "text" | "semantic";
 export interface SearchHit {
   product: Product;
   match: SearchMatch;
+  /** Set when the price comes from the store's own system right now; `stock` is null if unknown. */
+  live?: { stock: number | null };
 }
 
 type IndexedProduct = Pick<Product, "id" | "name"> & {
@@ -15,9 +17,10 @@ type IndexedProduct = Pick<Product, "id" | "name"> & {
   category: string;
   sku: string;
   barcode: string;
+  alias: string;
 };
 
-const SEARCH_FIELDS = ["name", "brand", "category", "sku", "barcode"] as const;
+const SEARCH_FIELDS = ["name", "brand", "category", "sku", "barcode", "alias"] as const;
 
 /** Products that can be sold: inactive and deleted rows stay in Dexie but never show up. */
 export function isSellable(product: Product): boolean {
@@ -25,7 +28,7 @@ export function isSellable(product: Product): boolean {
 }
 
 /** Scanner and SKU input: compared without case, accents or punctuation differences. */
-function codeKey(code: string): string {
+export function codeKey(code: string): string {
   return normalizeText(code).replace(/\s+/g, "");
 }
 
@@ -52,7 +55,7 @@ export class ProductSearchIndex {
         prefix: true,
         fuzzy: 0.2,
         combineWith: "AND",
-        boost: { name: 3, sku: 2, barcode: 2, brand: 1.5 },
+        boost: { name: 3, sku: 2, barcode: 2, alias: 2, brand: 1.5 },
       },
     });
     const documents: IndexedProduct[] = [];
@@ -66,10 +69,15 @@ export class ProductSearchIndex {
         category: product.category ?? "",
         sku: product.sku ?? "",
         barcode: product.barcode ?? "",
+        // Products stored before the field existed do not have it.
+        alias: product.alias ?? "",
       });
-      // Barcodes win over SKUs when both keys collide.
+      // Barcodes win over SKUs, and SKUs over aliases, when their keys collide.
       if (product.sku) this.#setCode(product.sku, product, false);
       if (product.barcode) this.#setCode(product.barcode, product, true);
+    }
+    for (const product of this.#products.values()) {
+      if (product.alias) this.#setCode(product.alias, product, false);
     }
     this.#index.addAll(documents);
   }
@@ -89,7 +97,7 @@ export class ProductSearchIndex {
     return this.#products.get(id);
   }
 
-  /** Product whose barcode or SKU equals the query (what a scanner types). */
+  /** Product whose barcode, SKU or alias equals the query (what a scanner types). */
   findExact(query: string): Product | undefined {
     const key = codeKey(query);
     return key === "" ? undefined : this.#byCode.get(key);

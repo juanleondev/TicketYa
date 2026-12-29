@@ -83,7 +83,7 @@ catalog lives in an on-premise database.
 | Database                | **Cloudflare D1** + **Drizzle ORM** / drizzle-kit migrations                                                                                                                      | FTS5 virtual table for server-side product search.                                                                                   |
 | Auth                    | **Better Auth** on Hono with D1/Drizzle adapter, organization plugin (= tenant), roles                                                                                            | Plus **cashier PIN** quick login on registered devices that works offline.                                                           |
 | Search                  | Local fuzzy search (**Orama** or MiniSearch over Dexie) + semantic search (**Workers AI** multilingual embeddings, e.g. `@cf/baai/bge-m3`, + **Vectorize** namespaced per tenant) | Semantic search only online; results merged and ranked in the client.                                                                |
-| Catalog sync            | Import into D1 and into each register's Dexie cache; **incremental every 5–15 min** + nightly full sync                                                                           | Live store DB is never queried from the POS.                                                                                         |
+| Catalog sync            | Import into D1 and into each register's Dexie cache; **incremental every 5–15 min** + nightly full sync                                                                           | The POS searches this copy; where the source allows it (Susii), it confirms price and stock of an opened product (see the README).   |
 | SQL Server connector    | **Local agent** in TypeScript compiled to a single Windows executable, running as a Windows service                                                                               | Outbound HTTPS only; no ports opened at the store.                                                                                   |
 | REST connector          | Worker-side adapter triggered by **Cron Triggers**, processed via **Queues**                                                                                                      | One adapter per external API, behind a common interface.                                                                             |
 | Files                   | **R2** for tenant logos and generated Excel files                                                                                                                                 | Signed/short-lived download URLs.                                                                                                    |
@@ -132,7 +132,7 @@ Money is stored as **integer céntimos** (PEN).
 - `cashier_pin` — user ↔ hashed PIN per tenant (synced to registered devices as a hash for offline login).
 - `connector` — type (`sqlserver_agent` | `rest_api`), config (encrypted), schedule, agent token hash, status.
 - `sync_run` — connector run log: started/finished, counts, errors.
-- `product` — `external_id`, `connector_id`, `sku`, `barcode`, `name`, `description`, `brand`, `category`, `unit`, `price`, `active`, `search_text`, `embedding_status`, `source_updated_at`.
+- `product` — `external_id`, `connector_id`, `sku`, `barcode`, `alias`, `price_usd` (original price when the source is in dollars), `name`, `description`, `brand`, `category`, `unit`, `price`, `active`, `search_text`, `embedding_status`, `source_updated_at`.
 - `product_fts` — FTS5 virtual table over normalized product text.
 - `synonym` — tenant-defined search synonyms.
 - `payment_method` — tenant-configurable methods.
@@ -262,9 +262,9 @@ Risks found while building the MVP:
    Large date ranges may hit Worker CPU or memory limits; move them to Queues
    (as planned above) when that happens.
 9. **Catalog providers are snapshot-based** — `CatalogProvider.fetchProducts`
-   returns the whole catalog in memory and the mock is the only provider. A REST
-   adapter needs pagination and rate limits, and an incremental
-   `fetchChanges(since)` before large catalogs or the second customer go live.
+   returns the whole catalog in memory (the Susii adapter pages through it). An
+   incremental `fetchChanges(since)` and rate limits are needed before large
+   catalogs or the second customer go live.
 10. **Semantic search backfill** — products indexed before the Vectorize index
     exists stay `pending` until their next change or a connector sync. Run a sync
     in each environment after creating the index.

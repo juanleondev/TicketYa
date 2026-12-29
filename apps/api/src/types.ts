@@ -18,6 +18,8 @@ export interface Bindings {
   APP_URL: string;
   /** Secret, set with `wrangler secret put` (or `.dev.vars` locally). */
   BETTER_AUTH_SECRET: string;
+  /** Overrides the Susii API URL, only for local development and tests. */
+  SUSII_API_URL?: string;
 }
 
 export interface AppEnv {

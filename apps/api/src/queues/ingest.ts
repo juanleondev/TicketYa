@@ -113,6 +113,14 @@ async function finalizeRun(env: Bindings, db: Database, { tenantId, connectorId,
     db
       .update(connector)
       .set({ lastSyncAt: now })
-      .where(and(eq(connector.tenantId, tenantId), eq(connector.id, connectorId))),
+      .where(
+        and(
+          eq(connector.tenantId, tenantId),
+          eq(connector.id, connectorId),
+          // Incremental runs of a REST connector only refresh what a live search returned:
+          // counting them would postpone the scheduled full sync.
+          batch.mode === "full" ? undefined : eq(connector.type, "sqlserver_agent"),
+        ),
+      ),
   ]);
 }
