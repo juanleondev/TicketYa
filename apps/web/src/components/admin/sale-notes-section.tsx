@@ -21,7 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, Field, LoadingRows, limaToday, PageHeader, Spinner } from "./common";
-import { useSellers } from "./queries";
+import { CASH_SUMMARY_KEY, useSellers } from "./queries";
 import { StoreFilter, StoresError, useStoreOptions } from "./store-filter";
 
 const DOC_LABEL = { dni: "DNI", ruc: "RUC", ce: "CE", passport: "Pasaporte" } as const;
@@ -296,6 +296,7 @@ function SaleNoteDialog({ id, showStore, onClose }: { id: string | null; showSto
       queryClient.setQueryData(["admin", "sale-note", id], data);
       queryClient.invalidateQueries({ queryKey: ["admin", "sale-notes"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "unlisted-items"] });
+      queryClient.invalidateQueries({ queryKey: CASH_SUMMARY_KEY });
       toast.success("Nota de venta anulada.");
       setVoiding(false);
       setReason("");
