@@ -151,13 +151,13 @@ Rules:
 
 ### When something is down
 
-| Down                  | What still works                                                                                        | What waits, and what recovers it                                                             |
-| --------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Internet at the store | Selling from the register's copy, printing the sale note                                                | Sale notes wait in the register's outbox. Documents are issued after reconnecting.           |
-| TicketYa API          | The register sells as if it were offline. The ERP works for users already checked, for at most a minute | New ERP sign-ins and session checks fail closed                                              |
-| ERP API               | Selling, searching the copy, everything in TicketYa                                                     | Live stock says "sin confirmar". Sales wait in the outbox and the queue.                     |
-| Neon                  | The same as with the ERP down                                                                           | ERP screens show an error; nothing is half written. Queue messages are retried, then parked. |
-| PSE or SUNAT          | Everything. Documents get their number and stock moves                                                  | The document stays "pendiente" and is retried. Users are alerted before the legal deadline.  |
+| Down                  | What still works                                                                                        | What waits, and what recovers it                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Internet at the store | Selling from the register's copy, printing the sale note                                                | Sale notes wait in the register's outbox. Documents are issued after reconnecting.          |
+| TicketYa API          | The register sells as if it were offline. The ERP works for users already checked, for at most a minute | New ERP sign-ins and session checks fail closed                                             |
+| ERP API               | Selling, searching the copy, everything in TicketYa                                                     | Live stock says "sin confirmar". Sales wait in the outbox and the queue.                    |
+| Neon                  | The same as with the ERP down                                                                           | ERP screens show an error; nothing is half written. Sales are sent again later.             |
+| PSE or SUNAT          | Everything. Documents get their number and stock moves                                                  | The document stays "pendiente" and is retried. Users are alerted before the legal deadline. |
 
 The register never waits for the ERP to finish a sale.
 
