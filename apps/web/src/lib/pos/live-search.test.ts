@@ -13,6 +13,7 @@ const item = (id: string, over: Partial<LiveProduct> = {}): LiveProduct => ({
   category: null,
   unit: null,
   price: 1000,
+  priceUsd: null,
   stock: 2,
   ...over,
 });

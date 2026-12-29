@@ -132,7 +132,7 @@ Money is stored as **integer céntimos** (PEN).
 - `cashier_pin` — user ↔ hashed PIN per tenant (synced to registered devices as a hash for offline login).
 - `connector` — type (`sqlserver_agent` | `rest_api`), config (encrypted), schedule, agent token hash, status.
 - `sync_run` — connector run log: started/finished, counts, errors.
-- `product` — `external_id`, `connector_id`, `sku`, `barcode`, `alias`, `name`, `description`, `brand`, `category`, `unit`, `price`, `active`, `search_text`, `embedding_status`, `source_updated_at`.
+- `product` — `external_id`, `connector_id`, `sku`, `barcode`, `alias`, `price_usd` (original price when the source is in dollars), `name`, `description`, `brand`, `category`, `unit`, `price`, `active`, `search_text`, `embedding_status`, `source_updated_at`.
 - `product_fts` — FTS5 virtual table over normalized product text.
 - `synonym` — tenant-defined search synonyms.
 - `payment_method` — tenant-configurable methods.

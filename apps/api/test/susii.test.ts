@@ -134,12 +134,19 @@ describe("susii mapping", () => {
     expect(suggestFields(["purchase_price"])).toEqual({ price: null, stock: null });
   });
 
-  it("skips products without a price in soles", () => {
-    const mapping = { priceField: "sale_price", stockField: "stock" };
+  it("converts dollars to soles and skips prices it cannot convert", () => {
+    const mapping = { priceField: "sale_price", stockField: "stock", usdRate: null };
+    const withRate = { ...mapping, usdRate: 3.755 };
     const base = row(1, "A", "B", "Item", "10.50");
     expect(mapSusiiRow(base, mapping)).toMatchObject({ input: { price: 1050, alias: "B", externalId: "1" }, stock: 3 });
     expect(mapSusiiRow({ ...base, currency_code: "USD" }, mapping)).toBeNull();
-    expect(mapSusiiRow({ ...base, sale_price: null }, mapping)).toBeNull();
+    expect(mapSusiiRow({ ...base, currency_code: "USD" }, withRate)?.input).toMatchObject({
+      price: 3943,
+      priceUsd: 1050,
+    });
+    expect(mapSusiiRow(base, withRate)?.input).toMatchObject({ price: 1050, priceUsd: null });
+    expect(mapSusiiRow({ ...base, currency_code: "EUR" }, withRate)).toBeNull();
+    expect(mapSusiiRow({ ...base, sale_price: null }, withRate)).toBeNull();
   });
 });
 
@@ -268,6 +275,27 @@ describe("live search", () => {
     expect((await search(tenantId, "filtro")).result).toEqual({ available: true, products: [], skipped: 1 });
     // The next searches are not affected.
     expect((await search(tenantId, "plumilla")).result.products).toHaveLength(2);
+  });
+
+  it("sells products in dollars at the admin's exchange rate, live and in the copy", async () => {
+    const { client, tenantId, connector } = await connectedOwner();
+    Object.assign(catalog[2] as object, { currency_code: "USD", sale_price: "4.00" });
+    const saveRate = (usdRate: number) =>
+      client.fetch("/v1/admin/connectors/susii", { method: "PUT", json: { ...settings, usdRate } });
+    expect((await saveRate(375)).status).toBe(400);
+    expect((await saveRate(3.75)).status).toBe(200);
+
+    const { result, sent } = await search(tenantId, "filtro");
+    expect(result.products).toMatchObject([{ sku: "ROD-104", price: 1500, priceUsd: 400 }]);
+    expect(result.skipped).toBeUndefined();
+    await deliver(sent);
+    const { products } = await pullProducts(db, tenantId, { cursor: 0, limit: 1000 });
+    expect(products.find((item) => item.sku === "ROD-104")).toMatchObject({ price: 1500, priceUsd: 400 });
+
+    // Another rate changes the price in soles only.
+    await saveRate(3.8);
+    expect((await getConnector(db, tenantId, connector.id)).config).toContain('"usdRate":3.8');
+    expect((await search(tenantId, "filtro")).result.products).toMatchObject([{ price: 1520, priceUsd: 400 }]);
   });
 
   it("confirms known products by code, never another tenant's", async () => {

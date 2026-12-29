@@ -14,7 +14,7 @@ export async function openSusiiConfig(
   if (token === null) throw new SourceError("Vuelve a ingresar el token de Susii.", { unauthorized: true });
   return {
     account: { businessId: susii.businessId, token, authScheme: susii.authScheme },
-    mapping: { priceField: susii.priceField, stockField: susii.stockField },
+    mapping: { priceField: susii.priceField, stockField: susii.stockField, usdRate: susii.usdRate ?? null },
   };
 }
 

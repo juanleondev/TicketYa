@@ -32,6 +32,7 @@ export async function pullProducts(db: Database, tenantId: string, query: SyncPu
       category: row.category,
       unit: row.unit,
       price: row.price,
+      priceUsd: row.priceUsd,
       active: row.active,
       deleted: row.deletedAt !== null,
       version: row.version,
@@ -80,6 +81,7 @@ type ExistingProduct = Pick<
   | "category"
   | "unit"
   | "price"
+  | "priceUsd"
   | "active"
   | "sourceUpdatedAt"
   | "deletedAt"
@@ -98,6 +100,7 @@ function productValues(input: ProductInput) {
     category: input.category ?? null,
     unit: input.unit ?? null,
     price: input.price,
+    priceUsd: input.priceUsd ?? null,
     active: input.active,
     sourceUpdatedAt: input.sourceUpdatedAt ? new Date(input.sourceUpdatedAt) : null,
   };
@@ -124,6 +127,7 @@ function sameContent(prev: ExistingProduct, next: ReturnType<typeof productValue
     prev.alias === next.alias &&
     prev.unit === next.unit &&
     prev.price === next.price &&
+    prev.priceUsd === next.priceUsd &&
     prev.active === next.active &&
     (prev.sourceUpdatedAt?.getTime() ?? null) === (next.sourceUpdatedAt?.getTime() ?? null)
   );
@@ -159,6 +163,7 @@ export async function upsertProducts(
         category: product.category,
         unit: product.unit,
         price: product.price,
+        priceUsd: product.priceUsd,
         active: product.active,
         sourceUpdatedAt: product.sourceUpdatedAt,
         deletedAt: product.deletedAt,

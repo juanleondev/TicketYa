@@ -152,6 +152,11 @@ encrypted (AES-GCM, key derived from `BETTER_AUTH_SECRET`): if that secret
 changes, enter the token again. A preview copies the staging database but has its
 own secret, so its Susii connector also asks for the token.
 
+Prices in dollars are converted to soles with the exchange rate the admin sets in the
+same dialog (`usdRate`), rounded to the céntimo. The product keeps the original price
+in `priceUsd`, shown in the results and the cart; the sale note is always in soles.
+Without a rate those products are not sold.
+
 To develop without a Susii account, run `node apps/api/scripts/fake-susii.mjs`,
 add `SUSII_API_URL=http://localhost:8799` to `apps/api/.dev.vars` and connect
 with business `1` and token `demo-token`. The script header lists how to make it

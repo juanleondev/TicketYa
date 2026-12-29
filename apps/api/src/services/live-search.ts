@@ -84,7 +84,7 @@ async function queryLive(
       return UNAVAILABLE;
     }
     const sellable = mapSusiiRows(rows, mapping);
-    // Products in dollars or without a price are an answer, not a failure of the source.
+    // Products in dollars without an exchange rate, or with no price, are an answer, not a failure of the source.
     skipped = new Set(rows.map((row) => row.id)).size - sellable.length;
     found = sellable.slice(0, LIVE_LIMIT);
   } catch (error) {
@@ -122,6 +122,7 @@ async function queryLive(
         category: input.category ?? null,
         unit: input.unit ?? null,
         price: input.price,
+        priceUsd: input.priceUsd ?? null,
         stock,
       },
     ];

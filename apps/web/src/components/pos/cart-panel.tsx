@@ -1,6 +1,6 @@
 "use client";
 
-import { formatPEN, lineTotal } from "@ticketya/shared";
+import { formatPEN, formatUSD, lineTotal } from "@ticketya/shared";
 import { ChevronDown, Minus, Plus, ShoppingCart, Trash2, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -150,6 +150,7 @@ function CartLine({ item }: { item: CartItem }) {
               {formatQuantity(item.quantity)} x {formatPEN(item.unitPrice)}
               {item.unit && !isFree ? ` / ${item.unit}` : ""}
             </span>
+            {item.priceUsd != null && <span className="tabular-nums">Original {formatUSD(item.priceUsd)}</span>}
             {isFree && <Badge variant="outline">Ítem libre</Badge>}
             {item.discount > 0 && <span className="tabular-nums">Desc. -{formatPEN(item.discount)}</span>}
           </p>

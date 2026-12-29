@@ -28,6 +28,8 @@ export interface SusiiAccount {
 export interface SusiiMapping {
   priceField: string;
   stockField: string | null;
+  /** Soles per dollar; null leaves products priced in dollars out. */
+  usdRate: number | null;
 }
 
 export interface SusiiProduct {
@@ -184,12 +186,19 @@ function code(value: unknown): string | null {
   return text(typeof value === "number" ? String(value) : value, 64);
 }
 
-/** Null when the product cannot be sold: no name, no price, or a price in another currency. */
+/** Currency code of the price, or null when the product does not say it (soles). */
+export function susiiCurrency(row: SusiiRow): string | null {
+  const currency = row.currency_code ?? row.currency;
+  return typeof currency === "string" && /^[A-Z]{3}$/.test(currency) ? currency : null;
+}
+
+/** Null when the product cannot be sold: no name, no price, or a price we cannot convert to soles. */
 export function mapSusiiRow(row: SusiiRow, mapping: SusiiMapping): SusiiProduct | null {
   const price = toNumber(readPath(row, mapping.priceField));
-  const currency = row.currency_code ?? row.currency;
-  if (price === null || (typeof currency === "string" && /^[A-Z]{3}$/.test(currency) && currency !== "PEN"))
-    return null;
+  const currency = susiiCurrency(row) ?? "PEN";
+  const inDollars = currency === "USD";
+  const rate = inDollars ? mapping.usdRate : currency === "PEN" ? 1 : null;
+  if (price === null || rate === null) return null;
   const active = row.is_active ?? row.active;
   const parsed = productInputSchema.safeParse({
     externalId: String(row.id ?? ""),
@@ -201,11 +210,17 @@ export function mapSusiiRow(row: SusiiRow, mapping: SusiiMapping): SusiiProduct 
     brand: text(row.brand, 120),
     category: text(row.category, 120),
     unit: text(row.unit, 32),
-    price: toCents(price),
+    price: Math.round(toCents(price) * rate),
+    priceUsd: inDollars ? toCents(price) : null,
     active: active !== false,
   });
   if (!parsed.success) return null;
   return { input: parsed.data, stock: mapping.stockField ? toNumber(readPath(row, mapping.stockField)) : null };
+}
+
+/** Whether the field holds the price of some product, whatever its currency. */
+export function hasPrice(rows: SusiiRow[], mapping: Pick<SusiiMapping, "priceField">): boolean {
+  return rows.some((row) => toNumber(readPath(row, mapping.priceField)) !== null);
 }
 
 /** False when no product has the configured price field: the API changed, or the setup is wrong. */

@@ -14,7 +14,10 @@ export const productInputSchema = z.object({
   brand: z.string().max(120).nullish(),
   category: z.string().max(120).nullish(),
   unit: z.string().max(32).nullish(),
+  /** Always in soles. */
   price: cents,
+  /** Original price in US cents when the source sells it in dollars; `price` is then its conversion. */
+  priceUsd: cents.nullish(),
   active: z.boolean().default(true),
   sourceUpdatedAt: z.iso.datetime({ offset: true }).nullish(),
 });
@@ -32,6 +35,8 @@ export const productSchema = z.object({
   category: z.string().nullable(),
   unit: z.string().nullable(),
   price: cents,
+  /** Original price in US cents when the source has it in dollars. */
+  priceUsd: cents.nullable(),
   active: z.boolean(),
   deleted: z.boolean(),
   version: z.number().int(),

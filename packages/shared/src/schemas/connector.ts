@@ -38,6 +38,9 @@ export type IngestBatch = z.infer<typeof ingestBatchSchema>;
 export const ingestResponseSchema = z.object({ queued: z.number().int().nonnegative() });
 export type IngestResponse = z.infer<typeof ingestResponseSchema>;
 
+/** Soles per US dollar. The range catches typos such as `375`. */
+export const usdRateSchema = z.number().min(1).max(20);
+
 /**
  * JSON in `connector.config` of `rest_api` connectors. `revision` is bumped on
  * every sync; the mock provider uses it to vary some prices between runs.
@@ -57,6 +60,8 @@ export const restApiConnectorConfigSchema = z.looseObject({
       /** Paths (`a.0.b`) of the sale price and the stock in a Susii product, picked by the admin. */
       priceField: z.string().min(1),
       stockField: z.string().min(1).nullable(),
+      /** Soles per dollar for products priced in dollars; without it they are not sold. */
+      usdRate: usdRateSchema.nullish(),
     })
     .optional(),
 });

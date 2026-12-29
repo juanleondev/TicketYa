@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type AdminConnector, formatPEN, type SusiiPreviewResponse, toCents } from "@ticketya/shared";
+import { type AdminConnector, formatPEN, formatUSD, type SusiiPreviewResponse, toCents } from "@ticketya/shared";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -35,6 +35,10 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
   const [sample, setSample] = useState<SusiiPreviewResponse | null>(null);
   const [priceField, setPriceField] = useState("");
   const [stockField, setStockField] = useState("");
+  const [rateText, setRateText] = useState(settings?.usdRate ? String(settings.usdRate) : "");
+
+  const rate = rateText.trim() === "" ? null : Number(rateText.trim().replace(",", "."));
+  const validRate = rate === null || (rate >= 1 && rate <= 20);
 
   const credentials = { businessId: businessId.trim(), token: token.trim() || undefined };
 
@@ -53,7 +57,7 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
     mutationFn: () =>
       parseResponse(
         adminApi.api.v1.admin.connectors.susii.$put({
-          json: { ...credentials, priceField, stockField: stockField || null, timeoutMs },
+          json: { ...credentials, priceField, stockField: stockField || null, usdRate: rate, timeoutMs },
         }),
       ),
     onSuccess: () => {
@@ -175,6 +179,8 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
                 <TableBody>
                   {sample.products.map((product) => {
                     const price = product.values[priceField];
+                    const cents = price === undefined ? null : toCents(price);
+                    const inDollars = product.currency === "USD";
                     return (
                       <TableRow key={`${product.code}-${product.name}`}>
                         <TableCell className="whitespace-normal">
@@ -182,7 +188,12 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
                           <span className="block text-muted-foreground text-xs">{product.code}</span>
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
-                          {price === undefined ? "—" : formatPEN(toCents(price))}
+                          {cents === null ? "—" : inDollars ? formatUSD(cents) : formatPEN(cents)}
+                          {cents !== null && inDollars && rate !== null && validRate ? (
+                            <span className="block text-muted-foreground text-xs">
+                              {formatPEN(Math.round(cents * rate))}
+                            </span>
+                          ) : null}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">{product.values[stockField] ?? "—"}</TableCell>
                       </TableRow>
@@ -196,6 +207,27 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
                 Susii no tiene productos en este negocio. Crea al menos uno para elegir el precio.
               </p>
             ) : null}
+            <Field label="Tipo de cambio (S/ por US$ 1)" htmlFor="susii-rate">
+              <Input
+                id="susii-rate"
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="Ej. 3.75"
+                value={rateText}
+                onChange={(event) => setRateText(event.target.value)}
+                aria-invalid={!validRate}
+                aria-describedby="susii-rate-help"
+                className="h-10"
+              />
+              <p
+                id="susii-rate-help"
+                className={validRate ? "text-muted-foreground text-sm" : "text-destructive text-sm"}
+              >
+                {validRate
+                  ? "Convierte a soles los productos con precio en dólares. Si lo dejas vacío, no se venden en la caja."
+                  : "Ingresa un tipo de cambio entre 1 y 20."}
+              </p>
+            </Field>
             <Field label="Cuánto esperar a Susii antes de usar la copia" htmlFor="susii-timeout">
               <NativeSelect
                 id="susii-timeout"
@@ -214,7 +246,7 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
               <Button type="button" variant="outline" onClick={() => setSample(null)}>
                 Atrás
               </Button>
-              <Button type="submit" disabled={priceField === "" || save.isPending}>
+              <Button type="submit" disabled={priceField === "" || !validRate || save.isPending}>
                 {save.isPending ? <Spinner /> : null}
                 {connector ? "Guardar" : "Conectar"}
               </Button>

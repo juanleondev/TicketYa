@@ -28,8 +28,9 @@ test("the POS searches Susii first and falls back to its copy", async ({ page },
   await dialog.getByLabel("Token").fill("demo-token");
   await dialog.getByRole("button", { name: "Probar conexión" }).click();
   await expect(dialog.getByLabel("Precio de venta")).toHaveValue("sale_price");
+  await dialog.getByLabel(/Tipo de cambio/).fill("3.75");
   await dialog.getByRole("button", { name: "Conectar", exact: true }).click();
-  await expect(page.getByText("15 recibidos")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("16 recibidos")).toBeVisible({ timeout: 60_000 });
 
   await createSeller(page, "Rosa");
   await activateThisDevice(page);
@@ -55,9 +56,10 @@ test("the POS searches Susii first and falls back to its copy", async ({ page },
   await expect(page.getByText(/no está así en Susii/)).toBeVisible();
   await expect(results.getByText("Parecido").first()).toBeVisible();
 
-  // Only in dollars: it says so, and the next search still asks Susii.
+  // Priced in dollars: converted, with the original price at sight.
   await search.fill("rodaje");
-  await expect(page.getByText(/pero sin precio en soles/)).toBeVisible();
+  await expect(results.getByText("S/ 15.00")).toBeVisible();
+  await expect(results.getByText("Original US$ 4.00")).toBeVisible();
   await search.fill("PR-2041");
   await expect(page.getByText("Precios de Susii, ahora mismo.")).toBeVisible();
 

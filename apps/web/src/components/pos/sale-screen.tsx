@@ -3,6 +3,7 @@
 import {
   formatPEN,
   formatSaleNoteNumber,
+  formatUSD,
   newId,
   type PosBootstrapResponse,
   type Product,
@@ -409,7 +410,13 @@ function SearchResults({
             >
               <span className="flex w-full items-start justify-between gap-2">
                 <span className="font-medium leading-snug">{product.name}</span>
-                <span className="shrink-0 font-semibold text-primary tabular-nums">{formatPEN(product.price)}</span>
+                <span className="shrink-0 text-right tabular-nums">
+                  <span className="block font-semibold text-primary">{formatPEN(product.price)}</span>
+                  {/* Products stored before this field existed do not have it. */}
+                  {product.priceUsd != null && (
+                    <span className="block text-muted-foreground text-xs">Original {formatUSD(product.priceUsd)}</span>
+                  )}
+                </span>
               </span>
               <span className="flex flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
                 {match === "exact" && <Badge>Código exacto</Badge>}

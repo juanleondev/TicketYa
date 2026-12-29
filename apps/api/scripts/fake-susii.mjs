@@ -27,7 +27,7 @@ const startingCatalog = [
   ["ROD-330", "PR-5200", "Rótula inferior Aveo", "Genérico", "32.00", 4],
   ["ROD-410", "PR-6001", "Refrigerante verde 1 galón", "Vistony", "22.00", 9],
 ].map(([code, alias, name, brand, price, stock], i) => product(i + 1, code, alias, name, brand, price, stock));
-// Priced in dollars, so TicketYa cannot sell it.
+// Priced in dollars: sold only when the connector has an exchange rate.
 startingCatalog.push({
   ...product(99, "ROD-900", "PR-9001", "Rodaje soporte Aveo", "Wurtex", "4.00", 2),
   currency_code: "USD",

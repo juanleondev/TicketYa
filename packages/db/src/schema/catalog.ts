@@ -90,6 +90,8 @@ export const product = sqliteTable(
     category: text("category"),
     unit: text("unit"),
     price: cents("price"),
+    /** Original price in US cents when the source has it in dollars. */
+    priceUsd: integer("price_usd"),
     active: integer("active", { mode: "boolean" }).notNull().default(true),
     /** Output of `buildSearchText` from @ticketya/search; indexed by `product_fts`. */
     searchText: text("search_text").notNull(),

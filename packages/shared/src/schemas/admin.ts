@@ -18,7 +18,7 @@ import {
   ticketSettingsSchema,
   ticketWidthSchema,
 } from "./common";
-import { connectorTypeSchema } from "./connector";
+import { connectorTypeSchema, usdRateSchema } from "./connector";
 import { customerDocTypeSchema } from "./sale-note";
 
 /**
@@ -264,6 +264,8 @@ export const adminConnectorSchema = z.object({
       businessId: z.string(),
       priceField: z.string(),
       stockField: z.string().nullable(),
+      /** Soles per dollar; null when the admin has not set it. */
+      usdRate: z.number().nullable(),
     })
     .nullable(),
   lastSyncAt: isoDateTimeSchema.nullable(),
@@ -312,7 +314,13 @@ export const susiiPreviewResponseSchema = z.object({
   suggestedPriceField: z.string().nullable(),
   suggestedStockField: z.string().nullable(),
   products: z.array(
-    z.object({ name: z.string(), code: z.string().nullable(), values: z.record(z.string(), z.number()) }),
+    z.object({
+      name: z.string(),
+      code: z.string().nullable(),
+      /** `PEN`, `USD`…; null when the source does not say. */
+      currency: z.string().nullable(),
+      values: z.record(z.string(), z.number()),
+    }),
   ),
 });
 export type SusiiPreviewResponse = z.infer<typeof susiiPreviewResponseSchema>;
@@ -324,6 +332,8 @@ export const saveSusiiConnectorRequestSchema = z.object({
   token: susiiTokenSchema.optional(),
   priceField: z.string().min(1).max(200),
   stockField: z.string().min(1).max(200).nullable(),
+  /** Soles per dollar, to sell the products priced in dollars; null leaves them out. */
+  usdRate: usdRateSchema.nullable().default(null),
   timeoutMs: z.number().int().min(500).max(10_000),
 });
 export type SaveSusiiConnectorRequest = z.infer<typeof saveSusiiConnectorRequestSchema>;

@@ -12,7 +12,7 @@ import {
 } from "@ticketya/shared";
 import { and, desc, eq, gt, isNull, lte, or } from "drizzle-orm";
 import { getCatalogProvider, ProviderNotConfiguredError, type SourceEnv } from "../connectors";
-import { mapSusiiRows, numericFields, sampleSusii, suggestFields } from "../connectors/susii";
+import { hasPrice, numericFields, sampleSusii, suggestFields, susiiCurrency } from "../connectors/susii";
 import { openSusiiConfig } from "../connectors/susii-provider";
 import { chunk } from "../lib/chunk";
 import { fail } from "../lib/errors";
@@ -82,6 +82,7 @@ function toAdminConnector(row: ConnectorRow, lastRun: SyncRunRow | undefined): A
           businessId: config.susii.businessId,
           priceField: config.susii.priceField,
           stockField: config.susii.stockField,
+          usdRate: config.susii.usdRate ?? null,
         }
       : null,
     lastSyncAt: row.lastSyncAt?.toISOString() ?? null,
@@ -178,6 +179,7 @@ export async function previewSusii(
   const sample = rows.slice(0, 5).map((row) => ({
     name: String(row.name ?? "Sin nombre"),
     code: row.code == null ? null : String(row.code),
+    currency: susiiCurrency(row),
     values: numericFields(row),
   }));
   const fields = [...new Set(sample.flatMap((item) => Object.keys(item.values)))];
@@ -198,7 +200,7 @@ export async function saveSusiiConnector(
   const existing = await findSusii(db, tenantId);
   const token = await susiiToken(env, tenantId, input.token, existing);
   const { authScheme, rows } = await sampleSusii(env.SUSII_API_URL, { businessId: input.businessId, token });
-  if (rows.length > 0 && mapSusiiRows(rows, input).length === 0) {
+  if (rows.length > 0 && !hasPrice(rows, input)) {
     fail(422, "Ese campo no trae el precio de los productos. Elige otro.");
   }
 
@@ -212,6 +214,7 @@ export async function saveSusiiConnector(
       authScheme,
       priceField: input.priceField,
       stockField: input.stockField,
+      usdRate: input.usdRate,
     },
   };
   const values = { config: JSON.stringify(config), status: "active" as const };

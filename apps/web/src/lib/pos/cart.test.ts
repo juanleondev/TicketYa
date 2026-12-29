@@ -22,6 +22,17 @@ describe("cartReducer", () => {
     expect(cartTotals(cart).total).toBe(5180);
   });
 
+  it("keeps the original price in dollars, and replaces both prices with live ones", () => {
+    const bearing = { ...hammer, id: "p9", price: 1500, priceUsd: 400 };
+    let cart = apply([{ type: "addProduct", id: ITEM_1, product: bearing }]);
+    expect(cart.items[0]).toMatchObject({ unitPrice: 1500, priceUsd: 400 });
+    cart = apply(
+      [{ type: "addProduct", id: ITEM_2, product: { ...bearing, price: 1875, priceUsd: 500 }, livePrice: true }],
+      cart,
+    );
+    expect(cart.items).toMatchObject([{ quantity: 2, unitPrice: 1875, priceUsd: 500 }]);
+  });
+
   it("supports decimal quantities rounded to 3 decimals", () => {
     const cart = apply([
       { type: "addProduct", id: ITEM_1, product: cable },

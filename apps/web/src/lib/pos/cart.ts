@@ -18,6 +18,8 @@ export interface CartItem {
   discount: Cents;
   sku: string | null;
   unit: string | null;
+  /** Original price in US cents when the store has it in dollars. Informative: the sale is in soles. */
+  priceUsd?: Cents | null;
 }
 
 export interface CartCustomer {
@@ -37,7 +39,7 @@ export type CartAction =
   | {
       type: "addProduct";
       id: string;
-      product: Pick<Product, "id" | "name" | "price" | "sku" | "unit">;
+      product: Pick<Product, "id" | "name" | "price" | "sku" | "unit"> & Partial<Pick<Product, "priceUsd">>;
       /** The price was just read from the store's system: it replaces the one of an existing line. */
       livePrice?: boolean;
     }
@@ -90,6 +92,7 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
           ...item,
           quantity: item.quantity + 1,
           unitPrice: action.livePrice ? product.price : item.unitPrice,
+          priceUsd: action.livePrice ? product.priceUsd : item.priceUsd,
         }));
       }
       const item: CartItem = {
@@ -101,6 +104,7 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
         discount: 0,
         sku: product.sku,
         unit: product.unit,
+        priceUsd: product.priceUsd,
       };
       return { ...state, items: [...state.items, item] };
     }

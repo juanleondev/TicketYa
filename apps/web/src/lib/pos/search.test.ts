@@ -14,6 +14,7 @@ function product(id: string, fields: Partial<Product> & { name: string }): Produ
     category: null,
     unit: "unit",
     price: 1000,
+    priceUsd: null,
     active: true,
     deleted: false,
     version: ++version,
