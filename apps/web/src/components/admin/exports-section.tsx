@@ -15,7 +15,7 @@ import { adminApi, apiErrorMessage, apiErrorStatus, parseResponse } from "@/lib/
 import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, Field, LoadingRows, limaToday, PageHeader, Spinner } from "./common";
 import { useSellers, useStores } from "./queries";
-import { StoreFilter, StoresError, useStoreOptions } from "./store-filter";
+import { StoreFilter, StoresError, storeLabel, useStoreOptions } from "./store-filter";
 
 export function ExportsSection() {
   const queryClient = useQueryClient();
@@ -58,8 +58,10 @@ export function ExportsSection() {
     onError: (error) => toast.error(apiErrorMessage(error, "No se pudo generar la exportación.")),
   });
 
-  const storeLabel = (id: string | null | undefined) =>
-    id ? (stores.find((store) => store.id === id)?.name ?? "—") : "Todas";
+  const exportedStore = (id: string | null | undefined) => {
+    const store = stores.find((s) => s.id === id);
+    return store ? storeLabel(store) : id ? "—" : "Todas";
+  };
   const rangeInvalid = !from || !to || from > to;
 
   return (
@@ -182,7 +184,7 @@ export function ExportsSection() {
                   <TableCell>
                     {batch.filters.from} a {batch.filters.to}
                   </TableCell>
-                  {manyStores ? <TableCell>{storeLabel(batch.filters.storeId)}</TableCell> : null}
+                  {manyStores ? <TableCell>{exportedStore(batch.filters.storeId)}</TableCell> : null}
                   <TableCell className="text-right tabular-nums">{batch.noteCount}</TableCell>
                   <TableCell>{batch.requestedByName ?? "—"}</TableCell>
                   <TableCell>

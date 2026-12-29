@@ -15,6 +15,7 @@ import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, type SQ
 import { alias } from "drizzle-orm/sqlite-core";
 import { chunk } from "../lib/chunk";
 import { fail, isUniqueViolation } from "../lib/errors";
+import { storeLabel } from "./stores";
 
 const {
   auditLog,
@@ -219,7 +220,7 @@ function summaryColumns() {
     series: saleNote.series,
     number: saleNote.number,
     storeId: saleNote.storeId,
-    storeName: store.name,
+    storeName: storeLabel,
     registerId: saleNote.registerId,
     registerName: register.name,
     sellerId: saleNote.sellerId,
@@ -312,7 +313,7 @@ export async function listSaleNotes(db: Database, tenantId: string, query: SaleN
     db
       .select({
         storeId: store.id,
-        storeName: store.name,
+        storeName: storeLabel,
         issuedCount: sql<number>`sum(${saleNote.status} = 'issued')`,
         issuedTotal: sql<number>`sum(case when ${saleNote.status} = 'issued' then ${saleNote.total} else 0 end)`,
       })
@@ -320,7 +321,7 @@ export async function listSaleNotes(db: Database, tenantId: string, query: SaleN
       .innerJoin(store, eq(store.id, saleNote.storeId))
       .where(where)
       .groupBy(store.id)
-      .orderBy(asc(store.name), asc(store.id)),
+      .orderBy(asc(storeLabel), asc(store.id)),
   ]);
   return {
     page: query.page,

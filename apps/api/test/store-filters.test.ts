@@ -227,6 +227,24 @@ describe("filters and totals by store", () => {
     expect(exports.map((e) => e.filters.storeId)).toEqual([null, north.id, north.id]);
   });
 
+  it("tells a deactivated store from a new one with its name", async () => {
+    const { client, onboarding, north } = await setup();
+    const mainRegister = `/v1/admin/registers/${onboarding.registerId}`;
+    await client.json(mainRegister, { method: "PATCH", json: { active: false } });
+    await client.json(`/v1/admin/stores/${onboarding.storeId}`, { method: "PATCH", json: { active: false } });
+    await client.json(`/v1/admin/stores/${north.id}`, { method: "PATCH", json: { name: "Tienda principal" } });
+
+    const names = ["Tienda principal", "Tienda principal (desactivada)"];
+    expect((await list(client)).storeTotals.map((t) => [t.storeName, t.issuedTotal])).toEqual([
+      [names[0], 4000],
+      [names[1], 1250],
+    ]);
+    const { rows } = await client.json<CashSummaryResponse>(`/v1/admin/cash-movements/summary?${RANGE}`);
+    expect(rows.map((row) => row.storeName)).toEqual(names);
+    const { sheets } = await createExport(client, {});
+    expect(sheets.Resumen?.slice(1).map((row) => row[0])).toEqual([...names, "Todas las tiendas"]);
+  });
+
   it("matches nothing with the store of another tenant", async () => {
     const { client } = await createOnboardedOwner();
     const other = await setup();

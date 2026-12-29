@@ -139,6 +139,7 @@ export type CashMovementsQuery = z.infer<typeof cashMovementsQuerySchema>;
 export const cashMovementSchema = z.object({
   id: z.string(),
   storeId: z.string(),
+  /** Ends in " (desactivada)" if the store is: its name may be in use again. */
   storeName: z.string(),
   registerId: z.string(),
   registerName: z.string(),
@@ -188,6 +189,7 @@ export type CashSummaryQuery = z.infer<typeof cashSummaryQuerySchema>;
 /** Expected cash of one register on one Lima day. */
 export const cashSummaryRowSchema = z.object({
   storeId: z.string(),
+  /** Ends in " (desactivada)" if the store is: its name may be in use again. */
   storeName: z.string(),
   registerId: z.string(),
   registerName: z.string(),

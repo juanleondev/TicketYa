@@ -16,6 +16,7 @@ import {
 import { and, asc, type Column, count, desc, eq, gte, inArray, lt, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { fail, isUniqueViolation } from "../lib/errors";
+import { storeLabel } from "./stores";
 
 const { auditLog, cashMovement, domainEvent, member, paymentMethod, register, saleNote, saleNotePayment, store, user } =
   schema;
@@ -300,7 +301,7 @@ function selectCashMovements(db: Database) {
     .select({
       id: cashMovement.id,
       storeId: cashMovement.storeId,
-      storeName: store.name,
+      storeName: storeLabel,
       registerId: cashMovement.registerId,
       registerName: register.name,
       userId: cashMovement.userId,
@@ -437,7 +438,7 @@ export async function getCashSummary(
         name: register.name,
         series: register.series,
         storeId: store.id,
-        storeName: store.name,
+        storeName: storeLabel,
       })
       .from(register)
       .innerJoin(store, eq(store.id, register.storeId))

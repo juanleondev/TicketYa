@@ -21,6 +21,7 @@ import { buildXlsx, XLSX_CONTENT_TYPE, type XlsxCell, type XlsxSheet } from "../
 import type { Bindings } from "../types";
 import { cashMovementFilters } from "./cash-movements";
 import { saleNoteFilters } from "./sale-notes";
+import { storeLabel } from "./stores";
 
 const { cashMovement, exportBatch, product, register, saleNote, saleNoteItem, saleNotePayment, store, user } = schema;
 
@@ -211,7 +212,7 @@ async function buildAndStore(
       number: saleNote.number,
       issuedAt: saleNote.issuedAt,
       storeId: saleNote.storeId,
-      storeName: store.name,
+      storeName: storeLabel,
       registerName: register.name,
       sellerName: user.name,
       customerDocType: saleNote.customerDocType,
@@ -240,7 +241,7 @@ async function buildAndStore(
         series: saleNote.series,
         number: saleNote.number,
         issuedAt: saleNote.issuedAt,
-        storeName: store.name,
+        storeName: storeLabel,
         position: saleNoteItem.position,
         description: saleNoteItem.description,
         sku: product.sku,
@@ -264,7 +265,7 @@ async function buildAndStore(
         series: saleNote.series,
         number: saleNote.number,
         issuedAt: saleNote.issuedAt,
-        storeName: store.name,
+        storeName: storeLabel,
         method: saleNotePayment.paymentMethodName,
         amount: saleNotePayment.amount,
         reference: saleNotePayment.reference,
@@ -278,7 +279,7 @@ async function buildAndStore(
       .select({
         occurredAt: cashMovement.occurredAt,
         storeId: cashMovement.storeId,
-        storeName: store.name,
+        storeName: storeLabel,
         registerName: register.name,
         userName: user.name,
         direction: cashMovement.direction,

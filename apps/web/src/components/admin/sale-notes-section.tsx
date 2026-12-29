@@ -268,7 +268,7 @@ function StoreTotals({
           </li>
         ))}
       </ul>
-      <p className="mt-2 text-muted-foreground text-xs">Las notas anuladas no suman.</p>
+      <p className="mt-2 text-muted-foreground text-xs">Con los filtros elegidos. Las notas anuladas no suman.</p>
     </section>
   );
 }

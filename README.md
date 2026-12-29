@@ -77,8 +77,8 @@ http://localhost:3000/pos for the POS.
 6. **Sell** at `/pos`: unlock with a seller's PIN, search or type a free-text
    item, add a payment method, confirm and print the ticket. Notes appear in
    the POS history and, once synced, in the admin panel home (`/admin`).
-7. **Export** from `/admin/exports`: pick a date range (Lima days), seller,
-   register or status and download the `.xlsx`.
+7. **Export** from `/admin/exports`: pick a date range (Lima days), store
+   (when there are several), seller or status and download the `.xlsx`.
 
 The POS keeps working without a connection: notes and the outbox live in
 IndexedDB and are pushed to the API when it is reachable again.

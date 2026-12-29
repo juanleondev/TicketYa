@@ -452,6 +452,7 @@ export const saleNoteSummarySchema = z.object({
   series: z.string(),
   number: z.number().int(),
   storeId: z.string(),
+  /** Ends in " (desactivada)" if the store is: its name may be in use again. */
   storeName: z.string(),
   registerId: z.string(),
   registerName: z.string(),
