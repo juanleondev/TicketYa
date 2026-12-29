@@ -115,6 +115,10 @@ Rules:
 
 - Every message has an id, a type, a version, the tenant and a time. A message
   built from an outbox row uses the row's id, so sending it again keeps the id.
+- Build messages with `createMessage` and read them with `parseMessage`, both from
+  `@ticketya/contracts`. An unknown type or version means that the sender was deployed
+  first: keep the message and try again, do not discard it. Tests of both products use
+  the messages in `@ticketya/contracts/samples`.
 - **Delivery is at least once and unordered.** The receiver stores the id in the
   same transaction as its effect and ignores repeats. A sale also gives one
   document at most per sale note id. A void that arrives before its sale is kept

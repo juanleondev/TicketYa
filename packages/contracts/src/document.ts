@@ -1,0 +1,98 @@
+/** Status of a sale's SUNAT document, from the ERP to TicketYa. */
+import { z } from "zod";
+import { centsSchema, documentTypeSchema, timestampSchema } from "./fields";
+
+/**
+ * - `pending`: being issued, or waiting for SUNAT's answer.
+ * - `in_review`: the ERP could not issue it; someone has to fix it there.
+ * - `accepted` / `rejected`: SUNAT's answer (accepted with observations counts as accepted).
+ * - `voided`: SUNAT accepted its void.
+ * - `cancelled`: the sale was voided before the document was issued; nothing reached SUNAT.
+ */
+export const documentStateSchema = z.enum(["pending", "in_review", "accepted", "rejected", "voided", "cancelled"]);
+export type DocumentState = z.infer<typeof documentStateSchema>;
+
+/**
+ * Path of the PDF in `erp-api`. Not a full link: TicketYa checks who asks and
+ * reads the file through the service binding, so no public URL exists.
+ */
+const pdfPathSchema = z
+  .string()
+  .max(300)
+  .regex(/^\/(?!\/)/, "Must be a path that starts with a single /");
+
+const numberFields = {
+  /** SUNAT series, e.g. `F001`. Null until the document gets its number. */
+  series: z
+    .string()
+    .regex(/^[A-Z0-9]{4}$/)
+    .nullable(),
+  number: z.number().int().positive().nullable(),
+  pdfPath: pdfPathSchema.nullable(),
+};
+
+export const creditNoteStatusSchema = z.object({
+  id: z.uuid(),
+  ...numberFields,
+  state: z.enum(["pending", "accepted", "rejected"]),
+  /** What it takes off the document, in céntimos. */
+  amount: centsSchema,
+});
+
+export const voidStatusSchema = z.object({
+  /** Id of the `sale_note.voided` message this answers; null when it was started in the ERP. */
+  requestId: z.uuid().nullable(),
+  /** `accepted` is the only state in which the sale is void. After `rejected` it stays valid in both products. */
+  state: z.enum(["pending", "accepted", "rejected"]),
+  /** Why it was rejected, in Spanish: the user reads it. */
+  reason: z.string().max(1000).nullable(),
+});
+
+/**
+ * `document.status` v1: the whole current state, not a change, so a lost or
+ * repeated message does no harm. Apply it only when `revision` is higher than
+ * the last one applied to the sale: messages can arrive in any order.
+ */
+export const documentStatusV1Schema = z
+  .object({
+    saleNoteId: z.uuid(),
+    /** Grows by at least 1 with every change of anything below, per sale. */
+    revision: z.number().int().positive(),
+    document: z.object({
+      id: z.uuid(),
+      type: documentTypeSchema,
+      ...numberFields,
+      state: documentStateSchema,
+      /** Why it was rejected or is in review, in Spanish: the user reads it. */
+      reason: z.string().max(1000).nullable(),
+      /** Text of the QR code of the printed document. */
+      qrText: z.string().max(500).nullable(),
+      issuedAt: timestampSchema.nullable(),
+    }),
+    /**
+     * Void of the whole sale, by voiding the document or with a credit note for
+     * its full amount. Null when nobody asked for one. A partial credit note
+     * appears only in `creditNotes` and does not void the sale.
+     */
+    void: voidStatusSchema.nullable(),
+    creditNotes: z.array(creditNoteStatusSchema).max(100),
+  })
+  .superRefine((status, ctx) => {
+    const { document } = status;
+    const issue = (path: string[], message: string) => ctx.addIssue({ code: "custom", path, message });
+    const issued = ["accepted", "rejected", "voided"].includes(document.state);
+    if ((document.series === null) !== (document.number === null)) {
+      issue(["document", "number"], "Series and number go together");
+    }
+    if (issued && document.number === null) issue(["document", "number"], `Required when ${document.state}`);
+    if (["rejected", "in_review"].includes(document.state) && !document.reason) {
+      issue(["document", "reason"], `Required when ${document.state}`);
+    }
+    if (["voided", "cancelled"].includes(document.state) && status.void?.state !== "accepted") {
+      issue(["void"], `Must be accepted when the document is ${document.state}`);
+    }
+    if (status.void?.state === "rejected" && !status.void.reason) {
+      issue(["void", "reason"], "Required when the void is rejected");
+    }
+  });
+export type DocumentStatusV1 = z.infer<typeof documentStatusV1Schema>;

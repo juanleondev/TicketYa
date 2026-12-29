@@ -11,15 +11,16 @@ described in [docs/ERP.md](docs/ERP.md).
 
 ## Repository layout
 
-| Path              | What it is                                                                                                                           |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `apps/web`        | Next.js app (admin panel + POS PWA) deployed to Workers with OpenNext. Proxies `/api/*` to the API Worker through a service binding. |
-| `apps/api`        | Hono API Worker: Better Auth, admin and POS routes, connector ingest, Queue consumer, Cron Triggers and Excel exports.               |
-| `apps/agent`      | Store-side agent that reads an on-premise SQL Server and pushes catalog changes. Compiled to a Windows `.exe` with Bun.              |
-| `packages/db`     | Drizzle schema for D1 and SQL migrations (including the FTS5 product index).                                                         |
-| `packages/shared` | Zod schemas, money helpers (integer céntimos), PIN hashing, IDs and the sync protocol.                                               |
-| `packages/search` | Text normalization shared by local (browser) and server search.                                                                      |
-| `packages/config` | Shared `tsconfig` bases.                                                                                                             |
+| Path                 | What it is                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/web`           | Next.js app (admin panel + POS PWA) deployed to Workers with OpenNext. Proxies `/api/*` to the API Worker through a service binding. |
+| `apps/api`           | Hono API Worker: Better Auth, admin and POS routes, connector ingest, Queue consumer, Cron Triggers and Excel exports.               |
+| `apps/agent`         | Store-side agent that reads an on-premise SQL Server and pushes catalog changes. Compiled to a Windows `.exe` with Bun.              |
+| `packages/db`        | Drizzle schema for D1 and SQL migrations (including the FTS5 product index).                                                         |
+| `packages/shared`    | Zod schemas, money helpers (integer céntimos), PIN hashing, IDs and the sync protocol.                                               |
+| `packages/search`    | Text normalization shared by local (browser) and server search.                                                                      |
+| `packages/contracts` | Versioned messages between TicketYa and the ERP, with samples for the tests of both.                                                 |
+| `packages/config`    | Shared `tsconfig` bases.                                                                                                             |
 
 > **Next.js is pinned to `~16.4.6`.** Next 16.5 adds a dynamic `require()` of
 > `functions-config-manifest.json` that `@opennextjs/cloudflare` 1.20 does not
