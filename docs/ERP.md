@@ -23,13 +23,14 @@ database and deployments. TicketYa itself is described in [STACK.md](STACK.md).
 **Assumptions, not confirmed yet.** The code is built on them, so each says what
 changes if the owner decides otherwise.
 
-| Assumption                                      | If it changes                                                                                                                  |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| **Same repository** as TicketYa, separate apps  | The import boundary (section 3) lets the `erp-*` folders move out together with `packages/contracts`.                          |
-| SUNAT documents go through a **provider (PSE)** | The provider sits behind one interface in `apps/erp-api`. The provider and SUNAT rules are chosen in `docs/erp/einvoicing.md`. |
-| **One sign-in** for both products               | Only the session exchange (section 6) goes away; the ERP keeps its own roles and branch access.                                |
-| **Neon Free** at first                          | Moving to a paid plan is a billing change, not a code change.                                                                  |
-| **Same sale price in every branch**             | The price is read in one place in the ERP. A price per branch needs a new version of the catalog message.                      |
+| Assumption                                                | If it changes                                                                                                                  |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **Same repository** as TicketYa, separate apps            | The import boundary (section 3) lets the `erp-*` folders move out together with `packages/contracts`.                          |
+| SUNAT documents go through a **provider (PSE)**           | The provider sits behind one interface in `apps/erp-api`. The provider and SUNAT rules are chosen in `docs/erp/einvoicing.md`. |
+| **One sign-in** for both products                         | Only the session exchange (section 6) goes away; the ERP keeps its own roles and branch access.                                |
+| **Neon Free** at first                                    | Moving to a paid plan is a billing change, not a code change.                                                                  |
+| **Same sale price in every branch**                       | The price is read in one place in the ERP. A price per branch needs a new version of the catalog message.                      |
+| **Sale prices include IGV**, as the register charges them | The register would have to add the tax before it can sell.                                                                     |
 
 Multi-tenancy is also assumed: `tenant_id` everywhere, one tenant at launch. A
 tenant without the ERP sees TicketYa exactly as today.
@@ -116,19 +117,24 @@ Rules:
 - Every message has an id, a type, a version, the tenant and a time. A message
   built from an outbox row uses the row's id, so sending it again keeps the id.
 - **Delivery is at least once and unordered.** The receiver stores the id in the
-  same transaction as its effect and ignores repeats. A sale also gives one
-  document at most per sale note id. A void that arrives before its sale is kept
-  and applied when the sale arrives.
+  same transaction as its effect and does not apply it twice. Repeats can also have
+  different ids, so a sale is recorded once and voided once per sale note id.
+- **One live document at most per sale note.** A new one may only replace one that SUNAT
+  rejected, whose number is used up, and does not move stock again.
+- A void or a link that arrives before its sale is kept and applied when the sale arrives.
 - **Older news never replaces newer.** Two different messages about the same thing can
   arrive in the wrong order: a document accepted, then pending; a free-text item linked to
   product B, then to A. The receiver keeps the revision or time of the last one it applied
   and ignores anything older. Changing or removing a link reverses the earlier stock
-  movement; a voided sale moves nothing.
+  movement. Voiding a sale also reverses the movements of its links, and linking an item of
+  a voided sale moves no stock.
 - **The outbox guarantees delivery, not the queue.** Queues lose what they hold after 24
   hours on the Workers Free plan (14 days at most on Paid), dead-letter queues included.
   So an outbox row counts as delivered only when the other side **confirms** it with a
-  receipt, not when it is queued. Rows without a receipt are sent again on their own until
-  they get one, even weeks later.
+  receipt, not when it is queued. Rows without a receipt are sent again on their own, less
+  and less often, until they get one, even weeks later. Both products send receipts. A
+  receipt is not an outbox row and is never answered; a repeated message is always answered
+  again, in case its receipt was lost.
 - Queues accept at most 128 KB per message. A larger one, such as a sale with hundreds of
   items, goes straight to the ERP through the service binding.
 - A message that cannot be processed never blocks the next one. The ERP keeps it in a
@@ -136,7 +142,15 @@ Rules:
   sender still has the row, unconfirmed, and shows it.
 - **Only sales issued after the ERP was enabled for their branch are sent.**
   `domain_event` already holds every past sale of every tenant, never marked as published;
-  sending those would take their stock out again.
+  sending those would take their stock out again. Voids and links of a sale that was not
+  sent are not sent either: TicketYa tells the user to adjust the stock in the ERP. A sale
+  issued before that moment but received after it is shown for someone to decide, never
+  skipped in silence: it may have been offline, or the register's clock may be wrong.
+- A sale line carries the ERP's product id (`product.external_id` in TicketYa). A line of a
+  product that came from another source goes to the ERP's review list.
+- The catalog cursor must be safe with concurrent writes: in Postgres a change with a lower
+  version can commit after a higher one was read, and would be skipped. Take the version
+  under a lock on the tenant's row, or an equivalent.
 - A sale made at the register already happened: the ERP always accepts it, even if the
   balance goes negative. Blocking for lack of stock applies only to documents typed in the
   ERP.
@@ -180,6 +194,8 @@ These rules apply to every ERP pull request.
 - Tests create their own database and drop it, instead of deleting rows.
 - TicketYa code touched for the ERP does not add hard deletes of business data.
 - Our own daily backup, with a restore test, does not depend on the Neon plan.
+- After restoring a backup, TicketYa sends again every row since that backup, confirmed or
+  not, and each series continues after the last number the PSE has.
 
 ## 6. Sign-in shared by both products
 
@@ -220,6 +236,8 @@ Proposed flow (C), to build in task A6:
 
 Notes for A6:
 
+- TicketYa's own session cookie needs the `__Host-` prefix too. Today it is `__Secure-`,
+  which another Worker of the account can plant, and step 2 trusts it.
 - `localhost:3000` and `localhost:3001` share cookies, because cookies ignore the port:
   the ERP cookie needs its own name.
 - `apps/api` and `apps/erp-api` bind to each other. A binding needs its target to exist, so
@@ -233,7 +251,8 @@ Notes for A6:
   `ERP_DB`, with **query caching disabled**: a cached balance or number would be wrong.
 - **Ids**: UUIDv7. `tenant_id text` on every table. Parents have
   `unique (tenant_id, id)` and children reference `(tenant_id, parent_id)`, so a reference
-  to another tenant's row is impossible.
+  to another tenant's row is impossible. That does not protect reads: **every query filters
+  by tenant and leaves out deleted rows**, and is tested with two tenants.
 - **Amounts**: `numeric`, never floats. Totals have 2 decimals, unit prices and costs 7,
   quantities 4. Arithmetic goes through one shared decimal helper. Messages carry integer
   céntimos for amounts that come from TicketYa.
