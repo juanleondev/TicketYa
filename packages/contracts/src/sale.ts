@@ -16,9 +16,15 @@ export const saleItemSchema = z.object({
   /** `sale_note_item.id`; `sale_note.item_linked` refers to it. */
   id: z.uuid(),
   /**
-   * ERP product id. Null for free-text items and for products that came from
-   * another source. It is what the seller chose: a later link travels in
-   * `sale_note.item_linked` only, or the stock would move twice.
+   * - `erp`: a product of the ERP, in `productId`.
+   * - `free_text`: typed by the seller. It may be linked later.
+   * - `other`: a product of another catalog source. It can never be linked in
+   *   TicketYa, so the ERP puts it in review.
+   */
+  source: z.enum(["erp", "free_text", "other"]),
+  /**
+   * ERP product id, only with source `erp`. It is what the seller chose: a later
+   * link travels in `sale_note.item_linked` only, or the stock would move twice.
    */
   productId: z.uuid().nullable(),
   description: z.string().min(1).max(300),
@@ -89,6 +95,9 @@ export const saleIssuedV1Schema = z
       }
     };
     sale.items.forEach((item, index) => {
+      if ((item.source === "erp") !== (item.productId !== null)) {
+        ctx.addIssue({ code: "custom", path: ["items", index, "productId"], message: "Goes only with source erp" });
+      }
       const expected = Math.round(item.quantity * item.unitPrice) - item.discount;
       if (item.total !== expected) {
         ctx.addIssue({
@@ -113,6 +122,8 @@ export const saleVoidedV1Schema = z.object({
   saleNoteId: z.uuid(),
   series: z.string().regex(/^[A-Z0-9]{2,8}$/),
   number: z.number().int().positive(),
+  /** The sale's own store, so a void that arrives first can be shown in its branch. */
+  store: namedRefSchema,
   reason: z.string().min(1).max(500),
   voidedBy: namedRefSchema.nullable(),
   voidedAt: timestampSchema,
@@ -124,11 +135,20 @@ export type SaleVoidedV1 = z.infer<typeof saleVoidedV1Schema>;
  * changed or removed that link. The newest `linkedAt` of an item wins, and the
  * ERP reverses the stock movement of the previous link.
  */
-export const saleItemLinkedV1Schema = z.object({
-  saleNoteId: z.uuid(),
-  itemId: z.uuid(),
-  /** ERP product id; null when the item was confirmed without a product. */
-  productId: z.uuid().nullable(),
-  linkedAt: timestampSchema,
-});
+export const saleItemLinkedV1Schema = z
+  .object({
+    saleNoteId: z.uuid(),
+    /** The sale's own store, as in `sale_note.voided`. */
+    store: namedRefSchema,
+    itemId: z.uuid(),
+    /** `none`: confirmed without a product. `other`: linked to a product the ERP does not have. */
+    source: z.enum(["erp", "none", "other"]),
+    /** ERP product id, only with source `erp`. */
+    productId: z.uuid().nullable(),
+    linkedAt: timestampSchema,
+  })
+  .refine((link) => (link.source === "erp") === (link.productId !== null), {
+    path: ["productId"],
+    message: "Goes only with source erp",
+  });
 export type SaleItemLinkedV1 = z.infer<typeof saleItemLinkedV1Schema>;

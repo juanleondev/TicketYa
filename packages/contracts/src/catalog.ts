@@ -17,7 +17,11 @@ export const branchStockSchema = z.object({
 });
 export type BranchStock = z.infer<typeof branchStockSchema>;
 
-/** Text limits are those of TicketYa's `productInputSchema`, so every product can be stored there. */
+/**
+ * Text limits are those of TicketYa's `productInputSchema`, so every product can
+ * be stored there. The ERP must apply them when a product is saved: one that does
+ * not fit would stop its whole page.
+ */
 export const catalogProductSchema = z.object({
   /** ERP product id: TicketYa's `product.externalId`. */
   id: z.uuid(),
@@ -60,7 +64,7 @@ export type CatalogLookupRequest = z.infer<typeof catalogLookupRequestSchema>;
 /** `catalog.changes` v1: one page of changes. */
 export const catalogChangesV1Schema = z.object({
   products: z.array(catalogProductSchema).max(500),
-  /** Opaque: store it and send it back in the next request. Without changes, the one of the request. */
+  /** Opaque: store it and send it back in the next request. Without changes, the one of the request, or a starting one such as `0`. */
   cursor: z.string().min(1).max(200),
   hasMore: z.boolean(),
 });

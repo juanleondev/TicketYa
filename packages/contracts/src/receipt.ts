@@ -1,5 +1,6 @@
 /** Answer to a message that came through a queue, in either direction. */
 import { z } from "zod";
+import { reasonSchema } from "./fields";
 
 /**
  * `message.receipt` v1: the other side stored the message, so its sender can
@@ -13,7 +14,7 @@ export const receiptV1Schema = z
     /** `in_review`: received and safe, but someone has to look at it there. */
     outcome: z.enum(["processed", "in_review"]),
     /** Why it is in review, in Spanish: the user reads it. */
-    reason: z.string().max(1000).nullable(),
+    reason: reasonSchema.nullable(),
   })
   .refine((receipt) => receipt.outcome === "processed" || receipt.reason, {
     path: ["reason"],

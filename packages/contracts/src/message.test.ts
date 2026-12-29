@@ -117,7 +117,7 @@ describe("sale issued", () => {
         const unitPrice = random(200_000);
         const discount = random(Math.round(quantity * unitPrice) + 1);
         const id = `01980000-0000-7000-8000-${String(i).padStart(12, "0")}`;
-        return { id, productId: null, description: "Item", quantity, unitPrice, discount };
+        return { id, source: "free_text", productId: null, description: "Item", quantity, unitPrice, discount };
       });
       const beforeDiscount = computeSaleNoteTotals(items).total;
       const totals = computeSaleNoteTotals(items, random(beforeDiscount + 1));
@@ -145,6 +145,19 @@ describe("sale issued", () => {
         }),
       );
     }
+  });
+
+  it("tells apart a line of another catalog source, which nobody can link later", () => {
+    const [item] = samples.saleWithoutDocument.data.items;
+    expect(samples.saleWithoutDocument.data.items.map((line) => line.source)).toEqual(["erp", "other"]);
+    for (const wrong of [
+      { ...item, productId: null },
+      { ...item, source: "other" },
+    ]) {
+      const items = [wrong, ...samples.saleWithoutDocument.data.items.slice(1)];
+      expect(failure(withData(samples.saleWithoutDocument, { items })).message).toContain("items.0.productId");
+    }
+    expect(failure(withData(samples.itemLinked, { source: "none" })).message).toContain("productId");
   });
 
   it("knows every kind of payment method", () => {
@@ -191,6 +204,21 @@ describe("document status", () => {
     ["voided while the sale is not", { document: { ...document, state: "voided" } }],
     ["cancelled while the sale is not", { document: { ...document, state: "cancelled" } }],
     ["a rejected void without a reason", { void: { requestId: null, state: "rejected", reason: null } }],
+    [
+      "a void sale whose credit note is only partial",
+      {
+        void: { requestId: null, state: "accepted", reason: null },
+        creditNotes: [{ ...samples.documentVoidedByCreditNote.data.creditNotes[0], amount: 29_898 }],
+      },
+    ],
+    [
+      "a void sale whose document SUNAT can still accept",
+      { document: { ...document, state: "pending" }, void: { requestId: null, state: "accepted", reason: null } },
+    ],
+    [
+      "an accepted credit note without a number",
+      { creditNotes: [{ ...samples.documentVoidedByCreditNote.data.creditNotes[0], series: null, number: null }] },
+    ],
     ["a public PDF link", { document: { ...document, pdfPath: "https://files.example/1.pdf" } }],
     ["a PDF path to another host", { document: { ...document, pdfPath: "//files.example/1.pdf" } }],
     ["a PDF path with a backslash", { document: { ...document, pdfPath: "/\\files.example/1.pdf" } }],
@@ -201,6 +229,18 @@ describe("document status", () => {
     ],
   ])("rejects %s", (_name, change) => {
     expect(failure(withData(status, change)).code).toBe("invalid_data");
+  });
+
+  it("allows a partial credit note, which does not void the sale", () => {
+    const creditNotes = [{ ...samples.documentVoidedByCreditNote.data.creditNotes[0], amount: 100 }];
+    expect(() => parseMessage(withData(status, { creditNotes }))).not.toThrow();
+  });
+
+  it("cuts a reason that is too long instead of losing the message", () => {
+    const rejected = { ...document, state: "rejected", reason: "x".repeat(1200) };
+    expect(parseMessage(withData(status, { document: rejected })).data).toMatchObject({
+      document: { reason: "x".repeat(1000) },
+    });
   });
 
   it("allows a document that has no number yet", () => {

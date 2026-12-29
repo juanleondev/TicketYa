@@ -1,10 +1,10 @@
 /** Status of a sale's SUNAT document, from the ERP to TicketYa. */
 import { z } from "zod";
-import { centsSchema, documentTypeSchema, timestampSchema } from "./fields";
+import { centsSchema, documentTypeSchema, reasonSchema, timestampSchema } from "./fields";
 
 /**
  * - `pending`: being issued, or waiting for SUNAT's answer.
- * - `in_review`: the ERP could not issue it; someone has to fix it there.
+ * - `in_review`: the ERP could not issue it, or it missed SUNAT's deadline; someone has to fix it there.
  * - `accepted` / `rejected`: SUNAT's answer (accepted with observations counts as accepted).
  * - `voided`: SUNAT accepted its void.
  * - `cancelled`: the sale was voided before the document was issued; nothing reached SUNAT.
@@ -46,7 +46,7 @@ export const voidStatusSchema = z.object({
   /** `accepted` is the only state in which the sale is void. After `rejected` it stays valid in both products. */
   state: z.enum(["pending", "accepted", "rejected"]),
   /** Why it was rejected, in Spanish: the user reads it. */
-  reason: z.string().max(1000).nullable(),
+  reason: reasonSchema.nullable(),
 });
 
 /**
@@ -57,7 +57,10 @@ export const voidStatusSchema = z.object({
 export const documentStatusV1Schema = z
   .object({
     saleNoteId: z.uuid(),
-    /** Grows by at least 1 with every change of anything below, per sale. */
+    /**
+     * Grows with every change of anything below, per sale. It never goes back,
+     * not even after restoring the ERP's database: TicketYa would ignore the news.
+     */
     revision: z.number().int().positive(),
     /**
      * The live document. Null when the sale has none, e.g. it was voided and
@@ -69,8 +72,10 @@ export const documentStatusV1Schema = z
         type: documentTypeSchema,
         ...numberFields,
         state: documentStateSchema,
+        /** With IGV, in céntimos. */
+        total: centsSchema,
         /** Why it was rejected or is in review, in Spanish: the user reads it. */
-        reason: z.string().max(1000).nullable(),
+        reason: reasonSchema.nullable(),
         /** Text of the QR code of the printed document. */
         qrText: z.string().max(500).nullable(),
         issuedAt: timestampSchema.nullable(),
@@ -90,24 +95,33 @@ export const documentStatusV1Schema = z
       issue(["void", "reason"], "Required when the void is rejected");
     }
 
+    const checkNumber = (item: { series: string | null; number: number | null; state: string }, path: string[]) => {
+      if ((item.series === null) !== (item.number === null)) {
+        issue([...path, "number"], "Series and number go together");
+      }
+      if (["accepted", "rejected", "voided"].includes(item.state) && item.number === null) {
+        issue([...path, "number"], `Required when ${item.state}`);
+      }
+    };
+    for (const [index, note] of status.creditNotes.entries()) checkNumber(note, ["creditNotes", String(index)]);
+
     const { document } = status;
     if (!document) return;
     const isVoid = status.void?.state === "accepted";
-    if ((document.series === null) !== (document.number === null)) {
-      issue(["document", "number"], "Series and number go together");
-    }
-    if (["accepted", "rejected", "voided"].includes(document.state) && document.number === null) {
-      issue(["document", "number"], `Required when ${document.state}`);
-    }
+    checkNumber(document, ["document"]);
     if (["rejected", "in_review"].includes(document.state) && !document.reason) {
       issue(["document", "reason"], `Required when ${document.state}`);
     }
     if (["voided", "cancelled"].includes(document.state) && !isVoid) {
       issue(["void"], `Must be accepted when the document is ${document.state}`);
     }
-    // Otherwise the sale would be void in TicketYa with its document still valid at SUNAT.
-    if (document.state === "accepted" && isVoid && !status.creditNotes.some((note) => note.state === "accepted")) {
-      issue(["creditNotes"], "Needs an accepted credit note when the sale is void and its document is not");
+    // Otherwise the sale would be void in TicketYa with its document valid at SUNAT, now or soon.
+    if (isVoid && ["pending", "in_review"].includes(document.state)) {
+      issue(["void"], `Cannot be accepted while the document is ${document.state}`);
+    }
+    const credited = status.creditNotes.reduce((sum, note) => sum + (note.state === "accepted" ? note.amount : 0), 0);
+    if (isVoid && document.state === "accepted" && credited < document.total) {
+      issue(["creditNotes"], "Accepted credit notes must cover the document when the sale is void");
     }
   });
 export type DocumentStatusV1 = z.infer<typeof documentStatusV1Schema>;

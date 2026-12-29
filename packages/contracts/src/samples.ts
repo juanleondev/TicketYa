@@ -70,6 +70,7 @@ const issuedFactura = {
   series: "F001",
   number: 57,
   state: "accepted",
+  total: 29_899,
   reason: null,
   pdfPath: `/v1/documents/${DOCUMENT}/pdf`,
   qrText: "20000000001|01|F001|00000057|45.61|298.99|2026-12-02|6|20000000001|",
@@ -107,6 +108,7 @@ export const samples = {
       items: [
         {
           id: "01980000-0000-7000-8000-0000000000d1",
+          source: "erp",
           productId: DRILL,
           description: "Taladro percutor 650 W",
           quantity: 1,
@@ -116,6 +118,7 @@ export const samples = {
         },
         {
           id: "01980000-0000-7000-8000-0000000000d2",
+          source: "erp",
           productId: CABLE,
           description: "Cable eléctrico 14 AWG",
           // 12.375 × 333 = 4120.875 céntimos: the line is charged at 4121.
@@ -126,6 +129,7 @@ export const samples = {
         },
         {
           id: FREE_TEXT_ITEM,
+          source: "free_text",
           productId: null,
           description: "Cinta aislante negra",
           quantity: 2,
@@ -178,6 +182,7 @@ export const samples = {
       items: [
         {
           id: "01980000-0000-7000-8000-0000000000d4",
+          source: "erp",
           productId: CABLE,
           description: "Cable eléctrico 14 AWG",
           quantity: 3,
@@ -185,17 +190,28 @@ export const samples = {
           discount: 0,
           total: 999,
         },
+        {
+          // The register still had a product of the previous catalog source.
+          id: "01980000-0000-7000-8000-0000000000d5",
+          source: "other",
+          productId: null,
+          description: "Foco LED 9 W",
+          quantity: 1,
+          unitPrice: 501,
+          discount: 0,
+          total: 501,
+        },
       ],
-      subtotal: 999,
+      subtotal: 1_500,
       itemsDiscount: 0,
       discount: 0,
-      total: 999,
+      total: 1_500,
       payments: [
         {
           id: "01980000-0000-7000-8000-0000000000f3",
           kind: "cash",
           methodName: "Efectivo",
-          amount: 999,
+          amount: 1_500,
           reference: null,
         },
       ],
@@ -215,6 +231,7 @@ export const samples = {
       saleNoteId: FACTURA_SALE,
       series: "NV01",
       number: 123,
+      store: { id: CENTRO.storeId, name: "Tienda Centro" },
       reason: "El cliente devolvió la compra",
       voidedBy: { id: "admin-1", name: "Administradora de prueba" },
       voidedAt: "2026-12-03T16:00:00.000Z",
@@ -226,7 +243,9 @@ export const samples = {
     type: "sale_note.item_linked",
     data: {
       saleNoteId: FACTURA_SALE,
+      store: { id: CENTRO.storeId, name: "Tienda Centro" },
       itemId: FREE_TEXT_ITEM,
+      source: "erp",
       productId: DRILL,
       linkedAt: "2026-12-03T09:00:00.000Z",
     },
