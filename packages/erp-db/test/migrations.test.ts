@@ -8,6 +8,19 @@ import { applyMigrations, findProblems, MIGRATIONS_DIR, readJournal } from "../s
 import { seed } from "../src/seed";
 import { createTestDatabase, type TestDatabase } from "../src/testing";
 
+/** Migrations reviewed by hand: they match the pattern below but lose nothing. Tag and reason. */
+const REVIEWED: Record<string, string> = {};
+
+/** Statements that can lose data or remove a protection, including a change of type (it may round). */
+function destructiveStatements(file: string): string[] {
+  const forbidden =
+    /\bdrop\s+(?!constraint\b|index\b|default\b|not\s+null\b|expression\b)|\bcascade\b|\balter\s+(column\s+)?"?\w+"?\s+(set\s+data\s+)?type\b|\bdisable\s+trigger\b|\bdelete\s+from\b|\btruncate\s+(?!on\b)|\bon\s+delete\s+set\b/i;
+  return file
+    .split("--> statement-breakpoint")
+    .map((statement) => statement.replace(/--.*$/gm, "").trim())
+    .filter((statement) => forbidden.test(statement));
+}
+
 let database: TestDatabase;
 let dir: string;
 
@@ -101,10 +114,33 @@ describe("migration files", () => {
   });
 
   it.each(readJournal().map((entry) => entry.tag))("%s loses no data", (tag) => {
-    const statements = readFileSync(path.join(MIGRATIONS_DIR, `${tag}.sql`), "utf8").replace(/--.*$/gm, "");
-    const forbidden =
-      /\bdrop\s+(table|column|schema|trigger|function)\b|\bdisable\s+trigger\b|\bon\s+delete\s+(cascade|set)\b|\bdelete\s+from\b|\btruncate\s+(table\s+)?"?\w/i;
-    // The function that rejects them names DELETE and TRUNCATE in its own trigger.
-    expect(statements.replace(/BEFORE DELETE OR TRUNCATE ON/g, "")).not.toMatch(forbidden);
+    const file = readFileSync(path.join(MIGRATIONS_DIR, `${tag}.sql`), "utf8");
+    expect(REVIEWED[tag] ? [] : destructiveStatements(file)).toEqual([]);
+  });
+
+  it.each([
+    'DROP TABLE "product"',
+    'ALTER TABLE "product" DROP COLUMN "sku"',
+    'ALTER TABLE "product" DROP "sku"',
+    'ALTER TABLE "product" ALTER COLUMN "cost" SET DATA TYPE numeric(14, 2)',
+    'ALTER TABLE "product" ALTER "cost" TYPE int',
+    'DROP TYPE "status" CASCADE',
+    'DELETE FROM "product"',
+    'TRUNCATE "product"',
+    'ALTER TABLE "product" DISABLE TRIGGER ALL',
+    'ALTER TABLE "a" ADD CONSTRAINT "b" FOREIGN KEY ("c") REFERENCES "d"("e") ON DELETE cascade',
+  ])("rejects: %s", (statement) => {
+    expect(destructiveStatements(`${statement};`)).toHaveLength(1);
+  });
+
+  it("accepts what loses no data", () => {
+    const file = `ALTER TABLE "p" DROP CONSTRAINT "x";--> statement-breakpoint
+      DROP INDEX "y";--> statement-breakpoint
+      ALTER TABLE "p" ALTER COLUMN "z" DROP NOT NULL;--> statement-breakpoint
+      ALTER TABLE "p" ALTER COLUMN "z" DROP DEFAULT;--> statement-breakpoint
+      CREATE TYPE "public"."status" AS ENUM('a');--> statement-breakpoint
+      ALTER TYPE "public"."status" ADD VALUE 'b';--> statement-breakpoint
+      CREATE TABLE "q" ("type" text NOT NULL);`;
+    expect(destructiveStatements(file)).toEqual([]);
   });
 });

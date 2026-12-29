@@ -31,6 +31,8 @@ try {
     applied.length > 0 ? `Applied to ${environment}: ${applied.join(", ")}` : `${environment} is up to date.`,
   );
 } catch (error) {
-  console.error(error instanceof Error ? error.message || error : error);
+  // Drizzle's message has only the statement; the reason is in the cause. Never print the whole
+  // error: it may carry the connection string.
+  for (let e = error; e instanceof Error; e = e.cause) console.error(e.message || (e as { code?: string }).code);
   process.exit(1);
 }

@@ -47,6 +47,7 @@ describe("databaseUrl", () => {
     const pooled = staging.replace("ep-staging", "ep-staging-pooler");
     const both = { ERP_DATABASE_URL_STAGING: staging, ERP_DATABASE_URL_PRODUCTION: staging };
     expect(() => databaseUrl("local", { ERP_DATABASE_URL: staging })).toThrow("this machine");
+    expect(() => databaseUrl("local", { ERP_DATABASE_URL: "postgres://u@localhost/x?host=ep-a.neon.tech" })).toThrow();
     expect(() => databaseUrl("staging", { ERP_DATABASE_URL_STAGING: "postgres://u@localhost/x" })).toThrow();
     expect(() => databaseUrl("staging", { ERP_DATABASE_URL_STAGING: pooled })).toThrow("direct");
     expect(() => databaseUrl("production", both)).toThrow("different Neon projects");

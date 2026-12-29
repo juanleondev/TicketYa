@@ -103,6 +103,16 @@ describe("the rules find a table that breaks them", () => {
       `create table t (${good}, sku text); create unique index t_sku_idx on t (tenant_id, sku); select erp_protect_table('t')`,
       "t_sku_idx must be partial",
     ],
+    [
+      "a partial unique index that counts deleted rows",
+      `create table t (${good}, main bool); create unique index t_main_idx on t (tenant_id) where main; select erp_protect_table('t')`,
+      "t_main_idx must be partial",
+    ],
+    [
+      "a unique index across tenants",
+      `create table t (${good}, sku text); create unique index t_sku_idx on t (lower(sku)) where deleted_at is null; select erp_protect_table('t')`,
+      "t_sku_idx must include tenant_id",
+    ],
   ])("reports %s", async (_name, statement, problem) => {
     const found = await undone(async () => {
       await client.query(statement);

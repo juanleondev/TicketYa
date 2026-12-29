@@ -53,15 +53,20 @@ export async function findViolations(client: Client): Promise<string[]> {
   }
 
   const { rows: uniques } = await client.query(`
-    select i.indrelid::regclass::text as name, c.relname as index
+    select i.indrelid::regclass::text as name, c.relname as index,
+      coalesce(pg_get_expr(i.indpred, i.indrelid), '') as predicate,
+      exists (select 1 from pg_attribute a where a.attrelid = i.indrelid and a.attname = 'deleted_at') as soft_delete,
+      (select coalesce(array_agg(a.attname::text order by a.attname), '{}') from pg_attribute a
+        where a.attrelid = i.indrelid and a.attnum = any(i.indkey)) as columns
     from pg_index i join pg_class c on c.oid = i.indexrelid
-    where c.relnamespace = 'public'::regnamespace and i.indisunique and not i.indisprimary and i.indpred is null
-      and exists (select 1 from pg_attribute a where a.attrelid = i.indrelid and a.attname = 'deleted_at')
-      -- (tenant_id, id) is the target of the composite foreign keys.
-      and (select array_agg(a.attname::text order by a.attname) from pg_attribute a
-        where a.attrelid = i.indrelid and a.attnum = any(i.indkey)) <> array['id', 'tenant_id']`);
-  for (const { name, index } of uniques) {
-    if (!NEVER_REUSED.has(index)) violations.push(`${name}: ${index} must be partial (where deleted_at is null)`);
+    where c.relnamespace = 'public'::regnamespace and i.indisunique and not i.indisprimary`);
+  for (const { name, index, predicate, soft_delete, columns } of uniques) {
+    if (!columns.includes("tenant_id")) violations.push(`${name}: ${index} must include tenant_id`);
+    // (tenant_id, id) is the target of the composite foreign keys.
+    const countsDeleted = soft_delete && columns.join() !== "id,tenant_id" && !/deleted_at IS NULL/.test(predicate);
+    if (countsDeleted && !NEVER_REUSED.has(index)) {
+      violations.push(`${name}: ${index} must be partial (where deleted_at is null)`);
+    }
   }
   return violations;
 }

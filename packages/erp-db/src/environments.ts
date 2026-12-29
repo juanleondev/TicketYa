@@ -1,3 +1,5 @@
+import { Client } from "pg";
+
 export const LOCAL_DATABASE_URL = "postgres://erp:erp@127.0.0.1:5432/erp_dev";
 
 export type Environment = "local" | "staging" | "production";
@@ -8,8 +10,13 @@ const VARIABLES: Record<Environment, string> = {
   production: "ERP_DATABASE_URL_PRODUCTION",
 };
 
+/** The host `pg` connects to, which is not always the one of the URL: `?host=` wins. */
+function hostOf(connectionString: string): string {
+  return new Client({ connectionString }).host;
+}
+
 export function isLocalUrl(connectionString: string): boolean {
-  return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(connectionString).hostname);
+  return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(hostOf(connectionString));
 }
 
 /** Connection string of an environment, only ever from environment variables. */
@@ -22,11 +29,11 @@ export function databaseUrl(environment: Environment, env: Record<string, string
     return url;
   }
   if (isLocalUrl(url)) throw new Error(`${name} points to this machine.`);
-  if (new URL(url).hostname.split(".")[0]?.endsWith("-pooler")) {
+  if (hostOf(url).split(".")[0]?.endsWith("-pooler")) {
     throw new Error(`${name} is a pooled connection string; migrations need the direct one (without "-pooler").`);
   }
   const other = env[VARIABLES[environment === "staging" ? "production" : "staging"]];
-  if (other && new URL(other).hostname === new URL(url).hostname) {
+  if (other && hostOf(other) === hostOf(url)) {
     throw new Error("Staging and production must be different Neon projects.");
   }
   return url;

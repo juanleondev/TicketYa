@@ -5,8 +5,7 @@
 CREATE FUNCTION erp_reject_change() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-  RAISE EXCEPTION '% is not allowed on "%": %', TG_OP, TG_TABLE_NAME,
-    CASE TG_OP WHEN 'UPDATE' THEN 'it is append-only, add a reversing row' ELSE 'use soft delete' END
+  RAISE EXCEPTION '% is not allowed on "%": use soft delete, or a reversing row in a ledger', TG_OP, TG_TABLE_NAME
     USING ERRCODE = 'restrict_violation';
 END
 $$;

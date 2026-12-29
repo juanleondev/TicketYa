@@ -19,7 +19,7 @@ pnpm --filter @ticketya/erp-db db:seed           # two invented businesses; can 
 
 `ERP_DATABASE_URL` replaces the default `postgres://erp:erp@127.0.0.1:5432/erp_dev`. Tests create
 their own databases on the server of `ERP_TEST_DATABASE_URL` (by default the same one) and drop
-them at the end. Both variables only accept this machine.
+them at the end; its user must be a superuser. Both variables only accept this machine.
 
 ## Rules
 
@@ -34,7 +34,8 @@ them at the end. Both variables only accept this machine.
 - **Amounts are `numeric`**: `amount()` 2 decimals, `unitPrice()` 7, `quantity()` 4. Postgres
   returns them as strings; calculate with `decimal.ts`, never with `number`.
 
-Migrations never drop tables or columns, delete rows or remove a trigger; a test reads the files.
+Migrations never drop tables or columns, delete rows or remove a trigger; a test reads the files
+and has a list, `REVIEWED`, for the exceptions someone checked by hand.
 
 ## Add a table
 
