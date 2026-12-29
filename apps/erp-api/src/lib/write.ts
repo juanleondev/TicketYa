@@ -30,8 +30,9 @@ export async function write<T>(
   const tenantId = c.get("tenantId");
   const userId = c.get("session").user.id;
   const key = c.req.header("Idempotency-Key");
-  if (!key && options.requireKey) fail(400, "Falta la clave de operación (Idempotency-Key).");
-  if (key && !/^[\w-]{8,100}$/.test(key)) fail(400, "La clave de operación (Idempotency-Key) no es válida.");
+  if (key === undefined && options.requireKey) fail(400, "Falta la clave de operación (Idempotency-Key).");
+  if (key !== undefined && !/^[\w-]{8,100}$/.test(key))
+    fail(400, "La clave de operación (Idempotency-Key) no es válida.");
 
   const audited = async (tx: Transaction) => {
     let entries = 0;
@@ -48,7 +49,7 @@ export async function write<T>(
     return result;
   };
 
-  if (!key) return inTransaction(c.get("db"), audited);
+  if (key === undefined) return inTransaction(c.get("db"), audited);
   const { pathname, search } = new URL(c.req.url);
   const requestHash = await sha256(JSON.stringify([userId, c.req.method, pathname + search, await c.req.text()]));
   const { result, replayed } = await inTransaction(c.get("db"), (tx) =>

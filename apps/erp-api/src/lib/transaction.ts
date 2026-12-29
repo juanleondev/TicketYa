@@ -19,7 +19,11 @@ export async function inTransaction<T>(db: Database, run: (tx: Transaction) => P
         // Waiting longer than this for another transaction answers 409 instead of hanging.
         await tx.execute(sql`set local lock_timeout = '5s'`);
         await tx.execute(sql`set local idle_in_transaction_session_timeout = '30s'`);
-        return run(tx);
+        const result = await run(tx);
+        // If `run` swallowed a failed query, Postgres already gave up on the transaction and turns
+        // the commit into a rollback without an error. This query fails instead.
+        await tx.execute(sql`select 1`);
+        return result;
       });
     } catch (error) {
       const code = postgresError(error)?.code ?? "";

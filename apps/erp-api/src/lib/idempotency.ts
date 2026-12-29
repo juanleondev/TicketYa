@@ -39,9 +39,10 @@ export async function runOnce<T>(
     if (saved?.requestHash !== request.requestHash) {
       fail(422, "Esta clave de operación ya se usó con otros datos.");
     }
-    return { result: saved.response as T, replayed: true };
+    return { result: (saved.response as { result: T }).result, replayed: true };
   }
   const result = await run();
-  await tx.update(idempotencyKey).set({ response: result }).where(eq(idempotencyKey.id, created.id));
+  // Inside an object: a result may be undefined, or a string that looks like a number.
+  await tx.update(idempotencyKey).set({ response: { result } }).where(eq(idempotencyKey.id, created.id));
   return { result, replayed: false };
 }

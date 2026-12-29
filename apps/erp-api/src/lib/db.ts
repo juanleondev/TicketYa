@@ -8,16 +8,20 @@ import type { Bindings } from "../types";
  */
 export function openDb(env: Bindings) {
   const pool = new Pool({ connectionString: env.ERP_DB.connectionString, max: 5, connectionTimeoutMillis: 10_000 });
-  // Without a listener, a connection lost while idle would be an uncaught exception. Only the
+  // Without a listener, a lost connection would be an uncaught exception. Only the
   // message is logged: the error carries the client, with its password.
   let closing = false;
-  pool.on("error", (error) => {
+  const onError = (error: Error) => {
     // Workers also reports the sockets that `close` ends.
-    if (!closing) console.error(`Idle connection lost: ${error.message}`);
-  });
-  const close = () => {
+    if (!closing) console.error(`Connection lost: ${error.message}`);
+  };
+  pool.on("error", onError);
+  // The pool only listens to idle clients, not to the ones inside a transaction.
+  pool.on("connect", (client) => client.on("error", onError));
+  const close = async () => {
     closing = true;
-    return pool.end();
+    // Drizzle never releases a client whose `begin` failed, and `end` would wait for it forever.
+    await Promise.race([pool.end(), new Promise((resolve) => setTimeout(resolve, 5_000))]);
   };
   return { db: createDb(pool), close };
 }

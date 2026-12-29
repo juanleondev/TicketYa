@@ -28,14 +28,14 @@ Staging and production never accept it: it needs `ERP_ENV` "development" and a v
 
 ## Endpoints
 
-| Method | Path                | Roles | Notes                                                                                          |
-| ------ | ------------------- | ----- | ---------------------------------------------------------------------------------------------- |
-| GET    | `/api/health`       | —     | Never touches the database, so monitors let Neon sleep. `?db=1` checks it (503 when it fails). |
-| GET    | `/api/v1/me`        | all   | The session: tenant, user and roles.                                                           |
-| GET    | `/api/v1/company`   | all   | 404 before it is created.                                                                      |
-| POST   | `/api/v1/company`   | owner | 201, or 409 when it exists.                                                                    |
-| PATCH  | `/api/v1/company`   | owner | Partial.                                                                                       |
-| GET    | `/api/v1/audit-log` | owner | Newest first. Filters `entity` and `entityId`; `page` and `pageSize`.                          |
+| Method | Path                | Roles | Notes                                                                                                          |
+| ------ | ------------------- | ----- | -------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/health`       | —     | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails). |
+| GET    | `/api/v1/me`        | all   | The session: tenant, user and roles.                                                                           |
+| GET    | `/api/v1/company`   | all   | 404 before it is created.                                                                                      |
+| POST   | `/api/v1/company`   | owner | 201, or 409 when it exists.                                                                                    |
+| PATCH  | `/api/v1/company`   | owner | Partial.                                                                                                       |
+| GET    | `/api/v1/audit-log` | owner | Newest first. Filters `entity` and `entityId`; `page` and `pageSize`.                                          |
 
 Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role,
 404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data.

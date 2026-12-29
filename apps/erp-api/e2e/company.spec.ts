@@ -27,7 +27,10 @@ test("rejects invalid data", async ({ newClient }) => {
   }
   expect((await owner.patch(PATH, { data: {} })).status()).toBe(400);
   const headers = { "Content-Type": "application/json" };
-  expect((await owner.post(PATH, { headers, data: "{" })).status()).toBe(400);
+  // A buffer, because Playwright turns a string that is not JSON into one that is.
+  const malformed = await owner.post(PATH, { headers, data: Buffer.from("{") });
+  expect(malformed.status()).toBe(400);
+  expect(await malformed.json()).toEqual({ error: "Datos inválidos." });
   // NUL is valid JSON, but Postgres cannot store it.
   expect((await owner.patch(PATH, { data: { legalName: "a\u0000b" } })).status()).toBe(400);
 });
@@ -68,7 +71,10 @@ test("a repeated request answers the same and writes once", async ({ newClient }
 
   const other = await owner.post(PATH, { headers, data: { ...COMPANY, legalName: "Otra" } });
   expect(other.status()).toBe(422);
-  expect((await owner.post(PATH, { headers: { "Idempotency-Key": "x" }, data: COMPANY })).status()).toBe(400);
+  for (const key of ["x", ""]) {
+    const response = await owner.post(PATH, { headers: { "Idempotency-Key": key }, data: COMPANY });
+    expect(response.status()).toBe(400);
+  }
 });
 
 test("concurrent updates lose no change", async ({ newClient }) => {

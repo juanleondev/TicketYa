@@ -3,8 +3,10 @@ import { schema } from "@ticketya/erp-db";
 import { eq, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { recordAudit } from "../src/lib/audit";
+import { openDb } from "../src/lib/db";
+import { runOnce } from "../src/lib/idempotency";
 import { inTransaction, lockRow, lockRows } from "../src/lib/transaction";
-import { createTenant, useDb } from "./helpers";
+import { createTenant, env, useDb } from "./helpers";
 
 const { auditLog, company } = schema;
 const db = useDb();
@@ -52,6 +54,19 @@ describe("inTransaction and lockRow", () => {
     expect(await db.$count(auditLog, eq(auditLog.tenantId, tenantId))).toBe(0);
   });
 
+  it("fails when a query failed and nobody noticed", async () => {
+    const { tenantId, id, read } = await counter();
+    const swallowing = inTransaction(db, async (tx) => {
+      await tx.update(company).set({ ruc: "20111111111" }).where(eq(company.id, id));
+      await tx
+        .insert(company)
+        .values({ tenantId, ruc: "20111111111", legalName: "B" })
+        .catch(() => {});
+    });
+    await expect(swallowing).rejects.toMatchObject({ cause: { code: "25P02" } });
+    expect(await read()).toBe(START);
+  });
+
   it("starts again after a deadlock", async () => {
     const a = await counter();
     const b = await counter();
@@ -93,6 +108,29 @@ describe("inTransaction and lockRow", () => {
     await expect(find(tenantId, [id, randomUUID()])).rejects.toMatchObject({ status: 404 });
     await db.update(company).set({ deletedAt: new Date(), deletedBy: "u" }).where(eq(company.id, id));
     await expect(find(tenantId, [id])).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("runOnce", () => {
+  it.each([undefined, "10.50", null, 7])("repeats the result %j", async (result) => {
+    const request = { tenantId: randomUUID(), key: randomUUID(), requestHash: "h" };
+    const once = () => inTransaction(db, (tx) => runOnce(tx, request, async () => result));
+    expect(await once()).toEqual({ result, replayed: false });
+    expect(await once()).toEqual({ result, replayed: true });
+  });
+});
+
+describe("openDb", () => {
+  it("closes when the database cannot be reached", async () => {
+    const { db: broken, close } = openDb({ ...env, ERP_DB: { connectionString: "postgres://u:p@127.0.0.1:1/x" } });
+    await expect(inTransaction(broken, async () => {})).rejects.toThrow();
+    await close();
+  });
+
+  it("survives a connection lost inside a transaction", async () => {
+    const lost = inTransaction(db, (tx) => tx.execute(sql`select pg_terminate_backend(pg_backend_pid())`));
+    await expect(lost).rejects.toThrow();
+    expect(await db.$count(company)).toBeGreaterThan(0);
   });
 });
 

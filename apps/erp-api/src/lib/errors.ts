@@ -1,9 +1,12 @@
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
+/** An answer we wrote ourselves; Hono throws `HTTPException`s of its own, in English. */
+class ApiError extends HTTPException {}
+
 /** Throws a JSON `{ error }` response; messages users may see are in Spanish. */
 export function fail(status: 400 | 401 | 403 | 404 | 409 | 422, message: string): never {
-  throw new HTTPException(status, { message });
+  throw new ApiError(status, { message });
 }
 
 interface PostgresError extends Error {
@@ -32,7 +35,8 @@ export const BUSY_CODES = new Set(["40P01", "40001", "55P03"]);
 const BAD_VALUE_CODES = new Set(["22001", "22003", "22P02", "22021", "22P05"]);
 
 export function handleError(error: Error, c: Context): Response {
-  if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
+  if (error instanceof ApiError) return c.json({ error: error.message }, error.status);
+  if (error instanceof HTTPException) return c.json({ error: "Datos inválidos." }, error.status);
   const postgres = postgresError(error);
   // Not the whole error: Drizzle's message has the query parameters and Postgres' detail has the
   // row, so customers and prices would end up in the logs.

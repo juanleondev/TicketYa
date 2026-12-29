@@ -7,8 +7,10 @@ test.describe("health", () => {
     expect(await response.json()).toEqual({ status: "ok" });
   });
 
-  test("checks the database when asked", async ({ request }) => {
-    const response = await request.get("/api/health?db=1");
+  test("checks the database only for someone signed in", async ({ request, newClient }) => {
+    expect((await request.get("/api/health?db=1")).status()).toBe(401);
+    const client = await newClient(newTenantId(), "sales");
+    const response = await client.get("/api/health?db=1");
     expect(response.status()).toBe(200);
     expect(await response.json()).toEqual({ status: "ok", database: "ok" });
   });
@@ -45,7 +47,8 @@ test.describe("sessions", () => {
       baseURL: info.config.metadata.productionUrl,
       extraHTTPHeaders: sessionHeaders(newTenantId(), "owner"),
     });
-    expect((await production.get("/api/health?db=1")).status()).toBe(200);
+    expect((await production.get("/api/health")).status()).toBe(200);
+    expect((await production.get("/api/health?db=1")).status()).toBe(401);
     expect((await production.get("/api/v1/me")).status()).toBe(401);
     expect((await production.post("/api/v1/company", { data: {} })).status()).toBe(401);
     await production.dispose();
