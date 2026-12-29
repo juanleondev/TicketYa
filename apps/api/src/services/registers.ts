@@ -1,6 +1,6 @@
 import { type Database, schema } from "@ticketya/db";
 import { type AdminRegister, type CreateRegisterRequest, newId } from "@ticketya/shared";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, exists, isNull, sql } from "drizzle-orm";
 import { fail, isUniqueViolation } from "../lib/errors";
 import { sha256Hex } from "../lib/hash";
 import { randomToken } from "../lib/tokens";
@@ -61,13 +61,79 @@ export async function createRegister(
   if (used) fail(409, `La serie ${input.series} ya está en uso.`);
 
   const id = newId();
+  const now = new Date();
   try {
-    await db.insert(register).values({ id, tenantId, storeId: input.storeId, name: input.name, series: input.series });
+    // Selected from the store so that one deactivated meanwhile never gets an active register.
+    const created = await db
+      .insert(register)
+      .select(
+        db
+          .select({
+            id: sql<string>`${id}`.as("id"),
+            tenantId: store.tenantId,
+            storeId: store.id,
+            name: sql<string>`${input.name}`.as("name"),
+            series: sql<string>`${input.series}`.as("series"),
+            lastNumber: sql<number>`0`.as("last_number"),
+            deviceTokenHash: sql<null>`null`.as("device_token_hash"),
+            active: sql<boolean>`1`.as("active"),
+            createdAt: sql<Date>`${now.getTime()}`.as("created_at"),
+            updatedAt: sql<Date>`${now.getTime()}`.as("updated_at"),
+          })
+          .from(store)
+          .where(and(eq(store.tenantId, tenantId), eq(store.id, input.storeId), isNull(store.deletedAt))),
+      )
+      .returning({ id: register.id });
+    if (created.length === 0) fail(404, "Tienda no encontrada.");
   } catch (error) {
     if (isUniqueViolation(error)) fail(409, `La serie ${input.series} ya está en uso.`);
     throw error;
   }
   return getRegister(db, tenantId, id);
+}
+
+/**
+ * Turns a register on or off. Its device token is kept: while the register is
+ * inactive the device gets 401 and keeps its unsent notes, and it syncs them
+ * as soon as the register is active again.
+ */
+export async function setRegisterActive(
+  db: Database,
+  tenantId: string,
+  userId: string,
+  id: string,
+  active: boolean,
+): Promise<AdminRegister> {
+  const current = await getRegister(db, tenantId, id);
+  if (current.active === active) return current;
+
+  const now = new Date();
+  const where = and(eq(register.tenantId, tenantId), eq(register.id, id), eq(register.active, !active));
+  const activeStore = db
+    .select({ id: store.id })
+    .from(store)
+    .where(and(eq(store.id, register.storeId), isNull(store.deletedAt)));
+  const [updated] = await db
+    .update(register)
+    .set({ active, updatedAt: now })
+    .where(active ? and(where, exists(activeStore)) : where)
+    .returning({ id: register.id });
+  const after = await getRegister(db, tenantId, id);
+  if (!updated) {
+    // Either a concurrent request already did it, or the store is inactive.
+    if (after.active === active) return after;
+    fail(409, `La tienda "${after.storeName}" está desactivada. Reactívala antes de reactivar esta caja.`);
+  }
+  await db.insert(auditLog).values({
+    id: newId(),
+    tenantId,
+    userId,
+    registerId: id,
+    action: active ? "reactivate" : "deactivate",
+    entity: "register",
+    entityId: id,
+  });
+  return after;
 }
 
 /** Issues a new device token (returned once) and replaces any previous one. */

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type AdminRegister, formatLimaDateTime } from "@ticketya/shared";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useRouter } from "next/navigation";
@@ -23,17 +23,16 @@ import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
 import { saveDeviceRegistration, useDeviceRegistration } from "@/lib/device";
 import { localDb } from "@/lib/local-db";
 import { EmptyState, ErrorState, Field, LoadingRows, PageHeader, Spinner } from "./common";
-import { useRegisters } from "./queries";
+import { useRegisters, useStores } from "./queries";
 
 export function RegistersSection() {
   const registers = useRegisters();
-  const stores = useQuery({
-    queryKey: ["admin", "stores"],
-    queryFn: () => parseResponse(adminApi.api.v1.admin.stores.$get()),
-  });
+  const stores = useStores();
+  const activeStores = stores.data?.stores.filter((store) => store.active) ?? [];
   const device = useDeviceRegistration();
   const [creating, setCreating] = useState(false);
   const [confirming, setConfirming] = useState<AdminRegister | null>(null);
+  const [toggling, setToggling] = useState<AdminRegister | null>(null);
 
   return (
     <>
@@ -41,15 +40,15 @@ export function RegistersSection() {
         title="Cajas"
         description="Cada caja emite notas con su propia serie. Activa un dispositivo para que pueda vender."
         actions={
-          <Button onClick={() => setCreating(true)} disabled={!stores.data || stores.data.stores.length === 0}>
+          <Button onClick={() => setCreating(true)} disabled={activeStores.length === 0}>
             Nueva caja
           </Button>
         }
       />
 
-      {stores.data && stores.data.stores.length > 0 ? (
+      {activeStores.length > 0 ? (
         <p className="mb-4 text-muted-foreground text-sm">
-          {stores.data.stores.length === 1 ? "Tienda" : "Tiendas"}: {stores.data.stores.map((s) => s.name).join(", ")}
+          {activeStores.length === 1 ? "Tienda" : "Tiendas"}: {activeStores.map((s) => s.name).join(", ")}
         </p>
       ) : null}
 
@@ -95,14 +94,16 @@ export function RegistersSection() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={!register.active}
-                        onClick={() => setConfirming(register)}
-                      >
-                        Activar este dispositivo
-                      </Button>
+                      <div className="flex justify-end gap-2">
+                        {register.active ? (
+                          <Button size="sm" variant="outline" onClick={() => setConfirming(register)}>
+                            Activar este dispositivo
+                          </Button>
+                        ) : null}
+                        <Button size="sm" variant="ghost" onClick={() => setToggling(register)}>
+                          {register.active ? "Desactivar" : "Reactivar"}
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 );
@@ -112,8 +113,9 @@ export function RegistersSection() {
         </div>
       ) : null}
 
-      <CreateRegisterDialog open={creating} onClose={() => setCreating(false)} stores={stores.data?.stores ?? []} />
+      <CreateRegisterDialog open={creating} onClose={() => setCreating(false)} stores={activeStores} />
       <ActivateDialog register={confirming} onClose={() => setConfirming(null)} />
+      <ToggleRegisterDialog register={toggling} onClose={() => setToggling(null)} />
     </>
   );
 }
@@ -180,6 +182,11 @@ function CreateRegisterDialog({
                 </NativeSelectOption>
               ))}
             </NativeSelect>
+            {stores.length > 1 ? (
+              <p className="text-muted-foreground text-xs">
+                No se puede cambiar después: para otra tienda, crea otra caja.
+              </p>
+            ) : null}
           </Field>
           <Field label="Nombre" htmlFor="reg-name">
             <Input id="reg-name" value={name} onChange={(e) => setName(e.target.value)} className="h-10" />
@@ -209,6 +216,63 @@ function CreateRegisterDialog({
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Deactivates or reactivates a register. */
+function ToggleRegisterDialog({ register, onClose }: { register: AdminRegister | null; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: (target: AdminRegister) =>
+      parseResponse(
+        adminApi.api.v1.admin.registers[":id"].$patch({ param: { id: target.id }, json: { active: !target.active } }),
+      ),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "registers"] });
+      toast.success(`${data.register.name} quedó ${data.register.active ? "activa" : "desactivada"}.`);
+      close();
+    },
+  });
+
+  function close() {
+    toggle.reset();
+    onClose();
+  }
+
+  const verb = register?.active ? "Desactivar" : "Reactivar";
+  return (
+    <Dialog open={register !== null} onOpenChange={(open) => (open || toggle.isPending ? undefined : close())}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {verb} {register?.name} ({register?.series})
+          </DialogTitle>
+          <DialogDescription>
+            {register?.active
+              ? "Su equipo dejará de enviar ventas. Si le quedan ventas sin enviar, se guardan en ese equipo y se enviarán cuando reactives la caja."
+              : "Su equipo podrá enviar ventas de nuevo, incluidas las que quedaron pendientes."}
+          </DialogDescription>
+        </DialogHeader>
+        {toggle.isError ? (
+          <p role="alert" className="rounded-lg bg-destructive/10 p-2 text-destructive text-sm">
+            {apiErrorMessage(toggle.error, "No se pudo cambiar la caja.")}
+          </p>
+        ) : null}
+        <DialogFooter>
+          <Button variant="outline" onClick={close} disabled={toggle.isPending}>
+            Cancelar
+          </Button>
+          <Button
+            variant={register?.active ? "destructive" : "default"}
+            disabled={toggle.isPending}
+            onClick={() => register && toggle.mutate(register)}
+          >
+            {toggle.isPending ? <Spinner /> : null}
+            {verb} caja
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

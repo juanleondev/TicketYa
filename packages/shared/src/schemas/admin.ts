@@ -123,12 +123,39 @@ export type LogoUploadForm = z.infer<typeof logoUploadFormSchema>;
 export const adminStoreSchema = z.object({
   id: z.string(),
   name: z.string(),
+  /** Printed on tickets instead of the business address; null prints the business one. */
   address: z.string().nullable(),
+  phone: z.string().nullable(),
+  /** Inactive stores keep their history but cannot have active registers. */
+  active: z.boolean(),
 });
 export type AdminStore = z.infer<typeof adminStoreSchema>;
 
 export const storesResponseSchema = z.object({ stores: z.array(adminStoreSchema) });
 export type StoresResponse = z.infer<typeof storesResponseSchema>;
+
+export const createStoreRequestSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  address: nullableText(300),
+  phone: nullableText(40),
+});
+export type CreateStoreRequest = z.input<typeof createStoreRequestSchema>;
+export type CreateStoreInput = z.output<typeof createStoreRequestSchema>;
+
+/** Partial update: omitted fields are kept, `null` or `""` clears nullable ones. */
+export const updateStoreRequestSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    address: nullableText(300),
+    phone: nullableText(40),
+    active: z.boolean().optional(),
+  })
+  .refine((value) => Object.values(value).some((v) => v !== undefined), "Nothing to update");
+export type UpdateStoreRequest = z.input<typeof updateStoreRequestSchema>;
+export type UpdateStoreInput = z.output<typeof updateStoreRequestSchema>;
+
+export const storeResponseSchema = z.object({ store: adminStoreSchema });
+export type StoreResponse = z.infer<typeof storeResponseSchema>;
 
 export const adminRegisterSchema = z.object({
   id: z.string(),
@@ -155,6 +182,10 @@ export const createRegisterRequestSchema = z.object({
   series: z.string().trim().toUpperCase().pipe(seriesSchema),
 });
 export type CreateRegisterRequest = z.input<typeof createRegisterRequestSchema>;
+
+/** A register never changes store: its notes and series belong to the one it was created in. */
+export const updateRegisterRequestSchema = z.object({ active: z.boolean() });
+export type UpdateRegisterRequest = z.infer<typeof updateRegisterRequestSchema>;
 
 export const registerResponseSchema = z.object({ register: adminRegisterSchema });
 export type RegisterResponse = z.infer<typeof registerResponseSchema>;

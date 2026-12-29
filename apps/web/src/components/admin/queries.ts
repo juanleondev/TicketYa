@@ -18,6 +18,14 @@ export function useRegisters() {
   });
 }
 
+/** Every store, inactive ones included. */
+export function useStores() {
+  return useQuery({
+    queryKey: ["admin", "stores"],
+    queryFn: () => parseResponse(adminApi.api.v1.admin.stores.$get()),
+  });
+}
+
 /** Filters of the cash movements list; `""` means "any". */
 export interface CashMovementFilters {
   from: string;
