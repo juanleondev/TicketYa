@@ -121,11 +121,13 @@ Rules:
   same transaction as its effect and does not apply it twice. Repeats can also have
   different ids, so a sale is recorded once, and voided once unless the earlier void was refused.
 - **One live document at most per sale note.** A new one may only replace one that SUNAT
-  rejected, that missed its deadline or that was formally replaced. It takes over the old
+  rejected, that missed its deadline, or that was voided or fully credited only to correct it while
+  the sale stands; that void or credit note reverses neither stock nor debt. It takes over the old
   one's debt and payments and does not move stock again. Which cases allow it is decided in
   `docs/erp/einvoicing.md`.
-- **The goods, debt and payments of a sale are recorded once**, by whichever comes first: the
-  sale, the guide or the document. What is made from it later adds none.
+- **Each effect of a sale is recorded once.** Goods move with the first of the sale, the guide
+  or the document. Debt and payments come from the sale or, without one, from the document;
+  never from a guide.
 - A void or a link that arrives before its sale is kept and applied when the sale arrives.
 - **Older news never replaces newer.** Two different messages about the same thing can
   arrive in the wrong order: a document accepted, then pending; a free-text item linked to
@@ -210,11 +212,14 @@ These rules apply to every ERP pull request.
 - Our own daily backup, with a restore test, does not depend on the Neon plan.
 - **Restoring a backup is more than loading it.** The backup task (A8) writes and tests the
   steps, in this order and with the ERP closed to users and messages until the third is done:
+  The same steps apply when Neon's own history is used to go back in time.
   1. Raise series, status revisions and catalog versions above the highest value known to the
      PSE or TicketYa, leaving a gap for numbers typed in the ERP that neither knows.
   2. Bring back from the PSE, and from TicketYa's copies, the documents issued since the
-     backup, by sale note id, so that no sale gets a second one.
-  3. Tell users from what time their own work has to be entered again.
+     backup: facturas, boletas, credit notes, voids and guides, by series and number. The sale
+     note id attaches the register's ones to their sale, so that none gets a second document.
+  3. Tell users from what time their own work has to be entered again, with the list of
+     recovered documents, which must not be issued again.
   4. TicketYa sends again every row that was not confirmed before the backup was taken,
      except those the rules above leave out: sales from before the ERP was enabled and their
      rows.
