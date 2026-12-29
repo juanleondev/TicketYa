@@ -84,7 +84,7 @@ export function RegistersSection() {
                     <TableCell className="text-right tabular-nums">{register.lastNumber}</TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1">
-                        {register.hasDevice ? (
+                        {!register.active ? null : register.hasDevice ? (
                           <Badge variant="secondary">Activada</Badge>
                         ) : (
                           <Badge variant="outline">Sin dispositivo</Badge>

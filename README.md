@@ -197,7 +197,8 @@ slow, change prices or add products.
   against the hash. A 4-digit PIN has only 10,000 possibilities, so the PBKDF2
   cost (20,000 iterations) is the only brake. Each successful bootstrap replaces
   the cached hashes. Recommended: prefer 6-digit PINs for sellers who handle
-  cash, re-activate a lost device to cut off its sync, and revisit the model
+  cash, activate the register of a lost device on another one to
+  cut off its sync (deactivating the register only stops it from selling), and revisit the model
   before the public launch (see the risks in `docs/STACK.md`).
 
 ## Semantic search
