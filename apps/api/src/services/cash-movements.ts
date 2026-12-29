@@ -17,7 +17,7 @@ import { and, asc, type Column, count, desc, eq, gte, inArray, lt, type SQL, sql
 import { alias } from "drizzle-orm/sqlite-core";
 import { fail, isUniqueViolation } from "../lib/errors";
 
-const { auditLog, cashMovement, domainEvent, member, paymentMethod, register, saleNote, saleNotePayment, user } =
+const { auditLog, cashMovement, domainEvent, member, paymentMethod, register, saleNote, saleNotePayment, store, user } =
   schema;
 
 /** Rejection reasons shown to sellers in the POS (Spanish). */
@@ -274,7 +274,10 @@ export async function listOpenLoans(db: Database, tenantId: string, storeId: str
 /** Filters shared by the admin list and the Excel export (occurredAt in Lima days). */
 export function cashMovementFilters(
   tenantId: string,
-  filters: Omit<Partial<CashMovementsQuery>, "page" | "pageSize" | "userId"> & { userId?: string | null },
+  filters: Omit<Partial<CashMovementsQuery>, "page" | "pageSize" | "storeId" | "userId"> & {
+    storeId?: string | null;
+    userId?: string | null;
+  },
 ): SQL {
   const conditions: SQL[] = [eq(cashMovement.tenantId, tenantId)];
   if (filters.from || filters.to) {
@@ -282,6 +285,7 @@ export function cashMovementFilters(
     if (filters.from) conditions.push(gte(cashMovement.occurredAt, start));
     if (filters.to) conditions.push(lt(cashMovement.occurredAt, end));
   }
+  if (filters.storeId) conditions.push(eq(cashMovement.storeId, filters.storeId));
   if (filters.registerId) conditions.push(eq(cashMovement.registerId, filters.registerId));
   if (filters.userId) conditions.push(eq(cashMovement.userId, filters.userId));
   if (filters.direction) conditions.push(eq(cashMovement.direction, filters.direction));
@@ -296,6 +300,7 @@ function selectCashMovements(db: Database) {
     .select({
       id: cashMovement.id,
       storeId: cashMovement.storeId,
+      storeName: store.name,
       registerId: cashMovement.registerId,
       registerName: register.name,
       userId: cashMovement.userId,
@@ -316,6 +321,7 @@ function selectCashMovements(db: Database) {
     })
     .from(cashMovement)
     .innerJoin(register, eq(register.id, cashMovement.registerId))
+    .innerJoin(store, eq(store.id, cashMovement.storeId))
     .innerJoin(user, eq(user.id, cashMovement.userId))
     .leftJoin(voider, eq(voider.id, cashMovement.voidedBy));
 }
@@ -379,6 +385,7 @@ export async function getCashSummary(
     eq(cashMovement.tenantId, tenantId),
     gte(cashMovement.occurredAt, start),
     lt(cashMovement.occurredAt, end),
+    query.storeId ? eq(cashMovement.storeId, query.storeId) : undefined,
     query.registerId ? eq(cashMovement.registerId, query.registerId) : undefined,
   );
 
@@ -399,6 +406,7 @@ export async function getCashSummary(
           eq(paymentMethod.kind, "cash"),
           gte(saleNote.issuedAt, start),
           lt(saleNote.issuedAt, end),
+          query.storeId ? eq(saleNote.storeId, query.storeId) : undefined,
           query.registerId ? eq(saleNote.registerId, query.registerId) : undefined,
         ),
       )
@@ -424,8 +432,15 @@ export async function getCashSummary(
       .where(and(movementRange, openLoanCondition))
       .groupBy(cashMovement.registerId, movementDay),
     db
-      .select({ id: register.id, name: register.name, series: register.series })
+      .select({
+        id: register.id,
+        name: register.name,
+        series: register.series,
+        storeId: store.id,
+        storeName: store.name,
+      })
       .from(register)
+      .innerJoin(store, eq(store.id, register.storeId))
       .where(eq(register.tenantId, tenantId)),
   ]);
 
@@ -437,6 +452,8 @@ export async function getCashSummary(
     if (!row) {
       const reg = registerById.get(registerId);
       row = {
+        storeId: reg?.storeId ?? "",
+        storeName: reg?.storeName ?? "",
         registerId,
         registerName: reg?.name ?? "",
         series: reg?.series ?? "",
@@ -466,7 +483,12 @@ export async function getCashSummary(
 
   return [...rows.values()]
     .map((row) => ({ ...row, expected: row.cashSales + row.cashIn - row.cashOut }))
-    .sort((a, b) => b.date.localeCompare(a.date) || a.registerName.localeCompare(b.registerName, "es"));
+    .sort(
+      (a, b) =>
+        b.date.localeCompare(a.date) ||
+        a.storeName.localeCompare(b.storeName, "es") ||
+        a.registerName.localeCompare(b.registerName, "es"),
+    );
 }
 
 /**

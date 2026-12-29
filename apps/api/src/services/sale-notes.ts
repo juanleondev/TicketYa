@@ -27,6 +27,7 @@ const {
   saleNote,
   saleNoteItem,
   saleNotePayment,
+  store,
   user,
 } = schema;
 
@@ -218,6 +219,7 @@ function summaryColumns() {
     series: saleNote.series,
     number: saleNote.number,
     storeId: saleNote.storeId,
+    storeName: store.name,
     registerId: saleNote.registerId,
     registerName: register.name,
     sellerId: saleNote.sellerId,
@@ -271,6 +273,7 @@ export function saleNoteFilters(
   filters: {
     from?: string | null;
     to?: string | null;
+    storeId?: string | null;
     sellerId?: string | null;
     registerId?: string | null;
     status?: "issued" | "voided" | null;
@@ -283,6 +286,7 @@ export function saleNoteFilters(
     if (filters.from) conditions.push(gte(saleNote.issuedAt, start));
     if (filters.to) conditions.push(lt(saleNote.issuedAt, end));
   }
+  if (filters.storeId) conditions.push(eq(saleNote.storeId, filters.storeId));
   if (filters.sellerId) conditions.push(eq(saleNote.sellerId, filters.sellerId));
   if (filters.registerId) conditions.push(eq(saleNote.registerId, filters.registerId));
   if (filters.status) conditions.push(eq(saleNote.status, filters.status));
@@ -293,10 +297,11 @@ export function saleNoteFilters(
 
 export async function listSaleNotes(db: Database, tenantId: string, query: SaleNotesQuery): Promise<SaleNotesResponse> {
   const where = saleNoteFilters(tenantId, query);
-  const [rows, [total]] = await Promise.all([
+  const [rows, [total], storeTotals] = await Promise.all([
     db
       .select(summaryColumns())
       .from(saleNote)
+      .innerJoin(store, eq(store.id, saleNote.storeId))
       .innerJoin(register, eq(register.id, saleNote.registerId))
       .innerJoin(user, eq(user.id, saleNote.sellerId))
       .where(where)
@@ -304,8 +309,26 @@ export async function listSaleNotes(db: Database, tenantId: string, query: SaleN
       .limit(query.pageSize)
       .offset((query.page - 1) * query.pageSize),
     db.select({ value: count() }).from(saleNote).where(where),
+    db
+      .select({
+        storeId: store.id,
+        storeName: store.name,
+        issuedCount: sql<number>`sum(${saleNote.status} = 'issued')`,
+        issuedTotal: sql<number>`sum(case when ${saleNote.status} = 'issued' then ${saleNote.total} else 0 end)`,
+      })
+      .from(saleNote)
+      .innerJoin(store, eq(store.id, saleNote.storeId))
+      .where(where)
+      .groupBy(store.id)
+      .orderBy(asc(store.name), asc(store.id)),
   ]);
-  return { page: query.page, pageSize: query.pageSize, total: total?.value ?? 0, saleNotes: rows.map(toSummary) };
+  return {
+    page: query.page,
+    pageSize: query.pageSize,
+    total: total?.value ?? 0,
+    saleNotes: rows.map(toSummary),
+    storeTotals,
+  };
 }
 
 export async function getSaleNoteDetail(db: Database, tenantId: string, id: string): Promise<SaleNoteDetail> {
@@ -319,6 +342,7 @@ export async function getSaleNoteDetail(db: Database, tenantId: string, id: stri
       exportBatchId: saleNote.exportBatchId,
     })
     .from(saleNote)
+    .innerJoin(store, eq(store.id, saleNote.storeId))
     .innerJoin(register, eq(register.id, saleNote.registerId))
     .innerJoin(user, eq(user.id, saleNote.sellerId))
     .leftJoin(voider, eq(voider.id, saleNote.voidedBy))

@@ -15,12 +15,16 @@ import { adminApi, apiErrorMessage, apiErrorStatus, parseResponse } from "@/lib/
 import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, Field, LoadingRows, limaToday, PageHeader, Spinner } from "./common";
 import { useSellers } from "./queries";
+import { StoreFilter, useStoreOptions } from "./store-filter";
 
 export function ExportsSection() {
   const queryClient = useQueryClient();
   const sellers = useSellers();
+  const stores = useStoreOptions();
+  const manyStores = stores.length > 0;
   const [from, setFrom] = useState(() => limaToday(-6));
   const [to, setTo] = useState(() => limaToday());
+  const [storeId, setStoreId] = useState("");
   const [sellerId, setSellerId] = useState("");
   const [status, setStatus] = useState<"" | SaleNoteStatus>("");
   const [onlyNotExported, setOnlyNotExported] = useState(true);
@@ -34,7 +38,14 @@ export function ExportsSection() {
     mutationFn: () =>
       parseResponse(
         adminApi.api.v1.admin.exports.$post({
-          json: { from, to, onlyNotExported, ...(sellerId ? { sellerId } : {}), ...(status ? { status } : {}) },
+          json: {
+            from,
+            to,
+            onlyNotExported,
+            ...(storeId ? { storeId } : {}),
+            ...(sellerId ? { sellerId } : {}),
+            ...(status ? { status } : {}),
+          },
         }),
       ),
     onSuccess: (data) => {
@@ -45,6 +56,8 @@ export function ExportsSection() {
     onError: (error) => toast.error(apiErrorMessage(error, "No se pudo generar la exportación.")),
   });
 
+  const storeLabel = (id: string | null | undefined) =>
+    id ? (stores.find((store) => store.id === id)?.name ?? "—") : "Todas";
   const rangeInvalid = !from || !to || from > to;
 
   return (
@@ -87,6 +100,7 @@ export function ExportsSection() {
                 onChange={(e) => setTo(e.target.value)}
               />
             </Field>
+            {manyStores ? <StoreFilter id="x-store" stores={stores} value={storeId} onChange={setStoreId} /> : null}
             <Field label="Vendedor" htmlFor="x-seller">
               <NativeSelect
                 id="x-seller"
@@ -151,6 +165,7 @@ export function ExportsSection() {
               <TableRow>
                 <TableHead>Creada</TableHead>
                 <TableHead>Rango</TableHead>
+                {manyStores ? <TableHead>Tienda</TableHead> : null}
                 <TableHead className="text-right">Notas</TableHead>
                 <TableHead>Solicitada por</TableHead>
                 <TableHead>Estado</TableHead>
@@ -164,6 +179,7 @@ export function ExportsSection() {
                   <TableCell>
                     {batch.filters.from} a {batch.filters.to}
                   </TableCell>
+                  {manyStores ? <TableCell>{storeLabel(batch.filters.storeId)}</TableCell> : null}
                   <TableCell className="text-right tabular-nums">{batch.noteCount}</TableCell>
                   <TableCell>{batch.requestedByName ?? "—"}</TableCell>
                   <TableCell>
