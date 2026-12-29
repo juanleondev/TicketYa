@@ -42,7 +42,7 @@ import {
   useRegisters,
   useSellers,
 } from "./queries";
-import { StoreFilter, useStoreOptions } from "./store-filter";
+import { StoreFilter, StoresError, useStoreOptions } from "./store-filter";
 
 /** `YYYY-MM-DD` Lima day as `dd/mm/yyyy`. */
 function formatLimaDay(day: string): string {
@@ -179,6 +179,7 @@ export function CashSection() {
         </Field>
       </form>
 
+      <StoresError />
       {rangeInvalid ? (
         <p role="alert" className="mb-4 text-destructive text-sm">
           La fecha inicial no puede ser posterior a la final.
@@ -210,8 +211,10 @@ export function CashSection() {
           <SummaryTable
             rows={summary.data.rows}
             manyStores={manyStores}
-            // One store or one register: its total is not the one of every store.
-            showAll={!storeId && !registerId}
+            showAll={!storeId}
+            // The rows of one register are not the total of its store.
+            showTotals={manyStores && !registerId}
+            stale={summary.isPlaceholderData}
           />
         ) : null}
       </section>
@@ -306,7 +309,7 @@ export function CashSection() {
             title={openLoans ? "No hay préstamos abiertos" : "No hay movimientos de caja"}
             description={
               openLoans
-                ? "No hay préstamos por cobrar con la caja y el vendedor elegidos."
+                ? "No hay préstamos por cobrar con los filtros elegidos."
                 : "Prueba con otro rango de fechas o quita algún filtro."
             }
           />
@@ -445,10 +448,15 @@ function SummaryTable({
   rows,
   manyStores,
   showAll,
+  showTotals,
+  stale,
 }: {
   rows: CashSummaryRow[];
   manyStores: boolean;
   showAll: boolean;
+  showTotals: boolean;
+  /** The rows are still those of the previous filters. */
+  stale: boolean;
 }) {
   return (
     <div className="overflow-x-auto rounded-xl border">
@@ -477,8 +485,9 @@ function SummaryTable({
             </TableRow>
           ))}
         </TableBody>
-        {manyStores ? (
-          <TableFooter>
+        {showTotals ? (
+          // Hidden in place until the rows match the filters, so no total gets a wrong label.
+          <TableFooter className={cn(stale && "invisible")}>
             {cashTotals(rows, showAll).map(({ key, label, total }) => (
               <TableRow key={key}>
                 <TableCell colSpan={3}>{key === "all" ? label : `Total ${label}`}</TableCell>

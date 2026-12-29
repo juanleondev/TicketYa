@@ -222,6 +222,7 @@ test("an owner sees each store's sales and cash apart, and the total of both", a
   const register = page.getByLabel("Caja", { exact: true });
   await register.selectOption({ label: "Tienda principal · Caja 1 · NV01" });
   await expect(summary.getByRole("row", { name: /NV02/ })).toHaveCount(0);
+  await expect(summary.getByRole("row", { name: /Total/ })).toHaveCount(0);
   // Another store clears the chosen register and offers only its own.
   await page.getByLabel("Tienda", { exact: true }).selectOption({ label: "Tienda Norte" });
   await expect(register).toHaveValue("");

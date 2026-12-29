@@ -22,7 +22,7 @@ import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, Field, LoadingRows, limaToday, PageHeader, Spinner } from "./common";
 import { useSellers } from "./queries";
-import { StoreFilter, useStoreOptions } from "./store-filter";
+import { StoreFilter, StoresError, useStoreOptions } from "./store-filter";
 
 const DOC_LABEL = { dni: "DNI", ruc: "RUC", ce: "CE", passport: "Pasaporte" } as const;
 
@@ -84,7 +84,10 @@ export function SaleNotesSection() {
       />
 
       <form
-        className={cn("mb-4 grid gap-3 sm:grid-cols-2", manyStores ? "lg:grid-cols-6" : "lg:grid-cols-5")}
+        className={cn(
+          "mb-4 grid gap-3 sm:grid-cols-2",
+          manyStores ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5",
+        )}
         onSubmit={(e) => e.preventDefault()}
       >
         <Field label="Desde" htmlFor="f-from">
@@ -149,6 +152,7 @@ export function SaleNotesSection() {
         </Field>
       </form>
 
+      <StoresError />
       {rangeInvalid ? (
         <p role="alert" className="mb-4 text-destructive text-sm">
           La fecha inicial no puede ser posterior a la final.
@@ -162,7 +166,9 @@ export function SaleNotesSection() {
       ) : null}
       {notes.data && notes.data.saleNotes.length > 0 ? (
         <>
-          {manyStores ? <StoreTotals totals={notes.data.storeTotals} showAll={storeId === ""} /> : null}
+          {manyStores ? (
+            <StoreTotals totals={notes.data.storeTotals} showAll={storeId === ""} stale={notes.isPlaceholderData} />
+          ) : null}
           <div className="overflow-x-auto rounded-xl border">
             <Table>
               <TableHeader>
@@ -230,7 +236,16 @@ export function SaleNotesSection() {
 }
 
 /** Sales of each store with the current filters, on every page of the list. */
-function StoreTotals({ totals, showAll }: { totals: SaleNoteStoreTotal[]; showAll: boolean }) {
+function StoreTotals({
+  totals,
+  showAll,
+  stale,
+}: {
+  totals: SaleNoteStoreTotal[];
+  showAll: boolean;
+  /** The totals are still those of the previous filters: hidden in place, so none gets a wrong label. */
+  stale: boolean;
+}) {
   const cards = totals.map((t) => ({ key: t.storeId, name: t.storeName, count: t.issuedCount, total: t.issuedTotal }));
   if (showAll) {
     cards.push({
@@ -241,7 +256,7 @@ function StoreTotals({ totals, showAll }: { totals: SaleNoteStoreTotal[]; showAl
     });
   }
   return (
-    <section aria-label="Total por tienda" className="mb-4">
+    <section aria-label="Total por tienda" className={cn("mb-4", stale && "invisible")}>
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map((card) => (
           <li key={card.key} className={cn("rounded-xl border p-3", card.key === "all" && "bg-muted/60")}>

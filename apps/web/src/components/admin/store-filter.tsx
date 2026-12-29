@@ -2,7 +2,7 @@
 
 import type { AdminStore } from "@ticketya/shared";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Field } from "./common";
+import { ErrorState, Field } from "./common";
 import { useStores } from "./queries";
 
 /**
@@ -12,6 +12,17 @@ import { useStores } from "./queries";
 export function useStoreOptions(): AdminStore[] {
   const stores = useStores().data?.stores ?? [];
   return stores.length > 1 ? stores : [];
+}
+
+/** Without the list of stores a business with several would look like it has one. */
+export function StoresError() {
+  const stores = useStores();
+  if (!stores.isError || stores.data) return null;
+  return (
+    <div className="mb-4">
+      <ErrorState error={stores.error} onRetry={() => stores.refetch()} />
+    </div>
+  );
 }
 
 export function StoreFilter({

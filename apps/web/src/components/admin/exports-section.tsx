@@ -14,14 +14,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { adminApi, apiErrorMessage, apiErrorStatus, parseResponse } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, Field, LoadingRows, limaToday, PageHeader, Spinner } from "./common";
-import { useSellers } from "./queries";
-import { StoreFilter, useStoreOptions } from "./store-filter";
+import { useSellers, useStores } from "./queries";
+import { StoreFilter, StoresError, useStoreOptions } from "./store-filter";
 
 export function ExportsSection() {
   const queryClient = useQueryClient();
   const sellers = useSellers();
   const stores = useStoreOptions();
   const manyStores = stores.length > 0;
+  // Before the stores are known, an export could take the notes of a store nobody chose.
+  const storesLoaded = useStores().data !== undefined;
   const [from, setFrom] = useState(() => limaToday(-6));
   const [to, setTo] = useState(() => limaToday());
   const [storeId, setStoreId] = useState("");
@@ -67,6 +69,7 @@ export function ExportsSection() {
         description="Genera un archivo de Excel con notas, ítems y pagos para tu contabilidad."
       />
 
+      <StoresError />
       <Card className="mb-6">
         <CardHeader>
           <CardTitle>Nueva exportación</CardTitle>
@@ -138,7 +141,7 @@ export function ExportsSection() {
               Solo notas que aún no se han exportado
             </label>
             <div className="sm:col-span-2 lg:col-span-4">
-              <Button type="submit" disabled={rangeInvalid || create.isPending}>
+              <Button type="submit" disabled={rangeInvalid || create.isPending || !storesLoaded}>
                 {create.isPending ? <Spinner /> : null}
                 Generar Excel
               </Button>

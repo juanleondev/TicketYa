@@ -482,11 +482,12 @@ function summarySheet(
     name: "Resumen",
     columns: [
       { header: "Tienda", width: 24 },
-      { header: "Notas emitidas", width: 15 },
-      { header: "Total vendido", width: 14 },
-      { header: "Notas anuladas", width: 15 },
-      { header: "Ingresos de caja", width: 16 },
-      { header: "Salidas de caja", width: 16 },
+      // The notes are those in the file; the movements, all of the range, as in their own sheet.
+      { header: "Notas emitidas en el archivo", width: 27 },
+      { header: "Total de esas notas", width: 19 },
+      { header: "Notas anuladas en el archivo", width: 27 },
+      { header: "Ingresos de caja del rango", width: 25 },
+      { header: "Salidas de caja del rango", width: 25 },
     ],
     // With one store in the file its row already is the total.
     rows: (stores.length > 1 ? [...stores, all] : stores).map((summary) => [

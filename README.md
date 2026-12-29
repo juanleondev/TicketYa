@@ -234,13 +234,14 @@ logged and never fail the sync.
 ## Excel export
 
 `POST /api/v1/admin/exports` builds an `.xlsx` synchronously in the API Worker
-(`apps/api/src/lib/xlsx.ts`, a minimal writer on top of fflate), with three
-sheets: **Notas** (sale notes), **Ítems** and **Pagos** (payments), with
-Spanish headers and Lima dates. The file is stored in R2 under
+(`apps/api/src/lib/xlsx.ts`, a minimal writer on top of fflate), with the
+sheets **Notas** (sale notes), **Ítems**, **Pagos** (payments) and **Movimientos**
+(cash movements), plus **Resumen** (totals per store) for businesses with
+several stores, with Spanish headers and Lima dates. The file is stored in R2 under
 `tenants/<tenantId>/exports/<batchId>.xlsx`, and the matching notes are marked
 with `exportedAt` and the batch id.
-The filters are a Lima date range plus optional seller, register and status.
-If no note matches the filters the API answers 422 and creates no batch.
+The filters are a Lima date range plus optional store, seller and status.
+If no note or cash movement matches the filters the API answers 422 and creates no batch.
 Downloads are served through `GET /api/v1/admin/exports/:id/download`.
 
 Large ranges run inside a single Worker request; moving them to a Queue is a

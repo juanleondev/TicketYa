@@ -227,7 +227,7 @@ describe("filters and totals by store", () => {
     expect(exports.map((e) => e.filters.storeId)).toEqual([null, north.id, north.id]);
   });
 
-  it("adds no summary sheet for a business with one store", async () => {
+  it("matches nothing with the store of another tenant", async () => {
     const { client } = await createOnboardedOwner();
     const other = await setup();
     // Another tenant's store matches nothing, neither here nor in the lists.
