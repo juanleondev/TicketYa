@@ -128,6 +128,8 @@ Rules:
   rejected, that missed its deadline or that was formally replaced. It takes over the old
   one's debt and payments and does not move stock again. Which cases allow it is decided in
   `docs/erp/einvoicing.md`.
+- **The goods, debt and payments of a sale are recorded once**, by whichever comes first: the
+  sale, the guide or the document. What is made from it later adds none.
 - A void or a link that arrives before its sale is kept and applied when the sale arrives.
 - **Older news never replaces newer.** Two different messages about the same thing can
   arrive in the wrong order: a document accepted, then pending; a free-text item linked to
@@ -155,8 +157,8 @@ Rules:
   While it waits for that decision, its voids and links wait with it.
   A branch is enabled **before** its opening count starts, so that no sale falls in between.
 - Voids and links of a sale left out for good are not sent. For a void, TicketYa tells
-  the user to enter the goods in the ERP if they came back after the opening count. A link needs nothing: those goods had left
-  before the opening count.
+  the user to enter the goods in the ERP if they came back after the opening count. A link
+  needs nothing: those goods had left before it.
 - **A count already includes every movement of goods that happened before it.** Whatever the
   ERP applies after a count (a late sale, a link, a void, a line solved in review) changes the
   counted balance only if the goods left or came back after the count, whenever the message
@@ -210,15 +212,19 @@ These rules apply to every ERP pull request.
 - Tests create their own database and drop it, instead of deleting rows.
 - TicketYa code touched for the ERP does not add hard deletes of business data.
 - Our own daily backup, with a restore test, does not depend on the Neon plan.
-- **Restoring a backup is more than loading it.** The steps, to be written and tested with
-  the backup task (A8):
-  1. Bring back from the PSE, and from TicketYa's copies, the documents issued since the
-     backup and attach them to their sales, so that no sale gets a second document.
-  2. TicketYa sends again every row that was not confirmed before the backup was taken, except
-     those the rules above leave out: sales from before the ERP was enabled and their rows.
-  3. Series, status revisions and catalog versions continue above the highest value known
-     to the PSE or TicketYa. Document numbers typed in the ERP may be missing from both:
-     leave a gap.
+- **Restoring a backup is more than loading it.** The backup task (A8) writes and tests the
+  steps, in this order and with the ERP closed to users and messages until the third is done:
+  1. Raise series, status revisions and catalog versions above the highest value known to the
+     PSE or TicketYa, leaving a gap for numbers typed in the ERP that neither knows.
+  2. Bring back from the PSE, and from TicketYa's copies, the documents issued since the
+     backup, by sale note id, so that no sale gets a second one.
+  3. Tell users from what time their own work has to be entered again.
+  4. TicketYa sends again every row that was not confirmed before the backup was taken,
+     except those the rules above leave out: sales from before the ERP was enabled and their
+     rows.
+- **Known limit for the owner to accept:** a daily backup can lose up to a day of what is
+  typed only in the ERP, such as purchases, payments and counts. Neon's own history (6 hours
+  on Free) is tried first. Losing less needs more frequent copies or a paid plan.
 
 ## 6. Sign-in shared by both products
 
@@ -277,7 +283,7 @@ Notes for A6:
   to another tenant's row is impossible. That does not protect reads: **every query filters
   by tenant**, and is tested with two tenants. Lists and pickers leave out deleted rows; the
   catalog feed, history and lookups by id include them, or a deleted product would stay on
-  sale at the registers.
+  sale at the registers. A permission check never accepts a deleted row.
 - **Amounts**: `numeric`, never floats. Totals have 2 decimals, unit prices and costs 7,
   quantities 4. Arithmetic goes through one shared decimal helper. Messages carry integer
   céntimos for amounts that come from TicketYa.
