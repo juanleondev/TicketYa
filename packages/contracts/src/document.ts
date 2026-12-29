@@ -4,10 +4,12 @@ import { centsSchema, documentTypeSchema, reasonSchema, timestampSchema } from "
 
 /**
  * - `pending`: being issued, or waiting for SUNAT's answer.
- * - `in_review`: the ERP could not issue it, or it missed SUNAT's deadline; someone has to fix it there.
+ * - `in_review`: the sale stands but its document does not: it could not be issued, missed
+ *   SUNAT's deadline, or was voided outside the ERP. Someone has to fix it there.
  * - `accepted` / `rejected`: SUNAT's answer (accepted with observations counts as accepted).
  * - `voided`: SUNAT accepted its void.
- * - `cancelled`: the sale was voided before the document was issued; nothing reached SUNAT.
+ * - `cancelled`: the sale is void and SUNAT never got the document nor will, also when it was
+ *   `in_review` before.
  */
 export const documentStateSchema = z.enum(["pending", "in_review", "accepted", "rejected", "voided", "cancelled"]);
 export type DocumentState = z.infer<typeof documentStateSchema>;

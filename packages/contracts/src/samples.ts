@@ -257,7 +257,7 @@ export const samples = {
     data: { saleNoteId: FACTURA_SALE, revision: 2, document: issuedFactura, void: null, creditNotes: [] },
   },
 
-  /** The void deadline had passed, so the whole sale was voided with a credit note. */
+  /** The whole sale voided with a credit note, e.g. because the customer already has the document. */
   documentVoidedByCreditNote: {
     ...envelope(7, "2026-12-03T16:05:00.000Z"),
     type: "document.status",
@@ -276,6 +276,57 @@ export const samples = {
           pdfPath: "/v1/credit-notes/01980000-0000-7000-8000-0000000000e2/pdf",
         },
       ],
+    },
+  },
+
+  /** The document itself was voided at SUNAT. */
+  documentVoided: {
+    ...envelope(11, "2026-12-03T16:05:00.000Z"),
+    type: "document.status",
+    data: {
+      saleNoteId: FACTURA_SALE,
+      revision: 4,
+      document: { ...issuedFactura, state: "voided" },
+      void: { requestId: VOID_REQUEST, state: "accepted", reason: null },
+      creditNotes: [],
+    },
+  },
+
+  voidInProgress: {
+    ...envelope(12, "2026-12-03T16:00:10.000Z"),
+    type: "document.status",
+    data: {
+      saleNoteId: FACTURA_SALE,
+      revision: 3,
+      document: issuedFactura,
+      void: { requestId: VOID_REQUEST, state: "pending", reason: null },
+      creditNotes: [],
+    },
+  },
+
+  /** The sale stays valid in both products. */
+  voidRejected: {
+    ...envelope(13, "2026-12-03T16:05:00.000Z"),
+    type: "document.status",
+    data: {
+      saleNoteId: FACTURA_SALE,
+      revision: 4,
+      document: issuedFactura,
+      void: { requestId: VOID_REQUEST, state: "rejected", reason: "SUNAT no aceptó la anulación." },
+      creditNotes: [],
+    },
+  },
+
+  /** Voided before its document reached SUNAT; it already had a number, which is not used again. */
+  documentCancelled: {
+    ...envelope(14, "2026-12-03T16:05:00.000Z"),
+    type: "document.status",
+    data: {
+      saleNoteId: FACTURA_SALE,
+      revision: 4,
+      document: { ...issuedFactura, state: "cancelled", pdfPath: null, qrText: null },
+      void: { requestId: VOID_REQUEST, state: "accepted", reason: null },
+      creditNotes: [],
     },
   },
 

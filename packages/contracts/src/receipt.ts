@@ -5,7 +5,8 @@ import { reasonSchema } from "./fields";
 /**
  * `message.receipt` v1: the other side stored the message, so its sender can
  * stop sending it. A message without a receipt is sent again, and a repeated
- * message is answered again. A receipt itself is never answered nor sent again.
+ * message is answered again. A receipt itself is never answered. When a review
+ * ends, another one follows with `processed`: the newest `occurredAt` wins.
  */
 export const receiptV1Schema = z
   .object({
