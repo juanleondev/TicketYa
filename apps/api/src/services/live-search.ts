@@ -20,7 +20,7 @@ export const DEFAULT_LIVE_TIMEOUT_MS = 1500;
 const LIVE_LIMIT = 40;
 const UNAVAILABLE: PosLiveSearchResponse = { available: false, products: [] };
 
-type LiveEnv = Pick<Bindings, "INGEST_QUEUE" | "BETTER_AUTH_SECRET" | "SUSII_API_URL">;
+export type LiveEnv = Pick<Bindings, "INGEST_QUEUE" | "BETTER_AUTH_SECRET" | "SUSII_API_URL">;
 interface LiveSource {
   row: typeof connector.$inferSelect;
   config: RestApiConnectorConfig;
@@ -40,7 +40,7 @@ async function findLiveSource(db: Database, tenantId: string): Promise<LiveSourc
   return null;
 }
 
-/** Bootstrap block that tells the registers to search the source first. */
+/** Bootstrap block that tells the registers which source confirms prices and stock. */
 export async function getLiveSearchSettings(
   db: Database,
   tenantId: string,
@@ -73,6 +73,8 @@ async function queryLive(
   let skipped: number;
   try {
     const queries = await prepare(source);
+    // Nothing the source could know, e.g. a product of another connector: not the same as "not found".
+    if (queries.length === 0) return UNAVAILABLE;
     const { account, mapping } = await openSusiiConfig(source.config, { env, tenantId });
     const signal = AbortSignal.timeout(source.config.timeoutMs ?? DEFAULT_LIVE_TIMEOUT_MS);
     const pages: SusiiRow[][] = await Promise.all(

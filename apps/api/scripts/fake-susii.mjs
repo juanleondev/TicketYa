@@ -4,6 +4,7 @@
 //   curl -X POST 'localhost:8799/__control?reset=1'                       back to the starting catalog
 //   curl -X POST 'localhost:8799/__control?delay=5000'                    answer slowly (0 = normal)
 //   curl -X POST 'localhost:8799/__control?code=ROD-020&price=30.00'      change a price
+//   curl -X POST 'localhost:8799/__control?code=ROD-020&stock=0'          change the stock
 //   curl -X POST 'localhost:8799/__control?add=ROD-231&name=Bujia&price=38.00'   add a product
 import { createServer } from "node:http";
 
@@ -71,7 +72,8 @@ createServer(async (request, response) => {
     }
     if (params.has("delay")) delay = Number(params.get("delay"));
     const known = catalog.find((item) => item.code === params.get("code"));
-    if (known) known.selling_price = params.get("price");
+    if (known && params.has("price")) known.selling_price = params.get("price");
+    if (known && params.has("stock")) known.quantity = params.get("stock");
     if (params.has("add")) {
       const code = params.get("add");
       catalog.push(product(catalog.length + 1, code, code, params.get("name"), "NGK", params.get("price"), 12));

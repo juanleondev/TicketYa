@@ -119,7 +119,7 @@ in its config. The provider name selects a `CatalogProvider` in
   inside the adapter and respect the vendor's rate limits. An incremental
   `fetchChanges(since)` is planned (see [docs/STACK.md](docs/STACK.md)).
 - **Susii (`susii`)**: `apps/api/src/connectors/susii.ts`, connected from
-  `/admin/catalog` ("Conectar Susii"). It is also searched live, see
+  `/admin/catalog` ("Conectar Susii"). It also confirms prices and stock live, see
   [Live search](#live-search).
 - **SQL Server agent (first customer)**: the store agent reads the database
   and pushes batches to `/api/v1/connectors/:id/ingest`. The agent is outbound
@@ -132,19 +132,35 @@ so registers only pull real changes.
 
 ## Live search
 
-When a tenant has an active Susii connector, registers search **the store's own
-system first** and use the synced copy only as a fallback:
+Registers search **their own copy of the catalog first**, so results show up while
+typing, also offline. Online, Workers AI adds similar products ("Sugerido"). When the
+tenant has an active Susii connector, the store's own system confirms what is sold:
 
-1. The POS asks `GET /api/v1/pos/live-search?q=` after a 300 ms pause.
-2. If the source answers within the connector's `timeoutMs` (1.5 s by default),
-   its products, prices and stock are shown. Differences with the copy are sent
-   to the ingest queue. Products the copy did not have are registered at once,
-   so a sale note can reference them.
-3. If it fails or takes longer, the POS shows the copy in IndexedDB and says how
-   old it is. For the next 30 seconds searches use the copy without waiting,
-   while a background request checks whether the source is back.
-4. If the source has nothing with that text, the POS shows similar products of
-   the copy (typos, synonyms) and asks the source for their current price.
+1. Opening a product asks `POST /api/v1/pos/live-products` for its current price and
+   stock, within the connector's `timeoutMs` (1.5 s by default). The product view shows
+   the copy meanwhile, then says if it is in stock, sold out, or could not be confirmed.
+   Stock is informative: the seller can still add the product.
+2. A scanned code goes straight to the sale note, with its price confirmed the same way.
+   After a failure, scans use the copy for 30 seconds instead of waiting again.
+3. "Buscar en Susii" asks `GET /api/v1/pos/live-search?q=` for products the copy does
+   not have yet. They are registered at once, so a sale note can reference them.
+
+Differences between the source and the copy are sent to the ingest queue. Tenants
+without a live source add products with one tap, without the product view.
+
+### Other businesses
+
+Two businesses can agree to see each other's products (`catalog_share`). An owner creates
+a one-time code in Catálogo › Otros negocios, valid for 24 hours; the other owner enters
+it, sees who sent it, and accepts. Either side can end it at any time. From then on, the
+product view shows up to 3 products of each partner (`GET /api/v1/pos/products/:id/elsewhere`):
+
+- `same`: equal barcode, or equal code plus a word of the name in common.
+- `similar`: by meaning (Vectorize, cosine 0.7 or more) or most words of the name.
+
+Name, brand, unit, sale price and stock are shared, never codes, ids, costs or sales. The
+partner's own system confirms price and stock; sold out products are left out, and without
+an answer the saved price is shown with "Stock sin confirmar".
 
 Susii's API has no public documentation, so the admin picks the sale price and
 stock fields from a sample of real products when connecting. The token is stored

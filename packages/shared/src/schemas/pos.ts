@@ -46,7 +46,7 @@ export const posBootstrapResponseSchema = z.object({
   synonyms: z.array(z.array(z.string())),
   /** Active loans of the device's store still owing money, oldest first. */
   openLoans: z.array(posOpenLoanSchema),
-  /** Set when products must be searched in the store's own system first (`GET /pos/live-search`). */
+  /** Set when the store's own system can confirm price and stock (`POST /pos/live-products`). */
   liveSearch: z
     .object({
       /** Name shown to the seller, e.g. `Susii`. */
@@ -56,6 +56,8 @@ export const posBootstrapResponseSchema = z.object({
       copySyncedAt: isoDateTimeSchema.nullable(),
     })
     .nullable(),
+  /** Whether other businesses share their catalog with this one (`GET /pos/products/:id/elsewhere`). */
+  sharedCatalogs: z.boolean(),
 });
 export type PosBootstrapResponse = z.infer<typeof posBootstrapResponseSchema>;
 
@@ -120,3 +122,25 @@ export const posLiveSearchResponseSchema = z.object({
   skipped: z.number().int().positive().optional(),
 });
 export type PosLiveSearchResponse = z.infer<typeof posLiveSearchResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// The same or a similar product in businesses that share their catalog
+
+/** Only what the other business agreed to show: never its codes, ids or purchase prices. */
+export const elsewhereProductSchema = z.object({
+  businessName: z.string(),
+  name: z.string(),
+  brand: z.string().nullable(),
+  unit: z.string().nullable(),
+  /** Sale price. */
+  price: productSchema.shape.price,
+  priceUsd: productSchema.shape.priceUsd,
+  /** Null when that business's system did not confirm it; products known to be sold out are left out. */
+  stock: z.number().nullable(),
+  /** `same`: the code matches; `similar`: by name or meaning. */
+  match: z.enum(["same", "similar"]),
+});
+export type ElsewhereProduct = z.infer<typeof elsewhereProductSchema>;
+
+export const posElsewhereResponseSchema = z.object({ products: z.array(elsewhereProductSchema) });
+export type PosElsewhereResponse = z.infer<typeof posElsewhereResponseSchema>;

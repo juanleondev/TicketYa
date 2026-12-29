@@ -1,6 +1,6 @@
 import type { LiveProduct } from "@ticketya/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { askSource, findByCode, liveHits, SOURCE_REST_MS, SourceHealth, similarHits, toProduct } from "./live-search";
+import { askSource, checkResult, findByCode, liveHits, SOURCE_REST_MS, SourceHealth } from "./live-search";
 
 const item = (id: string, over: Partial<LiveProduct> = {}): LiveProduct => ({
   id,
@@ -97,13 +97,17 @@ describe("live results", () => {
     expect(findByCode(products, "775")?.id).toBe("2");
     expect(findByCode(products, " ")).toBeUndefined();
   });
+});
 
-  it("uses confirmed prices for similar products and leaves the rest as copied", () => {
-    const local = [item("1"), item("2")].map((p) => ({ product: toProduct(p), match: "text" as const }));
-    const hits = similarHits(local, [item("2", { price: 1200, stock: null })]);
-    expect(hits.map((hit) => [hit.product.price, hit.similar, hit.live])).toEqual([
-      [1000, true, undefined],
-      [1200, true, { stock: null }],
-    ]);
+describe("checkResult", () => {
+  it("confirms price and stock, or says why it could not", () => {
+    expect(checkResult({ products: [item("1", { price: 1200, stock: 0 })], skipped: 0 }, "1")).toMatchObject({
+      status: "confirmed",
+      product: { id: "1", price: 1200 },
+      stock: 0,
+    });
+    expect(checkResult({ products: [item("2")], skipped: 0 }, "1")).toEqual({ status: "missing" });
+    expect(checkResult({ products: [], skipped: 1 }, "1")).toEqual({ status: "unpriced" });
+    expect(checkResult(null, "1")).toEqual({ status: "failed" });
   });
 });

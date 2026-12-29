@@ -10,8 +10,6 @@ export interface SearchHit {
   match: SearchMatch;
   /** Set when the price comes from the store's own system right now; `stock` is null if unknown. */
   live?: { stock: number | null };
-  /** Similar product of the copy, shown because the source has nothing with that text. */
-  similar?: boolean;
 }
 
 type IndexedProduct = Pick<Product, "id" | "name"> & {

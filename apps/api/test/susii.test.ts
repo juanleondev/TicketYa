@@ -15,6 +15,7 @@ import worker from "../src/index";
 import { decryptSecret, encryptSecret } from "../src/lib/secret-box";
 import { pullProducts } from "../src/services/catalog";
 import { getConnector, startConnectorSync } from "../src/services/connectors";
+import { findElsewhere } from "../src/services/elsewhere";
 import { liveProducts, liveSearch } from "../src/services/live-search";
 import type { IngestMessage } from "../src/types";
 import { createFakeQueue } from "./fakes";
@@ -317,7 +318,32 @@ describe("live search", () => {
     const confirm = (tenant: string) =>
       liveProducts({ ...env, INGEST_QUEUE: queue }, db, tenant, [filter?.id ?? ""], () => {});
     expect((await confirm(tenantId)).products).toMatchObject([{ id: filter?.id, price: 800 }]);
-    expect((await confirm(other.tenantId)).products).toEqual([]);
+    // Nothing to ask Susii about: "not confirmed", never "Susii does not have it".
+    expect(await confirm(other.tenantId)).toEqual({ available: false, products: [] });
+  });
+
+  it("shows a partner's current price and stock, without what is sold out", async () => {
+    const [mine, partner] = [await connectedOwner(), await connectedOwner()];
+    const { code } = await mine.client.json<{ code: string }>(
+      "/v1/admin/catalog-shares/invites",
+      { method: "POST" },
+      201,
+    );
+    await partner.client.json("/v1/admin/catalog-shares/accept", { method: "POST", json: { code } });
+    const { products } = await pullProducts(db, mine.tenantId, { cursor: 0, limit: 1000 });
+    const wiper = products.find((item) => item.sku === "ROD-020")?.id ?? "";
+    const { queue } = createFakeQueue();
+    const find = () => findElsewhere({ ...env, INGEST_QUEUE: queue }, db, mine.tenantId, wiper, () => {});
+
+    const second = catalog[1];
+    if (second) second.selling_price = "31.00";
+    expect(await find()).toMatchObject([{ name: "Plumilla 20", price: 3100, stock: 3, match: "same" }]);
+    // Its system does not answer: the saved price, with unknown stock.
+    mode = "error";
+    expect(await find()).toMatchObject([{ price: 2800, stock: null }]);
+    mode = "ok";
+    if (second) second.quantity = "0.000";
+    expect(await find()).toEqual([]);
   });
 
   it("does not empty the copy when the price field disappears", async () => {

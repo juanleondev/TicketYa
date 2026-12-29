@@ -4,6 +4,7 @@ import type {
   CompanionStatus,
   PosBootstrapResponse,
   PosCashMovementsResponse,
+  PosElsewhereResponse,
   PosLiveSearchResponse,
   PosSaleNotesResponse,
   PosSearchResponse,
@@ -28,7 +29,9 @@ import { validate } from "../lib/validator";
 import { requireDevice } from "../middleware/device";
 import { listOpenLoans, pushCashMovements } from "../services/cash-movements";
 import { pullProducts } from "../services/catalog";
+import { listPartners } from "../services/catalog-shares";
 import { getCompanionStatus, startPairing, unlinkCompanion } from "../services/companion";
+import { findElsewhere } from "../services/elsewhere";
 import { getLiveSearchSettings, liveProducts, liveSearch } from "../services/live-search";
 import { listPaymentMethods } from "../services/payment-methods";
 import { listSynonyms } from "../services/products";
@@ -45,22 +48,25 @@ export const posRoutes = new Hono<AppEnv>()
   .get("/bootstrap", async (c) => {
     const db = c.get("db");
     const tenantId = c.get("tenantId");
-    const [settings, store, register, paymentMethods, sellers, synonyms, openLoans, live] = await Promise.all([
-      findSettings(db, tenantId),
-      db.query.store.findFirst({
-        where: and(eq(schema.store.tenantId, tenantId), eq(schema.store.id, c.get("storeId"))),
-        columns: { id: true, name: true, address: true },
-      }),
-      db.query.register.findFirst({
-        where: and(eq(schema.register.tenantId, tenantId), eq(schema.register.id, c.get("registerId"))),
-        columns: { id: true, name: true, series: true, lastNumber: true },
-      }),
-      listPaymentMethods(db, tenantId, true),
-      listPosSellers(db, tenantId),
-      listSynonyms(db, tenantId),
-      listOpenLoans(db, tenantId, c.get("storeId")),
-      getLiveSearchSettings(db, tenantId),
-    ]);
+    const [settings, store, register, paymentMethods, sellers, synonyms, openLoans, live, partners] = await Promise.all(
+      [
+        findSettings(db, tenantId),
+        db.query.store.findFirst({
+          where: and(eq(schema.store.tenantId, tenantId), eq(schema.store.id, c.get("storeId"))),
+          columns: { id: true, name: true, address: true },
+        }),
+        db.query.register.findFirst({
+          where: and(eq(schema.register.tenantId, tenantId), eq(schema.register.id, c.get("registerId"))),
+          columns: { id: true, name: true, series: true, lastNumber: true },
+        }),
+        listPaymentMethods(db, tenantId, true),
+        listPosSellers(db, tenantId),
+        listSynonyms(db, tenantId),
+        listOpenLoans(db, tenantId, c.get("storeId")),
+        getLiveSearchSettings(db, tenantId),
+        listPartners(db, tenantId),
+      ],
+    );
     if (!settings || !store || !register) fail(404, "El negocio aún no está configurado.");
     const body: PosBootstrapResponse = {
       settings: toTicketSettings(settings),
@@ -71,6 +77,7 @@ export const posRoutes = new Hono<AppEnv>()
       synonyms,
       openLoans,
       liveSearch: live,
+      sharedCatalogs: partners.length > 0,
     };
     return c.json(body);
   })
@@ -102,7 +109,7 @@ export const posRoutes = new Hono<AppEnv>()
     const body: PosSearchResponse = await semanticSearch(c.env, c.get("db"), c.get("tenantId"), c.req.valid("query").q);
     return c.json(body);
   })
-  // The store's own system, searched first; the device falls back to its copy.
+  // The store's own system: products the device's copy may not have yet.
   .get("/live-search", validate("query", posLiveSearchQuerySchema), async (c) => {
     const body: PosLiveSearchResponse = await liveSearch(
       c.env,
@@ -121,6 +128,14 @@ export const posRoutes = new Hono<AppEnv>()
       c.req.valid("json").productIds,
       (task) => c.executionCtx.waitUntil(task),
     );
+    return c.json(body);
+  })
+  // The same or similar products in the businesses that share their catalog with this one.
+  .get("/products/:id/elsewhere", async (c) => {
+    const products = await findElsewhere(c.env, c.get("db"), c.get("tenantId"), c.req.param("id"), (task) =>
+      c.executionCtx.waitUntil(task),
+    );
+    const body: PosElsewhereResponse = { products };
     return c.json(body);
   })
   // Payment voucher photos: taken on the register, or sent by its linked phone.

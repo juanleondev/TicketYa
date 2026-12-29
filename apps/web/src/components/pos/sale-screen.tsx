@@ -15,31 +15,29 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import { posApi } from "@/lib/api";
 import { buildSaleNoteDraft, cartTotals } from "@/lib/pos/cart";
 import { useCatalogIndex, useOnline, usePaymentMethods } from "@/lib/pos/hooks";
 import { issueSaleNote } from "@/lib/pos/issue";
-import { liveHits, similarHits } from "@/lib/pos/live-search";
+import { LIVE_MIN_LENGTH, liveHits } from "@/lib/pos/live-search";
 import { parseSoles } from "@/lib/pos/money";
 import type { PaymentCheck } from "@/lib/pos/payments";
 import { appendSemanticHits, looksLikeBarcode, type SearchHit } from "@/lib/pos/search";
 import { runSync } from "@/lib/pos/sync-engine";
-import { lookupCode, useConfirmedProducts, useLiveSearch } from "@/lib/pos/use-live-search";
+import { lookupCode, useSourceSearch } from "@/lib/pos/use-live-search";
 import { CartPanel } from "./cart-panel";
 import { CustomerDialog } from "./customer-dialog";
-import { LiveSearchStatus } from "./live-search-status";
 import { PaymentDialog } from "./payment-dialog";
 import { usePosSession } from "./pos-context";
 import { usePrintNote } from "./print-provider";
+import { ProductDialog } from "./product-dialog";
+import { ScanStatus, SearchSourceStatus } from "./search-source-status";
 import { formatSince, useNow } from "./sync-indicator";
 
 type Bootstrap = Omit<PosBootstrapResponse, "sellers" | "paymentMethods">;
 
 const SEMANTIC_MIN_LENGTH = 3;
 const SEMANTIC_DEBOUNCE_MS = 300;
-/** Similar products whose current price is asked to the source (the API accepts 6). */
-const CONFIRM_LIMIT = 6;
 
 /** Online semantic matches for `query`, debounced; empty offline or when unavailable. */
 function useSemanticIds(query: string, enabled: boolean): { query: string; ids: string[] } | null {
@@ -82,6 +80,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
   const [scanning, setScanning] = useState<string | null>(null);
+  const [opened, setOpened] = useState<Product | null>(null);
 
   const deferredQuery = useDeferredValue(query);
   const semantic = useSemanticIds(query, online);
@@ -96,16 +95,12 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
 
   // Missing in bootstraps stored before the live search existed.
   const liveSettings = bootstrap.liveSearch ?? null;
-  const live = useLiveSearch(query, liveSettings, online);
-  const similar = live.status === "live" && live.products.length === 0 && copyHits.length > 0;
-  const confirmed = useConfirmedProducts(
-    similar ? copyHits.slice(0, CONFIRM_LIMIT).map((hit) => hit.product.id) : [],
-    liveSettings?.timeoutMs ?? null,
+  const sharedCatalogs = bootstrap.sharedCatalogs ?? false;
+  const source = useSourceSearch(query, liveSettings);
+  const hits = useMemo<SearchHit[]>(
+    () => (source.status === "live" ? liveHits(source.products, trimmedQuery) : copyHits),
+    [source.status, source.products, trimmedQuery, copyHits],
   );
-  const hits = useMemo<SearchHit[]>(() => {
-    if (live.status !== "live") return copyHits;
-    return similar ? similarHits(copyHits, confirmed) : liveHits(live.products, trimmedQuery);
-  }, [live.status, live.products, similar, copyHits, confirmed, trimmedQuery]);
   const now = useNow(30_000);
   const copyAge = liveSettings?.copySyncedAt ? formatSince(liveSettings.copySyncedAt, now) : null;
 
@@ -121,8 +116,15 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
     dispatch({ type: "addProduct", id: newId(), product, livePrice });
   }
 
-  function addHit(hit: SearchHit) {
-    addToCart(hit.product, hit.live !== undefined);
+  /** A tap opens the product when there is more to know about it; otherwise it is added right away. */
+  function selectHit(hit: SearchHit) {
+    if (liveSettings || sharedCatalogs) setOpened(hit.product);
+    else addSelected(hit.product, false);
+  }
+
+  function addSelected(product: Product, livePrice: boolean) {
+    addToCart(product, livePrice);
+    setOpened(null);
     setQuery("");
     setFreePrice("");
     focusSearch();
@@ -150,8 +152,13 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
     setScanning(code);
     const found = await lookupCode(code, index, liveSettings, online);
     setScanning((current) => (current === code ? null : current));
-    if (found) addToCart(found.product, found.live);
-    else {
+    if (found) {
+      addToCart(found.product, found.live !== undefined);
+      const stock = found.live?.stock ?? null;
+      if (stock !== null && stock <= 0) {
+        toast.warning(`${found.product.name}: sin stock en ${liveSettings?.source}.`);
+      }
+    } else {
       toast.error(`No se encontró el código ${code}.`);
       // Leave the code at hand to add it as a free item, unless the seller moved on.
       setQuery((current) => (current === "" ? code : current));
@@ -268,39 +275,22 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
         )}
 
         {liveSettings && scanning !== null && trimmedQuery === "" ? (
-          <LiveSearchStatus
-            status={online ? "loading" : "offline"}
-            source={liveSettings.source}
-            query={scanning}
-            count={0}
-            similar={false}
-            skipped={false}
-            copyAge={copyAge}
-            onRetry={live.retry}
-          />
+          <ScanStatus code={scanning} source={liveSettings.source} online={online} />
         ) : null}
-        {liveSettings && trimmedQuery !== "" ? (
-          <LiveSearchStatus
-            status={live.status}
+        {liveSettings && trimmedQuery.length >= LIVE_MIN_LENGTH ? (
+          <SearchSourceStatus
+            status={source.status}
             source={liveSettings.source}
             query={trimmedQuery}
             count={hits.length}
-            similar={similar}
-            skipped={live.skipped > 0}
+            skipped={source.skipped > 0}
             copyAge={copyAge}
-            onRetry={live.retry}
+            online={online}
+            onAsk={() => void source.ask()}
           />
         ) : null}
 
-        <SearchResults
-          index={index}
-          query={trimmedQuery}
-          hits={hits}
-          // One letter is not searched yet: old prices would flash before the live ones.
-          loading={live.status === "loading" || live.status === "idle"}
-          copyAge={live.status === "disabled" ? null : copyAge}
-          onAdd={addHit}
-        />
+        <SearchResults index={index} query={trimmedQuery} hits={hits} onSelect={selectHit} />
       </section>
 
       <div className="lg:sticky lg:top-20 lg:self-start">
@@ -315,6 +305,15 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
         </div>
       )}
 
+      <ProductDialog
+        product={opened}
+        settings={liveSettings}
+        shared={sharedCatalogs}
+        online={online}
+        copyAge={copyAge}
+        onClose={() => setOpened(null)}
+        onAdd={addSelected}
+      />
       <PaymentDialog
         open={paymentOpen}
         onOpenChange={setPaymentOpen}
@@ -336,18 +335,12 @@ function SearchResults({
   index,
   query,
   hits,
-  loading,
-  copyAge,
-  onAdd,
+  onSelect,
 }: {
   index: ReturnType<typeof useCatalogIndex>;
   query: string;
   hits: SearchHit[];
-  /** Waiting for the store's system: the copy is shown only if it does not answer. */
-  loading: boolean;
-  /** Age of the prices that come from the copy; null when there is no live source. */
-  copyAge: string | null;
-  onAdd: (hit: SearchHit) => void;
+  onSelect: (hit: SearchHit) => void;
 }) {
   if (!index) {
     return (
@@ -377,16 +370,6 @@ function SearchResults({
     );
   }
 
-  if (loading) {
-    return (
-      <div className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-3" aria-hidden>
-        {["a", "b", "c", "d"].map((key) => (
-          <Skeleton key={key} className="h-20 rounded-xl" />
-        ))}
-      </div>
-    );
-  }
-
   if (hits.length === 0) {
     return (
       <div className="flex flex-col items-center gap-2 p-8 text-center text-muted-foreground">
@@ -399,12 +382,12 @@ function SearchResults({
   return (
     <ul className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-3" aria-label="Resultados">
       {hits.map((hit) => {
-        const { product, match, live, similar } = hit;
+        const { product, match, live } = hit;
         return (
           <li key={product.id}>
             <button
               type="button"
-              onClick={() => onAdd(hit)}
+              onClick={() => onSelect(hit)}
               className="flex h-full min-h-20 w-full flex-col items-start gap-1 rounded-xl border bg-card p-3 text-left shadow-xs transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-px data-[match=exact]:border-primary data-[match=exact]:bg-secondary/60"
               data-match={match}
             >
@@ -426,11 +409,9 @@ function SearchResults({
                     Sugerido
                   </Badge>
                 )}
-                {similar && match !== "semantic" && <Badge variant="secondary">Parecido</Badge>}
                 {live && live.stock !== null && (
                   <Badge className="bg-success/10 text-success tabular-nums">Stock {live.stock}</Badge>
                 )}
-                {!live && copyAge && <Badge className="bg-warning/15 text-warning">Precio de {copyAge}</Badge>}
                 {[product.brand, product.sku, product.unit].filter(Boolean).join(" · ")}
               </span>
             </button>

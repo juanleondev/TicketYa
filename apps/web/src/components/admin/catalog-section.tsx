@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
+import { CatalogSharesPanel } from "./catalog-shares-panel";
 import { EmptyState, ErrorState, Field, LoadingRows, PageHeader, Spinner } from "./common";
 import { ProductSearch } from "./product-search";
 import { SusiiDialog } from "./susii-dialog";
@@ -47,12 +48,16 @@ export function CatalogSection() {
         <TabsList>
           <TabsTrigger value="connectors">Conectores</TabsTrigger>
           <TabsTrigger value="products">Productos</TabsTrigger>
+          <TabsTrigger value="shares">Otros negocios</TabsTrigger>
         </TabsList>
         <TabsContent value="connectors" className="pt-4">
           <ConnectorsPanel />
         </TabsContent>
         <TabsContent value="products" className="pt-4">
           <ProductSearch />
+        </TabsContent>
+        <TabsContent value="shares" className="pt-4">
+          <CatalogSharesPanel />
         </TabsContent>
       </Tabs>
     </>
@@ -124,8 +129,8 @@ function ConnectorsPanel() {
             <CardContent className="grid gap-3">
               {connector.live ? (
                 <p className="text-sm">
-                  Las cajas buscan primero en {connector.name}. Si no responde en{" "}
-                  {(connector.live.timeoutMs / 1000).toLocaleString("es-PE")} s, muestran esta copia.
+                  Las cajas buscan en esta copia y confirman precio y stock en {connector.name} al abrir un producto. Si
+                  no responde en {(connector.live.timeoutMs / 1000).toLocaleString("es-PE")} s, usan el precio guardado.
                 </p>
               ) : null}
               {connector.lastRun ? (

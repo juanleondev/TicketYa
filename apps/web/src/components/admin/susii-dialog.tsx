@@ -79,7 +79,7 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
           <DialogDescription>
             {sample
               ? "Compara estos productos con lo que ves en Susii antes de guardar."
-              : "Tus cajas buscarán primero en Susii y guardarán una copia por si no responde."}
+              : "Tus cajas buscarán en una copia de tu catálogo y confirmarán precio y stock en Susii al abrir cada producto."}
           </DialogDescription>
         </DialogHeader>
 
@@ -230,7 +230,7 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
                   : "Ingresa un tipo de cambio entre 1 y 20."}
               </p>
             </Field>
-            <Field label="Cuánto esperar a Susii antes de usar la copia" htmlFor="susii-timeout">
+            <Field label="Cuánto esperar la confirmación de Susii" htmlFor="susii-timeout">
               <NativeSelect
                 id="susii-timeout"
                 value={String(timeoutMs)}

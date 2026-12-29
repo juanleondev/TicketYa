@@ -1,9 +1,7 @@
 import type { LiveProduct, PosLiveSearchResponse, Product } from "@ticketya/shared";
 import { codeKey, type SearchHit } from "./search";
 
-/** Pause while typing before the source is asked, so a word costs one request. */
-export const LIVE_DEBOUNCE_MS = 300;
-/** After a failure, searches use the copy for this long instead of waiting for the source again. */
+/** After a failure, scans use the copy for this long instead of waiting for the source again. */
 export const SOURCE_REST_MS = 30_000;
 /** Shortest query sent to the source. */
 export const LIVE_MIN_LENGTH = 2;
@@ -42,7 +40,7 @@ export async function askSource(
   }
 }
 
-/** Remembers that the source failed, so sellers do not wait for it on every search. */
+/** Remembers that the source failed, so sellers do not wait for it on every scan. */
 export class SourceHealth {
   #downUntil = 0;
 
@@ -85,13 +83,17 @@ export function findByCode<T extends Pick<Product, "sku" | "barcode" | "alias">>
   return matches("barcode") ?? matches("sku") ?? matches("alias");
 }
 
-/** Similar products of the copy, with the price and stock the source confirmed for them. */
-export function similarHits(hits: readonly SearchHit[], confirmed: readonly LiveProduct[]): SearchHit[] {
-  const byId = new Map(confirmed.map((item) => [item.id, item]));
-  return hits.map((hit) => {
-    const item = byId.get(hit.product.id);
-    return item
-      ? { ...hit, product: toProduct(item), similar: true, live: { stock: item.stock } }
-      : { ...hit, similar: true };
-  });
+/**
+ * What the source says about an opened product. Its price and stock are a
+ * confirmation only when `confirmed`; otherwise the copy is what there is.
+ */
+export type ProductCheck =
+  | { status: "checking" | "offline" | "failed" | "missing" | "unpriced" }
+  | { status: "confirmed"; product: Product; stock: number | null };
+
+export function checkResult(answer: LiveAnswer | null, productId: string): ProductCheck {
+  if (!answer) return { status: "failed" };
+  const found = answer.products.find((item) => item.id === productId);
+  if (found) return { status: "confirmed", product: toProduct(found), stock: found.stock };
+  return { status: answer.skipped > 0 ? "unpriced" : "missing" };
 }
