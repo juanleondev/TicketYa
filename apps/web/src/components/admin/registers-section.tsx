@@ -115,7 +115,7 @@ export function RegistersSection() {
 
       <CreateRegisterDialog open={creating} onClose={() => setCreating(false)} stores={activeStores} />
       <ActivateDialog register={confirming} onClose={() => setConfirming(null)} />
-      <ToggleRegisterDialog register={toggling} onClose={() => setToggling(null)} />
+      {toggling ? <ToggleRegisterDialog register={toggling} onClose={() => setToggling(null)} /> : null}
     </>
   );
 }
@@ -223,7 +223,7 @@ function CreateRegisterDialog({
 }
 
 /** Deactivates or reactivates a register. */
-function ToggleRegisterDialog({ register, onClose }: { register: AdminRegister | null; onClose: () => void }) {
+function ToggleRegisterDialog({ register, onClose }: { register: AdminRegister; onClose: () => void }) {
   const queryClient = useQueryClient();
   const toggle = useMutation({
     mutationFn: (target: AdminRegister) =>
@@ -233,25 +233,20 @@ function ToggleRegisterDialog({ register, onClose }: { register: AdminRegister |
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "registers"] });
       toast.success(`${data.register.name} quedó ${data.register.active ? "activa" : "desactivada"}.`);
-      close();
+      onClose();
     },
   });
 
-  function close() {
-    toggle.reset();
-    onClose();
-  }
-
-  const verb = register?.active ? "Desactivar" : "Reactivar";
+  const verb = register.active ? "Desactivar" : "Reactivar";
   return (
-    <Dialog open={register !== null} onOpenChange={(open) => (open || toggle.isPending ? undefined : close())}>
+    <Dialog open onOpenChange={(open) => (open || toggle.isPending ? undefined : onClose())}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {verb} {register?.name} ({register?.series})
+            {verb} {register.name} ({register.series})
           </DialogTitle>
           <DialogDescription>
-            {register?.active
+            {register.active
               ? "Su equipo dejará de vender. Si le quedan ventas sin enviar, las enviará cuando tenga conexión. Puedes reactivarla cuando quieras."
               : "El equipo que ya tenía podrá vender de nuevo, sin activarlo otra vez."}
           </DialogDescription>
@@ -262,13 +257,13 @@ function ToggleRegisterDialog({ register, onClose }: { register: AdminRegister |
           </p>
         ) : null}
         <DialogFooter>
-          <Button variant="outline" onClick={close} disabled={toggle.isPending}>
+          <Button variant="outline" onClick={onClose} disabled={toggle.isPending}>
             Cancelar
           </Button>
           <Button
-            variant={register?.active ? "destructive" : "default"}
+            variant={register.active ? "destructive" : "default"}
             disabled={toggle.isPending}
-            onClick={() => register && toggle.mutate(register)}
+            onClick={() => toggle.mutate(register)}
           >
             {toggle.isPending ? <Spinner /> : null}
             {verb} caja

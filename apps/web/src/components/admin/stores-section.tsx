@@ -128,7 +128,7 @@ export function StoresSection() {
           onClose={() => setEditing(null)}
         />
       ) : null}
-      <DeactivateStoreDialog store={deactivating} onClose={() => setDeactivating(null)} />
+      {deactivating ? <DeactivateStoreDialog store={deactivating} onClose={() => setDeactivating(null)} /> : null}
     </>
   );
 }
@@ -214,27 +214,22 @@ function StoreDialog({ store, onClose }: { store: AdminStore | null; onClose: ()
   );
 }
 
-function DeactivateStoreDialog({ store, onClose }: { store: AdminStore | null; onClose: () => void }) {
+function DeactivateStoreDialog({ store, onClose }: { store: AdminStore; onClose: () => void }) {
   const refresh = useRefreshStores();
   const deactivate = useMutation({
     mutationFn: (id: string) => patchStore(id, { active: false }),
     onSuccess: (data) => {
       refresh();
       toast.success(`${data.store.name} quedó desactivada.`);
-      close();
+      onClose();
     },
   });
 
-  function close() {
-    deactivate.reset();
-    onClose();
-  }
-
   return (
-    <Dialog open={store !== null} onOpenChange={(open) => (open || deactivate.isPending ? undefined : close())}>
+    <Dialog open onOpenChange={(open) => (open || deactivate.isPending ? undefined : onClose())}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Desactivar {store?.name}</DialogTitle>
+          <DialogTitle>Desactivar {store.name}</DialogTitle>
           <DialogDescription>
             No podrás crear cajas en esta tienda. Sus notas y movimientos se conservan, y puedes reactivarla cuando
             quieras.
@@ -246,7 +241,7 @@ function DeactivateStoreDialog({ store, onClose }: { store: AdminStore | null; o
           </p>
         ) : null}
         <DialogFooter>
-          <Button variant="outline" onClick={close} disabled={deactivate.isPending}>
+          <Button variant="outline" onClick={onClose} disabled={deactivate.isPending}>
             Cancelar
           </Button>
           {deactivate.isError ? (
@@ -254,11 +249,7 @@ function DeactivateStoreDialog({ store, onClose }: { store: AdminStore | null; o
               Ir a Cajas
             </Link>
           ) : null}
-          <Button
-            variant="destructive"
-            disabled={deactivate.isPending}
-            onClick={() => store && deactivate.mutate(store.id)}
-          >
+          <Button variant="destructive" disabled={deactivate.isPending} onClick={() => deactivate.mutate(store.id)}>
             {deactivate.isPending ? <Spinner /> : null}
             Desactivar tienda
           </Button>

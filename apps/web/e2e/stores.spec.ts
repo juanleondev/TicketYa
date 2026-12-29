@@ -115,6 +115,8 @@ test("a register deactivated while offline sends its sales and then stops sellin
   await expect(page.getByText("1 nota pendiente")).toBeVisible();
   // A second customer is being served when the register goes off.
   await addFreeItem(page, "Held hinge", "4.00");
+  const payment = await openPayment(page);
+  await payment.getByLabel("Efectivo recibido (opcional)").fill("10.00");
 
   // The owner deactivates the register from another computer.
   const office = await browser.newPage();
@@ -130,7 +132,8 @@ test("a register deactivated while offline sends its sales and then stops sellin
 
   await page.context().setOffline(false);
   await expect(page.getByText("Termina esta venta.")).toBeVisible({ timeout: 30_000 });
-  const payment = await openPayment(page);
+  // The open payment keeps what was typed.
+  await expect(payment.getByLabel("Efectivo recibido (opcional)")).toHaveValue("10.00");
   await payment.getByRole("button", { name: "Emitir nota de venta" }).click();
   await expect(page.getByRole("heading", { name: "Esta caja está desactivada" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Todas sus ventas y movimientos ya se enviaron.")).toBeVisible();

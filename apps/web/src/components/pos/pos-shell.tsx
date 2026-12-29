@@ -80,7 +80,7 @@ function RegisteredPos({ children }: { children: ReactNode }) {
         <div className="flex min-h-dvh flex-col">
           <PosHeader businessName={bootstrap.settings.businessName} registerName={bootstrap.register.name} />
           {sync.unauthorized && !deactivated && <UnauthorizedBanner />}
-          {deactivated ? <DeactivatedContent>{children}</DeactivatedContent> : children}
+          <PosContent deactivated={deactivated}>{children}</PosContent>
         </div>
       </PrintProvider>
     </PosSessionProvider>
@@ -196,31 +196,34 @@ function UnauthorizedScreen() {
 }
 
 /**
- * An admin turned the register off. A sale already in the cart can be finished (the customer may
- * have paid); then there is no selling. History and cash stay readable.
+ * The page, or the deactivated screen once an admin turned the register off. A sale already in the
+ * cart can be finished (the customer may have paid): the page then stays mounted under the notice,
+ * so an open payment and its photo are kept. History and cash stay readable.
  */
-function DeactivatedContent({ children }: { children: ReactNode }) {
+function PosContent({ deactivated, children }: { deactivated: boolean; children: ReactNode }) {
   const pathname = usePathname();
   const { cart } = usePosSession();
-  if (pathname === "/pos" && cart.items.length === 0) return <DeactivatedScreen />;
+  if (deactivated && pathname === "/pos" && cart.items.length === 0) return <DeactivatedScreen />;
   return (
     <>
-      <Alert className="rounded-none border-x-0 border-t-0 bg-warning/15 text-warning">
-        <ShieldAlert aria-hidden />
-        <AlertTitle>Esta caja está desactivada</AlertTitle>
-        <AlertDescription className="text-warning">
-          {pathname === "/pos"
-            ? "Termina esta venta. Después no podrás hacer otra hasta que un administrador la reactive."
-            : "Puedes revisar lo registrado, pero no vender hasta que un administrador la reactive."}
-        </AlertDescription>
-      </Alert>
+      {deactivated && (
+        <Alert className="rounded-none border-x-0 border-t-0 bg-warning/15 text-warning">
+          <ShieldAlert aria-hidden />
+          <AlertTitle>Esta caja está desactivada</AlertTitle>
+          <AlertDescription className="text-warning">
+            {pathname === "/pos"
+              ? "Termina esta venta. Después no podrás hacer otra hasta que un administrador la reactive."
+              : "Puedes revisar lo registrado, pero no vender hasta que un administrador la reactive."}
+          </AlertDescription>
+        </Alert>
+      )}
       {children}
     </>
   );
 }
 
 function DeactivatedScreen() {
-  const { running } = useSyncState();
+  const { running, unauthorized } = useSyncState();
   const unsent = useUnsentCounts();
 
   return (
@@ -231,7 +234,12 @@ function DeactivatedScreen() {
       <div className="max-w-md space-y-2">
         <h1 className="font-semibold text-2xl">Esta caja está desactivada</h1>
         {unsent && unsent.pending > 0 ? (
-          <p>Por enviar: {unsent.pending}. Están guardados aquí y se enviarán cuando haya conexión.</p>
+          <p>
+            Por enviar: {unsent.pending}. Están guardados aquí y se enviarán{" "}
+            {unauthorized
+              ? "cuando un administrador vuelva a activar la caja en este equipo."
+              : "cuando haya conexión."}
+          </p>
         ) : null}
         {unsent && unsent.rejected > 0 ? (
           <p className="text-destructive">Rechazados: {unsent.rejected}. Revísalos en Historial y en Caja.</p>
@@ -239,7 +247,11 @@ function DeactivatedScreen() {
         {unsent && unsent.pending + unsent.rejected === 0 ? (
           <p>Todas sus ventas y movimientos ya se enviaron.</p>
         ) : null}
-        <p className="text-muted-foreground">Para volver a vender, un administrador debe reactivarla desde Cajas.</p>
+        <p className="text-muted-foreground">
+          {unauthorized
+            ? "La caja se activó en otro equipo. Para usarla aquí, un administrador debe activarla de nuevo en este."
+            : "Para volver a vender, un administrador debe reactivarla desde Cajas."}
+        </p>
       </div>
       <div className="flex flex-wrap justify-center gap-3">
         <Link href="/admin/registers" className={cn(buttonVariants({ size: "lg" }), "h-12 px-6 text-base")}>
