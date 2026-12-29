@@ -4,7 +4,8 @@ TicketYa is a multi-tenant, offline-first point-of-sale web app focused on the
 **seller's UX**: find any product fast (even without knowing its exact name),
 add unlisted items as free text, and issue **sale notes** (pre-receipts, not
 tax documents) that are later exported to Excel and, eventually, pushed to the
-customer's ERP.
+customer's ERP. The TicketYa ERP, in this same repository, is described in
+[ERP.md](ERP.md).
 
 Everything runs on Cloudflare, except a small agent installed at stores whose
 catalog lives in an on-premise database.
@@ -36,15 +37,18 @@ catalog lives in an on-premise database.
 
 ### Explicitly out of scope (MVP)
 
-- SUNAT electronic invoicing (the ERP will handle it later).
+- SUNAT electronic invoicing. It stays outside TicketYa: the ERP in this
+  repository handles it (see [ERP.md](ERP.md)).
 - Charging payments / payment gateway integrations.
-- Inventory and stock control.
+- Inventory and stock control (also the ERP's).
 - Cash register opening/closing with a counted float (cash sessions, "arqueo"):
   phase 2, built on top of `cash_movement`. Cash movements alone are in scope.
 
 ### Next phases
 
-- Public API + webhooks for ERP integration.
+- Connection to the TicketYa ERP: catalog, sales and document status
+  ([ERP.md](ERP.md)).
+- Public API + webhooks for third-party ERPs.
 - Reconciliation workflow improvements, reports dashboard.
 - PDF / WhatsApp sharing of sale notes.
 
@@ -110,7 +114,7 @@ ticketya/
 │  ├─ shared/     # Zod schemas, DTOs, money/number utils, sync protocol types
 │  ├─ search/     # Normalization (accents, units, synonyms) shared by client & server
 │  └─ config/     # tsconfig bases, Biome config
-├─ docs/
+├─ docs/          # ERP.md covers apps/erp-*, packages/erp-db and packages/contracts
 ├─ turbo.json
 └─ pnpm-workspace.yaml
 ```

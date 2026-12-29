@@ -1,0 +1,253 @@
+# TicketYa ERP: architecture, boundaries and decisions
+
+The ERP handles products, customers, suppliers, purchases, stock, SUNAT
+documents and despatch guides for a company with one or several branches. It
+replaces SIEPERU at the first customer and uses TicketYa as its register.
+
+It lives in this repository next to TicketYa, as separate apps with their own
+database and deployments. TicketYa itself is described in [STACK.md](STACK.md).
+
+> Status: being built. Paths below that do not exist yet say where the code goes.
+
+## 1. Decisions
+
+**Confirmed by the owner (2026-12-29)**
+
+| Decision                                        | Consequence                                                                            |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------- |
+| The ERP database is **Postgres on Neon**        | See [Why Postgres](#why-postgres-on-neon-and-not-d1). TicketYa stays on D1.            |
+| **Several branches** per company from the start | Every operation stores its branch. Tests of anything kept per branch use at least two. |
+| SIEPERU's **current data is migrated later**    | It does not hold up the build. Development and tests use sample data only.             |
+| **No data may be lost**; soft delete everywhere | See [No data loss](#5-no-data-loss).                                                   |
+
+**Assumptions, not confirmed yet.** The code is built on them, so each says what
+changes if the owner decides otherwise.
+
+| Assumption                                      | If it changes                                                                                                                  |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **Same repository** as TicketYa, separate apps  | The import boundary (section 3) lets the `erp-*` folders move out together with `packages/contracts`.                          |
+| SUNAT documents go through a **provider (PSE)** | The provider sits behind one interface in `apps/erp-api`. The provider and SUNAT rules are chosen in `docs/erp/einvoicing.md`. |
+| **One sign-in** for both products               | Only the session exchange (section 6) goes away; the ERP keeps its own roles and branch access.                                |
+| **Neon Free** at first                          | Moving to a paid plan is a billing change, not a code change.                                                                  |
+| **Same sale price in every branch**             | The price is read in one place in the ERP. A price per branch needs a new version of the catalog message.                      |
+
+Multi-tenancy is also assumed: `tenant_id` everywhere, one tenant at launch. A
+tenant without the ERP sees TicketYa exactly as today.
+
+### Why Postgres on Neon and not D1
+
+Issuing a document reads the stock, decides, takes the next number and writes
+the document, its lines, the stock movements and the balances. All of it must
+happen in **one transaction with row locks**, or two users can sell the same unit
+or take the same number. D1 only offers `batch()`: a fixed list of statements
+sent at once, with no way to read, decide in code and write inside the same
+transaction. Postgres also has exact decimals (`numeric`), triggers and
+composite foreign keys, which the rules below rely on.
+
+TicketYa stays on D1: registers create their own ids and numbers, so it does not
+need interactive transactions.
+
+Neon Free gives 100 CU-hours a month per project, about 400 hours at 0.25 CU, and
+suspends the database after 5 idle minutes. When the hours run out, the database
+stays down until the next month or an upgrade. So **nothing may poll the database
+around the clock**: scheduled work runs in opening hours or once at night.
+
+## 2. Layout
+
+```
+ Register / admin panel                       ERP user
+          │                                       │
+   apps/web (:3000)                        apps/erp-web (:3001)
+          │ service binding                       │ service binding
+   apps/api (:8787) ◄── service bindings ──► apps/erp-api (:8788)
+          │           ◄──     Queues     ──►      │ Hyperdrive (no cache)
+   D1 (packages/db)                        Postgres on Neon (packages/erp-db)
+                                                  │
+                                              PSE ──► SUNAT
+```
+
+| Path                 | What goes there                                                                                |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| `apps/erp-web`       | ERP screens (Next.js on OpenNext), in Spanish. Proxies `/api/*` to `erp-api`, like `apps/web`. |
+| `apps/erp-api`       | ERP endpoints, queue consumers, scheduled jobs and the PSE adapter (Hono).                     |
+| `packages/erp-db`    | Postgres schema, migrations and the transaction and decimal helpers.                           |
+| `packages/contracts` | Versioned messages between both products. Zod only: it knows nothing about either product.     |
+
+Where does something new belong?
+
+- **A table**: TicketYa's D1 if a register creates it while selling (sale note,
+  cash movement, PIN, device). Postgres if it is about buying, stock, taxes or
+  what customers and suppliers owe.
+- **A screen**: `apps/web` if a seller uses it, or if it sets up registers and
+  sellers. `apps/erp-web` for everything else the ERP owns.
+- **An endpoint**: in the API that owns the table it writes.
+- **Data crossing over**: a message in `packages/contracts`, never a shared table.
+
+## 3. Who owns what
+
+| TicketYa (D1)                                         | ERP (Postgres)                                                    |
+| ----------------------------------------------------- | ----------------------------------------------------------------- |
+| Users, sessions and which tenant they belong to       | ERP roles and the branches each user works in                     |
+| Stores, registers, devices, sellers and PINs          | Company, branches, warehouses and SUNAT series                    |
+| Sale notes, their numbers and payments                | Facturas, boletas, credit notes and despatch guides               |
+| Cash movements                                        | Stock ledger, balances, transfers, counts, purchases, payables    |
+| A **copy** of the catalog, to search and sell offline | Products, sale prices, costs, customers, suppliers, exchange rate |
+| A **copy** of each document's status                  | The status itself, and the PDFs                                   |
+
+Rules:
+
+- Neither product reads the other's database. `erp-*` never imports `apps/api` or
+  `packages/db`, nor the reverse. Both may import `packages/shared`,
+  `packages/search`, `packages/contracts` and `packages/config`.
+- **Costs never reach TicketYa**, not even in a field the register ignores.
+- **Branch ↔ store.** A branch is the ERP's; a store is TicketYa's. The ERP branch
+  records the id of its TicketYa store. Messages from TicketYa carry the store id;
+  stock sent to TicketYa carries both, so TicketYa keeps no mapping.
+- Shared by the whole company: products, customers, suppliers, costs, exchange
+  rate. Kept per branch: stock, sales, documents, purchases received, guides, cash.
+
+## 4. Message flow
+
+| What                                            | Direction      | How                                                                                                                                        |
+| ----------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Products, prices, stock                         | ERP → TicketYa | TicketYa asks through a service binding: changes since a cursor, a full copy at night, and the current data of a product when it is opened |
+| Sale issued, sale voided, free-text item linked | TicketYa → ERP | `domain_event` outbox → Queue → ERP                                                                                                        |
+| Document status                                 | ERP → TicketYa | Outbox → Queue → TicketYa                                                                                                                  |
+
+- Every message has an id, a type, a version, the tenant and a time. A message
+  built from an outbox row uses the row's id, so sending it again keeps the id.
+- **Delivery is at least once and unordered.** The receiver stores the id in the
+  same transaction as its effect and ignores repeats. A sale also gives one
+  document at most per sale note id. A void that arrives before its sale is kept
+  and applied when the sale arrives.
+- A message that cannot be processed goes to a review list or a dead-letter queue
+  with its reason, never to the bin, and never blocks the next one.
+- Queues accept at most 128 KB per message and, on the Workers Free plan, keep them
+  for 24 hours. The outbox row is what guarantees delivery, not the queue: it must
+  be possible to send any row again.
+- The amounts of a sale come from TicketYa in céntimos and are **not recomputed**
+  by the ERP: rounding a line again could differ by a céntimo.
+
+### When something is down
+
+| Down                  | What still works                                                                                        | What waits, and what recovers it                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Internet at the store | Selling from the register's copy, printing the sale note                                                | Sale notes wait in the register's outbox. Documents are issued after reconnecting.           |
+| TicketYa API          | The register sells as if it were offline. The ERP works for users already checked, for at most a minute | New ERP sign-ins and session checks fail closed                                              |
+| ERP API               | Selling, searching the copy, everything in TicketYa                                                     | Live stock says "sin confirmar". Sales wait in the outbox and the queue.                     |
+| Neon                  | The same as with the ERP down                                                                           | ERP screens show an error; nothing is half written. Queue messages are retried, then parked. |
+| PSE or SUNAT          | Everything. Documents get their number and stock moves                                                  | The document stays "pendiente" and is retried. Users are alerted before the legal deadline.  |
+
+The register never waits for the ERP to finish a sale.
+
+## 5. No data loss
+
+These rules apply to every ERP pull request.
+
+- Every table has `created_at` and `updated_at`. Entities also have `deleted_at` and
+  `deleted_by`: **deleting is always a soft delete**.
+- One shared trigger function rejects `DELETE` and `TRUNCATE`. The migration that
+  creates a table attaches it, and a test fails if any table lacks it.
+- Ledgers (stock movements, audit log, send attempts) also reject `UPDATE`.
+- Foreign keys are `on delete restrict`, never `cascade`.
+- Unique keys of entities that can be soft-deleted are partial
+  (`where deleted_at is null`). Document series and numbers are the exception: they are
+  unique forever and never reused.
+- Voiding adds a reversing record. It never changes or removes the original.
+- Migrations never drop a column or table that holds data.
+- Tests create their own database and drop it, instead of deleting rows.
+- TicketYa code touched for the ERP does not add hard deletes of business data.
+- Our own daily backup, with a restore test, does not depend on the Neon plan.
+
+## 6. Sign-in shared by both products
+
+TicketYa owns users and sessions (Better Auth). The question is how a browser
+signed in at TicketYa becomes signed in at the ERP, which is another host.
+
+Today both are on `*.jjleoncamilo.workers.dev`. The public suffix is `workers.dev`, so
+`jjleoncamilo.workers.dev` counts as one site and browsers **do** accept a cookie for the
+whole of it. Sharing one is possible, but not safe (checked in Chrome, 2026-12-29).
+
+| Option                                                | workers.dev | Custom domain | Verdict                                                                                                                                                                                                                   |
+| ----------------------------------------------------- | ----------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A.** One cookie for the parent domain               | Works       | Works         | **No.** Every Worker of the account would receive production sessions, including the previews of unreviewed pull requests, and staging and production would overwrite each other's cookie.                                |
+| **B.** ERP under a path of TicketYa's host (`/erp`)   | Works       | Works         | Simple sign-in, but every ERP request goes through TicketYa's web Worker, both share one origin (a script injection in one reaches the other) and TicketYa's service worker, and they stop being independent deployments. |
+| **C.** One-time code, exchanged between servers       | Works       | Works         | **Proposed.** Each host keeps its own cookie. Nothing changes with a custom domain except the configured URLs. It costs one table and three endpoints.                                                                    |
+| **D.** Sign in again in the ERP with the same account | Works       | Works         | Not one sign-in. Useful only as a fallback.                                                                                                                                                                               |
+
+Proposed flow (C), to build in task A6:
+
+1. `erp-web` has no session. `erp-api` sets a short-lived cookie with a random `state` and
+   redirects to TicketYa's `/api/v1/erp/authorize?state=…`.
+2. TicketYa asks to sign in if needed, checks that the user belongs to a tenant with the
+   ERP, stores the SHA-256 of a random code (one use, 60 seconds, tied to the user, the
+   tenant and the TicketYa session) and redirects to the ERP's callback.
+   **The callback URL comes from configuration, never from the request.**
+3. The callback checks `state` against the cookie. `erp-api` redeems the code through the
+   service binding, and TicketYa returns a new ERP session token, storing only its hash.
+4. `erp-web` keeps the token in a host-only cookie: `HttpOnly`, `Secure`, `SameSite=Lax`.
+5. On each request `erp-api` asks TicketYa, through the binding, who the token belongs to.
+   The answer may be cached for 60 seconds at most. ERP roles and branches are the ERP's.
+   Signing out of TicketYa, or losing the membership, ends the ERP session too.
+
+Notes for A6:
+
+- `localhost:3000` and `localhost:3001` share cookies, because cookies ignore the port:
+  the ERP cookie needs its own name.
+- The endpoints that redeem codes and check tokens must not be reachable from the
+  Internet. `apps/api` has a `workers.dev` URL and `apps/web` forwards `/api/*`, so expose
+  them as a named `WorkerEntrypoint` used only through the binding, not as Hono routes.
+- `apps/api` and `apps/erp-api` bind to each other. A binding needs its target to exist, so
+  the first deploy of an environment, and of each preview, has to create one of them first.
+
+## 7. Technical conventions
+
+- **Names and ports**: `@ticketya/erp-api` (:8788), `@ticketya/erp-web` (:3001),
+  `@ticketya/erp-db`, `@ticketya/contracts`.
+- **Database access**: Drizzle with `node-postgres` (`pg`) through the Hyperdrive binding
+  `ERP_DB`, with **query caching disabled**: a cached balance or number would be wrong.
+- **Ids**: UUIDv7. `tenant_id text` on every table. Parents have
+  `unique (tenant_id, id)` and children reference `(tenant_id, parent_id)`, so a reference
+  to another tenant's row is impossible.
+- **Amounts**: `numeric`, never floats. Totals have 2 decimals, unit prices and costs 7,
+  quantities 4. Arithmetic goes through one shared decimal helper. Messages carry integer
+  céntimos for amounts that come from TicketYa.
+- **Transactions**: everything that touches stock, numbers or balances uses the transaction
+  helper with row locks. Never read, change in memory and write back without a lock. Never
+  call the PSE or any other service inside a transaction.
+- **Repeats**: a write that a retry could duplicate accepts an idempotency key.
+- **Errors**: `{ error }` in Spanish, with the status codes of
+  [mvp-contract.md](mvp-contract.md). Every write leaves an audit row.
+- **Language**: code, comments, commits and docs in English; screens in Spanish (Peru),
+  with "tú".
+
+## 8. Environments
+
+| Resource   | dev                              | staging                  | production       |
+| ---------- | -------------------------------- | ------------------------ | ---------------- |
+| Workers    | `wrangler dev`                   | `ticketya-erp-*-staging` | `ticketya-erp-*` |
+| Postgres   | Local Postgres 16 (compose file) | Neon, separate project   | Neon             |
+| Hyperdrive | Local connection string          | `ERP_DB`                 | `ERP_DB`         |
+| PSE        | Fake adapter                     | Provider's test account  | Provider         |
+
+Names of cloud resources are proposals until the deploy task (A4) creates them. Neon's
+hours are counted per project, so staging must not share production's. Credentials
+live only in Worker and GitHub secrets.
+
+## 9. Glossary
+
+| Term                 | Meaning                                                                                             |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| Factura              | Tax invoice to a customer with RUC, who can use its IGV as credit.                                  |
+| Boleta               | Tax receipt to a final consumer.                                                                    |
+| Nota de venta        | TicketYa's sale note. Not a tax document.                                                           |
+| Nota de crédito      | Tax document that cancels or reduces a factura or boleta already issued.                            |
+| Comunicación de baja | Notice to SUNAT that voids a document within the allowed deadline.                                  |
+| Guía de remisión     | Despatch guide: must go with goods while they are moved.                                            |
+| Kardex               | Every stock movement of a product in a warehouse, with its balance. Here, the stock ledger.         |
+| IGV                  | Peruvian value-added tax.                                                                           |
+| RUC / DNI            | Taxpayer number (11 digits) / national identity number (8 digits).                                  |
+| SUNAT                | Peruvian tax authority.                                                                             |
+| PSE                  | Company authorised to sign and send electronic documents to SUNAT for others.                       |
+| CDR                  | SUNAT's signed answer to a document: accepted, accepted with observations or rejected. Always kept. |
+| Serie                | Prefix of a document number, such as `F001`. Each branch has its own.                               |
