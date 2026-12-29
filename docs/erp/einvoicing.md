@@ -32,21 +32,22 @@ the only one of the four where we could confirm a public price, an included cert
 sender guides in the same plan. The first customer's volume is well under its
 500 documents.
 
-Two things must be true in the test account before D3 depends on it: asking for a
-document by series and number works after a timeout, and sending the same number twice does
-not issue it twice. If either fails, use FACTO.
+Its manual says it refuses a number sent twice (code 23) and finds a document by type, series and number,
+which is what section 4 needs. **Check both in the test account**, and that the lookup returns enough to
+recognise our document. If any fails, use FACTO.
 
-|                               | Nubefact                                                                                                            | FACTO (Koywe)                                                                                                                                    | Billme                                                                               | Bizlinks                                           |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| Role before SUNAT             | PSE and OSE [third party][kom-w]                                                                                    | Reseller: the company authorizes **Efact** as its PSE [provider][facto-intro]                                                                    | **Neither PSE nor OSE**: sends with your certificate and SOL user [provider][billme] | PSE [provider][biz]                                |
-| Documents                     | Facturas, boletas, notes, voids, sender guides [provider][nube-price]                                               | Facturas, boletas, notes, voids, guides [provider][facto-intro]                                                                                  | Facturas, boletas, notes, voids, guides [provider][billme]                           | Facturas and others; guides are a separate product |
-| Price                         | **From S/ 70 a month or S/ 700 a year, IGV included** ("before S/ 118"), up to 500 documents [provider][nube-price] | Micro plan S/ 104 + API S/ 52 a month, **+ IGV** (about S/ 184). Limited by **amount sold**: API up to S/ 25,000 a month [provider][facto-price] | S/ 25, 60 or 130 a month, unlimited documents. IGV not stated [provider][billme]     | Not public                                         |
-| Certificate                   | Included [provider][nube-price]                                                                                     | [unconfirmed]                                                                                                                                    | You bring it [provider][billme]                                                      | [unconfirmed]                                      |
-| Test environment              | Free sign-up gives a URL and token [provider][nube-int]                                                             | Public sandbox [provider][facto-box]                                                                                                             | Free test keys [provider][billme]                                                    | [unconfirmed]                                      |
-| Keeps the files               | 5 years [provider][nube-home]                                                                                       | [unconfirmed]                                                                                                                                    | Emission log 40, 60 or 90 days [provider][billme]                                    | 5 years [provider][biz]                            |
-| Repeats, timeouts, SUNAT down | Not documented where we could read it. A client library can look up by series and number [third party][nube-lib]    | **Best documented**: refuses a repeated `reference_number` and finds the document by it [provider][facto-good]; timeouts not covered             | Not documented; has "get CDR" and ticket status [provider][billme-idx]               | Not documented                                     |
-| Minimum term                  | Monthly or yearly; none stated. Refund within 7 days [provider][nube-price]                                         | Monthly or yearly; none stated                                                                                                                   | Monthly; none stated                                                                 | Not public                                         |
-| Extra companies (RUC)         | Not stated; ask                                                                                                     | Not stated; ask                                                                                                                                  | By plan: 1, 3 or 6 production keys                                                   | Not public                                         |
+|                               | Nubefact                                                                                                                                                                | FACTO (Koywe)                                                                                                                                    | Billme                                                                               | Bizlinks                                           |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| Role before SUNAT             | PSE and OSE [third party][kom-w]                                                                                                                                        | Reseller: the company authorizes **Efact** as its PSE [provider][facto-intro]                                                                    | **Neither PSE nor OSE**: sends with your certificate and SOL user [provider][billme] | PSE [provider][biz]                                |
+| Documents                     | Facturas, boletas, notes, voids, sender guides [provider][nube-price]                                                                                                   | Facturas, boletas, notes, voids, guides [provider][facto-intro]                                                                                  | Facturas, boletas, notes, voids, guides [provider][billme]                           | Facturas and others; guides are a separate product |
+| Price                         | **From S/ 70 a month or S/ 700 a year, IGV included** ("before S/ 118"), up to 500 documents [provider][nube-price]                                                     | Micro plan S/ 104 + API S/ 52 a month, **+ IGV** (about S/ 184). Limited by **amount sold**: API up to S/ 25,000 a month [provider][facto-price] | S/ 25, 60 or 130 a month, unlimited documents. IGV not stated [provider][billme]     | Not public                                         |
+| Certificate                   | Included [provider][nube-price]                                                                                                                                         | [unconfirmed]                                                                                                                                    | You bring it [provider][billme]                                                      | [unconfirmed]                                      |
+| Test environment              | Free sign-up gives a URL and token [provider][nube-int]                                                                                                                 | Public sandbox [provider][facto-box]                                                                                                             | Free test keys [provider][billme]                                                    | [unconfirmed]                                      |
+| Keeps the files               | 5 years [provider][nube-home]                                                                                                                                           | [unconfirmed]                                                                                                                                    | Emission log 40, 60 or 90 days [provider][billme]                                    | 5 years [provider][biz]                            |
+| Repeats, timeouts, SUNAT down | Refuses a repeated number (code 23), looks up by type, series and number (24 if it does not exist) [provider][nube-man]. Whether it retries SUNAT by itself: not stated | **Best documented**: refuses a repeated `reference_number` and finds the document by it [provider][facto-good]; timeouts not covered             | Not documented; has "get CDR" and ticket status [provider][billme-idx]               | Not documented                                     |
+| Minimum term                  | Monthly or yearly; none stated. Refund within 7 days [provider][nube-price]                                                                                             | Monthly or yearly; none stated                                                                                                                   | Monthly; none stated                                                                 | Not public                                         |
+| Several branches              | "Unlimited" users and locations are listed for its Online plan; **ask** for this one [provider][nube-price]                                                             | [unconfirmed]                                                                                                                                    | [unconfirmed]                                                                        | [unconfirmed]                                      |
+| Extra companies (RUC)         | Not stated; ask                                                                                                                                                         | Not stated; ask                                                                                                                                  | By plan: 1, 3 or 6 production keys                                                   | Not public                                         |
 
 Why not the others:
 
@@ -59,11 +60,23 @@ Why not the others:
 Nubefact's own page shows the S/ 70 of the task, but as "ahora desde" (now from), reduced from S/ 118:
 **ask how long it lasts**. The cost of a document above 500 is not published.
 
-**Not read:** Nubefact's field manuals ([documents][nube-man], [guides][nube-gre]) are Google Docs
-that need a browser, so its field names, error codes and duplicate behaviour are not in this
-document. The guide manual's summary does say that a new guide must be accepted by SUNAT first, and
-that you call `consultar_guia` after `generar_guia` to get the PDF and CDR. Nubefact labels the
-guide manual "beta". D3 starts by reading both.
+What Nubefact's manuals ([documents][nube-man], [guides][nube-gre], labelled "beta") say that matters to D3 and D6:
+
+| Nubefact answers                                                      | Our outcome (section 4)                     |
+| --------------------------------------------------------------------- | ------------------------------------------- |
+| `aceptada_por_sunat: true`                                            | `accepted`                                  |
+| `aceptada_por_sunat: false`, no error yet                             | `processing`                                |
+| `aceptada_por_sunat: false` with a SUNAT code in `sunat_responsecode` | `rejected`                                  |
+| `sunat_soap_error` filled: it could not reach SUNAT                   | `not_reported`                              |
+| 23, the number already exists                                         | `unknown`: ask with `consultar_comprobante` |
+| 24, it does not exist or was not sent                                 | `not_found`                                 |
+| 20, 21, 22: wrong format, problem with the data, too late             | `not_reported`, not retryable               |
+| 10, 11, 12, 50, 51: token, URL, headers, account suspended or unpaid  | `account_blocked`                           |
+| 40 or HTTP 500                                                        | `unknown`                                   |
+
+The left column is the manual's; the mapping is **our reading**, to prove in the test account. A guide has no
+PDF, XML or CDR until SUNAT accepts it: ask with `consultar_guia`. The manual does not say how boletas reach
+SUNAT, nor whether a stored document can be corrected and sent again with its number.
 
 ### Registering it with the customer's RUC
 
@@ -88,14 +101,14 @@ a factura of the 10th can be sent until the 13th.
 
 ### Sending
 
-| #   | Rule                                                                                                                                                                                                                                                        | Source                                                                                   |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| R1  | A factura and its notes are sent on the issue date or within **3 days**. After that, what is sent **is not a factura**, even if the customer already has it.                                                                                                | [official] [RS 000003-2023][rs3]; kept in [RS 000048-2026][rs48], 2026-03-26             |
-| R2  | A boleta and its notes are sent one by one within **5 days**, or in a daily summary within **7 days**. After day 5 only the summary is left.                                                                                                                | [official] [RS 114-2019][rs114], [SUNAT, OSE page][ose]                                  |
-| R3  | A **rejected** factura or note is not valid and its **number is used up**. Issue a new one with a new number. **Not so in a rejected daily summary**: its boletas count as not reported, keep their numbers, and the whole summary is fixed and sent again. | [official] [Programmer's manual][man], [FAQ][faq], [OSE page][ose]                       |
-| R4  | An **exception** (codes 0100-1999) means the document was **not reported**. Fix it and send it again with the same number. **Except 1032 and 1033**: SUNAT already has that number, voided or rejected (1032) or with other data (1033).                    | [official] [Programmer's manual][man]; 1032 and 1033 as listed by [Nubefact][nube-codes] |
-| R5  | Codes 4000 and above are observations: the document **is accepted**. Keep and show them.                                                                                                                                                                    | [official] [Programmer's manual][man]                                                    |
-| R6  | Series have 4 characters: facturas start with F, boletas with B (SUNAT's portal uses E). Numbers have up to 8 digits and start at 1.                                                                                                                        | [official] [FAQ][faq] (old, undated)                                                     |
+| #   | Rule                                                                                                                                                                                                                                                        | Source                                                                                |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| R1  | A factura and its notes are sent on the issue date or within **3 days**. After that, what is sent **is not a factura**, even if the customer already has it.                                                                                                | [official] [RS 000003-2023][rs3]; kept in [RS 000048-2026][rs48], 2026-03-26          |
+| R2  | A boleta and its notes are sent one by one within **5 days**, or in a daily summary within **7 days**. After day 5 only the summary is left.                                                                                                                | [official] [RS 114-2019][rs114], [SUNAT, OSE page][ose]                               |
+| R3  | A **rejected** factura or note is not valid and its **number is used up**. Issue a new one with a new number. **Not so in a rejected daily summary**: its boletas count as not reported, keep their numbers, and the whole summary is fixed and sent again. | [official] [Programmer's manual][man], [FAQ][faq], [OSE page][ose]                    |
+| R4  | An **exception** (codes 0100-1999) means the document was **not reported**. Fix it and send it again with the same number. **Except the "already registered" codes** (0402, 1032, 1033; full list in section 4): there SUNAT does have that number.         | [official] [Programmer's manual][man]; code texts as listed by [Nubefact][nube-codes] |
+| R5  | Codes 4000 and above are observations: the document **is accepted**. Keep and show them.                                                                                                                                                                    | [official] [Programmer's manual][man]                                                 |
+| R6  | Series have 4 characters: facturas start with F, boletas with B, sender's guides with T (SUNAT's portal uses E). Numbers have up to 8 digits and start at 1.                                                                                                | [official] [FAQ][faq] (old, undated); T: [provider][nube-gre]                         |
 
 ### Contents
 
@@ -113,7 +126,7 @@ a factura of the 10th can be sent until the 13th.
 | R11 | From **2027-01-01** the void is sent within **7 days of the document's date**. Until then the 7 days count from SUNAT's acceptance. **Enforce the new, stricter rule from the start.**    | [official] [SUNAT, changes for 2027][c27], updated 2026-12-14; [RS 000048-2026][rs48]        |
 | R12 | A factura is voided with a "comunicación de baja". A boleta is voided by sending it as "anulado" in the daily summary of its issue date. One notice only holds documents of the same day. | [official] [RS 114-2019][rs114], [OSE page][ose]                                             |
 | R13 | From **2027-01-01** a credit or debit note changes **only one** document.                                                                                                                 | [official] [SUNAT, changes for 2027][c27]; [annex of RS 000048-2026][an48], annexes V and VI |
-| R14 | A credit note for a factura needs that factura **accepted** by SUNAT.                                                                                                                     | [official] [Issuer system page][see]                                                         |
+| R14 | A credit note for a factura needs that factura **accepted** by SUNAT, and any note needs the original already **given** to the customer.                                                  | [official] [Issuer system page][see], [RCP art. 10, 1.3][rcp3]                               |
 | R15 | A credit note goes to the same customer as the original.                                                                                                                                  | [official] [RCP art. 10, 1.3][rcp3]                                                          |
 | R16 | A discount given **after** the sale cannot be done with a credit note on a final consumer's boleta. Returns and cancellations can.                                                        | [official] [RCP art. 10, 1.1 and 1.4][rcp3]                                                  |
 
@@ -187,102 +200,133 @@ type DocumentRef = {
   number: number;
 };
 
-// What SUNAT holds under that number, to prove it is ours.
-type Registered = { total: string; customerId: string | null; xmlHash: string | null };
+// What SUNAT holds under that number, to prove it is ours. Guides have no total; null = not given.
+type Registered = {
+  total: string | null;
+  customerId: string | null;
+  issueDate: string | null;
+  hash: string | null;
+};
 
 type SendOutcome =
   | { kind: "accepted"; registered: Registered; observations: Issue[]; files: FileRef[] }
-  | { kind: "processing"; ticket?: string } // received, SUNAT has not answered
+  | { kind: "processing"; ticket?: string } // the provider has it and may still deliver it
   | { kind: "rejected"; issues: Issue[] } // SUNAT said no and the number is used up (R3)
   | { kind: "not_reported"; retryable: boolean; issues: Issue[] } // SUNAT does not have it (R4)
   | { kind: "account_blocked"; reason: string } // credentials, unpaid, PSE not authorized
-  | { kind: "not_supported" } // the provider cannot do this
   | { kind: "unknown"; reason: string }; // timeout, cut connection, unreadable answer
 
 type StatusOutcome = SendOutcome | { kind: "not_found" } | { kind: "voided" };
 
+type VoidOutcome =
+  | { kind: "voided" }
+  | { kind: "processing"; ticket?: string }
+  | { kind: "refused"; issues: Issue[] }
+  | { kind: "not_reported"; retryable: boolean; issues: Issue[] }
+  | { kind: "account_blocked"; reason: string }
+  | { kind: "not_found" }
+  | { kind: "not_supported" } // guides (R19)
+  | { kind: "unknown"; reason: string };
+
 interface EInvoicingProvider {
+  // How boletas reach SUNAT decides their deadline: 5 days one by one, 7 in a summary (R2).
+  readonly boletaChannel: "individual" | "daily_summary";
   issue(document: IssueRequest): Promise<SendOutcome>;
   getStatus(ref: DocumentRef, ticket?: string): Promise<StatusOutcome>;
-  // For a void, "accepted" means voided. SUNAT groups voids by issue date (R12).
-  void(ref: DocumentRef, issueDate: string, reason: string): Promise<SendOutcome>;
-  getVoidStatus(ref: DocumentRef, ticket?: string): Promise<StatusOutcome>;
+  // SUNAT groups voids by the document's issue date (R12).
+  void(ref: DocumentRef, issueDate: string, reason: string): Promise<VoidOutcome>;
+  getVoidStatus(ref: DocumentRef, ticket?: string): Promise<VoidOutcome>;
   getFile(ref: DocumentRef, file: "xml" | "cdr" | "pdf"): Promise<ReadableStream | null>;
 }
 ```
 
-`DocumentRef` is the identity everywhere. It works as the idempotency key because a number is never
-reused. If the provider sends boletas in a daily summary and the summary is rejected, the adapter
-returns `not_reported` for each boleta, **not** `rejected` (R3).
+`DocumentRef` identifies the document everywhere: a number belongs to one document forever. When a daily summary is
+rejected, the adapter returns `not_reported` for its boletas, **not** `rejected` (R3): `retryable: false` for the ones
+SUNAT names, `true` for the rest. If SUNAT names none, all are `false`.
 
 ### States of a document
 
-| State                           | Means                                       | Goes to                                                              |
-| ------------------------------- | ------------------------------------------- | -------------------------------------------------------------------- |
-| `pending`                       | Has its number, not sent                    | `sending`, `expired`                                                 |
-| `sending`                       | One worker is sending it                    | Any outcome below                                                    |
-| `processing`                    | The provider has it, SUNAT has not answered | `accepted`, `rejected`, `pending`, `needs_fix`, `unknown`, `expired` |
-| `unknown`                       | We do not know if it arrived                | The same, after `getStatus`                                          |
-| `needs_fix`                     | Not reported because of its data            | `pending` once a person corrects it, same number; `expired`          |
-| `accepted`                      | **SUNAT** accepted it                       | `voiding`; guides, also `voided`                                     |
-| `voiding`                       | Void sent, no answer yet                    | `voided`, or back to `accepted` if it is refused                     |
-| `rejected`, `expired`, `voided` | Final. The number is never used again       | None                                                                 |
+| State                                                      | Means                                            | Goes to                                                                             |
+| ---------------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `pending`                                                  | Has its number, waiting to be sent or resent     | `sending`, `cancelled`, `expired`, or what `getStatus` answers before a resend      |
+| `sending`                                                  | One worker is sending it                         | `accepted`, `processing`, `unknown`, `rejected`, `needs_fix`, `pending`, `conflict` |
+| `processing`                                               | The provider has it, SUNAT has not answered      | `accepted`, `rejected`, `unknown`, `needs_fix`, `pending`, `conflict`, `voided`     |
+| `unknown`                                                  | We do not know if it arrived                     | The same, and `processing`                                                          |
+| `needs_fix`                                                | Not reported because of its data                 | `pending` once a person corrects it, same number; `cancelled`, `expired`            |
+| `conflict`                                                 | SUNAT has **another** document under this number | `accepted`, if a person confirms it is ours; `superseded`                           |
+| `accepted`                                                 | **SUNAT** accepted it                            | `voided`                                                                            |
+| `rejected`, `expired`, `cancelled`, `superseded`, `voided` | Final. The number is never used again            | None                                                                                |
 
-- `not_reported` leads to `pending` when it is retryable and to `needs_fix` when it is not.
-- `account_blocked` and a lease that ran out are not states of the document: the first returns it to `pending` with the
-  tenant paused, the second makes it `unknown`. Being paused does not stop the deadline.
-- `expired`: the sending deadline (R1, R2, R17) passed and `getStatus` **confirms** that SUNAT does not have it.
-- Replacing a `rejected` or `expired` document creates a **new document linked to the old one** and must **not
-  move stock again**: the goods left once.
-- Goods leave only with an `accepted` guide, or with a contingency guide (section 3).
-- Guides are voided in SUNAT's portal (R19). `void` returns `not_supported`, and a user with permission
-  records the portal void, which moves the guide from `accepted` to `voided`.
+- `not_reported` leads to `pending` if retryable, to `needs_fix` if not. `account_blocked` leads to `pending` with the
+  tenant paused. A lease that runs out leads to `unknown`.
+- **`expired` and `cancelled` need proof that nobody will send it later**: `getStatus` must have just answered
+  `not_found`, or the document was never sent. If the provider holds it and may still deliver it, keep it as `processing`
+  and alert. `expired` also needs its sending deadline to have passed (R1, R2, R17).
+- `cancelled`: the sale was cancelled, or the goods left with a contingency guide, before SUNAT had the document.
+- `superseded`: a person looked at a `conflict` and decided to issue the sale under a new number.
+- Replacing a `rejected`, `expired` or `superseded` document creates a **new document linked to the old one**, one at
+  most, and must **not move stock again**: the goods left once.
+- Goods leave only with an `accepted` guide, or with a contingency guide (section 3). Before recording a contingency
+  guide, cancel the electronic one; if it cannot be cancelled, a person settles it first.
 
-**When stock and balances are reversed**, always with new records and once per sale:
+**A void is its own record**, linked to the document, with its own states (`pending`, `sending`, `processing`, `unknown`,
+`done`, `refused`, `late`), attempts and deadline (R11). The document stays `accepted` until its void is `done`, and only
+then becomes `voided`. `refused` and `late` alert: what is left is a credit note. For a guide, a user with permission voids
+it in SUNAT's portal and records it here as `done`.
 
-- The void is accepted.
-- The credit note is accepted, for what it credits. A return moves stock; a price correction does not.
-- The sale is cancelled and its document is `rejected` or `expired`: there is nothing to void, but the stock
-  and the debt still have to be reversed.
+**Stock and balances are reversed once per void or credit note**, always with new records, when SUNAT accepts it:
+
+- Only what **that** document itself moved, and never more than what is left to return. A sale can have several credit
+  notes.
+- A return moves stock; a price correction does not. A factura made from a guide moved no stock, so voiding it returns none.
+- If the sale is cancelled and its document is `rejected`, `expired`, `cancelled` or `superseded`, there is nothing to void,
+  but the stock and the debt still have to be reversed, once.
 
 ### Sending, errors and timeouts
 
 1. Take the number and save the document as `pending` in one transaction. Never call the provider inside it.
 2. Mark it `sending` with a lease, so that only one worker sends it. Save the attempt **before** the
-   call: a crash then shows as an attempt without a result, which is `unknown`. As attempts cannot be
-   updated, the result is a second row.
+   call: a crash then shows as an attempt without a result. As attempts cannot be updated, the result is
+   a second row.
 3. Save the exact payload. An automatic resend uses the **same payload and number**, never one rebuilt
    from current data. Only a correction from `needs_fix` makes a new payload, and both are kept.
-4. Call with a time limit (start with 30 seconds). Then act:
+4. Call with a time limit (start with 30 seconds). Then act. The first row that matches wins:
 
-| Result                                                                                                            | Do                                                                                                                 |
-| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Accepted                                                                                                          | Check `registered` against our document, then store the files in R2. If a download fails, retry only the download. |
-| Rejected by SUNAT (2000-3999, except the "already registered" row)                                                | Stop and alert. A person fixes the data and issues a new document.                                                 |
-| Timeout, cut connection, 5xx or unreadable answer                                                                 | `unknown`. **Ask before resending.**                                                                               |
-| Invalid data or file: the provider's validation, 0151-0161, 0300-0307, 1000-1999                                  | `not_reported`, not retryable. Alert.                                                                              |
-| 401, 403, unpaid account, SUNAT user or profile (0101-0106, 0110-0113), PSE not authorized (0154)                 | `account_blocked`: pause **all** sending for the tenant and alert once.                                            |
-| 429, or "the system cannot respond" (0100, 0109, 0130-0138, 0200)                                                 | `not_reported`, retryable.                                                                                         |
-| "Already registered": 0402, 1032, 1033, 2109, 2223, 2282, or the provider's own code. For voids: 2106, 2323, 2324 | **Not a failure.** Treat as `unknown` and ask.                                                                     |
-| Any other code                                                                                                    | `unknown`, and alert. Never guess "rejected".                                                                      |
+| Result                                                                                            | Outcome                                                                                                             |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Accepted, with or without observations (4000 and above)                                           | `accepted`. Check `registered`, then store the files in R2. If a download fails, retry only the download.           |
+| Timeout, cut connection, 5xx or unreadable answer                                                 | `unknown`                                                                                                           |
+| "Already registered": 0402, 1032, 1033, 2109, 2223, 2282, 2403, 2987. For voids: 2106, 2323, 2324 | `unknown`. **Not a failure**: ask.                                                                                  |
+| Already being processed: 0140                                                                     | `processing`                                                                                                        |
+| 401, 403, unpaid account, SUNAT user or profile (0101-0106, 0111-0113), PSE not authorized (0154) | `account_blocked`: pause **all** sending for the tenant and alert once. A person resumes it after fixing the cause. |
+| 429, or a failure on SUNAT's side: 0100, 0109, 0110, 0130-0138, 0200, 0303, 0304                  | `not_reported`, retryable                                                                                           |
+| Invalid data or file: the provider's validation, 0151-0161, 0300-0302, 0305, 0306, 1000-1999      | `not_reported`, not retryable. Alert.                                                                               |
+| 2000-3999                                                                                         | `rejected`. Alert: a person fixes the data and issues a new document.                                               |
+| Anything else                                                                                     | `unknown`, and alert. Never guess "rejected".                                                                       |
 
-Code meanings are SUNAT's, as [listed by Nubefact][nube-codes]. More specific rows win over ranges.
+Code texts come from the lists of [Nubefact][nube-codes] and [APISUNAT][api-codes], third-party copies of SUNAT's that we
+could not read to the end. **D3 must take the list from SUNAT's [validation file][val]** and look for any other code that
+means "already registered": taking one of those for a rejection issues a second factura.
 
 **Before any resend**, call `getStatus`:
 
-- Accepted, and `registered` matches our document: take it. Do not send.
-- Accepted, but the total, customer or hash is different, or the provider does not give enough to compare:
-  **stop and alert**. Another document may hold that number.
-- Processing, rejected or voided: take that state. Do not send.
-- `not_found`: wait at least 5 minutes from the last attempt, because it may still be on its way, ask
-  again, and only then resend.
-- `getStatus` fails too: stay `unknown`. **Never take a new number to get out of `unknown`**: that is how
-  a sale ends up with two facturas.
+| `getStatus` answers                                               | Do                                                                                                                  |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Accepted, rejected or voided, and `registered` (if any) is ours   | Take that state. Do not send.                                                                                       |
+| Accepted or voided, and another document or not enough to compare | `conflict`: stop and alert.                                                                                         |
+| Processing                                                        | Take it. Do not send.                                                                                               |
+| `not_reported`, retryable                                         | Resend the same payload, unless the provider retries by itself.                                                     |
+| `not_reported`, not retryable                                     | `needs_fix`                                                                                                         |
+| `not_found`                                                       | Wait at least 5 minutes from the last attempt, because it may still be on its way, ask again, and only then resend. |
+| It fails too                                                      | Stay `unknown`                                                                                                      |
 
-`processing` and `unknown` are checked, and `pending` is retried, after 1, 5, 15 and 60 minutes, then hourly
-in opening hours (Neon must be allowed to suspend). Alert (D5) after the first failed hour and again when one
-day is left; for guides, alert at once, because the goods are waiting. These times and the 30 seconds are our
-proposal, not a provider's requirement.
+**Never take a new number automatically**: that is how a sale ends up with two facturas. Only a person does it, from
+`rejected`, `expired` or `conflict`.
+
+`processing` and `unknown` are checked, and `pending` is retried, after 1, 5, 15 and 60 minutes, then hourly in opening
+hours (Neon must be allowed to suspend). **While anything is unresolved, also check once on days the store is closed**,
+because deadlines count them. Alert (D5) after the first failed hour and again when one day is left; for guides, alert at
+once, because the goods are waiting. These times and the 30 seconds are our proposal, not a provider's requirement.
 
 A void follows the same steps with `getVoidStatus`. SUNAT answers voids and summaries with a ticket
 ([official][man]), so expect `processing` first, and save the ticket.
@@ -291,19 +335,19 @@ A void follows the same steps with `getVoidStatus`. SUNAT answers voids and summ
 
 ```
 Has SUNAT accepted it?
-├─ No, it is rejected or expired ─► no void or credit note. Replace it if the sale stands;
-│                                   if not, cancel the sale and reverse stock and debt
-├─ No, it is still on its way ────► wait. Do not void or credit something unresolved
+├─ No, it is final (rejected, expired...) ─► no void or credit note. Replace it if the sale stands;
+│                                            if not, reverse stock and debt
+├─ No, and it never left us ──────────────► cancel it, and reverse stock and debt
+├─ No, it is still on its way ────────────► wait. Do not void or credit something unresolved
 └─ Yes
    ├─ Given to the customer? ─ yes ─► credit note (R10)
    └─ no
       ├─ within 7 days of its date ─► void (R11, R12)
-      └─ later ─────────────────────► credit note
+      └─ later ─────────────────────► give it to the customer, then credit note (R14)
 ```
 
 Printing it, or sending its link or PDF, counts as giving it. Store when that happened. At a register
-it is nearly always given, so **"void the sale" in E6 normally means a credit note**. The one exception to the tree:
-a boleta that was never reported and never given may be reported directly as "anulado" within its 7 days (R12).
+it is nearly always given, so **"void the sale" in E6 normally means a credit note**.
 
 ## 5. What each document needs
 
@@ -317,16 +361,16 @@ date and time, and a reference to our document id.
 | **Factura, boleta** | Customer: ID type, number, name, address (R7, R8). Currency, and exchange rate if not PEN. Payment: cash, or credit with the amount and date of each instalment. Lines: our code, optional SUNAT code (R9), description, SUNAT unit, quantity, unit value without IGV, unit price with IGV, discount, IGV treatment, IGV, total. Totals: taxed, exempt, unaffected, free, discounts, IGV, total. If it applies: guide number, detraction. |
 | **Credit note**     | Everything above, plus **one** affected document (type, series, number), reason code and reason text. Lines and amounts only for what is credited.                                                                                                                                                                                                                                                                                        |
 | **Void**            | Document reference, its issue date, reason text.                                                                                                                                                                                                                                                                                                                                                                                          |
-| **Sender's guide**  | Recipient. Reason (Catalog 20: 01 sale, 04 between branches). Start date. Gross weight and unit (KGM or TNE). Origin and arrival: 6-digit ubigeo, address, establishment code when it is ours. Transport: public (carrier's RUC and name, date handed over) or private (plate, driver's ID, name, licence); category M1 or L vehicle flag. Lines: code, description, unit, quantity. Related documents.                                   |
+| **Sender's guide**  | Recipient. Reason (Catalog 20: 01 sale, 04 between branches). Start date. Gross weight and unit (KGM or TNE), number of packages. Origin and arrival: 6-digit ubigeo, address, establishment code when it is ours. Transport: public (carrier's RUC and name, date handed over) or private (plate, driver's ID, name, licence); category M1 or L vehicle flag. Lines: code, description, unit, quantity. Related documents.               |
 
 Sources: guide fields, [annex of RS 000108-2026][an108] (in force since 2026-06-01) and [RS 000123-2022][rs123].
-Document fields, [Billme][billme-doc] and [FACTO][facto-doc] manuals, as a cross-check of what two APIs ask for.
+Document fields, [Nubefact][nube-man], [Billme][billme-doc] and [FACTO][facto-doc] manuals, as a cross-check of what three APIs ask for.
 
 **[unconfirmed]**, to check in the test account:
 
 - Credit note reason codes (Catalog 09), usually 01 cancellation, 06 full return, 07 return by line.
 - Credit note series: usually starts with F or B like the document it changes.
-- For reason 04, that the recipient is the company itself and both establishment codes are mandatory.
+- For reason 04, that the recipient is the company itself. Nubefact calls the establishment codes conditional.
 - Whether a rejected guide may reuse its number. The [programmer's manual][man] says yes, but it may describe the
   platform before 2022. Until tested, use a new number.
 
@@ -349,19 +393,21 @@ tolerance accepts the derived values with real price combinations.
 
 1. What does the customer get when a branch has no internet (section 3)?
 2. If a sale is made offline and issued the next day, which issue date goes on the document?
-3. Is showing the document to the customer enough to rule out a void (R10)?
+3. Is showing the document to the customer enough to rule out a void (R10)? And after 7 days, is "give it, then
+   credit it" right?
 4. Confirm the 15th business day for a correcting credit note.
 5. Do any sales carry detraction, retention or perception?
 
 **For the provider**
 
-1. What do you answer to a number sent twice, with the same and with different data?
+1. After code 23, does the lookup let us tell our document from another with the same number? Can a stored document
+   that did not reach SUNAT be corrected or withdrawn?
 2. If SUNAT is down, do you queue and retry, and for how long?
 3. Do boletas go one by one or in the daily summary, and who sends the summary?
 4. Can a boleta be voided through the API, and what limits do you apply?
 5. Is the PDF link enough for the one-year download rule (R22)?
 6. Can you work while another system sends for the same RUC with its own certificate?
-7. How long does the S/ 70 price last? Price of a second RUC and of documents above 500? Do guides count towards the 500?
+7. How long does the S/ 70 price last? Does it cover several branches? Price of a second RUC and of documents above 500? Do guides count towards the 500?
 
 [nube-price]: https://www.nubefact.com/precios
 [nube-int]: https://www.nubefact.com/integracion
@@ -370,7 +416,7 @@ tolerance accepts the derived values with real price combinations.
 [nube-man]: https://docs.google.com/document/d/1QWWSILBbjd4MDkJl7vCkL2RZvkPh0IC7Wa67BvoYIhA/edit
 [nube-gre]: https://docs.google.com/document/d/1GCmIJNJVmuOD3LC0itdhdTu6260nJBIEmOwFdnIu5II/edit
 [nube-codes]: https://www.nubefact.com/codigos-error-sunat/
-[nube-lib]: https://nuget.org/packages/NubeFactDotNet
+[api-codes]: https://apisunat.net/errores-sunat
 [kom-w]: https://kom.pe/facturacion-electronica-woocommerce-proveedores/
 [facto-intro]: https://factolatam.com/en-pe/documentacion/api/ejemplos/intro-a-e-invoice/
 [facto-price]: https://factolatam.com/en-pe/precios/
