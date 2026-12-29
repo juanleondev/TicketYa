@@ -8,8 +8,8 @@ try {
     stdio: "inherit",
     env: { ...process.env, ERP_E2E_DATABASE_URL: database.url },
   });
-  // Ctrl+C reaches Playwright too: wait for it to stop its servers, then drop the database.
-  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => child.kill(signal));
+  // Wait for Playwright to stop its servers, then drop the database. It only does so on SIGINT.
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => child.kill("SIGINT"));
   process.exitCode = await new Promise<number>((resolve, reject) => {
     child.on("error", reject);
     child.on("exit", (code) => resolve(code ?? 1));

@@ -78,7 +78,8 @@ Every write goes through `write` (`src/lib/write.ts`):
 ```
 
 - It is **one transaction**: everything is saved, or nothing. It starts again after a deadlock, so
-  only touch the database inside. Send messages after it returns.
+  only touch the database inside. Send messages after it returns. Call `write` once per request: a
+  second call would find the key of the first one and do nothing.
 - **Lock before you change.** Read stock, balances and numbers with `lockRow` or `lockRows`, never
   with a plain `select`.
 - **It fails without an audit row.**
