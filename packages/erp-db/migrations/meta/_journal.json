@@ -15,6 +15,13 @@
       "when": 1798574190862,
       "tag": "20261229195630_company_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798576790769,
+      "tag": "20261229203950_idempotency_key",
+      "breakpoints": true
     }
   ]
 }

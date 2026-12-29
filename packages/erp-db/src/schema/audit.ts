@@ -19,8 +19,10 @@ export const auditLog = pgTable(
     after: jsonb("after"),
     ...timestamps,
   },
+  // Sorted by id: `created_at` is when the transaction began, which may be before the change of
+  // another transaction it had to wait for.
   (t) => [
-    index("audit_log_entity_idx").on(t.tenantId, t.entity, t.entityId, t.createdAt),
-    index("audit_log_created_idx").on(t.tenantId, t.createdAt),
+    index("audit_log_entity_idx").on(t.tenantId, t.entity, t.entityId, t.id),
+    index("audit_log_tenant_idx").on(t.tenantId, t.id),
   ],
 );

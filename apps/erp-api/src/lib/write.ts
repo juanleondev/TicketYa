@@ -1,0 +1,59 @@
+import type { Transaction } from "@ticketya/erp-db";
+import type { Context } from "hono";
+import type { AppEnv } from "../types";
+import { type AuditEntry, recordAudit } from "./audit";
+import { fail } from "./errors";
+import { runOnce, sha256 } from "./idempotency";
+import { inTransaction } from "./transaction";
+
+export interface Write {
+  tx: Transaction;
+  tenantId: string;
+  userId: string;
+  audit: (entry: AuditEntry) => Promise<void>;
+}
+
+export interface WriteOptions {
+  /** Answer 400 without an `Idempotency-Key`: for writes that a retry would duplicate. */
+  requireKey?: boolean;
+}
+
+/**
+ * How every route writes: one transaction, at least one audit row, and the saved answer when the
+ * request repeats an `Idempotency-Key`. Returns the response body, which must be plain JSON.
+ */
+export async function write<T>(
+  c: Context<AppEnv>,
+  run: (write: Write) => Promise<T>,
+  options: WriteOptions = {},
+): Promise<T> {
+  const tenantId = c.get("tenantId");
+  const userId = c.get("session").user.id;
+  const key = c.req.header("Idempotency-Key");
+  if (!key && options.requireKey) fail(400, "Falta la clave de operación (Idempotency-Key).");
+  if (key && !/^[\w-]{8,100}$/.test(key)) fail(400, "La clave de operación (Idempotency-Key) no es válida.");
+
+  const audited = async (tx: Transaction) => {
+    let entries = 0;
+    const result = await run({
+      tx,
+      tenantId,
+      userId,
+      audit: async (entry) => {
+        await recordAudit(tx, { tenantId, userId }, entry);
+        entries++;
+      },
+    });
+    if (entries === 0) throw new Error(`${c.req.method} ${c.req.path} wrote without an audit row`);
+    return result;
+  };
+
+  if (!key) return inTransaction(c.get("db"), audited);
+  const { pathname, search } = new URL(c.req.url);
+  const requestHash = await sha256(JSON.stringify([userId, c.req.method, pathname + search, await c.req.text()]));
+  const { result, replayed } = await inTransaction(c.get("db"), (tx) =>
+    runOnce(tx, { tenantId, key, requestHash }, () => audited(tx)),
+  );
+  if (replayed) c.header("Idempotency-Replayed", "true");
+  return result;
+}

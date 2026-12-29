@@ -1,7 +1,9 @@
 import type { Client } from "pg";
 
 /** Tables that change but have no soft delete, with the reason. Everything else is an entity or a ledger. */
-const NO_SOFT_DELETE: Record<string, string> = {};
+const NO_SOFT_DELETE: Record<string, string> = {
+  idempotency_key: "written and completed inside one transaction, then never touched",
+};
 
 /** Unique indexes of soft-deletable tables that also count deleted rows, because the value is never reused. */
 const NEVER_REUSED = new Set(["company_tenant_key"]);
