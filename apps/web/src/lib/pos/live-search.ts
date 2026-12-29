@@ -8,6 +8,12 @@ export const SOURCE_REST_MS = 30_000;
 /** Shortest query sent to the source. */
 export const LIVE_MIN_LENGTH = 2;
 
+export interface LiveAnswer {
+  products: LiveProduct[];
+  /** Matches without a price in soles, which cannot be sold. */
+  skipped: number;
+}
+
 /**
  * Asks the source for at most `timeoutMs`, counted on the device so a slow
  * network also falls back in time. Null when it failed or did not answer; a
@@ -17,7 +23,7 @@ export async function askSource(
   request: (signal: AbortSignal) => Promise<PosLiveSearchResponse>,
   timeoutMs: number,
   outer?: AbortSignal,
-): Promise<LiveProduct[] | null> {
+): Promise<LiveAnswer | null> {
   const controller = new AbortController();
   const abort = () => controller.abort();
   outer?.addEventListener("abort", abort);
@@ -28,7 +34,7 @@ export async function askSource(
     });
     const answer = await Promise.race([request(controller.signal).catch(() => null), timeout]);
     outer?.throwIfAborted();
-    return answer?.available ? answer.products : null;
+    return answer?.available ? { products: answer.products, skipped: answer.skipped ?? 0 } : null;
   } finally {
     clearTimeout(timer);
     outer?.removeEventListener("abort", abort);

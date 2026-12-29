@@ -208,6 +208,11 @@ export function mapSusiiRow(row: SusiiRow, mapping: SusiiMapping): SusiiProduct 
   return { input: parsed.data, stock: mapping.stockField ? toNumber(readPath(row, mapping.stockField)) : null };
 }
 
+/** False when no product has the configured price field: the API changed, or the setup is wrong. */
+export function hasPriceField(rows: SusiiRow[], mapping: SusiiMapping): boolean {
+  return rows.some((row) => readPath(row, mapping.priceField) !== undefined);
+}
+
 export function mapSusiiRows(rows: SusiiRow[], mapping: SusiiMapping): SusiiProduct[] {
   const products = new Map<string, SusiiProduct>();
   for (const row of rows) {

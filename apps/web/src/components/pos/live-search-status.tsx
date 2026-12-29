@@ -13,6 +13,7 @@ export function LiveSearchStatus({
   query,
   count,
   similar,
+  skipped,
   copyAge,
   onRetry,
 }: {
@@ -22,6 +23,8 @@ export function LiveSearchStatus({
   count: number;
   /** The source has nothing with that text and these are similar products of the copy. */
   similar: boolean;
+  /** The source has matches without a price in soles, which are not shown. */
+  skipped: boolean;
   /** "hace 4 min", or null when the copy was never synced. */
   copyAge: string | null;
   onRetry: () => void;
@@ -36,7 +39,10 @@ export function LiveSearchStatus({
     text = `Buscando en ${source}…`;
   } else if (status === "live") {
     icon = <Radio className="size-5 text-success" aria-hidden />;
-    if (similar) text = `«${query}» no está así en ${source}. Mira estos parecidos.`;
+    if (skipped && (similar || count === 0)) {
+      text = `${source} tiene «${query}», pero sin precio en soles.${similar ? " Mira estos parecidos." : ""}`;
+    } else if (skipped) text = `Precios de ${source}, ahora mismo. Hay más sin precio en soles.`;
+    else if (similar) text = `«${query}» no está así en ${source}. Mira estos parecidos.`;
     else text = count > 0 ? `Precios de ${source}, ahora mismo.` : `${source} no tiene «${query}».`;
   } else if (status === "copy") {
     icon = <TriangleAlert className="size-5 text-warning" aria-hidden />;

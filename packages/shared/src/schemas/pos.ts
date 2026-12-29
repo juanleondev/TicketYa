@@ -116,5 +116,7 @@ export type LiveProduct = z.infer<typeof liveProductSchema>;
 export const posLiveSearchResponseSchema = z.object({
   available: z.boolean(),
   products: z.array(liveProductSchema),
+  /** Matches of the source left out because they have no price in soles. Omitted when there are none. */
+  skipped: z.number().int().positive().optional(),
 });
 export type PosLiveSearchResponse = z.infer<typeof posLiveSearchResponseSchema>;

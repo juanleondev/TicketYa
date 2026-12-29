@@ -7,7 +7,7 @@ import {
   type RestApiConnectorConfig,
 } from "@ticketya/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { mapSusiiRows, querySusiiRows, type SusiiProduct, type SusiiRow } from "../connectors/susii";
+import { hasPriceField, mapSusiiRows, querySusiiRows, type SusiiProduct, type SusiiRow } from "../connectors/susii";
 import { openSusiiConfig } from "../connectors/susii-provider";
 import type { Bindings, IngestMessage } from "../types";
 import { registerLiveProducts } from "./catalog";
@@ -70,6 +70,7 @@ async function queryLive(
   if (!source) return UNAVAILABLE;
 
   let found: SusiiProduct[];
+  let skipped: number;
   try {
     const queries = await prepare(source);
     const { account, mapping } = await openSusiiConfig(source.config, { env, tenantId });
@@ -78,9 +79,14 @@ async function queryLive(
       queries.map((query) => querySusiiRows(env.SUSII_API_URL, account, query, signal)),
     );
     const rows = pages.flat();
-    found = mapSusiiRows(rows, mapping).slice(0, LIVE_LIMIT);
-    // Same guard as the sync: the source answered, but not with prices we understand.
-    if (rows.length > 0 && found.length === 0) return UNAVAILABLE;
+    if (rows.length > 0 && !hasPriceField(rows, mapping)) {
+      console.warn("Live search without the price field", { connectorId: source.row.id });
+      return UNAVAILABLE;
+    }
+    const sellable = mapSusiiRows(rows, mapping);
+    // Products in dollars or without a price are an answer, not a failure of the source.
+    skipped = new Set(rows.map((row) => row.id)).size - sellable.length;
+    found = sellable.slice(0, LIVE_LIMIT);
   } catch (error) {
     console.warn("Live search failed", { connectorId: source.row.id, error });
     return UNAVAILABLE;
@@ -120,7 +126,7 @@ async function queryLive(
       },
     ];
   });
-  return { available: true, products };
+  return { available: true, products, ...(skipped > 0 && { skipped }) };
 }
 
 export function liveSearch(

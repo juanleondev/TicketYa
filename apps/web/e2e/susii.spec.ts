@@ -55,6 +55,12 @@ test("the POS searches Susii first and falls back to its copy", async ({ page },
   await expect(page.getByText(/no está así en Susii/)).toBeVisible();
   await expect(results.getByText("Parecido").first()).toBeVisible();
 
+  // Only in dollars: it says so, and the next search still asks Susii.
+  await search.fill("rodaje");
+  await expect(page.getByText(/pero sin precio en soles/)).toBeVisible();
+  await search.fill("PR-2041");
+  await expect(page.getByText("Precios de Susii, ahora mismo.")).toBeVisible();
+
   // Too slow: the copy, with a warning; the next search does not wait.
   await control(page, { delay: "5000" });
   await search.fill("filtro");

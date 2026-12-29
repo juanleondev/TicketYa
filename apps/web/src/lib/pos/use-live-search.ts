@@ -22,6 +22,7 @@ interface Outcome {
   query: string;
   status: "live" | "copy";
   products: LiveProduct[];
+  skipped: number;
 }
 
 /** Shared by every search of the session: a source that is down is down for all of them. */
@@ -50,13 +51,15 @@ export function useLiveSearch(query: string, settings: LiveSettings, online: boo
     // While the source rests, this search shows the copy at once and the request only checks
     // whether it is back: the list the seller is looking at never changes by itself.
     const probing = !retrying && health.isDown();
-    setOutcome(probing ? { query: q, status: "copy", products: [] } : null);
+    setOutcome(probing ? { query: q, status: "copy", products: [], skipped: 0 } : null);
     const timer = window.setTimeout(
       async () => {
         try {
-          const products = await askSource(requestSearch(q), timeoutMs, controller.signal);
-          health.report(products !== null);
-          if (!probing) setOutcome({ query: q, status: products ? "live" : "copy", products: products ?? [] });
+          const answer = await askSource(requestSearch(q), timeoutMs, controller.signal);
+          health.report(answer !== null);
+          if (!probing) {
+            setOutcome({ query: q, status: answer ? "live" : "copy", ...(answer ?? { products: [], skipped: 0 }) });
+          }
         } catch {
           // Replaced by another search.
         }
@@ -79,6 +82,7 @@ export function useLiveSearch(query: string, settings: LiveSettings, online: boo
   return {
     status,
     products: status === "live" ? (current?.products ?? []) : [],
+    skipped: status === "live" ? (current?.skipped ?? 0) : 0,
     retry: () => setAttempt((value) => value + 1),
   };
 }
@@ -93,7 +97,7 @@ export function useConfirmedProducts(productIds: string[], timeoutMs: number | n
     if (key === "" || timeoutMs === null) return;
     const controller = new AbortController();
     askSource(requestProducts(key.split(",")), timeoutMs, controller.signal)
-      .then((products) => setConfirmed({ key, products: products ?? [] }))
+      .then((answer) => setConfirmed({ key, products: answer?.products ?? [] }))
       .catch(() => {});
     return () => controller.abort();
   }, [key, timeoutMs]);
@@ -114,8 +118,9 @@ export async function lookupCode(
   const local = index.findExact(code);
   if (settings && online && !health.isDown()) {
     const request = local ? requestProducts([local.id]) : requestSearch(code.trim());
-    const products = await askSource(request, settings.timeoutMs);
-    health.report(products !== null);
+    const answer = await askSource(request, settings.timeoutMs);
+    health.report(answer !== null);
+    const products = answer?.products;
     const found = local ? products?.find((item) => item.id === local.id) : findByCode(products ?? [], code);
     if (found) return { product: toProduct(found), live: true };
   }

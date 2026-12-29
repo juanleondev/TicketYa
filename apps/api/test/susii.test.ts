@@ -262,6 +262,14 @@ describe("live search", () => {
     expect(requests).toEqual([]);
   });
 
+  it("answers available when the matches have no price in soles", async () => {
+    const { tenantId } = await connectedOwner();
+    Object.assign(catalog[2] as object, { currency_code: "USD" });
+    expect((await search(tenantId, "filtro")).result).toEqual({ available: true, products: [], skipped: 1 });
+    // The next searches are not affected.
+    expect((await search(tenantId, "plumilla")).result.products).toHaveLength(2);
+  });
+
   it("confirms known products by code, never another tenant's", async () => {
     const { tenantId } = await connectedOwner();
     const other = await connectedOwner();
@@ -278,7 +286,7 @@ describe("live search", () => {
 
   it("does not empty the copy when the price field disappears", async () => {
     const { tenantId, connector } = await connectedOwner();
-    catalog = catalog.map((item) => ({ ...item, sale_price: "" }));
+    for (const item of catalog) Object.assign(item, { sale_price: undefined });
     const { queue, sent } = createFakeQueue();
     await expect(
       startConnectorSync({ ...env, INGEST_QUEUE: queue }, db, await getConnector(db, tenantId, connector.id)),

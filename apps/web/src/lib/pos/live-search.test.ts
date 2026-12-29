@@ -22,8 +22,14 @@ describe("askSource", () => {
   afterEach(() => void vi.useRealTimers());
 
   it("returns the products of the source, also when there are none", async () => {
-    expect(await askSource(async () => ({ available: true, products: [item("1")] }), 1500)).toHaveLength(1);
-    expect(await askSource(async () => ({ available: true, products: [] }), 1500)).toEqual([]);
+    expect(await askSource(async () => ({ available: true, products: [item("1")] }), 1500)).toMatchObject({
+      products: [{ id: "1" }],
+      skipped: 0,
+    });
+    expect(await askSource(async () => ({ available: true, products: [], skipped: 6 }), 1500)).toEqual({
+      products: [],
+      skipped: 6,
+    });
   });
 
   it("gives up when the source is unavailable, fails or takes too long", async () => {

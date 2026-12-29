@@ -273,6 +273,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
             query={scanning}
             count={0}
             similar={false}
+            skipped={false}
             copyAge={copyAge}
             onRetry={live.retry}
           />
@@ -284,6 +285,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
             query={trimmedQuery}
             count={hits.length}
             similar={similar}
+            skipped={live.skipped > 0}
             copyAge={copyAge}
             onRetry={live.retry}
           />
