@@ -103,3 +103,43 @@ test("an owner adds a second store, sells in it and cannot deactivate it while i
   await northRow.getByRole("button", { name: "Reactivar" }).click();
   await expect(northRow).not.toContainText("Desactivada");
 });
+
+test("a register deactivated while offline sends its sales and then stops selling", async ({ page, browser }) => {
+  await stubPrint(page);
+  const { email, password } = await signUpAndOnboard(page);
+  await createSeller(page, "Rosa Seller");
+  await activate(page, "NV01");
+  await unlockPos(page, "Rosa Seller");
+  await page.context().setOffline(true);
+  await sell(page, "Offline hinge", "9.00", "NV01-00000001");
+  await expect(page.getByText("1 nota pendiente")).toBeVisible();
+
+  // The owner deactivates the register from another computer.
+  const office = await browser.newPage();
+  await office.goto("/login");
+  await office.getByLabel("Correo electrónico").fill(email);
+  await office.getByLabel("Contraseña").fill(password);
+  await office.getByRole("button", { name: "Ingresar" }).click();
+  await openAdminSection(office, "Cajas");
+  const register = office.getByRole("row", { name: /NV01/ });
+  await register.getByRole("button", { name: "Desactivar" }).click();
+  await office.getByRole("button", { name: "Desactivar caja" }).click();
+  await expect(register).toContainText("Inactiva");
+
+  await page.context().setOffline(false);
+  await expect(page.getByRole("heading", { name: "Esta caja está desactivada" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Todas sus ventas y movimientos ya se enviaron.")).toBeVisible();
+  // A reload: the panel keeps the list it loaded before for a few seconds.
+  await openAdminSection(office, "Notas de venta");
+  await office.reload();
+  await expect(office.getByRole("row", { name: /NV01-00000001/ })).toBeVisible();
+
+  // Reactivated, the same device sells again without activating it.
+  await openAdminSection(office, "Cajas");
+  await register.getByRole("button", { name: "Reactivar" }).click();
+  await office.getByRole("button", { name: "Reactivar caja" }).click();
+  await expect(register).not.toContainText("Inactiva");
+  await page.getByRole("button", { name: "Reintentar" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Rosa Seller" })).toBeVisible();
+  await office.close();
+});

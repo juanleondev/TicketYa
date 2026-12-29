@@ -17,7 +17,14 @@ import { LogoMark } from "@/components/brand/logo";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useDeviceRegistration } from "@/lib/device";
-import { useBootstrap, useOnline, useSyncScheduler, useSyncState } from "@/lib/pos/hooks";
+import {
+  useBootstrap,
+  useOnline,
+  usePendingCashCount,
+  usePendingCount,
+  useSyncScheduler,
+  useSyncState,
+} from "@/lib/pos/hooks";
 import { runSync } from "@/lib/pos/sync-engine";
 import { cn } from "@/lib/utils";
 import { PosSessionProvider, usePosSession } from "./pos-context";
@@ -62,6 +69,8 @@ function RegisteredPos({ children }: { children: ReactNode }) {
     );
   }
   if (bootstrap === null) return sync.unauthorized ? <UnauthorizedScreen /> : <PreparingScreen />;
+
+  if (sync.deactivated) return <DeactivatedScreen />;
 
   // A rejected token only stops syncing: the seller, the cart in progress and
   // issuing notes (Dexie only) keep working, and the notes wait in the outbox.
@@ -179,6 +188,39 @@ function UnauthorizedScreen() {
           Ir a Cajas
         </Link>
         <Button variant="outline" className="h-12 px-6 text-base" onClick={() => void runSync()}>
+          Reintentar
+        </Button>
+      </div>
+    </CenteredScreen>
+  );
+}
+
+/** An admin turned the register off: selling on would create notes nobody expects. */
+function DeactivatedScreen() {
+  const { running } = useSyncState();
+  const notes = usePendingCount();
+  const movements = usePendingCashCount();
+  const pending = notes + movements;
+
+  return (
+    <CenteredScreen>
+      <span className="flex size-20 items-center justify-center rounded-full bg-warning/15 text-warning">
+        <ShieldAlert className="size-10" aria-hidden />
+      </span>
+      <div className="max-w-md space-y-2">
+        <h1 className="font-semibold text-2xl">Esta caja está desactivada</h1>
+        <p className="text-muted-foreground">
+          {pending === 0
+            ? "Todas sus ventas y movimientos ya se enviaron."
+            : `Quedan ${pending} registros por enviar: están guardados aquí y se enviarán cuando haya conexión.`}{" "}
+          Para volver a vender, un administrador debe reactivarla desde Cajas.
+        </p>
+      </div>
+      <div className="flex flex-wrap justify-center gap-3">
+        <Link href="/admin/registers" className={cn(buttonVariants({ size: "lg" }), "h-12 px-6 text-base")}>
+          Ir a Cajas
+        </Link>
+        <Button variant="outline" className="h-12 px-6 text-base" disabled={running} onClick={() => void runSync()}>
           Reintentar
         </Button>
       </div>

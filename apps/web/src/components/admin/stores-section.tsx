@@ -21,7 +21,7 @@ import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
 import { ErrorState, Field, LoadingRows, PageHeader, Spinner } from "./common";
 import { useRegisters, useStores } from "./queries";
 
-/** Sale notes, cash and registers show store names, so refresh everything that may hold one. */
+/** Other screens show store names too, so refresh everything that may hold one. */
 function useRefreshStores() {
   const queryClient = useQueryClient();
   return () => queryClient.invalidateQueries({ queryKey: ["admin"] });
@@ -46,6 +46,8 @@ export function StoresSection() {
     onError: (error) => toast.error(apiErrorMessage(error, "No se pudo reactivar la tienda.")),
   });
 
+  // A business with one store has nothing to deactivate.
+  const canDeactivate = (stores.data?.stores.filter((s) => s.active).length ?? 0) > 1;
   const activeRegisters = (storeId: string) =>
     registers.data?.registers.filter((r) => r.storeId === storeId && r.active).length ?? 0;
 
@@ -95,9 +97,11 @@ export function StoresSection() {
                         Editar
                       </Button>
                       {store.active ? (
-                        <Button size="sm" variant="ghost" onClick={() => setDeactivating(store)}>
-                          Desactivar
-                        </Button>
+                        canDeactivate && (
+                          <Button size="sm" variant="ghost" onClick={() => setDeactivating(store)}>
+                            Desactivar
+                          </Button>
+                        )
                       ) : (
                         <Button
                           size="sm"

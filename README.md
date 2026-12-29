@@ -185,7 +185,8 @@ slow, change prices or add products.
   `register.device_token_hash`; the POS sends the token as
   `Authorization: Bearer` on every device request. Re-activating a register
   replaces the hash, so the previous device gets 401. Inactive registers
-  (`active = false`) also get 401.
+  (`active = false`) can only send the notes, cash movements and vouchers they
+  already recorded; everything else gets 403 and the POS stops selling.
 - **Seller PIN.** A PIN is 4 to 6 digits. It is hashed with PBKDF2-SHA256
   (20,000 iterations, random salt) in `packages/shared` (`hashPin`,
   `verifyPin`) and stored as `pbkdf2$<iterations>$<salt>$<hash>`.

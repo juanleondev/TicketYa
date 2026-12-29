@@ -134,7 +134,8 @@ function CreateRegisterDialog({
   const [name, setName] = useState("");
   const [series, setSeries] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const selectedStore = storeId || stores[0]?.id || "";
+  // The chosen store may have been deactivated since.
+  const selectedStore = stores.find((s) => s.id === storeId)?.id ?? stores[0]?.id ?? "";
   const seriesValid = /^[A-Z0-9]{2,8}$/.test(series.trim().toUpperCase());
 
   const create = useMutation({
@@ -251,8 +252,8 @@ function ToggleRegisterDialog({ register, onClose }: { register: AdminRegister |
           </DialogTitle>
           <DialogDescription>
             {register?.active
-              ? "Su equipo dejará de enviar ventas. Si le quedan ventas sin enviar, se guardan en ese equipo y se enviarán cuando reactives la caja."
-              : "Su equipo podrá enviar ventas de nuevo, incluidas las que quedaron pendientes."}
+              ? "Su equipo dejará de vender. Si le quedan ventas sin enviar, las enviará cuando tenga conexión. Puedes reactivarla cuando quieras."
+              : "El equipo que ya tenía podrá vender de nuevo, sin activarlo otra vez."}
           </DialogDescription>
         </DialogHeader>
         {toggle.isError ? (
@@ -329,7 +330,7 @@ function ActivateDialog({ register, onClose }: { register: AdminRegister | null;
           <DialogDescription>
             Este navegador quedará vinculado a {register?.name} (serie {register?.series}) y abrirá la caja.
             {register?.hasDevice
-              ? " La caja ya tenía un dispositivo: dejará de funcionar y deberás volver a activarlo."
+              ? " La caja ya tenía un dispositivo: dejará de funcionar. Antes de seguir, revisa que ese equipo haya enviado todas sus ventas."
               : ""}
           </DialogDescription>
         </DialogHeader>

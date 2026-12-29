@@ -1,6 +1,6 @@
 import { type Database, schema } from "@ticketya/db";
 import { type AdminStore, type CreateStoreInput, newId, type UpdateStoreInput } from "@ticketya/shared";
-import { and, asc, eq, exists, isNull, ne, notExists, type SQL } from "drizzle-orm";
+import { and, asc, eq, exists, isNull, ne, notExists, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { fail, isUniqueViolation } from "../lib/errors";
 
@@ -74,11 +74,14 @@ export async function updateStore(
   input: UpdateStoreInput,
 ): Promise<AdminStore> {
   const before = await getStore(db, tenantId, id);
-  const { active, ...fields } = input;
-  const deactivating = active === false && before.active;
+  const changes = Object.fromEntries(
+    Object.entries(input).filter(([key, value]) => value !== undefined && value !== before[key as keyof AdminStore]),
+  ) as UpdateStoreInput;
+  if (Object.keys(changes).length === 0) return before;
 
-  const conditions: (SQL | undefined)[] = [eq(store.tenantId, tenantId), eq(store.id, id)];
-  if (deactivating) {
+  const { active, ...fields } = changes;
+  const conditions: SQL[] = [eq(store.tenantId, tenantId), eq(store.id, id)];
+  if (active === false) {
     const other = alias(store, "other_store");
     conditions.push(
       notExists(
@@ -97,40 +100,46 @@ export async function updateStore(
   }
 
   const now = new Date();
+  const where = and(...conditions);
+  const action = active === undefined ? "update" : active ? "reactivate" : "deactivate";
   let updated: { id: string }[];
   try {
-    updated = await db
-      .update(store)
-      .set({
-        ...fields,
-        ...(deactivating ? { deletedAt: now } : {}),
-        ...(active === true ? { deletedAt: null } : {}),
-        updatedAt: now,
-      })
-      .where(and(...conditions))
-      .returning({ id: store.id });
+    // The audit row reads the replaced values in the same transaction, right before the UPDATE.
+    [, updated] = await db.batch([
+      db.insert(auditLog).select(
+        db
+          .select({
+            id: sql<string>`${newId()}`.as("id"),
+            tenantId: store.tenantId,
+            userId: sql<string>`${userId}`.as("user_id"),
+            registerId: sql<null>`null`.as("register_id"),
+            action: sql<string>`${action}`.as("action"),
+            entity: sql<string>`'store'`.as("entity"),
+            entityId: sql<string>`${store.id}`.as("entity_id"),
+            data: sql`json_object(
+              'before', json_object('name', ${store.name}, 'address', ${store.address}, 'phone', ${store.phone}),
+              'changes', json(${JSON.stringify(changes)})
+            )`.as("data"),
+            createdAt: sql<Date>`${now.getTime()}`.as("created_at"),
+          })
+          .from(store)
+          .where(where),
+      ),
+      db
+        .update(store)
+        .set({ ...fields, ...(active === undefined ? {} : { deletedAt: active ? null : now }), updatedAt: now })
+        .where(where)
+        .returning({ id: store.id }),
+    ]);
   } catch (error) {
     if (isUniqueViolation(error)) fail(409, DUPLICATE_NAME);
     throw error;
   }
   if (updated.length === 0) {
-    const inUse = await db.query.register.findFirst({
-      where: and(eq(register.tenantId, tenantId), eq(register.storeId, id), eq(register.active, true)),
-      columns: { id: true },
-    });
-    if (inUse) fail(409, "Esta tienda tiene cajas activas. Desactívalas primero en Cajas.");
-    fail(409, "Es tu única tienda activa. Agrega o reactiva otra antes de desactivarla.");
+    const others = (await listStores(db, tenantId)).some((other) => other.active && other.id !== id);
+    // First the rule that no change in Cajas can fix.
+    if (!others) fail(409, "Es tu única tienda activa. Agrega o reactiva otra antes de desactivarla.");
+    fail(409, "Esta tienda tiene cajas activas. Desactívalas primero en Cajas.");
   }
-
-  const after = await getStore(db, tenantId, id);
-  await db.insert(auditLog).values({
-    id: newId(),
-    tenantId,
-    userId,
-    action: before.active === after.active ? "update" : after.active ? "reactivate" : "deactivate",
-    entity: "store",
-    entityId: id,
-    data: { before, after },
-  });
-  return after;
+  return getStore(db, tenantId, id);
 }

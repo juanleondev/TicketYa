@@ -101,6 +101,8 @@ describe("stores", () => {
 
     await expectError(await patch(client, storePath, { active: false }), 409, /tiene cajas activas/);
     await client.json(registerPath, { method: "PATCH", json: { active: false } });
+    // Its device cannot be replaced meanwhile: the old one may still have notes to send.
+    await expectError(await client.fetch(`${registerPath}/activate`, { method: "POST" }), 409, /está desactivada/);
     // Repeating the request changes nothing.
     for (let i = 0; i < 2; i++) {
       const { store } = await client.json<StoreResponse>(storePath, { method: "PATCH", json: { active: false } });
@@ -112,6 +114,8 @@ describe("stores", () => {
       ["Tienda principal", true],
     ]);
 
+    expect((await auditActions(north.id)).map((row) => row.action)).toEqual(["create", "deactivate"]);
+
     // An inactive store takes no registers, new or old.
     const create = { storeId: north.id, name: "Caja 3", series: "NV03" };
     await expectError(await client.fetch("/v1/admin/registers", { method: "POST", json: create }), 404, /Tienda/);
@@ -122,15 +126,13 @@ describe("stores", () => {
     expect(back.register).toMatchObject({ active: true, storeId: north.id, series: "NV02" });
     expect((await auditActions(register.id)).map((row) => row.action)).toEqual(["deactivate", "reactivate"]);
 
-    // The last active store stays, even without active registers.
+    // The last active store stays, with or without active registers.
     await client.json(registerPath, { method: "PATCH", json: { active: false } });
     await client.json(storePath, { method: "PATCH", json: { active: false } });
+    const mainPath = `/v1/admin/stores/${onboarding.storeId}`;
+    await expectError(await patch(client, mainPath, { active: false }), 409, /única tienda activa/);
     await client.json(`/v1/admin/registers/${onboarding.registerId}`, { method: "PATCH", json: { active: false } });
-    await expectError(
-      await patch(client, `/v1/admin/stores/${onboarding.storeId}`, { active: false }),
-      409,
-      /única tienda activa/,
-    );
+    await expectError(await patch(client, mainPath, { active: false }), 409, /única tienda activa/);
   });
 
   it("never leaves an active register in an inactive store when both change at once", async () => {
@@ -232,7 +234,7 @@ describe("registers of several stores", () => {
   });
 
   it("keeps syncing a register that was offline while its store changed", async () => {
-    const { client, north, register, note, push } = await setup();
+    const { client, north, register, token, note, push } = await setup();
     const issuedOffline = [note(1), note(2)];
     await client.json(`/v1/admin/stores/${north.id}`, {
       method: "PATCH",
@@ -243,22 +245,31 @@ describe("registers of several stores", () => {
       rejected: [],
     });
 
-    // Register and store deactivated: the device waits with its note (401) and sends it, with the
-    // same token, once both are back.
+    // Register and store deactivated: the device still sends what it recorded, and nothing else works.
     const registerPath = `/v1/admin/registers/${register.id}`;
     const storePath = `/v1/admin/stores/${north.id}`;
     await client.json(registerPath, { method: "PATCH", json: { active: false } });
     await client.json(storePath, { method: "PATCH", json: { active: false } });
-    expect((await push(issuedOffline)).status).toBe(401);
-    const history = await client.json<SaleNotesResponse>("/v1/admin/sale-notes");
-    expect(history.saleNotes.map((n) => n.storeId)).toEqual([north.id]);
-
-    await client.json(storePath, { method: "PATCH", json: { active: true } });
-    await client.json(registerPath, { method: "PATCH", json: { active: true } });
     expect(await (await push(issuedOffline)).json()).toEqual({
       accepted: issuedOffline.map((n) => n.id),
       rejected: [],
     });
+    const movements = await deviceFetch(token, "/v1/pos/cash-movements", {
+      method: "POST",
+      json: { cashMovements: [] },
+    });
+    expect(movements.status).toBe(200);
+    for (const path of ["/v1/pos/bootstrap", "/v1/pos/catalog", "/v1/pos/search?q=x", "/v1/files/logo"]) {
+      expect((await deviceFetch(token, path)).status).toBe(403);
+    }
+    expect((await deviceFetch(token, "/v1/pos/companion/pair", { method: "POST" })).status).toBe(403);
+    const history = await client.json<SaleNotesResponse>("/v1/admin/sale-notes");
+    expect(history.saleNotes.map((n) => n.storeId)).toEqual([north.id, north.id]);
+
+    // The same device works again once both are back.
+    await client.json(storePath, { method: "PATCH", json: { active: true } });
+    await client.json(registerPath, { method: "PATCH", json: { active: true } });
+    expect((await deviceFetch(token, "/v1/pos/bootstrap")).status).toBe(200);
     const { registers } = await client.json<RegistersResponse>("/v1/admin/registers");
     expect(registers.find((r) => r.id === register.id)).toMatchObject({ lastNumber: 2, storeName: "Norte 2" });
   });

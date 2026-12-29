@@ -250,7 +250,7 @@ describe("registers and devices", () => {
     const { client, onboarding } = await createOnboardedOwner();
     const token = await activateDevice(client, onboarding.registerId);
     await env.DB.prepare("UPDATE register SET active = 0 WHERE id = ?").bind(onboarding.registerId).run();
-    expect((await deviceFetch(token, "/v1/pos/bootstrap")).status).toBe(401);
+    expect((await deviceFetch(token, "/v1/pos/bootstrap")).status).toBe(403);
   });
 });
 

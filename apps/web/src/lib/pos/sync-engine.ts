@@ -34,11 +34,13 @@ export interface SyncState {
   lastError: string | null;
   /** The server rejected the device token (re-activation needed). */
   unauthorized: boolean;
+  /** An admin deactivated the register: it sends what it has but must not sell. */
+  deactivated: boolean;
 }
 
 const CATALOG_PAGE_SIZE = 500;
 
-let state: SyncState = { running: false, lastError: null, unauthorized: false };
+let state: SyncState = { running: false, lastError: null, unauthorized: false, deactivated: false };
 const listeners = new Set<() => void>();
 
 function setState(patch: Partial<SyncState>) {
@@ -57,7 +59,9 @@ export function getSyncState(): SyncState {
 
 /** Forgets the outcome of earlier runs, e.g. after the device was activated again. */
 export function resetSyncState(): void {
-  if (state.lastError !== null || state.unauthorized) setState({ lastError: null, unauthorized: false });
+  if (state.lastError !== null || state.unauthorized || state.deactivated) {
+    setState({ lastError: null, unauthorized: false, deactivated: false });
+  }
 }
 
 /** The note as the API expects it, without device-only fields. */
@@ -253,6 +257,7 @@ async function syncOnce(): Promise<void> {
   if (typeof navigator !== "undefined" && !navigator.onLine) return;
   setState({ running: true });
   let firstError: unknown = null;
+  let deactivated = false;
   try {
     // A failed push (e.g. server error) must not stop the other push or the device from
     // receiving catalog updates.
@@ -274,7 +279,11 @@ async function syncOnce(): Promise<void> {
       if (errorStatus(error) === 401) throw error;
       firstError ??= error;
     }
-    const bootstrap = await pullBootstrap();
+    // The pushes above still work for a deactivated register; the bootstrap answers 403.
+    const bootstrap = await pullBootstrap().catch((error) => {
+      deactivated = errorStatus(error) === 403;
+      throw error;
+    });
     await pullCatalog();
     await syncLogo(bootstrap.settings).catch((error) => console.warn("Logo download failed", error));
     await setMeta("lastSyncAt", new Date().toISOString());
@@ -285,6 +294,7 @@ async function syncOnce(): Promise<void> {
     running: false,
     lastError: firstError ? errorMessage(firstError) : null,
     unauthorized: firstError !== null && errorStatus(firstError) === 401,
+    deactivated,
   });
 }
 

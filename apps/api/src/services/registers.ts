@@ -93,9 +93,9 @@ export async function createRegister(
 }
 
 /**
- * Turns a register on or off. Its device token is kept: while the register is
- * inactive the device gets 401 and keeps its unsent notes, and it syncs them
- * as soon as the register is active again.
+ * Turns a register on or off. Its device token is kept: an inactive register
+ * can still send what it recorded, but not sell (see `requireDevice`), and it
+ * works again as soon as it is reactivated.
  */
 export async function setRegisterActive(
   db: Database,
@@ -113,26 +113,32 @@ export async function setRegisterActive(
     .select({ id: store.id })
     .from(store)
     .where(and(eq(store.id, register.storeId), isNull(store.deletedAt)));
-  const [updated] = await db
-    .update(register)
-    .set({ active, updatedAt: now })
-    .where(active ? and(where, exists(activeStore)) : where)
-    .returning({ id: register.id });
+  const changes = active ? and(where, exists(activeStore)) : where;
+  // Same transaction and condition, so the audit row exists exactly when the register changes.
+  const [, updated] = await db.batch([
+    db.insert(auditLog).select(
+      db
+        .select({
+          id: sql<string>`${newId()}`.as("id"),
+          tenantId: register.tenantId,
+          userId: sql<string>`${userId}`.as("user_id"),
+          registerId: sql<string>`${register.id}`.as("register_id"),
+          action: sql<string>`${active ? "reactivate" : "deactivate"}`.as("action"),
+          entity: sql<string>`'register'`.as("entity"),
+          entityId: sql<string>`${register.id}`.as("entity_id"),
+          data: sql<null>`null`.as("data"),
+          createdAt: sql<Date>`${now.getTime()}`.as("created_at"),
+        })
+        .from(register)
+        .where(changes),
+    ),
+    db.update(register).set({ active, updatedAt: now }).where(changes).returning({ id: register.id }),
+  ]);
   const after = await getRegister(db, tenantId, id);
-  if (!updated) {
-    // Either a concurrent request already did it, or the store is inactive.
-    if (after.active === active) return after;
+  // Nothing changed: a concurrent request already did it, or the store is inactive.
+  if (updated.length === 0 && after.active !== active) {
     fail(409, `La tienda "${after.storeName}" está desactivada. Reactívala antes de reactivar esta caja.`);
   }
-  await db.insert(auditLog).values({
-    id: newId(),
-    tenantId,
-    userId,
-    registerId: id,
-    action: active ? "reactivate" : "deactivate",
-    entity: "register",
-    entityId: id,
-  });
   return after;
 }
 
@@ -143,7 +149,9 @@ export async function activateRegister(
   userId: string,
   id: string,
 ): Promise<{ deviceToken: string; register: AdminRegister }> {
-  await getRegister(db, tenantId, id);
+  const { active } = await getRegister(db, tenantId, id);
+  // Replacing the token here would also cut off the device that may still have notes to send.
+  if (!active) fail(409, "Esta caja está desactivada. Reactívala antes de activar un dispositivo.");
   const deviceToken = randomToken();
   await db.batch([
     db
