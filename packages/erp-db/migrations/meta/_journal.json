@@ -22,6 +22,20 @@
       "when": 1798576790769,
       "tag": "20261229203950_idempotency_key",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798598874383,
+      "tag": "20261230024754_branches",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798600090373,
+      "tag": "20261230030810_document_series",
+      "breakpoints": true
     }
   ]
 }
