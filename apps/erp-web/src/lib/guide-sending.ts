@@ -37,12 +37,14 @@ export const canRetryGuide = (
 export function describeGuide(
   guide: Guide,
   sending: SendingState,
-  mayRetry: boolean,
+  { mayRetry, mayClose }: { mayRetry: boolean; mayClose: boolean },
   now = new Date(),
 ): { title: string; help: string } {
   const status = actualStatus(guide, now);
-  // Its goods left the stock when it was issued, and nothing brings them back.
-  const stock = guide.movesStock ? " Su stock ya se descontó y no vuelve solo: corrígelo con un ajuste." : "";
+  // Its goods left the stock when it was issued, and only closing it brings them back.
+  const stock = guide.movesStock
+    ? ` Su stock ya se descontó: vuelve cuando ${mayClose ? "la cierres" : "el dueño la cierre"}.`
+    : "";
   if (status === "rejected") {
     return {
       title: "SUNAT la rechazó",
@@ -67,7 +69,7 @@ export function describeGuide(
   if (guide.lastDay < toLimaDateString(now)) {
     return {
       title: "Pasó su plazo y SUNAT no confirma que la aceptó",
-      help: "No emitas otra todavía: esta aún podría ser aceptada. Búscala en el portal de SUNAT.",
+      help: `No emitas otra todavía: esta aún podría ser aceptada. Búscala en el portal de SUNAT.${mayClose ? " Si no aparece, ciérrala." : ""}`,
     };
   }
   const title = {

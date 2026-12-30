@@ -9,7 +9,8 @@ describe("describeGuide", () => {
     status: Parameters<typeof describeGuide>[0]["status"],
     more: Partial<typeof guide> = {},
     sending: Parameters<typeof describeGuide>[1] = "on",
-  ) => describeGuide({ ...guide, status, ...more }, sending, true, TODAY);
+    mayClose = false,
+  ) => describeGuide({ ...guide, status, ...more }, sending, { mayRetry: true, mayClose }, TODAY);
 
   it("asks for another guide only when this one can no longer be accepted", () => {
     for (const status of ["rejected", "expired", "needs_fix"] as const) {
@@ -24,9 +25,10 @@ describe("describeGuide", () => {
   });
 
   it("warns about the stock only if the guide moved it", () => {
-    expect(say("rejected").help).toContain("corrígelo con un ajuste");
-    expect(say("rejected", { movesStock: false }).help).not.toContain("ajuste");
-    expect(say("unknown").help).not.toContain("ajuste");
+    expect(say("rejected").help).toContain("vuelve cuando el dueño la cierre");
+    expect(say("rejected", {}, "on", true).help).toContain("vuelve cuando la cierres");
+    expect(say("rejected", { movesStock: false }).help).not.toContain("stock");
+    expect(say("unknown").help).not.toContain("stock");
   });
 
   it("does not promise to send it while nothing leaves", () => {

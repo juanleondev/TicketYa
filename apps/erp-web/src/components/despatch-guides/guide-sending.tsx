@@ -9,6 +9,7 @@ import { Section } from "@/components/form/fields";
 import { FIRST_SEND_MS } from "@/components/sales/document-sending";
 import { SendingAttempts } from "@/components/sales/sending-attempts";
 import { useWorkspace } from "@/components/shell/workspace";
+import { CloseGuide } from "@/components/sunat/close-guide";
 import { DownloadFile } from "@/components/sunat/download-file";
 import { RetrySending } from "@/components/sunat/retry-sending";
 import { DOCUMENT_SENDING_KEY, useAttention } from "@/components/sunat/use-attention";
@@ -61,7 +62,9 @@ export function GuideSending({ guide }: { guide: DespatchGuide }) {
 function History({ guide, sending }: { guide: DespatchGuide; sending: DocumentSending }) {
   const { api, session } = useWorkspace();
   const { write } = branchScope(session);
-  const mayRetry = canIssueGuides(session.roles) && (write === "all" || write.includes(guide.branchId));
+  const mayWrite = write === "all" || write.includes(guide.branchId);
+  const mayRetry = mayWrite && canIssueGuides(session.roles);
+  const mayClose = mayWrite && session.roles.includes("owner");
   // Without its answer nobody knows if anything leaves for SUNAT, so nothing is promised.
   const attention = useAttention(guide.branchId).data?.guides.sending;
   const state = sending.paused ? "paused" : attention;
@@ -77,7 +80,7 @@ function History({ guide, sending }: { guide: DespatchGuide; sending: DocumentSe
     !attempts.some(({ outcome }) => outcome !== null);
   const open = unsettled && state && !busy && !firstSend ? { status: unsettled, state } : null;
   const situation = open
-    ? describeGuide({ status: open.status, lastDay, movesStock: guide.movesStock }, open.state, mayRetry)
+    ? describeGuide({ status: open.status, lastDay, movesStock: guide.movesStock }, open.state, { mayRetry, mayClose })
     : null;
   const deadline = waiting ? describeDeadline({ status: "pending", lastDay }) : null;
   const param = { id: guide.id };
@@ -118,6 +121,12 @@ function History({ guide, sending }: { guide: DespatchGuide; sending: DocumentSe
         ) : null}
         {mayRetry && open && canRetryGuide({ status: open.status, lastDay }, open.state) ? (
           <RetrySending id={guide.id} name={documentNumber(guide)} what="guide" />
+        ) : null}
+        {mayClose && (open || status === "accepted") ? (
+          <CloseGuide
+            guide={{ id: guide.id, status: status as DocumentStatus, lastDay, movesStock: guide.movesStock }}
+            name={documentNumber(guide)}
+          />
         ) : null}
       </div>
     </div>

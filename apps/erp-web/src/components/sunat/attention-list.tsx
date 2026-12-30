@@ -232,6 +232,7 @@ export function AttentionList() {
         <AttentionGuides
           guides={here.guides}
           mayRetry={readOnly === null && canIssueGuides(session.roles)}
+          mayClose={mayClose}
           branchName={allBranches ? nameOf : undefined}
         />
       ) : null}
