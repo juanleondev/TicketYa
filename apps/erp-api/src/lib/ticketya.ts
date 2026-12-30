@@ -33,6 +33,7 @@ export function ticketya(env: Bindings) {
     getIdentity: (token: string) =>
       call(async (service, secret) => erpIdentitySchema.nullable().parse(await service.getIdentity(secret, token))),
     signOut: (token: string) => call((service, secret) => service.signOut(secret, token)),
+    catalogChanged: (tenantId: string) => call((service, secret) => service.catalogChanged(secret, tenantId)),
     listMembers: (tenantId: string) =>
       call(async (service, secret) => z.array(erpMemberSchema).parse(await service.listMembers(secret, tenantId))),
     listStores: (tenantId: string) =>

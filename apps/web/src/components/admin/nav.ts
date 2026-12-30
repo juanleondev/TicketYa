@@ -5,6 +5,7 @@ import {
   MonitorSmartphoneIcon,
   PackageIcon,
   ReceiptTextIcon,
+  SendIcon,
   SettingsIcon,
   StoreIcon,
   UsersIcon,
@@ -22,3 +23,10 @@ export const ADMIN_NAV: readonly { href: string; label: string; icon: LucideIcon
   { href: "/admin/settings", label: "Ajustes", icon: SettingsIcon },
   { href: "/admin/exports", label: "Exportaciones", icon: FileSpreadsheetIcon },
 ];
+
+/** Only for a business with the ERP. */
+export const ERP_DELIVERIES_NAV: (typeof ADMIN_NAV)[number] = {
+  href: "/admin/erp",
+  label: "Envíos al ERP",
+  icon: SendIcon,
+};
