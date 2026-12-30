@@ -26,6 +26,7 @@ const factura = (more: Partial<Situation> = {}): Situation => ({
   hashes: ["ours"],
   total: "118.00",
   issueDate: "2026-12-30",
+  customerId: "20999999027",
   now: NOW,
   ...more,
 });
@@ -91,6 +92,14 @@ describe("after a send", () => {
     }
   });
 
+  it("refused for the certificate, the first send may still be accepted", () => {
+    const outcome = { ...rejected, accountProblem: true as const };
+    expect(afterSend(outcome, boleta())).toEqual({ status: "unknown", next: "stop", pause: true });
+    // One whose answer came too late, too.
+    const late = boleta({ past: [past("send", "accepted")] });
+    expect(afterSend(registered(), late).status).toBe("accepted");
+  });
+
   it("a boleta already registered is ours only if an earlier send may have arrived", () => {
     expect(afterSend(registered(), boleta())).toEqual({ status: "accepted", next: "stop" });
     expect(afterSend(registered(), boleta({ past: [past("send", null)] })).status).toBe("accepted");
@@ -112,6 +121,9 @@ describe("after a lookup", () => {
     expect(status({ issueDate: "2026-12-29" })).toBe("conflict");
     expect(status({})).toBe("accepted");
     expect(status({}, neverArrived)).toBe("conflict");
+    expect(status({ customerId: "20999999027" })).toBe("accepted");
+    expect(status({ customerId: "20000000002" })).toBe("conflict");
+    expect(status({ customerId: "20000000002" }, { customerId: null })).toBe("conflict");
   });
 
   it("not found: sends it again only once the last send had time to arrive", () => {
@@ -136,7 +148,7 @@ describe("after a lookup", () => {
 
   it("one that may have arrived is never sent while SUNAT cannot say", () => {
     expect(afterLookup(unknown, factura())).toEqual({ status: "unknown", next: "later" });
-    expect(afterLookup(blocked, factura())).toEqual({ status: "unknown", next: "stop", pause: true });
+    expect(afterLookup(blocked, factura())).toEqual({ status: "unknown", next: "later" });
     expect(afterLookup(rejected, factura()).status).toBe("rejected");
     expect(afterLookup({ kind: "voided" }, factura()).status).toBe("voided");
   });

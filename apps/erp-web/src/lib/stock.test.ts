@@ -1,5 +1,16 @@
 import { expect, test } from "vitest";
-import { formatQuantity, isNegative, namePlaces, placeColumns, quantitiesByPlace } from "./stock";
+import {
+  describeReason,
+  describeSource,
+  formatChange,
+  formatQuantity,
+  formatUnitCost,
+  isNegative,
+  namePlaces,
+  placeColumns,
+  quantitiesByPlace,
+  wasLate,
+} from "./stock";
 
 const branches = [
   { id: "b1", name: "Centro", active: true },
@@ -45,4 +56,20 @@ test("each place gets its quantity, in the same order", () => {
     undefined,
     { type: "decimal", value: "-1.0000" },
   ]);
+});
+
+test("a movement says why, with which document and how much", () => {
+  expect(describeReason({ reason: "sale", reversesId: null })).toBe("Venta");
+  expect(describeReason({ reason: "sale", reversesId: "x" })).toBe("Anulación: venta");
+  const boleta = { type: "boleta", series: "B001", number: "12" };
+  expect(describeSource({ type: "sales_document", document: boleta })).toBe("Boleta B001-12");
+  expect(describeSource({ type: "transfer", document: { type: "transfer", series: null, number: "7" } })).toBe(
+    "Traslado 7",
+  );
+  expect(describeSource({ type: "adjustment", document: null })).toBe("Ajuste");
+  expect([formatChange("10.0000"), formatChange("-2.5000")]).toEqual(["+10", "-2.5"]);
+  expect(formatUnitCost("2.5000000")).toMatch(/^S\/\s2\.50$/);
+  expect(formatUnitCost("0.0123456")).toMatch(/0\.0123456$/);
+  const at = (occurredAt: string) => wasLate({ occurredAt, createdAt: "2026-12-30T12:00:00.500Z" });
+  expect([at("2026-12-30T12:00:00.000Z"), at("2026-12-29T12:00:00.000Z")]).toEqual([false, true]);
 });
