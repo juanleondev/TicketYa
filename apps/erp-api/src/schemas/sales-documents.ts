@@ -12,7 +12,7 @@ import { SUNAT_UNITS } from "./product-catalogs";
 import { IGV_TYPES } from "./products";
 
 const uuid = z.uuid().toLowerCase();
-const positive = (format: RegExp) =>
+export const positive = (format: RegExp) =>
   z
     .string()
     // Aborts, because `decimal` throws on what is not a number.
@@ -60,9 +60,9 @@ export type CreditNoteReason = keyof typeof CREDIT_NOTE_REASONS;
 const REASON_CODES = Object.keys(CREDIT_NOTE_REASONS) as CreditNoteReason[];
 
 const PAYMENT_CONDITIONS = ["cash", "credit"] as const;
-const UNIT_CODES = Object.keys(SUNAT_UNITS) as (keyof typeof SUNAT_UNITS)[];
+export const UNIT_CODES = Object.keys(SUNAT_UNITS) as (keyof typeof SUNAT_UNITS)[];
 
-const quantitySchema = positive(/^\d{1,7}(\.\d{1,4})?$/);
+export const quantitySchema = positive(/^\d{1,7}(\.\d{1,4})?$/);
 const lineRequestSchema = z
   .strictObject({
     /** Without one, the line is free text: it has IGV, moves no stock and is marked for review. */
