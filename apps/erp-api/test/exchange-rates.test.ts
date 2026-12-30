@@ -71,16 +71,22 @@ describe("loading the rate", () => {
     expect(entries.at(-1)).toMatchObject({ action: "exchange_rate.reloaded", before: { sell: "3.498" } });
   });
 
-  it("does not bring back a rate that someone deleted, but accepts a different one", async () => {
+  it("does not bring back a rate that someone deleted, even if it was corrected before", async () => {
     const { tenantId } = await createTenant(connection.db);
-    await loadExchangeRate(connection.db, published("2026-03-19", "3.498"));
-    await inTransaction(connection.db, (tx) =>
-      deleteRate({ tx, tenantId, userId: "ana", audit: async () => {} }, "2026-03-19"),
-    );
-    await loadExchangeRate(connection.db, published("2026-03-19", "3.498"));
-    expect((await ratesOf(tenantId)).filter((row) => !row.deletedAt)).toEqual([]);
-    await loadExchangeRate(connection.db, published("2026-03-19", "3.504"));
-    expect((await ratesOf(tenantId)).filter((row) => !row.deletedAt)).toMatchObject([{ sell: "3.504" }]);
+    const load = () => loadExchangeRate(connection.db, published("2026-03-19"));
+    const remove = () =>
+      inTransaction(connection.db, (tx) =>
+        deleteRate({ tx, tenantId, userId: "ana", audit: async () => {} }, "2026-03-19"),
+      );
+    const live = async () => (await ratesOf(tenantId)).filter((row) => !row.deletedAt);
+    await load();
+    await type(tenantId, "2026-03-19", "3.500");
+    await remove();
+    await load();
+    expect(await live()).toEqual([]);
+    await type(tenantId, "2026-03-19", "3.600");
+    await load();
+    expect(await live()).toMatchObject([{ sell: "3.600", source: "manual" }]);
   });
 
   it("goes on with the others when one fails, and reports it", async () => {
@@ -115,7 +121,7 @@ describe("the rate of an operation", () => {
     expect(await rate("PEN")).toBeNull();
     await expect(rate("USD")).rejects.toMatchObject({
       status: 409,
-      message: "Falta el tipo de cambio del 16/03/2026. Regístralo para continuar.",
+      message: "Falta el tipo de cambio del 16/03/2026. El dueño o el contador debe registrarlo.",
     });
     await type(tenantId, "2026-03-14", "3.453");
     expect(await rate("USD")).toMatchObject({ rate: { sell: "3.453" }, notice: expect.stringContaining("14/03/2026") });
@@ -140,7 +146,17 @@ describe("the rate of an operation", () => {
 describe("SUNAT", () => {
   it("reads its file", async () => {
     const send = vi.fn(async () => new Response("16/03/2026|3.446|3.453|\n"));
-    expect(await sunatRateSource(send)()).toEqual({ date: "2026-03-16", buy: "3.446", sell: "3.453" });
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-17T12:00:00Z") });
+    try {
+      expect(await sunatRateSource(send)()).toEqual({ date: "2026-03-16", buy: "3.446", sell: "3.453" });
+      // A day in the future, and a file that nobody updates.
+      for (const now of ["2026-03-15T12:00:00Z", "2026-03-24T12:00:00Z"]) {
+        vi.setSystemTime(new Date(now));
+        await expect(sunatRateSource(send)()).rejects.toThrow("unexpected date: 2026-03-16");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
     expect(send).toHaveBeenCalledWith("https://www.sunat.gob.pe/a/txt/tipoCambio.txt", expect.anything());
   });
 

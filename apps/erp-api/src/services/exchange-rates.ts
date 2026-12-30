@@ -64,7 +64,7 @@ const isFuture = (date: string) => date > toLimaDateString(new Date());
 const missing = (date: string) =>
   isFuture(date)
     ? `El ${display(date)} es una fecha futura: todavía no tiene tipo de cambio.`
-    : `Falta el tipo de cambio del ${display(date)}. Regístralo para continuar.`;
+    : `Falta el tipo de cambio del ${display(date)}. El dueño o el contador debe registrarlo.`;
 
 export async function getRate(db: Database, tenantId: string, date: string): Promise<RateForDateResponse> {
   return (await findRate(db, tenantId, date)) ?? fail(404, missing(date));
@@ -167,8 +167,8 @@ async function loadTenantRate(tx: Transaction, tenantId: string, published: Publ
     if (after) await audit("exchange_rate.reloaded", after, current);
     return;
   }
-  // Someone deleted this very rate: do not bring it back.
-  if (rows.some((row) => row.source === "sunat" && same(row))) return;
+  // Someone deleted the rate of this day: do not bring it back.
+  if (rows.length > 0) return;
   const [created] = await tx
     .insert(exchangeRate)
     .values({ ...published, tenantId, source: "sunat" })
@@ -196,7 +196,9 @@ export async function loadExchangeRate(db: Database, source: RateSource): Promis
     } catch (error) {
       failures++;
       const postgres = postgresError(error);
-      const reason = postgres ? `Postgres ${postgres.code} ${postgres.constraint ?? ""}` : (error as Error).message;
+      const reason = postgres
+        ? `Postgres ${postgres.code} ${postgres.constraint ?? ""}`
+        : ((error as Error).cause ?? error);
       console.error(`Exchange rate not saved for tenant ${tenantId}: ${reason}`);
     }
   }

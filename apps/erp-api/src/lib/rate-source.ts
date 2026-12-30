@@ -13,6 +13,8 @@ export type RateSource = () => Promise<PublishedRate>;
 
 const SUNAT_URL = "https://www.sunat.gob.pe/a/txt/tipoCambio.txt";
 const TIMEOUT_MS = 10_000;
+/** A week, for the longest holidays. */
+const MAX_AGE_MS = 7 * 86_400_000;
 
 /** Reads SUNAT's line: `16/03/2026|3.446|3.453|`. Anything else is an error, never a guess. */
 export function parseSunatRate(text: string): PublishedRate {
@@ -28,7 +30,11 @@ export function sunatRateSource(send: typeof fetch = fetch): RateSource {
   return async () => {
     const response = await send(SUNAT_URL, { signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!response.ok) throw new Error(`SUNAT answered ${response.status} to the exchange rate`);
-    return parseSunatRate(await response.text());
+    const rate = parseSunatRate(await response.text());
+    // A wrong date would change another day, and a file nobody updates would look fine forever.
+    const age = Date.parse(toLimaDateString(new Date())) - Date.parse(rate.date);
+    if (age < 0 || age > MAX_AGE_MS) throw new Error(`SUNAT's exchange rate has an unexpected date: ${rate.date}`);
+    return rate;
   };
 }
 

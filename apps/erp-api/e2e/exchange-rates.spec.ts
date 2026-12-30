@@ -60,7 +60,7 @@ test("no rate: before the first one, too long after the last one, and in the fut
     const response = await owner.get(`${PATH}/${date}`);
     expect(response.status()).toBe(404);
     expect(await response.json()).toEqual({
-      error: `Falta el tipo de cambio del ${shown}. Regístralo para continuar.`,
+      error: `Falta el tipo de cambio del ${shown}. El dueño o el contador debe registrarlo.`,
     });
   }
 });
