@@ -33,6 +33,8 @@ CREATE TABLE "stock_transfer_line" (
 	"transfer_id" uuid NOT NULL,
 	"position" integer NOT NULL,
 	"product_id" uuid NOT NULL,
+	"product_name" text NOT NULL,
+	"unit_name" text NOT NULL,
 	"quantity" numeric(14, 4) NOT NULL,
 	"received_quantity" numeric(14, 4),
 	"created_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
@@ -44,6 +46,8 @@ CREATE TABLE "stock_transfer_line" (
 ALTER TABLE "stock_transfer" ADD CONSTRAINT "stock_transfer_tenant_id_company_tenant_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."company"("tenant_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "stock_transfer" ADD CONSTRAINT "stock_transfer_from_fk" FOREIGN KEY ("tenant_id","from_warehouse_id") REFERENCES "public"."warehouse"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "stock_transfer" ADD CONSTRAINT "stock_transfer_to_fk" FOREIGN KEY ("tenant_id","to_warehouse_id") REFERENCES "public"."warehouse"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "stock_transfer" ADD CONSTRAINT "stock_transfer_from_branch_fk" FOREIGN KEY ("tenant_id","from_branch_id") REFERENCES "public"."branch"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "stock_transfer" ADD CONSTRAINT "stock_transfer_to_branch_fk" FOREIGN KEY ("tenant_id","to_branch_id") REFERENCES "public"."branch"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "stock_transfer_line" ADD CONSTRAINT "stock_transfer_line_tenant_id_company_tenant_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."company"("tenant_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "stock_transfer_line" ADD CONSTRAINT "stock_transfer_line_transfer_fk" FOREIGN KEY ("tenant_id","transfer_id") REFERENCES "public"."stock_transfer"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "stock_transfer_line" ADD CONSTRAINT "stock_transfer_line_product_fk" FOREIGN KEY ("tenant_id","product_id") REFERENCES "public"."product"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint

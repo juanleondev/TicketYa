@@ -9,9 +9,9 @@ import { moveStock } from "../src/services/stock";
 import { type APIRequestContext, createTwoBranches, expect } from "./helpers";
 
 const { stockBalance, stockMovement, stockTransfer, stockTransferLine } = schema;
-const pool = new Pool({ connectionString: process.env.ERP_E2E_DATABASE_URL, max: 2 });
+// Never closed: a worker shares it between files, and it does not keep the process alive.
+const pool = new Pool({ connectionString: process.env.ERP_E2E_DATABASE_URL, max: 2, allowExitOnIdle: true });
 const db = createDb(pool);
-export const closeStockDb = () => pool.end();
 
 /** Two branches with a warehouse each and two products, with stock in the first one. */
 export async function createStock(newClient: Parameters<typeof createTwoBranches>[0]) {

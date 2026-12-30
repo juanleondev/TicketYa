@@ -1,6 +1,8 @@
 {
   "extends": "@ticketya/config/tsconfig.nextjs.json",
   "compilerOptions": {
+    // The API's types bring its code, which is checked with ES2024.
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "paths": { "@/*": ["./src/*"] },
     "types": ["./cloudflare-env.d.ts"]
   },

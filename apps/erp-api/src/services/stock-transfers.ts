@@ -1,7 +1,7 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toQuantity } from "@ticketya/erp-db/decimal";
 import { newId } from "@ticketya/shared";
-import { and, asc, desc, eq, inArray, max, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, max, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type BranchAccess, systemBranches } from "../lib/branch-access";
 import { fail } from "../lib/errors";
@@ -21,9 +21,9 @@ import { holdProducts, PRODUCT_NOT_FOUND, paddedCode } from "./products";
 import { moveStock, reverseStock, type StockLine } from "./stock";
 import { WAREHOUSE_NOT_FOUND } from "./warehouses";
 
-const { branch, company, product, stockMovement, stockTransfer, stockTransferLine, unit, warehouse } = schema;
+const { branch, company, product, stockMovement, stockTransfer, stockTransferLine, warehouse } = schema;
 type TransferRow = typeof stockTransfer.$inferSelect;
-type LineRow = typeof stockTransferLine.$inferSelect;
+type LineRow = typeof stockTransferLine.$inferSelect & { code: number };
 type Reader = Pick<Database, "select">;
 
 const NOT_FOUND = "Traslado no encontrado.";
@@ -122,13 +122,17 @@ export async function getTransfer(
   const lines = await db
     .select({
       id: stockTransferLine.id,
-      product: { id: product.id, code: product.code, name: product.name, unit: unit.name },
+      product: {
+        id: product.id,
+        code: product.code,
+        name: stockTransferLine.productName,
+        unit: stockTransferLine.unitName,
+      },
       quantity: stockTransferLine.quantity,
       receivedQuantity: stockTransferLine.receivedQuantity,
     })
     .from(stockTransferLine)
     .innerJoin(product, and(eq(product.tenantId, tenantId), eq(product.id, stockTransferLine.productId)))
-    .innerJoin(unit, and(eq(unit.tenantId, tenantId), eq(unit.id, product.unitId)))
     .where(and(eq(stockTransferLine.tenantId, tenantId), eq(stockTransferLine.transferId, id)))
     .orderBy(asc(stockTransferLine.position));
   return {
@@ -165,6 +169,10 @@ async function nextNumber({ tx, tenantId }: Write): Promise<number> {
   return (last?.number ?? 0) + 1;
 }
 
+/** For the audit log, short: people search in it and export it to Excel, and a transfer can have 500 lines. */
+const describeLine = ({ code, quantity }: { code: number; quantity: string }) =>
+  `${paddedCode(code)}: ${decimal(quantity).toFixed()}`;
+
 /** The goods leave the first warehouse. Until someone receives them they are on the road, in none. */
 export async function sendTransfer(w: Write, input: SendTransferRequest): Promise<SendTransferResponse> {
   const { tx, tenantId, userId, audit } = w;
@@ -181,7 +189,10 @@ export async function sendTransfer(w: Write, input: SendTransferRequest): Promis
 
   const id = newId();
   const sentAt = new Date();
-  const numbered = input.lines.map((line, index) => ({ ...line, position: index + 1 }));
+  const numbered = input.lines.map((line, index) => {
+    const row = products.get(line.productId) ?? fail(404, PRODUCT_NOT_FOUND);
+    return { ...line, position: index + 1, productName: row.name, unitName: row.unit.name, code: row.code };
+  });
   const { shortages } = await moveStock(
     w,
     { type: "transfer", id, occurredAt: sentAt },
@@ -210,11 +221,13 @@ export async function sendTransfer(w: Write, input: SendTransferRequest): Promis
       sentBy: userId,
     })
     .returning();
-  const lines = await tx
-    .insert(stockTransferLine)
-    .values(numbered.map((line) => ({ ...line, tenantId, transferId: id })))
-    .returning();
-  await audit({ action: "stock_transfer.sent", entity: "stock_transfer", entityId: id, after: { ...row, lines } });
+  await tx.insert(stockTransferLine).values(numbered.map((line) => ({ ...line, tenantId, transferId: id })));
+  await audit({
+    action: "stock_transfer.sent",
+    entity: "stock_transfer",
+    entityId: id,
+    after: { ...row, lines: numbered.map(describeLine) },
+  });
   return { transfer: await getTransfer(tx, tenantId, w.branches, id), shortages };
 }
 
@@ -233,8 +246,9 @@ async function lockSent(
     fail(409, `El traslado ${row.number} ya fue ${row.status === "received" ? "recibido" : "anulado"}.`);
   }
   const lines = await tx
-    .select()
+    .select({ ...getTableColumns(stockTransferLine), code: product.code })
     .from(stockTransferLine)
+    .innerJoin(product, and(eq(product.tenantId, tenantId), eq(product.id, stockTransferLine.productId)))
     .where(and(eq(stockTransferLine.tenantId, tenantId), eq(stockTransferLine.transferId, id)))
     .orderBy(asc(stockTransferLine.position));
   return { row, lines };
@@ -288,7 +302,7 @@ export async function receiveTransfer(w: Write, id: string, input: ReceiveTransf
     .where(and(eq(stockTransfer.tenantId, tenantId), eq(stockTransfer.id, id)))
     .returning();
   const pairs = [...received].map(([lineId, quantity]) => sql`(${lineId}::uuid, ${quantity}::numeric)`);
-  const after = await tx
+  await tx
     .update(stockTransferLine)
     .set({ receivedQuantity: sql`arrived.quantity` })
     .from(sql`(values ${sql.join(pairs, sql`, `)}) as arrived (id, quantity)`)
@@ -298,14 +312,13 @@ export async function receiveTransfer(w: Write, id: string, input: ReceiveTransf
         eq(stockTransferLine.transferId, id),
         sql`${stockTransferLine.id} = arrived.id`,
       ),
-    )
-    .returning();
+    );
   await audit({
     action: "stock_transfer.received",
     entity: "stock_transfer",
     entityId: id,
-    before: { ...before, lines },
-    after: { ...row, lines: after },
+    before: { ...before, lines: lines.map(describeLine) },
+    after: { ...row, lines: lines.map((line) => describeLine({ ...line, quantity: received.get(line.id) ?? "" })) },
   });
   return getTransfer(tx, tenantId, branches, id);
 }

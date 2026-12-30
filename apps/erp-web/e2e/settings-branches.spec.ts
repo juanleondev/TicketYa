@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { COMPANY, expect, type Tenant, test } from "./helpers";
+import { COMPANY, expect, leaveUnsaved, type Tenant, test } from "./helpers";
 
 const PATH = "/settings/branches";
 const FIRST = "Sucursal principal";
@@ -22,7 +22,7 @@ async function confirm(page: Page, button: Locator, label: string) {
 
 test("asks for the company first", async ({ page, tenant: _ }) => {
   await page.goto("/settings");
-  await page.getByRole("link", { name: "Sucursales" }).click();
+  await page.getByRole("link", { name: /^Sucursales/ }).click();
   await expect(page.getByText("Primero registra tu empresa")).toBeVisible();
   await page.getByRole("link", { name: "Ir a Empresa" }).click();
   await expect(page).toHaveURL(/\/settings\/company$/);
@@ -115,6 +115,7 @@ test("changes the series of a branch", async ({ page, tenant }) => {
   await dialog.getByRole("button", { name: "Agregar serie" }).click();
   await expect(dialog.getByRole("alert")).toContainText("ya tiene una serie activa de");
   await dialog.getByRole("button", { name: "Cancelar" }).click();
+  await leaveUnsaved(page);
 
   await confirm(page, page.getByRole("button", { name: "Desactivar F001" }), "Desactivar serie");
   await expect(list.filter({ hasText: "F001" })).toContainText("Desactivada");

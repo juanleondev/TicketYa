@@ -20,7 +20,7 @@ const seriesSchema = z.string().regex(/^[FB][0-9A-Z]{3}$/);
 /** Characters that XML cannot carry are removed, and any run of spaces becomes one. */
 const clean = (value: string) =>
   value
-    .toWellFormed()
+    .replace(/\p{Surrogate}/gu, "\uFFFD")
     // biome-ignore lint/suspicious/noControlCharactersInRegex: XML 1.0 does not allow them.
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "")
     .replace(/\s+/g, " ")

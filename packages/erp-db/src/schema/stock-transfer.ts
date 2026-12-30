@@ -11,7 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { warehouse } from "./branch";
+import { branch, warehouse } from "./branch";
 import { id, instant, quantity, timestamps } from "./columns";
 import { product } from "./product";
 import { tenantId } from "./tenant";
@@ -63,6 +63,16 @@ export const stockTransfer = pgTable(
       columns: [t.tenantId, t.toWarehouseId],
       foreignColumns: [warehouse.tenantId, warehouse.id],
     }).onDelete("restrict"),
+    foreignKey({
+      name: "stock_transfer_from_branch_fk",
+      columns: [t.tenantId, t.fromBranchId],
+      foreignColumns: [branch.tenantId, branch.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "stock_transfer_to_branch_fk",
+      columns: [t.tenantId, t.toBranchId],
+      foreignColumns: [branch.tenantId, branch.id],
+    }).onDelete("restrict"),
     check("stock_transfer_warehouses_check", sql`${t.fromWarehouseId} <> ${t.toWarehouseId}`),
     check(
       "stock_transfer_status_check",
@@ -86,7 +96,10 @@ export const stockTransferLine = pgTable(
     /** Its place in the transfer, from 1. */
     position: integer("position").notNull(),
     productId: uuid("product_id").notNull(),
-    /** What was sent, in the unit of the product. */
+    /** Copies: both may be renamed later. */
+    productName: text("product_name").notNull(),
+    unitName: text("unit_name").notNull(),
+    /** What was sent, in that unit. */
     quantity: quantity("quantity").notNull(),
     /** What arrived: null until it is received. */
     receivedQuantity: quantity("received_quantity"),

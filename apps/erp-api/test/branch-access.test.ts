@@ -38,6 +38,7 @@ const SHARED_BY_THE_COMPANY: Record<string, string> = {
   "product-families": "product catalog",
   "product-groups": "product catalog",
   products: "one catalog and one price list; what each branch has of them is stock",
+  "sunat-account": "one per business, owners only",
   units: "product catalog",
   users: "owners only",
   warehouses: "their names are needed to say where there is stock; only the owner changes them",
@@ -78,7 +79,7 @@ describe("no endpoint can forget the branch", () => {
       .filter(([, table]) => is(table, PgTable))
       .filter(([, table]) => {
         const columns = Object.values(getTableColumns(table as PgTable)).map(({ name }) => name);
-        return columns.includes("branch_id") || columns.includes("warehouse_id");
+        return columns.some((name) => /(^|_)(branch|warehouse)_id$/.test(name));
       })
       .map(([name]) => name);
     expect(tables).toContain("documentSeries");

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type APIRequestContext, errorOf, expect, newTenantId, test } from "./helpers";
-import { closeStockDb, createStock, post } from "./stock";
+import { createStock, post } from "./stock";
 
 const PATH = "/api/v1/stock-transfers";
 type Stock = Awaited<ReturnType<typeof createStock>>;
@@ -8,8 +8,6 @@ interface Line {
   id: string;
   quantity: string;
 }
-
-test.afterAll(closeStockDb);
 
 const send = ({ from, to }: Stock, client: APIRequestContext, lines: object[], more: object = {}, key?: string) =>
   post(client, "stock-transfers", { fromWarehouseId: from.id, toWarehouseId: to.id, lines, ...more }, key);
@@ -108,10 +106,19 @@ test("someone of one branch sends, someone of the other receives, and the total 
   expect(into[0]?.unitCost).toBe(out?.unitCost);
 
   const audit = await (await stock.owner.get(`/api/v1/audit-log?entityId=${transfer.id}`)).json();
-  expect(audit.entries.map((entry: { action: string }) => entry.action)).toEqual([
-    "stock_transfer.received",
-    "stock_transfer.sent",
+  expect(audit.entries).toMatchObject([
+    {
+      action: "stock_transfer.received",
+      before: { status: "sent", lines: [`${nail.code}: 30`, `${pipe.code}: 0.5`] },
+      after: { status: "received", lines: [`${nail.code}: 30`, `${pipe.code}: 0.5`] },
+    },
+    { action: "stock_transfer.sent", after: { number: 1, lines: [`${nail.code}: 30`, `${pipe.code}: 0.5`] } },
   ]);
+
+  // It keeps the name the product had.
+  await stock.owner.patch(`/api/v1/products/${nail.id}`, { data: { name: "Clavo de acero" } });
+  const later = await (await receiver.get(`${PATH}/${transfer.id}`)).json();
+  expect(later.transfer.lines[0].product.name).toBe("Clavo");
 });
 
 test("what arrives in another quantity stays recorded, as an adjustment of whoever receives", async ({ newClient }) => {
@@ -311,7 +318,7 @@ test("a company that does not sell without stock does not send it either", async
 
 test("neither end closes while there are goods on the road", async ({ newClient }) => {
   const stock = await createStock(newClient);
-  const { owner, main, north, to, nail } = stock;
+  const { owner, north, to, nail } = stock;
   await stock.owner.post("/api/v1/branches", { data: { name: "Sur", establishmentCode: "0002" } });
   const spare = await post(owner, "warehouses", { branchId: north.id, name: "Depósito" });
   const { warehouse } = await spare.json();
@@ -321,8 +328,14 @@ test("neither end closes while there are goods on the road", async ({ newClient 
   const blocked = [409, "El traslado 1 sigue en camino. Recíbelo o anúlalo primero."];
   expect(await errorOf(await close(`warehouses/${warehouse.id}`))).toEqual(blocked);
   expect(await errorOf(await close(`branches/${north.id}`))).toEqual(blocked);
-  expect((await close(`branches/${main.id}`)).status()).toBe(409);
   expect((await receive(owner, transfer.id, [[transfer.lines[0], "0"]], "Se perdió")).status()).toBe(200);
+  // Nor the one they left, even when nothing is left in it.
+  await stock.buy(nail.id, "5", warehouse.id);
+  const back = await send(stock, owner, [{ productId: nail.id, quantity: "5" }], { fromWarehouseId: warehouse.id });
+  const second = (await back.json()).transfer;
+  const again = [409, "El traslado 2 sigue en camino. Recíbelo o anúlalo primero."];
+  expect(await errorOf(await close(`warehouses/${warehouse.id}`))).toEqual(again);
+  expect((await receive(owner, second.id, [[second.lines[0], "5"]])).status()).toBe(200);
   expect((await close(`warehouses/${warehouse.id}`)).status()).toBe(200);
   const error = [409, 'El almacén "Depósito" está desactivado.'];
   const line = [{ productId: nail.id, quantity: "1" }];

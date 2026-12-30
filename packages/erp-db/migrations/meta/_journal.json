@@ -89,8 +89,29 @@
     {
       "idx": 12,
       "version": "7",
-      "when": 1798614609775,
-      "tag": "20261230071009_stock_transfers",
+      "when": 1798613286867,
+      "tag": "20261230064806_sales_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798614663147,
+      "tag": "20261230071103_sunat_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798615168240,
+      "tag": "20261230071928_stock_movement_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798616417117,
+      "tag": "20261230074017_stock_transfers",
       "breakpoints": true
     }
   ]

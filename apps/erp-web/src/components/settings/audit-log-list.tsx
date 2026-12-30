@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { parseResponse } from "@/lib/api";
-import { describeAction, describeChanges, ENTITIES } from "@/lib/audit-log";
+import { type BranchNames, describeAction, describeChanges, ENTITIES } from "@/lib/audit-log";
 import type { Column, ListQuery } from "@/lib/list";
 
 type Entry = AuditLogResponse["entries"][number];
@@ -24,8 +24,8 @@ type Entry = AuditLogResponse["entries"][number];
 /** A deletion without data, like the logo's file. Any other: saved again with the same data. */
 const noChanges = ({ action }: Entry) => (action.endsWith(".deleted") ? "Se eliminó" : "Sin cambios");
 
-const summary = (entry: Entry) =>
-  describeChanges(entry)
+const summary = (entry: Entry, branchNames: BranchNames) =>
+  describeChanges(entry, branchNames)
     .map(({ field, before, after }) => {
       if (entry.action.endsWith(".deleted")) return `${field}: ${before}`;
       if (entry.before === null || entry.action.endsWith(".restored")) return `${field}: ${after}`;
@@ -34,7 +34,7 @@ const summary = (entry: Entry) =>
     .join("; ") || noChanges(entry);
 
 export function AuditLogList() {
-  const { api, session } = useWorkspace();
+  const { api, session, branches } = useWorkspace();
   const fetchPage = useCallback(
     async (query: ListQuery) => {
       const { entries, total } = await parseResponse(api["audit-log"].search.$post({ json: query }));
@@ -43,6 +43,7 @@ export function AuditLogList() {
     [api],
   );
   const columns = useMemo((): Column<Entry>[] => {
+    const branchNames = Object.fromEntries(branches.map(({ id, name }) => [id, name]));
     const user = ({ userId }: Entry) => (userId === null ? "Sistema" : userId === session.user.id ? "Tú" : userId);
     return [
       {
@@ -61,14 +62,17 @@ export function AuditLogList() {
       },
       {
         header: "Cambios",
-        cell: (entry) => <span className="block truncate">{summary(entry)}</span>,
-        excel: summary,
+        cell: (entry) => <span className="block truncate">{summary(entry, branchNames)}</span>,
+        excel: (entry) => summary(entry, branchNames),
         width: 60,
         className: "w-full max-w-0 min-w-56",
       },
-      { header: "Detalle", cell: (entry) => <ChangesDialog entry={entry} user={user(entry)} /> },
+      {
+        header: "Detalle",
+        cell: (entry) => <ChangesDialog entry={entry} user={user(entry)} branchNames={branchNames} />,
+      },
     ];
-  }, [session.user.id]);
+  }, [session.user.id, branches]);
 
   return (
     <DataList
@@ -85,9 +89,9 @@ export function AuditLogList() {
   );
 }
 
-function ChangesDialog({ entry, user }: { entry: Entry; user: string }) {
+function ChangesDialog({ entry, user, branchNames }: { entry: Entry; user: string; branchNames: BranchNames }) {
   const title = describeAction(entry.action, entry.entity);
-  const changes = describeChanges(entry);
+  const changes = describeChanges(entry, branchNames);
   return (
     <Dialog>
       <DialogTrigger render={<Button variant="outline" size="sm" />}>Ver</DialogTrigger>
