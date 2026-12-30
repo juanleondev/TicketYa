@@ -185,7 +185,8 @@ async function readStatuses(tx: Transaction, tenantId: string, due: Due[]) {
     const creditNotes = documents
       .filter(({ affectedId }) => document && affectedId === document.id)
       .map(describeCreditNote);
-    const isVoid = isSaleVoid(sale, document, creditNotes);
+    const credited = creditNotes.reduce((sum, { state, amount }) => sum + (state === "accepted" ? amount : 0), 0);
+    const isVoid = isSaleVoid(sale, document, credited);
     return {
       saleNoteId: sale.saleNoteId,
       revision,
@@ -203,12 +204,15 @@ async function readStatuses(tx: Transaction, tenantId: string, due: Due[]) {
   };
 }
 
-/** Void at SUNAT too: nothing valid is left of its document. */
-function isSaleVoid(sale: Sale, document: SalesDocument | undefined, creditNotes: CreditNote[]): boolean {
+/** Void at SUNAT too: nothing valid is left of its document. `credited`: cents of its accepted credit notes. */
+export function isSaleVoid(
+  sale: Pick<Sale, "status" | "voidedAt">,
+  document: Pick<SalesDocument, "status" | "total"> | null | undefined,
+  credited: number,
+): boolean {
   if (sale.status === "voided") return true;
   if (!sale.voidedAt || !document) return false;
   if (["rejected", "expired", "cancelled", "voided"].includes(document.status)) return true;
-  const credited = creditNotes.reduce((sum, { state, amount }) => sum + (state === "accepted" ? amount : 0), 0);
   return document.status === "accepted" && credited >= amountToCents(document.total);
 }
 

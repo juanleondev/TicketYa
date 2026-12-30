@@ -7,7 +7,7 @@ export function useSaleChanged() {
   const queryClient = useQueryClient();
   const refreshOthers = () => {
     refreshStock(queryClient);
-    for (const key of ["stock", "register-sales-waiting", "document-movements"]) {
+    for (const key of ["stock", "register-sales-waiting", "register-sale-differences-notice", "document-movements"]) {
       void queryClient.invalidateQueries({ queryKey: [key] });
     }
   };

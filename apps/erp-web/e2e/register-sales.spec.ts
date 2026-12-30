@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { Page } from "@playwright/test";
+import type { FullConfig, Page } from "@playwright/test";
 import { parseMessage, type SaleIssuedV1 } from "@ticketya/contracts";
 import { samples } from "@ticketya/contracts/samples";
 import { openDb } from "../../erp-api/src/lib/db";
 import { issueRequestedDocuments } from "../../erp-api/src/services/register-sale-documents";
 import { receiveSaleMessage, type SaleMessage } from "../../erp-api/src/services/register-sales";
-import { addTicketyaStores, expect, type Tenant, test } from "./helpers";
+import { addTicketyaStores, expect, type Tenant, test, ticketyaSql } from "./helpers";
 import { openShop } from "./stock-data";
 
 const PATH = "/sales/registers";
@@ -168,6 +168,128 @@ test("the accountant reads them and solves nothing", async ({ page, tenant }, { 
   await expect(page.getByRole("button", { name: "Emitir comprobante" })).toHaveCount(0);
   await page.goto(`${PATH}/${randomUUID()}`);
   await expect(page.getByText("No encontramos esta venta")).toBeVisible();
+});
+
+/** The same sales in TicketYa, two hours old unless they are `recent`: those are not compared yet. */
+async function sellInTicketYa(
+  config: FullConfig,
+  tenant: Tenant,
+  sales: { data: SaleIssuedV1; total?: number; voided?: boolean; confirmed?: boolean; recent?: boolean }[],
+) {
+  const [user, register, ago] = [randomUUID(), randomUUID(), Date.now() - 2 * 3_600_000];
+  const storeId = sales[0]?.data.store.id;
+  const rows = sales.map(({ data, total = data.total, voided = false, recent = false }) => {
+    const { saleNoteId: id, series, number, issuedAt } = data;
+    const state = voided ? `'voided', ${ago}` : "'issued', NULL";
+    return `('${id}', '${tenant.id}', '${data.store.id}', '${register}', '${series}', ${number}, '${user}', ${total}, 0, 0, ${total}, ${state}, ${Date.parse(issuedAt)}, ${recent ? Date.now() : ago}, ${ago}, ${ago})`;
+  });
+  const events = sales.map(
+    ({ data, confirmed = true }) =>
+      `('${randomUUID()}', '${tenant.id}', 'sale_note.issued', '${data.saleNoteId}', '{}', ${ago}, ${confirmed ? ago : "NULL"})`,
+  );
+  await ticketyaSql(
+    config,
+    `INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES ('${user}', 'Luis Soto', '${user}@example.com', 0, 0, 0);
+    INSERT INTO register (id, tenant_id, store_id, name, series, created_at, updated_at) VALUES ('${register}', '${tenant.id}', '${storeId}', 'Caja 1', 'NV01', 0, 0);
+    INSERT INTO sale_note (id, tenant_id, store_id, register_id, series, number, seller_id, subtotal, items_discount, discount, total, status, voided_at, issued_at, received_at, created_at, updated_at) VALUES ${rows.join(", ")};
+    INSERT INTO domain_event (id, tenant_id, type, aggregate_id, payload, created_at, confirmed_at) VALUES ${events.join(", ")}`,
+  );
+}
+
+test("the daily check says which sales are not the same in TicketYa, and why", async ({ page, tenant }, { config }) => {
+  const { sale } = await setUp(tenant, await addTicketyaStores(config, tenant, ["Tienda Centro", "Tienda Nueva"]));
+  const issuedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+  const [same, gone, other, lost] = Array.from({ length: 4 }, () => sale({ issuedAt })) as [
+    ReturnType<typeof sale>,
+    ReturnType<typeof sale>,
+    ReturnType<typeof sale>,
+    ReturnType<typeof sale>,
+  ];
+  await page.goto(`${PATH}/differences`);
+  await expect(page.getByText("Sin ventas en los últimos 7 días")).toBeVisible();
+
+  await receive(tenant.id, [same, gone, other]);
+  await sellInTicketYa(config, tenant, [
+    same,
+    { ...gone, voided: true },
+    { ...other, total: 26_000 },
+    { ...lost, confirmed: false },
+  ]);
+  await page.goto(PATH);
+  await expect(page.getByText("3 ventas no coinciden con TicketYa")).toBeVisible();
+  await page.getByRole("link", { name: "Ver qué pasó" }).click();
+  await expect(page).toHaveURL(`${PATH}/differences`);
+  const list = page.getByRole("region", { name: "3 ventas no coinciden" }).getByRole("listitem");
+  const about = ({ data }: typeof same) => list.filter({ hasText: `${data.series}-${data.number}` });
+  await expect(list).toHaveCount(3);
+  await expect(about(gone)).toContainText("Anulada en TicketYa, pero no en el ERP");
+  await expect(about(other)).toContainText("En TicketYa es S/ 260.00 y en el ERP S/ 259.80");
+  await expect(about(lost)).toContainText("Todavía no llega al ERP");
+  await expect(about(lost).getByRole("link")).toHaveCount(0);
+  const totals = rows(page).filter({ hasText: "no coinciden" }).first();
+  await expect(totals).toContainText("3 ventas");
+
+  await about(other).getByRole("link").click();
+  await expect(page).toHaveURL(/registers\/[0-9a-f-]{36}$/);
+  await page.goBack();
+  await page.getByLabel("Hasta").fill("01/01/2020");
+  await page.getByLabel("Hasta").press("Enter");
+  await expect(page.getByText("No hay resultados")).toBeVisible();
+  await page.getByLabel("Desde").fill("01/10/2019");
+  await page.getByLabel("Desde").press("Enter");
+  await expect(page.getByText("Elige como máximo 31 días.")).toBeVisible();
+});
+
+test("the daily check is quiet when they are the same, and says so when TicketYa does not answer", async ({
+  page,
+  tenant,
+}, { config }) => {
+  const { sale } = await setUp(tenant, await addTicketyaStores(config, tenant, ["Tienda Centro", "Tienda Nueva"]));
+  const same = sale({ issuedAt: new Date(Date.now() - 2 * 3_600_000).toISOString() });
+  await receive(tenant.id, [same]);
+  await sellInTicketYa(config, tenant, [same]);
+  await page.goto(PATH);
+  await expect(rows(page)).toHaveCount(1);
+  await page.getByRole("link", { name: "Cuadre con las cajas" }).click();
+  await expect(page.getByText("Todas las ventas coinciden.")).toBeVisible();
+  await expect(rows(page).first()).toContainText("Coincide");
+  await expect(page.getByText(/no coincide/)).toHaveCount(0);
+
+  await page.route("**/register-sales/differences*", (route) =>
+    route.fulfill({ status: 503, json: { error: "No pudimos leer las ventas de tus cajas." } }),
+  );
+  await page.reload();
+  await expect(page.getByText("No pudimos leer las ventas de tus cajas.")).toBeVisible();
+});
+
+test("the daily check tells what is on its way, and what is in no branch when one is chosen", async ({ page, tenant }, {
+  config,
+}) => {
+  const stores = await addTicketyaStores(config, tenant, ["Tienda Centro", "Tienda Nueva"]);
+  const { sale, nueva } = await setUp(tenant, stores);
+  const issuedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+  const [onItsWay, lost] = [sale({ issuedAt }), sale({ issuedAt, ...nueva })];
+  await sellInTicketYa(config, tenant, [
+    { ...onItsWay, confirmed: false, recent: true },
+    { ...lost, confirmed: false },
+  ]);
+  await page.goto(`${PATH}/differences`);
+  const branch = page.getByLabel("Sucursal", { exact: true });
+  await branch.selectOption({ label: "Todas las sucursales" });
+  await expect(page.getByRole("region", { name: "1 venta no coincide" }).getByRole("listitem")).toHaveCount(1);
+
+  await branch.selectOption({ label: "Centro" });
+  await expect(page.getByText("1 venta no coincide, de tiendas sin sucursal")).toBeVisible();
+  await expect(page.getByText(/Tienes 1 venta en proceso/)).toBeVisible();
+  await expect(rows(page).first()).toContainText("1 venta en proceso");
+  await expect(page.getByText("Todas las ventas coinciden.")).toHaveCount(0);
+
+  // Without any sale of its own, a branch says it too.
+  await branch.selectOption({ label: "Norte" });
+  await expect(page.getByText("Sin ventas en los últimos 7 días")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Enlazar la tienda" })).toHaveAttribute("href", "/settings/branches");
+  await page.getByRole("link", { name: "Ventas de cajas", exact: true }).last().click();
+  await expect(page.getByText("1 venta no coincide, de tiendas sin sucursal")).toBeVisible();
 });
 
 test("a document that SUNAT rejects is issued again, and a void at the register ends with its credit note", async ({

@@ -96,6 +96,13 @@ pause with its own button. What they say is in `src/lib/guide-sending.ts`, becau
 The owner voids or closes one from its page or from that list (`CloseGuide`, with the rules in `src/lib/close-guide.ts`), and its
 goods come back to the stock. The void itself is done in SUNAT's portal.
 
+### Register sales against TicketYa
+
+`/sales/registers/differences` compares each sale of the registers with the one of the ERP, by day
+(`GET /register-sales/differences`). What each difference means and what to do is in
+`src/lib/register-sale-differences.ts`. The list of register sales shows a notice when there is any in the last 7 days.
+A sale on its way is not a difference: its day says so instead of "Coincide".
+
 ### Issuing documents
 
 `/sales/new` keeps what is being written and what was sent in `useIssuing` (`src/components/sales/use-issuing.ts`), outside
