@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { inSnapshot } from "../lib/transaction";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
@@ -26,9 +27,9 @@ export const registerSaleRoutes = new Hono<AppEnv>()
   })
   .get("/:id", validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
-    const body: RegisterSaleResponse = {
-      sale: await getRegisterSale(c.get("db"), c.get("tenantId"), c.get("branches"), id),
-    };
+    // At one moment: a sale that arrives meanwhile would be half shown.
+    const sale = await inSnapshot(c.get("db"), (tx) => getRegisterSale(tx, c.get("tenantId"), c.get("branches"), id));
+    const body: RegisterSaleResponse = { sale };
     return c.json(body);
   })
   .post("/:id/retry", requireRole("sales"), validate("param", idParamSchema), async (c) => {

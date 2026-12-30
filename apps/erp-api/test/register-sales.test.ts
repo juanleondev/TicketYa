@@ -389,13 +389,32 @@ describe("reading and retrying", () => {
     const { series } = settled.data;
     expect(await list({ number: `${series}-2` })).toEqual([2]);
     expect(await list({ number: "ZZ99" })).toEqual([]);
-    expect(await list({ branchId: centro })).toEqual([4, 2, 1]);
+    expect(await list({ branchId: centro })).toEqual([5, 4, 2, 1]);
     // Of no branch yet: only for who reads all of them.
-    expect(await list({}, only(centro))).toEqual([4, 2, 1]);
+    expect(await list({}, only(centro))).toEqual([5, 4, 2, 1]);
     expect((await listRegisterSales(db, tenantId, everywhere, { page: 2, pageSize: 2 })).sales).toMatchObject([
       { number: 3, status: "waiting", waitingReason: "no_branch", branchId: null, total: "1.00" },
       { number: 2, status: "to_invoice", waitingReason: null, branchId: centro, needsReview: true },
     ]);
+  });
+
+  it("puts the void sales of a store in its branch when it is linked", async () => {
+    const { tenantId, norte, drill, sale, voidOf, receive, movements, change, store } = await setUp();
+    const line = { productId: drill, quantity: 1, unitPrice: 100 };
+    const voided = sale([line], { ...store("store-new"), number: 1 });
+    const early = sale([line], { ...store("store-new"), number: 2 });
+    for (const message of [voided, voidOf(voided), voidOf(early)]) await receive(message);
+    const seen = async () => (await listRegisterSales(db, tenantId, only(norte), page)).sales;
+    expect(await seen()).toEqual([]);
+    await change(norte, { storeId: "store-new" });
+    await settleWaitingSales(db, tenantId);
+    expect((await seen()).map(({ number, status }) => [number, status])).toEqual([
+      [2, "awaiting_sale"],
+      [1, "voided"],
+    ]);
+    await receive(early);
+    expect((await seen()).map(({ status }) => status)).toEqual(["voided", "voided"]);
+    expect(await movements()).toEqual([]);
   });
 
   it("gives a sale whole, as TicketYa sent it", async () => {

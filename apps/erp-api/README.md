@@ -356,7 +356,8 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
 - A line without a product of the ERP has a `problem`: `free_text`, `other_catalog` or `unknown_product`, and moves no stock. The
   others move anyway, except services, which have a product and no `problem` but no stock either.
 - The whole message, with the customer and the payments, is in the ledger `ticketya_message`.
-- A sale without a branch is only for who reads every branch: nobody else knows if it is theirs.
+- A sale without a branch is only for who reads every branch: nobody else knows if it is theirs. Linking its store gives it one,
+  also when it was voided meanwhile.
 - Nothing that changed since the sale stops it: stock below zero, a deleted product or a closed branch.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
