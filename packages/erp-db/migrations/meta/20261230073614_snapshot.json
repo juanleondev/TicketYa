@@ -1,6 +1,6 @@
 {
-  "id": "46d4eddc-4ecb-4cc1-a968-c48f2e95abbb",
-  "prevId": "860567d0-6c16-4fa8-aa26-0b4582a3405a",
+  "id": "4c4742fe-906d-42e5-9a51-5eb4c1c53963",
+  "prevId": "a6b2e37e-f88e-4b52-bb15-33f28aded119",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -101,9 +101,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "audit_log_tenant_idx": {
           "name": "audit_log_tenant_idx",
@@ -122,24 +122,24 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "audit_log_tenant_id_company_tenant_id_fk": {
           "name": "audit_log_tenant_id_company_tenant_id_fk",
           "tableFrom": "audit_log",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -246,16 +246,16 @@
             },
             {
               "expression": "lower(\"name\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"branch\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "branch_establishment_idx": {
           "name": "branch_establishment_idx",
@@ -274,10 +274,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"branch\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "branch_store_idx": {
           "name": "branch_store_idx",
@@ -296,36 +296,36 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"branch\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "branch_tenant_id_company_tenant_id_fk": {
           "name": "branch_tenant_id_company_tenant_id_fk",
           "tableFrom": "branch",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "branch_tenant_id_key": {
           "name": "branch_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -428,16 +428,16 @@
             },
             {
               "expression": "lower(\"name\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"warehouse\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "warehouse_default_idx": {
           "name": "warehouse_default_idx",
@@ -456,51 +456,51 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"warehouse\".\"is_default\" and \"warehouse\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "warehouse_tenant_id_company_tenant_id_fk": {
           "name": "warehouse_tenant_id_company_tenant_id_fk",
           "tableFrom": "warehouse",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "warehouse_branch_fk": {
           "name": "warehouse_branch_fk",
           "tableFrom": "warehouse",
+          "tableTo": "branch",
           "columnsFrom": [
             "tenant_id",
             "branch_id"
           ],
-          "tableTo": "branch",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "warehouse_tenant_id_key": {
           "name": "warehouse_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -592,18 +592,18 @@
       "uniqueConstraints": {
         "company_tenant_key": {
           "name": "company_tenant_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "company_tenant_id_key": {
           "name": "company_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -686,25 +686,25 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"company_logo\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "company_logo_tenant_id_company_tenant_id_fk": {
           "name": "company_logo_tenant_id_company_tenant_id_fk",
           "tableFrom": "company_logo",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -817,9 +817,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "document_series_active_idx": {
           "name": "document_series_active_idx",
@@ -844,51 +844,51 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"document_series\".\"active\" and \"document_series\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "document_series_tenant_id_company_tenant_id_fk": {
           "name": "document_series_tenant_id_company_tenant_id_fk",
           "tableFrom": "document_series",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "document_series_branch_fk": {
           "name": "document_series_branch_fk",
           "tableFrom": "document_series",
+          "tableTo": "branch",
           "columnsFrom": [
             "tenant_id",
             "branch_id"
           ],
-          "tableTo": "branch",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "document_series_tenant_id_key": {
           "name": "document_series_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -999,36 +999,36 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"exchange_rate\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "exchange_rate_tenant_id_company_tenant_id_fk": {
           "name": "exchange_rate_tenant_id_company_tenant_id_fk",
           "tableFrom": "exchange_rate",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "exchange_rate_tenant_id_key": {
           "name": "exchange_rate_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1111,9 +1111,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -1196,25 +1196,25 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"igv_rate\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "igv_rate_tenant_id_company_tenant_id_fk": {
           "name": "igv_rate_tenant_id_company_tenant_id_fk",
           "tableFrom": "igv_rate",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1412,10 +1412,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"party\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "party_name_idx": {
           "name": "party_name_idx",
@@ -1428,8 +1428,8 @@
             },
             {
               "expression": "\"name\" collate \"es-x-icu\"",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             },
             {
@@ -1440,35 +1440,35 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "party_tenant_id_company_tenant_id_fk": {
           "name": "party_tenant_id_company_tenant_id_fk",
           "tableFrom": "party",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "party_tenant_id_key": {
           "name": "party_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1593,50 +1593,50 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "party_address_tenant_id_company_tenant_id_fk": {
           "name": "party_address_tenant_id_company_tenant_id_fk",
           "tableFrom": "party_address",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "party_address_party_fk": {
           "name": "party_address_party_fk",
           "tableFrom": "party_address",
+          "tableTo": "party",
           "columnsFrom": [
             "tenant_id",
             "party_id"
           ],
-          "tableTo": "party",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "party_address_tenant_id_key": {
           "name": "party_address_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -1819,9 +1819,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "product_sku_idx": {
           "name": "product_sku_idx",
@@ -1834,16 +1834,16 @@
             },
             {
               "expression": "lower(\"sku\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"product\".\"active\" and \"product\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "product_barcode_idx": {
           "name": "product_barcode_idx",
@@ -1856,16 +1856,16 @@
             },
             {
               "expression": "lower(\"barcode\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"product\".\"active\" and \"product\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "product_name_idx": {
           "name": "product_name_idx",
@@ -1878,8 +1878,8 @@
             },
             {
               "expression": "\"name\" collate \"es-x-icu\"",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             },
             {
@@ -1890,110 +1890,110 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "product_tenant_id_company_tenant_id_fk": {
           "name": "product_tenant_id_company_tenant_id_fk",
           "tableFrom": "product",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "product_family_fk": {
           "name": "product_family_fk",
           "tableFrom": "product",
+          "tableTo": "product_family",
           "columnsFrom": [
             "tenant_id",
             "family_id"
           ],
-          "tableTo": "product_family",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "product_group_fk": {
           "name": "product_group_fk",
           "tableFrom": "product",
+          "tableTo": "product_group",
           "columnsFrom": [
             "tenant_id",
             "group_id"
           ],
-          "tableTo": "product_group",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "product_brand_fk": {
           "name": "product_brand_fk",
           "tableFrom": "product",
+          "tableTo": "brand",
           "columnsFrom": [
             "tenant_id",
             "brand_id"
           ],
-          "tableTo": "brand",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "product_unit_fk": {
           "name": "product_unit_fk",
           "tableFrom": "product",
+          "tableTo": "unit",
           "columnsFrom": [
             "tenant_id",
             "unit_id"
           ],
-          "tableTo": "unit",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "product_supplier_fk": {
           "name": "product_supplier_fk",
           "tableFrom": "product",
+          "tableTo": "party",
           "columnsFrom": [
             "tenant_id",
             "supplier_id"
           ],
-          "tableTo": "party",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "product_tenant_id_key": {
           "name": "product_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2086,42 +2086,42 @@
             },
             {
               "expression": "lower(\"name\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"brand\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "brand_tenant_id_company_tenant_id_fk": {
           "name": "brand_tenant_id_company_tenant_id_fk",
           "tableFrom": "brand",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "brand_tenant_id_key": {
           "name": "brand_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2189,42 +2189,42 @@
             },
             {
               "expression": "lower(\"name\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"product_family\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "product_family_tenant_id_company_tenant_id_fk": {
           "name": "product_family_tenant_id_company_tenant_id_fk",
           "tableFrom": "product_family",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "product_family_tenant_id_key": {
           "name": "product_family_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2304,57 +2304,57 @@
             },
             {
               "expression": "lower(\"name\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"product_group\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "product_group_tenant_id_company_tenant_id_fk": {
           "name": "product_group_tenant_id_company_tenant_id_fk",
           "tableFrom": "product_group",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "product_group_family_fk": {
           "name": "product_group_family_fk",
           "tableFrom": "product_group",
+          "tableTo": "product_family",
           "columnsFrom": [
             "tenant_id",
             "family_id"
           ],
-          "tableTo": "product_family",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "product_group_tenant_id_key": {
           "name": "product_group_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2428,42 +2428,42 @@
             },
             {
               "expression": "lower(\"name\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"unit\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "unit_tenant_id_company_tenant_id_fk": {
           "name": "unit_tenant_id_company_tenant_id_fk",
           "tableFrom": "unit",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "unit_tenant_id_key": {
           "name": "unit_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -2666,6 +2666,20 @@
           "notNull": true,
           "default": "'pending'"
         },
+        "send_next_at": {
+          "name": "send_next_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "now()"
+        },
+        "send_tries": {
+          "name": "send_tries",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp (3) with time zone",
@@ -2705,9 +2719,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "sales_document_customer_idx": {
           "name": "sales_document_customer_idx",
@@ -2726,9 +2740,25 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
+        },
+        "sales_document_send_idx": {
+          "name": "sales_document_send_idx",
+          "columns": [
+            {
+              "expression": "send_next_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"sales_document\".\"send_next_at\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "sales_document_unresolved_idx": {
           "name": "sales_document_unresolved_idx",
@@ -2753,81 +2783,81 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"sales_document\".\"status\" in ('pending', 'sending', 'processing', 'unknown', 'needs_fix', 'conflict')",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "sales_document_tenant_id_company_tenant_id_fk": {
           "name": "sales_document_tenant_id_company_tenant_id_fk",
           "tableFrom": "sales_document",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "sales_document_branch_fk": {
           "name": "sales_document_branch_fk",
           "tableFrom": "sales_document",
+          "tableTo": "branch",
           "columnsFrom": [
             "tenant_id",
             "branch_id"
           ],
-          "tableTo": "branch",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "sales_document_series_fk": {
           "name": "sales_document_series_fk",
           "tableFrom": "sales_document",
+          "tableTo": "document_series",
           "columnsFrom": [
             "tenant_id",
             "series_id"
           ],
-          "tableTo": "document_series",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "sales_document_customer_fk": {
           "name": "sales_document_customer_fk",
           "tableFrom": "sales_document",
+          "tableTo": "party",
           "columnsFrom": [
             "tenant_id",
             "customer_id"
           ],
-          "tableTo": "party",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "sales_document_tenant_id_key": {
           "name": "sales_document_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -3004,9 +3034,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "sales_document_line_product_idx": {
           "name": "sales_document_line_product_idx",
@@ -3025,65 +3055,65 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "sales_document_line_tenant_id_company_tenant_id_fk": {
           "name": "sales_document_line_tenant_id_company_tenant_id_fk",
           "tableFrom": "sales_document_line",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "sales_document_line_document_fk": {
           "name": "sales_document_line_document_fk",
           "tableFrom": "sales_document_line",
+          "tableTo": "sales_document",
           "columnsFrom": [
             "tenant_id",
             "document_id"
           ],
-          "tableTo": "sales_document",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "sales_document_line_product_fk": {
           "name": "sales_document_line_product_fk",
           "tableFrom": "sales_document_line",
+          "tableTo": "product",
           "columnsFrom": [
             "tenant_id",
             "product_id"
           ],
-          "tableTo": "product",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "sales_document_line_tenant_id_key": {
           "name": "sales_document_line_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -3180,9 +3210,9 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "stock_balance_warehouse_idx": {
           "name": "stock_balance_warehouse_idx",
@@ -3201,54 +3231,54 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "stock_balance_tenant_id_company_tenant_id_fk": {
           "name": "stock_balance_tenant_id_company_tenant_id_fk",
           "tableFrom": "stock_balance",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "stock_balance_product_fk": {
           "name": "stock_balance_product_fk",
           "tableFrom": "stock_balance",
+          "tableTo": "product",
           "columnsFrom": [
             "tenant_id",
             "product_id"
           ],
-          "tableTo": "product",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "stock_balance_warehouse_fk": {
           "name": "stock_balance_warehouse_fk",
           "tableFrom": "stock_balance",
+          "tableTo": "warehouse",
           "columnsFrom": [
             "tenant_id",
             "warehouse_id"
           ],
-          "tableTo": "warehouse",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3408,9 +3438,42 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
+        },
+        "stock_movement_created_idx": {
+          "name": "stock_movement_created_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sequence",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "stock_movement_source_idx": {
           "name": "stock_movement_source_idx",
@@ -3447,10 +3510,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"stock_movement\".\"reverses_id\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         },
         "stock_movement_reverses_idx": {
           "name": "stock_movement_reverses_idx",
@@ -3469,80 +3532,80 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "stock_movement_tenant_id_company_tenant_id_fk": {
           "name": "stock_movement_tenant_id_company_tenant_id_fk",
           "tableFrom": "stock_movement",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "stock_movement_product_fk": {
           "name": "stock_movement_product_fk",
           "tableFrom": "stock_movement",
+          "tableTo": "product",
           "columnsFrom": [
             "tenant_id",
             "product_id"
           ],
-          "tableTo": "product",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "stock_movement_warehouse_fk": {
           "name": "stock_movement_warehouse_fk",
           "tableFrom": "stock_movement",
+          "tableTo": "warehouse",
           "columnsFrom": [
             "tenant_id",
             "warehouse_id"
           ],
-          "tableTo": "warehouse",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "stock_movement_reverses_fk": {
           "name": "stock_movement_reverses_fk",
           "tableFrom": "stock_movement",
+          "tableTo": "stock_movement",
           "columnsFrom": [
             "tenant_id",
             "reverses_id"
           ],
-          "tableTo": "stock_movement",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "stock_movement_tenant_id_key": {
           "name": "stock_movement_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -3657,36 +3720,36 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"sunat_account\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "sunat_account_tenant_id_company_tenant_id_fk": {
           "name": "sunat_account_tenant_id_company_tenant_id_fk",
           "tableFrom": "sunat_account",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "sunat_account_tenant_id_key": {
           "name": "sunat_account_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -3694,6 +3757,625 @@
         "sunat_account_secrets_check": {
           "name": "sunat_account_secrets_check",
           "value": "octet_length(\"sunat_account\".\"secrets\") <= 65536"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sunat_answer": {
+      "name": "sunat_answer",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempt_id": {
+          "name": "attempt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "detail": {
+          "name": "detail",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "receipt_name": {
+          "name": "receipt_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "receipt": {
+          "name": "receipt",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sunat_answer_attempt_idx": {
+          "name": "sunat_answer_attempt_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "attempt_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sunat_answer_tenant_id_company_tenant_id_fk": {
+          "name": "sunat_answer_tenant_id_company_tenant_id_fk",
+          "tableFrom": "sunat_answer",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_answer_attempt_fk": {
+          "name": "sunat_answer_attempt_fk",
+          "tableFrom": "sunat_answer",
+          "tableTo": "sunat_attempt",
+          "columnsFrom": [
+            "tenant_id",
+            "attempt_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "sunat_answer_receipt_check": {
+          "name": "sunat_answer_receipt_check",
+          "value": "(\"sunat_answer\".\"receipt\" is null) = (\"sunat_answer\".\"receipt_name\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sunat_attempt": {
+      "name": "sunat_attempt",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "file_id": {
+          "name": "file_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sunat_attempt_document_idx": {
+          "name": "sunat_attempt_document_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sunat_attempt_tenant_id_company_tenant_id_fk": {
+          "name": "sunat_attempt_tenant_id_company_tenant_id_fk",
+          "tableFrom": "sunat_attempt",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_attempt_document_fk": {
+          "name": "sunat_attempt_document_fk",
+          "tableFrom": "sunat_attempt",
+          "tableTo": "sales_document",
+          "columnsFrom": [
+            "tenant_id",
+            "document_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_attempt_file_fk": {
+          "name": "sunat_attempt_file_fk",
+          "tableFrom": "sunat_attempt",
+          "tableTo": "sunat_file",
+          "columnsFrom": [
+            "tenant_id",
+            "file_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sunat_attempt_tenant_id_key": {
+          "name": "sunat_attempt_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "sunat_attempt_kind_check": {
+          "name": "sunat_attempt_kind_check",
+          "value": "\"sunat_attempt\".\"kind\" in ('send', 'lookup')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sunat_fake": {
+      "name": "sunat_fake",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sunat_fake_key_idx": {
+          "name": "sunat_fake_key_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sunat_fake_tenant_id_company_tenant_id_fk": {
+          "name": "sunat_fake_tenant_id_company_tenant_id_fk",
+          "tableFrom": "sunat_fake",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.sunat_file": {
+      "name": "sunat_file",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "file_name": {
+          "name": "file_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "xml": {
+          "name": "xml",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hash": {
+          "name": "hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sunat_file_document_idx": {
+          "name": "sunat_file_document_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sunat_file_tenant_id_company_tenant_id_fk": {
+          "name": "sunat_file_tenant_id_company_tenant_id_fk",
+          "tableFrom": "sunat_file",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_file_document_fk": {
+          "name": "sunat_file_document_fk",
+          "tableFrom": "sunat_file",
+          "tableTo": "sales_document",
+          "columnsFrom": [
+            "tenant_id",
+            "document_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_file_account_fk": {
+          "name": "sunat_file_account_fk",
+          "tableFrom": "sunat_file",
+          "tableTo": "sunat_account",
+          "columnsFrom": [
+            "tenant_id",
+            "account_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sunat_file_tenant_id_key": {
+          "name": "sunat_file_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.sunat_pause": {
+      "name": "sunat_pause",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issues": {
+          "name": "issues",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resumed_at": {
+          "name": "resumed_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "resumed_by": {
+          "name": "resumed_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sunat_pause_current_idx": {
+          "name": "sunat_pause_current_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"sunat_pause\".\"resumed_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sunat_pause_tenant_id_company_tenant_id_fk": {
+          "name": "sunat_pause_tenant_id_company_tenant_id_fk",
+          "tableFrom": "sunat_pause",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_pause_document_fk": {
+          "name": "sunat_pause_document_fk",
+          "tableFrom": "sunat_pause",
+          "tableTo": "sales_document",
+          "columnsFrom": [
+            "tenant_id",
+            "document_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "sunat_pause_resumed_check": {
+          "name": "sunat_pause_resumed_check",
+          "value": "(\"sunat_pause\".\"resumed_at\" is null) = (\"sunat_pause\".\"resumed_by\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -3778,36 +4460,36 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"user_access\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "user_access_tenant_id_company_tenant_id_fk": {
           "name": "user_access_tenant_id_company_tenant_id_fk",
           "tableFrom": "user_access",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "user_access_tenant_id_key": {
           "name": "user_access_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -3898,66 +4580,66 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"user_branch\".\"deleted_at\" is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "user_branch_tenant_id_company_tenant_id_fk": {
           "name": "user_branch_tenant_id_company_tenant_id_fk",
           "tableFrom": "user_branch",
+          "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
           ],
-          "tableTo": "company",
           "columnsTo": [
             "tenant_id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "user_branch_access_fk": {
           "name": "user_branch_access_fk",
           "tableFrom": "user_branch",
+          "tableTo": "user_access",
           "columnsFrom": [
             "tenant_id",
             "user_access_id"
           ],
-          "tableTo": "user_access",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         },
         "user_branch_branch_fk": {
           "name": "user_branch_branch_fk",
           "tableFrom": "user_branch",
+          "tableTo": "branch",
           "columnsFrom": [
             "tenant_id",
             "branch_id"
           ],
-          "tableTo": "branch",
           "columnsTo": [
             "tenant_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "restrict"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "user_branch_tenant_id_key": {
           "name": "user_branch_tenant_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {},
@@ -3967,10 +4649,10 @@
   },
   "enums": {},
   "schemas": {},
-  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
+  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},

@@ -432,7 +432,7 @@ resources, fills the placeholders of the `preview` env in both
 
 A pull request that touches the ERP or `packages/contracts` also gets an ERP
 (the same workflow, after TicketYa's): Workers `ticketya-erp-*-pr-<n>`, a
-Hyperdrive configuration `ticketya-erp-pr-<n>` and a Neon branch `pr-<n>` of the
+Hyperdrive configuration `ticketya-erp-pr-<n>`, a queue `ticketya-erp-sends-pr-<n>` and a Neon branch `pr-<n>` of the
 staging database, with its data. Every push copies staging again, so the preview
 always shows what the merge will do to it and never keeps what was entered
 before. All are deleted when the pull request is closed. Neon Free allows 10

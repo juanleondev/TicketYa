@@ -44,6 +44,14 @@ export const BUSY_CODES = new Set(["40P01", "40001", "55P03"]);
 /** Values that passed the schema but do not fit the column: too long, out of range, bad UUID, NUL, bad date. */
 const BAD_VALUE_CODES = new Set(["22001", "22003", "22P02", "22021", "22P05", "22007", "22008", "22009"]);
 
+/** For the log. Drizzle's message has the query parameters and Postgres' detail has the row, so neither goes there. */
+export function describeError(error: unknown): string {
+  const postgres = postgresError(error);
+  if (postgres) return `Postgres ${postgres.code} ${postgres.constraint ?? ""}`;
+  const cause = error instanceof Error ? (error.cause ?? error) : error;
+  return cause instanceof Error ? (cause.stack ?? cause.name) : "unknown error";
+}
+
 export function handleError(error: Error, c: Context): Response {
   if (error instanceof ApiError) return c.json({ error: error.message }, error.status);
   if (error instanceof HTTPException) return c.json({ error: "Datos inválidos." }, error.status);

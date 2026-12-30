@@ -1,9 +1,7 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, customType, pgTable, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
-import { id, instant, softDelete, timestamps } from "./columns";
+import { boolean, check, pgTable, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
+import { bytea, id, instant, softDelete, timestamps } from "./columns";
 import { tenantId } from "./tenant";
-
-const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
 
 /**
  * What a business signs and sends to SUNAT with. A change adds a row and soft-deletes the previous
