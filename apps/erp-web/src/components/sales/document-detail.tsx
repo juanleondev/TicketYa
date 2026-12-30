@@ -21,12 +21,14 @@ import { fetchAllRows } from "@/lib/list";
 import { DOC_TYPES } from "@/lib/parties";
 import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
+import { mayVoid } from "@/lib/sales-void";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
 import { FirstDelivery } from "./deliveries";
 import { DocumentSending } from "./document-sending";
 import { PrintDocument } from "./print-document";
 import { StatusBadge } from "./status-badge";
 import { nameOfUser, useUserNames } from "./user-names";
+import { VoidLimit, VoidProgress, VoidSale } from "./void-sale";
 
 const LOADING = <Skeleton className="h-64 w-full" role="status" aria-label="Cargando" />;
 
@@ -70,7 +72,7 @@ export function DocumentDetail({ id }: { id: string }) {
 }
 
 function Detail({ document }: { document: SalesDocument }) {
-  const { api } = useWorkspace();
+  const { api, session } = useWorkspace();
   const users = useUserNames();
   const places = useQuery(placesQuery(api));
   const { customer, currency, credits, payment } = document;
@@ -84,6 +86,7 @@ function Detail({ document }: { document: SalesDocument }) {
           <>
             <StatusBadge status={document.status} />
             <PrintDocument document={document} />
+            <VoidSale document={document} />
           </>
         }
       />
@@ -92,6 +95,10 @@ function Detail({ document }: { document: SalesDocument }) {
           <Section title="Productos" description="Los precios incluyen IGV.">
             <Lines document={document} money={money} />
           </Section>
+          {document.void ? (
+            // Another request starts again: nothing of the one before.
+            <VoidProgress key={document.void.requestedAt} document={document} asked={document.void} />
+          ) : null}
           <DocumentSending document={document} />
           <StockMoves document={document} />
         </div>
@@ -123,6 +130,11 @@ function Detail({ document }: { document: SalesDocument }) {
               <Row label="Entregado">
                 <FirstDelivery id={document.id} />
               </Row>
+              {mayVoid(session, document) ? (
+                <Row label="Se puede anular">
+                  <VoidLimit document={document} />
+                </Row>
+              ) : null}
               {Date.parse(document.issuedAt) - Date.parse(document.soldAt) >= 60_000 ? (
                 <Row label="Vendido">{formatLimaDateTime(document.soldAt)}</Row>
               ) : null}
