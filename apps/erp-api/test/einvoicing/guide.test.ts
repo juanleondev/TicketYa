@@ -33,6 +33,11 @@ describe("XML of a guide", () => {
     expect(hasValidSignature(xml.replace("Taladro", "Martillo"))).toBe(false);
   });
 
+  it("keeps a long address whole", () => {
+    const address = `AV. ${"LARGA ".repeat(45)}123`;
+    expect(build(guide({ destination: { ...guide().destination, address } })).xml).toContain(address);
+  });
+
   it("asks nothing about a car or a motorcycle", () => {
     const { xml } = build(guide({ transport: { kind: "private_light", startDate: "2026-12-30" } }));
     expect(xml).toContain("SUNAT_Envio_IndicadorTrasladoVehiculoM1L");
@@ -48,6 +53,7 @@ describe("XML of a guide", () => {
 });
 
 describe("checks of a guide", () => {
+  const related = { type: "factura", series: "F001", number: 1 } as const;
   const privately = guide().transport as Extract<GuideRequestInput["transport"], { kind: "private" }>;
   const carrier = (changes: { ruc: string }) => ({
     ...publicTransport,
@@ -91,6 +97,17 @@ describe("checks of a guide", () => {
     ["no packages", guide({ packages: 0 }), "packages"],
     ["no goods", guide({ lines: [] }), "lines"],
     ["a line without quantity", guide({ lines: [{ ...guideLine, quantity: "0" }] }), "lines.0.quantity"],
+    ["the same factura twice", guide({ relatedDocuments: [related, related] }), "relatedDocuments.1.series"],
+    [
+      "a factura with the series of a boleta",
+      guide({ relatedDocuments: [{ ...related, series: "B001" }] }),
+      "relatedDocuments.0.series",
+    ],
+    [
+      "a recipient with a name too long",
+      guide({ recipient: { ...guide().recipient, name: "A".repeat(251) } }),
+      "recipient.name",
+    ],
     ["a series of a factura", guide({ series: "F001" }), "series"],
   ])("refuses %s", (_name, request, path) => {
     const wrong = guideRequestSchema.safeParse(request).error?.issues.map((issue) => issue.path.join("."));
@@ -146,6 +163,13 @@ describe("fake service of guides", () => {
     provider.next("rejected");
     expect(await send(provider, guide({ number: 2 }))).toMatchObject({ kind: "rejected" });
     expect(await send(provider, guide({ number: 2 }))).toMatchObject({ kind: "already_registered", invalid: true });
+  });
+
+  it("gives an answer when the guide that got none is sent again", async () => {
+    const provider = new FakeGuideProvider();
+    const request = guide({ note: "[sunat:timeout_after_accepting]" });
+    expect(await send(provider, request)).toMatchObject({ kind: "unknown" });
+    expect(await send(provider, request)).toMatchObject({ kind: "already_registered", invalid: false });
   });
 
   it("refuses wrong data before sending", async () => {

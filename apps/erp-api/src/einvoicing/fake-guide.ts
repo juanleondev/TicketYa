@@ -62,7 +62,8 @@ export class FakeGuideProvider implements GuideProvider {
       if (scenario === "conflict") return { state: "accepted", hash: "another guide" };
       return { state: scenario === "rejected" || scenario === "bad_certificate" ? "rejected" : "accepted", hash };
     });
-    if (scenario === "timeout_after_accepting") return { kind: "unknown", issues: [TIMEOUT] };
+    // Only the first time: sent again, SUNAT already has it.
+    if (scenario === "timeout_after_accepting" && !known) return { kind: "unknown", issues: [TIMEOUT] };
 
     const ticket = crypto.randomUUID();
     await updateJson<Ticket>(this.store, `ticket-${ticket}`, () => ({

@@ -17,11 +17,14 @@ import {
   unitAmountSchema,
 } from "./request";
 
+/** Shorter than in a factura. */
+const NAME_MAX = 250;
+
 const positive = (value: string) => !decimal(value).eq("0");
 
 const placeSchema = z.object({
   ubigeo: ubigeoSchema,
-  address: cutTextSchema(200),
+  address: cutTextSchema(500),
   /** Code of the branch in the company's RUC, when the place is one of its branches. */
   establishmentCode: z
     .string()
@@ -36,8 +39,8 @@ const driverSchema = z
   .object({
     idType: z.enum(["dni", "ce", "passport"]),
     idNumber: z.string(),
-    firstNames: textSchema(250),
-    lastNames: textSchema(250),
+    firstNames: textSchema(NAME_MAX),
+    lastNames: textSchema(NAME_MAX),
     licence: z.string().regex(/^(?!0+$)[A-Z0-9]{9,10}$/),
   })
   .refine(({ idType, idNumber }) => (idType === "dni" ? /^\d{8}$/ : /^[A-Z0-9]{4,12}$/).test(idNumber), {
@@ -56,7 +59,7 @@ const transportSchema = z.discriminatedUnion("kind", [
     handoverDate: z.iso.date(),
     carrier: z.object({
       ruc: rucSchema,
-      name: textSchema(250),
+      name: textSchema(NAME_MAX),
       /** Its registration at the Ministry of Transport. */
       mtcNumber: z
         .string()
@@ -80,14 +83,14 @@ const lineSchema = z.object({
 
 export const guideRequestSchema = z
   .object({
-    issuer: issuerSchema,
+    issuer: issuerSchema.extend({ legalName: cutTextSchema(NAME_MAX) }),
     series: z.string().regex(/^T[0-9A-Z]{3}$/),
     number: numberSchema,
     /** In Lima. */
     issueDate: z.iso.date(),
     issueTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/),
     /** In a transfer between branches, the company itself. */
-    recipient: customerSchema,
+    recipient: customerSchema.safeExtend({ name: textSchema(NAME_MAX, 3) }),
     reason: z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("sale") }),
       z.object({ kind: z.literal("branch_transfer") }),
@@ -119,7 +122,7 @@ export const guideRequestSchema = z
     note: cutTextSchema(250).nullable(),
   })
   .superRefine((request, ctx) => {
-    const wrong = (path: string[], message: string) => ctx.addIssue({ code: "custom", path, message });
+    const wrong = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
     const { issuer, recipient, reason, transport, origin, destination, issueDate } = request;
 
     const toItself = recipient.idType === "ruc" && recipient.idNumber === issuer.ruc;
@@ -132,6 +135,16 @@ export const guideRequestSchema = z
       if (origin.establishmentCode && origin.establishmentCode === destination.establishmentCode) {
         wrong(["destination", "establishmentCode"], "Is the same branch");
       }
+    }
+
+    const seen = new Set<string>();
+    for (const [index, { type, series, number }] of request.relatedDocuments.entries()) {
+      const id = `${series}-${number}`;
+      const path = ["relatedDocuments", index, "series"];
+      const letter = type === "factura" ? "F" : "B";
+      if (!series.startsWith(letter)) wrong(path, `Must start with ${letter}`);
+      if (seen.has(id)) wrong(path, "Repeated document");
+      seen.add(id);
     }
 
     const [field, date] =
