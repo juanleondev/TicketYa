@@ -182,16 +182,31 @@ Rules:
   in the [README](../apps/erp-api/README.md) of the API); whoever calls it finds the doubtful ones before.
 - A sale line carries the ERP's product id (`product.external_id` in TicketYa). A line of a
   product that came from another source goes to the ERP's review list.
-- The catalog cursor must be safe with concurrent writes: in Postgres a change with a lower
-  version can commit after a higher one was read, and would be skipped. Take the version
-  under a lock on the tenant's row, or an equivalent.
+- **The catalog cursor is safe with concurrent writes.** In Postgres a change with a lower version can
+  commit after a higher one was read, and would be skipped. Each row keeps the transaction that changed
+  it last (`changed_xid`, written by a trigger). While an older transaction is still open, the ERP also
+  answers where to start the next time (`resumeFrom`), so some products come twice and none is lost.
+- **How TicketYa gets the catalog** (`ErpCatalog` in `apps/erp-api`, `erp-provider.ts` in `apps/api`).
+  Every question wakes Neon, which must sleep while the store is closed, so TicketYa does not poll. After
+  a change of a product, family, brand or unit, the ERP tells TicketYa (`catalogChanged`), and the next
+  cron (every 10 minutes, from 6:00 to 23:00 in Lima) asks for what changed. At 23:30, when the backup
+  wakes Neon anyway, it copies everything: that repairs a notice that was lost. After a failure the next
+  sync is a full one. A change made outside the API, such as a script, arrives with the nightly copy or
+  with "Sincronizar ahora".
+- Costs never leave the ERP: they are not in the contract, and a change of cost is not even a change of
+  the catalog. A product without a price, inactive or deleted is sent as not for sale.
+- A business has **one** source of its catalog. Choosing the ERP in Catálogo pauses the previous source
+  only once the ERP has answered with everything, and its products are soft-deleted when that copy ends.
+  What a paused source still had in the queue is dropped. Sale notes keep their own text and
+  prices, and still point to the old products.
 - A sale made at the register already happened: the ERP always accepts it, even if the
   balance goes negative. Blocking for lack of stock applies only to documents typed in the
   ERP.
 - **No call between the two APIs may be reachable from the Internet**, in either direction,
   including the catalog and stock feed. Both have a `workers.dev` URL and both web apps
   forward `/api/*`, so what one product calls on the other is a method of a named
-  `WorkerEntrypoint`, used only through the binding, never a Hono route.
+  `WorkerEntrypoint`, used only through the binding, never a Hono route. Each API binds to the other, so
+  the first deploy of an environment takes an extra step: see "ERP deploys" in the README.
 - Sale prices sent to the register have at most 2 decimals. The ERP rejects more when the
   price is saved, because the register would charge the rounded one.
 - The amounts of a sale come from TicketYa in céntimos and are **not recomputed**
@@ -236,7 +251,7 @@ These rules apply to every ERP pull request.
   - Every sale, void and link the ERP had confirmed since the backup **started** is received
     again.
   - Every document issued since then that SUNAT or TicketYa knows is back, with its effects.
-  - Status revisions and catalog versions never go back, or TicketYa would ignore the news.
+  - Status revisions never go back, or TicketYa would ignore the news. The catalog is copied again.
   - Users know from what time to enter their own work again, and which documents not to.
 - **Known limit for the owner to accept:** a daily backup can lose up to a day of what is
   typed only in the ERP, such as purchases, payments and counts. Neon's own history (6 hours
@@ -264,11 +279,12 @@ How it works (C), built in task A6:
    short-lived cookie with a random `state` and redirects to TicketYa's
    `/api/v1/erp/authorize?state=…`.
 2. TicketYa sends the browser to `/login?next=…` if needed, picks a business of the user that
-   has the ERP, the active one if possible (403 without any), stores the SHA-256 of a
+   has the ERP, the active one if possible (without any, it goes to the ERP's `/login?error=no-erp`,
+   which explains it), stores the SHA-256 of a
    random code (one use, 60 seconds, tied to the user, the tenant and the TicketYa session) and
    redirects to the ERP's `/api/auth/callback`.
    **The callback URL comes from configuration (`ERP_APP_URL`), never from the request.**
-3. The callback checks `state` against the cookie. `erp-api` redeems the code through the
+3. The callback checks `state` against the cookie. If it does not match, it starts over once. `erp-api` redeems the code through the
    service binding, and TicketYa returns a new ERP session token, storing only its hash.
 4. The token goes in a host-only cookie: `HttpOnly`, `Secure`, `SameSite=Lax`. This cookie and the
    `state` one have the `__Host-` prefix, and writes check `Origin`. Otherwise another Worker of
@@ -279,7 +295,10 @@ How it works (C), built in task A6:
    role counts from the next request. If it ever becomes slow, `resolveSession` is the one place to
    cache the answer, for 60 seconds at most.
 6. Signing out of either product ends both sessions: if the ERP only dropped its cookie, the next
-   person on that computer would be signed back in at step 1. The ERP session has no life of its
+   person on that computer would be signed back in at step 1. "Salir" in the ERP ends the TicketYa
+   session its own came from and then submits a form to TicketYa, which ends the one open in the
+   browser at that moment, if it is another. TicketYa accepts that form only from the ERP's `Origin`.
+   The ERP session has no life of its
    own: it works while the TicketYa session it came from does. Only TicketYa's pages extend that one, so
    someone who works only in the ERP signs in again every 7 days.
 

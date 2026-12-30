@@ -3,12 +3,15 @@ import type { Client } from "pg";
 /** Tables that change but have no soft delete, with the reason. Everything else is an entity or a ledger. */
 const NO_SOFT_DELETE: Record<string, string> = {
   idempotency_key: "written and completed inside one transaction, then never touched",
+  receivable: "never deleted: it is settled or reversed with its document, and its payments are a ledger",
   sales_document: "never deleted: it is voided or credited, and a trigger freezes it",
   stock_balance: "the sum of its movements, which are a ledger",
   stock_count: "it is cancelled, never deleted: it may have moved stock",
   stock_count_line: "part of its count, and cleared by setting its quantity to null",
   stock_transfer: "it is cancelled, never deleted: it moved stock",
   stock_transfer_line: "part of its transfer, which is never deleted",
+  sunat_fake: "what the fake SUNAT of development, tests and previews remembers",
+  sunat_pause: "it ends when someone resumes the sending, and the row stays",
 };
 
 /** Unique indexes of soft-deletable tables that also count deleted rows, because the value is never reused. */

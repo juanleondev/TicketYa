@@ -38,7 +38,7 @@ export function ExportButton<Row>({
   disabled,
 }: {
   fileName: string;
-  columns: readonly Column<Row>[];
+  columns: (filters: ListFilters) => readonly Column<Row>[];
   rowKey: (row: Row) => string;
   fetchPage: (query: ListQuery) => Promise<ListPage<Row>>;
   filters: ListFilters;
@@ -65,7 +65,7 @@ export function ExportButton<Row>({
       } catch (error) {
         return fail(error instanceof ListExportError ? error.message : apiErrorMessage(error));
       }
-      await download(fileName, columns, rows);
+      await download(fileName, columns(wanted), rows);
     } catch (error) {
       // A bug of ours: `apiErrorMessage` would blame the connection.
       console.error(error);
