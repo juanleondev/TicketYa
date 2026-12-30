@@ -1,0 +1,122 @@
+"use client";
+
+import type { AuditLogResponse } from "@ticketya/erp-api/schemas/audit-log";
+import { formatLimaDateTime, toLimaExcelSerial } from "@ticketya/shared";
+import { useCallback, useMemo } from "react";
+import { DataList } from "@/components/list/data-list";
+import { useWorkspace } from "@/components/shell/workspace";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { parseResponse } from "@/lib/api";
+import { describeAction, describeChanges, ENTITIES } from "@/lib/audit-log";
+import type { Column, ListQuery } from "@/lib/list";
+
+type Entry = AuditLogResponse["entries"][number];
+
+/** A deletion changes nothing else. Any other: saved again with the same data. */
+const noChanges = ({ action }: Entry) => (action.endsWith(".deleted") ? "Se eliminó" : "Sin cambios");
+
+const summary = (entry: Entry) =>
+  describeChanges(entry.before, entry.after)
+    .map((change) => `${change.field}: ${entry.before === null ? "" : `${change.before} → `}${change.after}`)
+    .join("; ") || noChanges(entry);
+
+export function AuditLogList() {
+  const { api, session } = useWorkspace();
+  const fetchPage = useCallback(
+    async (query: ListQuery) => {
+      const { entries, total } = await parseResponse(api["audit-log"].$get({ query }));
+      return { rows: entries, total };
+    },
+    [api],
+  );
+  const columns = useMemo((): Column<Entry>[] => {
+    const user = ({ userId }: Entry) => (userId === null ? "Sistema" : userId === session.user.id ? "Tú" : userId);
+    return [
+      {
+        header: "Fecha y hora",
+        cell: (entry) => <span className="tabular-nums">{formatLimaDateTime(entry.createdAt)}</span>,
+        excel: (entry) => ({ type: "date", value: toLimaExcelSerial(entry.createdAt) }),
+        width: 18,
+      },
+      // The file outlives the screen, so it never says "Tú".
+      { header: "Usuario", cell: user, excel: (entry) => entry.userId ?? "Sistema", width: 24 },
+      {
+        header: "Acción",
+        cell: (entry) => describeAction(entry.action, entry.entity),
+        excel: (entry) => describeAction(entry.action, entry.entity),
+        width: 24,
+      },
+      {
+        header: "Cambios",
+        cell: (entry) => <span className="block truncate">{summary(entry)}</span>,
+        excel: summary,
+        width: 60,
+        className: "w-full max-w-0 min-w-56",
+      },
+      { header: "Detalle", cell: (entry) => <ChangesDialog entry={entry} user={user(entry)} /> },
+    ];
+  }, [session.user.id]);
+
+  return (
+    <DataList
+      queryKey={["audit-log"]}
+      fetchPage={fetchPage}
+      columns={columns}
+      rowKey={(entry) => entry.id}
+      search="Buscar un valor, como un nombre o un RUC"
+      selects={{ entity: { label: "Datos", options: ENTITIES } }}
+      dates
+      exportName="historial-de-cambios"
+      empty={{ title: "Todavía no hay cambios", description: "Aquí verás quién cambió cada dato, y cuándo." }}
+    />
+  );
+}
+
+function ChangesDialog({ entry, user }: { entry: Entry; user: string }) {
+  const title = describeAction(entry.action, entry.entity);
+  const changes = describeChanges(entry.before, entry.after);
+  return (
+    <Dialog>
+      <DialogTrigger render={<Button variant="outline" size="sm" />}>Ver</DialogTrigger>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>
+            {formatLimaDateTime(entry.createdAt)} · {user}
+          </DialogDescription>
+        </DialogHeader>
+        {changes.length === 0 ? (
+          <p>{noChanges(entry)}</p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Dato</TableHead>
+                <TableHead>Antes</TableHead>
+                <TableHead>Después</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {changes.map((change) => (
+                <TableRow key={change.field}>
+                  <TableCell className="font-medium">{change.field}</TableCell>
+                  <TableCell className="whitespace-normal break-words">{change.before}</TableCell>
+                  <TableCell className="whitespace-normal break-words">{change.after}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -55,7 +55,7 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/igv-rates`           | all   | `current` is the one that applies today in Lima.                                                               |
 | POST   | `/api/v1/igv-rates`           | owner | From today on: past days keep their rate.                                                                      |
 | DELETE | `/api/v1/igv-rates/:id`       | owner | Soft delete, until the day it starts.                                                                          |
-| GET    | `/api/v1/audit-log`           | owner | Newest first. Filters `entity` and `entityId`; `page` and `pageSize`.                                          |
+| GET    | `/api/v1/audit-log`           | owner | Newest first. Filters `entity`, `entityId`, `q` (text in the values) and the Lima days `from` and `to`; `page` and `pageSize`. |
 
 Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role,
 404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data.

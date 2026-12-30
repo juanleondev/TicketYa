@@ -12,12 +12,12 @@ import {
   newId,
   toLimaExcelSerial,
 } from "@ticketya/shared";
+import { buildXlsx, XLSX_CONTENT_TYPE, type XlsxCell } from "@ticketya/shared/xlsx";
 import { and, asc, desc, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { HTTPException } from "hono/http-exception";
 import { chunk } from "../lib/chunk";
 import { fail } from "../lib/errors";
-import { buildXlsx, XLSX_CONTENT_TYPE, type XlsxCell } from "../lib/xlsx";
 import type { Bindings } from "../types";
 import { cashMovementFilters } from "./cash-movements";
 import { saleNoteFilters } from "./sale-notes";

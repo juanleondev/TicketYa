@@ -1,6 +1,6 @@
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { buildXlsx, columnName } from "../src/lib/xlsx";
+import { buildXlsx, columnName } from "./xlsx";
 
 describe("xlsx writer", () => {
   it("names columns like Excel", () => {
@@ -46,5 +46,16 @@ describe("xlsx writer", () => {
     expect(sheet).toContain(
       '<row r="3"><c r="D3" t="inlineStr"><is><t xml:space="preserve">badchar</t></is></c></row>',
     );
+  });
+
+  it("writes exact numbers as they are, and refuses anything else", () => {
+    const write = (value: string) =>
+      strFromU8(
+        unzipSync(buildXlsx([{ name: "A", columns: [{ header: "N" }], rows: [[{ type: "decimal", value }]] }]))[
+          "xl/worksheets/sheet1.xml"
+        ] ?? new Uint8Array(),
+      );
+    expect(write("12345678901234.1234567")).toContain('<c r="A2"><v>12345678901234.1234567</v></c>');
+    for (const value of ["", "1,5", "NaN", "1</v>"]) expect(() => write(value)).toThrow(RangeError);
   });
 });
