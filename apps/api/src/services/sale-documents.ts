@@ -1,6 +1,6 @@
 import { type DocumentStatusV1, MAX_STATUSES, type Message, parseMessage } from "@ticketya/contracts";
 import { type Database, schema } from "@ticketya/db";
-import type { SaleDocument, SaleNotesQuery } from "@ticketya/shared";
+import type { PosDocumentsResponse, SaleDocument, SaleNotesQuery } from "@ticketya/shared";
 import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
 import { filterOnly } from "../lib/sql";
 
@@ -114,6 +114,37 @@ export function toSaleDocument(status: DocumentStatusV1 | undefined): SaleDocume
         ? [{ series: note.series, number: note.number, amount: note.amount, state: note.state }]
         : [],
     ),
+  };
+}
+
+/** The documents of the sales of one register, for its history. */
+export async function registerDocuments(
+  db: Database,
+  { tenantId, registerId, saleNoteIds }: { tenantId: string; registerId: string; saleNoteIds: string[] },
+): Promise<PosDocumentsResponse> {
+  const notes: { id: string; status: "issued" | "voided" }[] = [];
+  // D1 accepts 100 parameters per statement.
+  for (let start = 0; start < saleNoteIds.length; start += 90) {
+    const ids = saleNoteIds.slice(start, start + 90);
+    const rows = await db
+      .select({ id: saleNote.id, status: saleNote.status })
+      .from(saleNote)
+      .where(
+        and(filterOnly(saleNote.tenantId, tenantId), eq(saleNote.registerId, registerId), inArray(saleNote.id, ids)),
+      );
+    notes.push(...rows);
+  }
+  const statuses = await documentStatuses(
+    db,
+    tenantId,
+    notes.map(({ id }) => id),
+  );
+  return {
+    documents: notes.map(({ id, status }) => ({
+      saleNoteId: id,
+      voided: status === "voided",
+      document: toSaleDocument(statuses.get(id)),
+    })),
   };
 }
 

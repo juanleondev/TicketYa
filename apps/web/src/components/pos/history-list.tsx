@@ -5,6 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { CircleAlert, CircleCheck, CircleSlash, Clock, LoaderCircle, Printer, ReceiptText } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { DocumentStateBadge } from "@/components/sale-document-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -13,6 +14,8 @@ import { useDeviceRegistration } from "@/lib/device";
 import { type LocalSaleNote, localDb } from "@/lib/local-db";
 import { customerDocLabel } from "@/lib/pos/customer";
 import { documentLabel } from "@/lib/pos/document";
+import { canPrint, type NoteDocument, useNoteDocuments, voidOf } from "@/lib/pos/note-documents";
+import { documentNotice, documentNumber } from "@/lib/sale-document";
 import { OtherRegisterNotice } from "./other-register-notice";
 import { PrintDocumentButton } from "./print-document-button";
 import { usePrintNote } from "./print-provider";
@@ -75,6 +78,7 @@ export function HistoryList() {
   );
 
   const visible = notes?.slice(0, limit);
+  const documents = useNoteDocuments(visible ?? [], useDeviceRegistration()?.registerId);
   const hasMore = (notes?.length ?? 0) > limit;
 
   return (
@@ -125,7 +129,7 @@ export function HistoryList() {
       ) : (
         <ul className="grid gap-2">
           {visible.map((note) => (
-            <HistoryRow key={note.id} note={note} onReprint={() => print(note)} />
+            <HistoryRow key={note.id} note={note} document={documents.get(note.id)} onReprint={() => print(note)} />
           ))}
         </ul>
       )}
@@ -139,12 +143,35 @@ export function HistoryList() {
   );
 }
 
-function HistoryRow({ note, onReprint }: { note: LocalSaleNote; onReprint: () => void }) {
+/** The number and state of the boleta or factura. Until there is news of it, only that it was asked for. */
+function DocumentLine({ note, entry }: { note: LocalSaleNote; entry: NoteDocument | undefined }) {
+  if (!note.requestedDocument) return null;
+  const document = entry?.document;
+  if (!document) return <Badge variant="outline">{documentLabel(note.requestedDocument)} pedida</Badge>;
+  return (
+    <span className="flex flex-wrap items-center gap-1.5 text-sm">
+      {documentLabel(document.type)}
+      {documentNumber(document) && <span className="font-mono">{documentNumber(document)}</span>}
+      <DocumentStateBadge state={document.state} />
+    </span>
+  );
+}
+
+function HistoryRow({
+  note,
+  document: entry,
+  onReprint,
+}: {
+  note: LocalSaleNote;
+  document: NoteDocument | undefined;
+  onReprint: () => void;
+}) {
   const { total } = computeSaleNoteTotals(note.items, note.discount);
   const status = STATUS[note.syncStatus];
   const StatusIcon = status.icon;
   const { customer, requestedDocument } = note;
   const device = useDeviceRegistration();
+  const notice = entry?.document && documentNotice({ ...entry.document, void: voidOf(entry) });
 
   return (
     <li className="grid gap-2 rounded-xl border bg-card p-4 sm:grid-cols-[1fr_auto] sm:items-center">
@@ -155,7 +182,8 @@ function HistoryRow({ note, onReprint }: { note: LocalSaleNote; onReprint: () =>
             <StatusIcon aria-hidden />
             {status.label}
           </Badge>
-          {note.requestedDocument && <Badge variant="outline">{documentLabel(note.requestedDocument)} pedida</Badge>}
+          {entry?.voided && <Badge variant="destructive">Nota anulada</Badge>}
+          <DocumentLine note={note} entry={entry} />
         </div>
         <p className="text-muted-foreground text-sm">
           {formatLimaDateTime(note.issuedAt)}
@@ -164,6 +192,17 @@ function HistoryRow({ note, onReprint }: { note: LocalSaleNote; onReprint: () =>
           {customer?.name && ` · ${customer.name}`}
           {!customer?.name && customer?.docNumber && ` · ${customerDocLabel(customer.docType)} ${customer.docNumber}`}
         </p>
+        {notice && (
+          <p className="text-muted-foreground text-sm" role="note">
+            {notice}
+          </p>
+        )}
+        {entry?.document?.creditNotes.map((credit) => (
+          <p key={documentNumber(credit)} className="text-muted-foreground text-sm" role="note">
+            Nota de crédito <span className="font-mono">{documentNumber(credit)}</span> por {formatPEN(credit.amount)}
+            {credit.state === "pending" ? ". SUNAT todavía no responde." : null}
+          </p>
+        ))}
         {note.syncStatus === "rejected" && note.rejectReason && (
           <p className="text-destructive text-sm" role="note">
             Motivo: {note.rejectReason}
@@ -185,11 +224,19 @@ function HistoryRow({ note, onReprint }: { note: LocalSaleNote; onReprint: () =>
           record={note}
           summary={`${formatSaleNoteNumber(note.series, note.number)} · ${formatPEN(total)} · ${formatLimaDateTime(note.issuedAt)}`}
         />
-        {requestedDocument && <PrintDocumentButton note={{ ...note, requestedDocument }} />}
-        <Button variant="outline" className="h-11 px-4" onClick={onReprint}>
-          <Printer aria-hidden />
-          {requestedDocument ? "Reimprimir nota" : "Reimprimir"}
-        </Button>
+        {requestedDocument && canPrint(entry) && (
+          <PrintDocumentButton
+            note={{ ...note, requestedDocument }}
+            type={entry?.document?.type ?? requestedDocument}
+          />
+        )}
+        {/* A copy of a void sale would look like a good one. */}
+        {!entry?.voided && (
+          <Button variant="outline" className="h-11 px-4" onClick={onReprint}>
+            <Printer aria-hidden />
+            {requestedDocument ? "Reimprimir nota" : "Reimprimir"}
+          </Button>
+        )}
       </div>
     </li>
   );
