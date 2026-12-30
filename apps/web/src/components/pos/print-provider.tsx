@@ -13,22 +13,25 @@ import { CashVoucher } from "./cash-voucher";
 import { DocumentTicket } from "./document-ticket";
 import { Ticket } from "./ticket";
 
-type PrintNote = (note: LocalSaleNote) => void;
+/** `onOpened` runs when the print dialog opens, which the browser may not allow. */
+type PrintNote = (note: LocalSaleNote, onOpened?: () => void) => void;
 type PrintCashMovement = (movement: LocalCashMovement) => void;
 /** The boleta or factura of a sale. */
-type PrintDocument = (document: PrintableDocument, note: LocalSaleNote) => void;
+type PrintDocument = (document: PrintableDocument, note: LocalSaleNote, onOpened?: () => void) => void;
 
 interface Printers {
   printNote: PrintNote;
   printCashMovement: PrintCashMovement;
   printDocument: PrintDocument;
+  /** Another paper is coming out, so one that nobody asked for now has to wait. */
+  isPrinting: () => boolean;
 }
 
 type PrintContent =
   | { kind: "note"; ticket: TicketData }
   | { kind: "cash"; voucher: CashVoucherData }
   | { kind: "document"; ticket: DocumentTicketData };
-type PrintJob = PrintContent & { id: number; printed?: boolean };
+type PrintJob = PrintContent & { id: number; onOpened?: () => void };
 
 const PrintContext = createContext<Printers | null>(null);
 
@@ -40,14 +43,15 @@ const PrintContext = createContext<Printers | null>(null);
 export function PrintProvider({ children }: { children: ReactNode }) {
   const bootstrap = useBootstrap();
   const logoDataUrl = useLogoDataUrl();
-  /** One after the other. The last one stays: some browsers draw the paper after `print()` returned. */
-  const [jobs, setJobs] = useState<PrintJob[]>([]);
-  const job = jobs[0];
+  const [job, setJob] = useState<PrintJob | null>(null);
   const lastId = useRef(0);
-  const enqueue = useCallback((content: PrintContent) => {
-    const added = { ...content, id: ++lastId.current };
-    setJobs((queue) => [...queue.filter(({ printed }) => !printed), added]);
+  /** From the order until someone touches the page again: iPads keep the dialog open, and draw the page again for it. */
+  const printing = useRef(false);
+  const start = useCallback((content: PrintContent, onOpened?: () => void) => {
+    printing.current = true;
+    setJob({ ...content, id: ++lastId.current, onOpened });
   }, []);
+  const isPrinting = useCallback(() => printing.current, []);
   const areaRef = useRef<HTMLDivElement>(null);
 
   const contextFor = useCallback(
@@ -64,13 +68,13 @@ export function PrintProvider({ children }: { children: ReactNode }) {
   );
 
   const printNote = useCallback<PrintNote>(
-    (note) => {
+    (note, onOpened) => {
       const ticketContext = contextFor(note);
       if (!ticketContext) return;
       const ticket = buildTicketData(note, ticketContext);
-      enqueue({ kind: "note", ticket });
+      start({ kind: "note", ticket }, onOpened);
     },
-    [contextFor, enqueue],
+    [contextFor, start],
   );
 
   const printCashMovement = useCallback<PrintCashMovement>(
@@ -80,39 +84,49 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       // Movements recorded while activated for another register keep that register out of the voucher.
       const registerName = bootstrap?.register.id === movement.registerId ? bootstrap.register.name : null;
       const voucher = buildCashVoucherData(movement, { ...ticketContext, registerName });
-      enqueue({ kind: "cash", voucher });
+      start({ kind: "cash", voucher });
     },
-    [contextFor, bootstrap, enqueue],
+    [contextFor, bootstrap, start],
   );
 
   const printDocument = useCallback<PrintDocument>(
-    (document, note) => {
+    (document, note, onOpened) => {
       const ticketContext = contextFor(note);
       if (!ticketContext) return;
       const ticket = buildDocumentTicket(document, note, ticketContext);
-      enqueue({ kind: "document", ticket });
+      start({ kind: "document", ticket }, onOpened);
     },
-    [contextFor, enqueue],
+    [contextFor, start],
   );
 
   useEffect(() => {
-    if (!job || job.printed) return;
+    if (!job) return;
     let cancelled = false;
+    // Safari does not open it long after a touch, or asks first. Only an open dialog counts.
+    const opened = () => job.onOpened?.();
+    const release = () => {
+      printing.current = false;
+    };
     // Wait for the logo so it is not missing from the first print.
     const images = [...(areaRef.current?.querySelectorAll("img") ?? [])];
     Promise.all(images.map((image) => image.decode().catch(() => undefined))).then(() => {
       if (cancelled) return;
+      window.addEventListener("beforeprint", opened, { once: true });
       window.print();
-      setJobs(([done, ...next]) => (next.length > 0 || !done ? next : [{ ...done, printed: true }]));
+      window.addEventListener("pointerdown", release, true);
+      window.addEventListener("keydown", release, true);
     });
     return () => {
       cancelled = true;
+      window.removeEventListener("beforeprint", opened);
+      window.removeEventListener("pointerdown", release, true);
+      window.removeEventListener("keydown", release, true);
     };
   }, [job]);
 
   const printers = useMemo<Printers>(
-    () => ({ printNote, printCashMovement, printDocument }),
-    [printNote, printCashMovement, printDocument],
+    () => ({ printNote, printCashMovement, printDocument, isPrinting }),
+    [printNote, printCashMovement, printDocument, isPrinting],
   );
 
   return (
@@ -147,4 +161,8 @@ export function usePrintDocument(): PrintDocument {
 
 export function usePrintCashMovement(): PrintCashMovement {
   return usePrinters().printCashMovement;
+}
+
+export function useIsPrinting(): () => boolean {
+  return usePrinters().isPrinting;
 }

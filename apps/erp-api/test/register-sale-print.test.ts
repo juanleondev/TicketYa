@@ -27,8 +27,8 @@ async function setUp() {
   const base = await setUpSales(db);
   const { tenantId, drill, sale, receive, saved } = base;
   const sunat = new FakeProvider();
-  const print = async (message: SaleMessage, business = tenantId) => {
-    const request = { tenantId: business, saleNoteId: message.data.saleNoteId, userId: SELLER };
+  const print = async (message: SaleMessage, business = tenantId, onlyCheck?: boolean) => {
+    const request = { tenantId: business, saleNoteId: message.data.saleNoteId, userId: SELLER, onlyCheck };
     const answer = await printRegisterDocument(db, request);
     expect(printDocumentAnswerSchema.parse(answer)).toEqual(answer);
     return answer;
@@ -95,6 +95,17 @@ it("gives everything the paper needs, and saves once that the customer got it", 
     .from(auditLog)
     .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_document.delivered")));
   expect(audited).toMatchObject([{ userId: SELLER, entityId: documentId }]);
+});
+
+it("only to know if it can be printed, it saves nothing", async () => {
+  const { tenantId, print, newSale, ready, issue, deliveries } = await setUp();
+  const unsigned = newSale();
+  await issue(unsigned);
+  expect(await print(unsigned, tenantId, true)).toEqual({ status: "pending" });
+  const { message, documentId } = await ready();
+  const answer = await print(message, tenantId, true);
+  expect(answer).toEqual({ status: "available", type: "factura", series: "F001", number: expect.any(Number) });
+  expect(await deliveries(documentId)).toEqual([]);
 });
 
 it("two first prints at once save one delivery", async () => {

@@ -40,9 +40,14 @@ function SaleDocumentPanel({ entry, onDone }: { entry: SaleDocument; onDone: () 
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {entry.step === "ready" ? (
-          <Button variant={entry.printed ? "outline" : "default"} className="h-11 px-4" onClick={act(print)}>
+          <Button
+            variant={entry.printed ? "outline" : "default"}
+            className="h-11 px-4"
+            onClick={act(print)}
+            disabled={entry.asking}
+          >
             <Printer aria-hidden />
-            {entry.printed ? "Imprimir otra vez" : `Imprimir ${entry.document.type}`}
+            {entry.asking ? "Buscando…" : entry.printed ? "Imprimir otra vez" : `Imprimir ${entry.issued.type}`}
           </Button>
         ) : (
           <Button variant="outline" className="h-11 px-4" onClick={act(printNote)}>
@@ -70,7 +75,7 @@ function textsOf(entry: SaleDocument, name: string): [title: string, detail: str
     case "ready":
       return [
         // What the ERP issued, which someone may have changed.
-        `${documentLabel(entry.document.type)} ${documentNumber(entry.document)} lista`,
+        `${documentLabel(entry.issued.type)} ${documentNumber(entry.issued)} lista`,
         entry.printed ? "Enviada a la impresora." : "Imprímela cuando quieras.",
       ];
     case "late":

@@ -1,10 +1,11 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import type { AuditLogResponse } from "@ticketya/erp-api/schemas/audit-log";
 import { formatLimaDateTime, toLimaExcelSerial } from "@ticketya/shared";
 import { useCallback, useMemo } from "react";
 import { DataList } from "@/components/list/data-list";
-import { nameOfUser, useUserNames } from "@/components/sales/user-names";
+import { USER_NAMES, useUserNames } from "@/components/sales/user-names";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import {
@@ -39,6 +40,42 @@ const summary = (entry: Entry) =>
       .join("; ") || noChanges(entry)
   ).slice(0, EXCEL_CELL);
 
+type UserNames = ReturnType<typeof useUserNames>;
+
+/** Those who left the business have no name any more: their id still tells one from another. */
+const userOf = (names: UserNames, id: string | null) => (id === null ? "Sistema" : (names[id] ?? id));
+
+const columnsOf = (users: UserNames, me: string): Column<Entry>[] => {
+  const user = ({ userId }: Entry) => (userId === me ? "Tú" : userOf(users, userId));
+  return [
+    {
+      header: "Fecha y hora",
+      cell: (entry) => <span className="tabular-nums">{formatLimaDateTime(entry.createdAt)}</span>,
+      excel: (entry) => ({ type: "date", value: toLimaExcelSerial(entry.createdAt) }),
+      width: 18,
+    },
+    // The file outlives the screen, so it never says "Tú".
+    { header: "Usuario", cell: user, excel: ({ userId }) => userOf(users, userId), width: 24 },
+    {
+      header: "Acción",
+      cell: (entry) => describeAction(entry.action, entry.entity),
+      excel: (entry) => describeAction(entry.action, entry.entity),
+      width: 24,
+    },
+    {
+      header: "Cambios",
+      cell: (entry) => <span className="block truncate">{summary(entry)}</span>,
+      excel: summary,
+      width: 60,
+      className: "w-full max-w-0 min-w-56",
+    },
+    {
+      header: "Detalle",
+      cell: (entry) => <ChangesDialog entry={entry} user={user(entry)} />,
+    },
+  ];
+};
+
 export function AuditLogList() {
   const { api, session } = useWorkspace();
   const users = useUserNames();
@@ -49,42 +86,20 @@ export function AuditLogList() {
     },
     [api],
   );
-  const columns = useMemo((): Column<Entry>[] => {
-    const user = ({ userId }: Entry) => (userId === session.user.id ? "Tú" : nameOfUser(users, userId));
-    return [
-      {
-        header: "Fecha y hora",
-        cell: (entry) => <span className="tabular-nums">{formatLimaDateTime(entry.createdAt)}</span>,
-        excel: (entry) => ({ type: "date", value: toLimaExcelSerial(entry.createdAt) }),
-        width: 18,
-      },
-      // The file outlives the screen, so it never says "Tú".
-      { header: "Usuario", cell: user, excel: ({ userId }) => nameOfUser(users, userId), width: 24 },
-      {
-        header: "Acción",
-        cell: (entry) => describeAction(entry.action, entry.entity),
-        excel: (entry) => describeAction(entry.action, entry.entity),
-        width: 24,
-      },
-      {
-        header: "Cambios",
-        cell: (entry) => <span className="block truncate">{summary(entry)}</span>,
-        excel: summary,
-        width: 60,
-        className: "w-full max-w-0 min-w-56",
-      },
-      {
-        header: "Detalle",
-        cell: (entry) => <ChangesDialog entry={entry} user={user(entry)} />,
-      },
-    ];
-  }, [session.user.id, users]);
+  const queryClient = useQueryClient();
+  const columns = useMemo(() => columnsOf(users, session.user.id), [users, session.user.id]);
+  // Those of now: the names may have arrived after the button was drawn.
+  const excelColumns = useCallback(
+    () => columnsOf(queryClient.getQueryData<UserNames>(USER_NAMES) ?? users, session.user.id),
+    [queryClient, users, session.user.id],
+  );
 
   return (
     <DataList
       queryKey={["audit-log"]}
       fetchPage={fetchPage}
       columns={columns}
+      excelColumns={excelColumns}
       rowKey={(entry) => entry.id}
       search="Buscar un valor, como un nombre o un RUC"
       selects={{ entity: { label: "Datos", options: ENTITIES } }}

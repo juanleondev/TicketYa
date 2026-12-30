@@ -37,10 +37,16 @@ async function setup(page: Page, seller: string) {
   await createSeller(page, seller);
   await activateThisDevice(page);
   await unlockPos(page, seller);
-  const erp = { answer: { status: "pending" } as object, asked: 0 };
+  /** `given`: what the ERP would save as given to the customer. */
+  const erp = { answer: { status: "pending" } as object, asked: 0, given: 0, delay: 0 };
   await page.route("**/api/v1/pos/sale-notes/*/document/print", async (route) => {
     erp.asked++;
-    await route.fulfill({ json: erp.answer });
+    const { type, series, number } = DOCUMENT;
+    const check = erp.answer === READY && route.request().postDataJSON().onlyCheck;
+    const json = check ? { status: "available", type, series, number } : erp.answer;
+    if (json === READY) erp.given++;
+    await new Promise((resolve) => setTimeout(resolve, erp.delay));
+    await route.fulfill({ json });
   });
   return erp;
 }
@@ -146,6 +152,8 @@ test("a boleta is not lost in another screen, nor with the next sale", async ({ 
   erp.answer = READY;
   await expect(panel(page, 2)).toContainText("Imprímela cuando quieras.");
   expect(await printCalls(page)).toBe(1);
+  // Nobody has it yet, so it can still be voided.
+  expect(erp.given).toBe(1);
   await search.fill("");
   await addFreeItem(page, "Paint brush", "5.00");
   const payment = await openPayment(page);
@@ -153,6 +161,19 @@ test("a boleta is not lost in another screen, nor with the next sale", async ({ 
   await expect.poll(() => printCalls(page)).toBe(2);
   await panel(page, 2).getByRole("button", { name: "Imprimir boleta" }).click();
   await expect.poll(() => printCalls(page)).toBe(3);
+  expect(erp.given).toBe(2);
+
+  // Asked for in the history, it does not open over the next sale.
+  erp.delay = 3000;
+  await goTo("Historial");
+  const first = page.getByRole("listitem").filter({ hasText: "NV01-00000001" });
+  await first.getByRole("button", { name: "Imprimir boleta" }).click();
+  await goTo("Vender");
+  await expect(panel(page)).toContainText("Imprímela cuando quieras.");
+  expect(await printCalls(page)).toBe(3);
+  await panel(page).getByRole("button", { name: "Imprimir boleta" }).click();
+  await expect.poll(() => printCalls(page)).toBe(4);
+  erp.delay = 0;
 
   // Without a seller, the history says what is missing.
   await page.getByRole("button", { name: "Cambiar vendedor" }).click();
@@ -163,7 +184,27 @@ test("a boleta is not lost in another screen, nor with the next sale", async ({ 
     .getByRole("button", { name: "Imprimir boleta" })
     .click();
   await expect(page.getByText("ingresa tu PIN en Vender")).toBeVisible();
-  expect(await printCalls(page)).toBe(3);
+  expect(await printCalls(page)).toBe(4);
+});
+
+test("when the browser does not open the print dialog, nothing counts as printed", async ({ page }) => {
+  const erp = await setup(page, "Ivo Seller");
+  await sellWithBoleta(page);
+  // As Safari does when nobody touched the page a moment ago.
+  await page.evaluate(() => {
+    const print = window.print;
+    window.print = () => {};
+    addEventListener("pointerdown", () => {
+      window.print = print;
+    });
+  });
+  erp.answer = READY;
+  await expect(panel(page)).toContainText("Imprímela cuando quieras.");
+  expect(await printCalls(page)).toBe(0);
+  await panel(page).getByRole("button", { name: "Imprimir boleta" }).click();
+  await expect(panel(page)).toContainText("Enviada a la impresora.");
+  expect(await printCalls(page)).toBe(1);
+  expect(erp.given).toBe(1);
 });
 
 test("when the network is there but the server does not answer, the note is printed", async ({ page }) => {

@@ -1,7 +1,7 @@
 import type { ErpIdentity, ErpMember } from "@ticketya/contracts";
 import { type Database, schema } from "@ticketya/db";
 import { newId, SELLER_EMAIL_DOMAIN } from "@ticketya/shared";
-import { and, asc, eq, gt, inArray, isNotNull, isNull, notLike } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
 import { sha256Hex } from "../lib/hash";
 import { randomToken } from "../lib/tokens";
 
@@ -102,7 +102,11 @@ export async function listErpMembers(db: Database, tenantId: string): Promise<Er
     .select({ id: user.id, name: user.name, email: user.email, role: member.role })
     .from(member)
     .innerJoin(user, eq(user.id, member.userId))
-    .where(and(eq(member.organizationId, tenantId), notLike(user.email, `%@${SELLER_EMAIL_DOMAIN}`)))
+    .where(eq(member.organizationId, tenantId))
     .orderBy(asc(user.name), asc(user.id));
-  return rows.map(({ role, ...row }) => ({ ...row, isOwner: isOwner(role) }));
+  return rows.map(({ role, ...row }) => ({
+    ...row,
+    isOwner: isOwner(role),
+    onlyPin: row.email.endsWith(`@${SELLER_EMAIL_DOMAIN}`),
+  }));
 }

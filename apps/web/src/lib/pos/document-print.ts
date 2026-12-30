@@ -24,8 +24,15 @@ const NOT_RECORDED: Partial<Record<LocalSaleNote["syncStatus"], string>> = {
 
 const statusOf = async (noteId: string) => (await localDb.saleNotes.get(noteId))?.syncStatus;
 
-/** Asks for the document of a sale. When it is `ready`, it already counts as given to the customer: print it. Never rejects. */
-export async function askDocument(noteId: string, sellerId: string, signal?: AbortSignal): Promise<DocumentAnswer> {
+/**
+ * Asks for the document of a sale. When it is `ready`, it already counts as given to the customer: print it. With
+ * `onlyCheck` it is `available` instead, and does not count. Never rejects.
+ */
+export async function askDocument(
+  noteId: string,
+  sellerId: string,
+  { signal, onlyCheck }: { signal?: AbortSignal; onlyCheck?: boolean } = {},
+): Promise<DocumentAnswer> {
   // By hand: older iPads have no `AbortSignal.any`.
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -39,7 +46,7 @@ export async function askDocument(noteId: string, sellerId: string, signal?: Abo
     if (reason) return { status: "refused", reason };
     return await parseResponse(
       posApi().api.v1.pos["sale-notes"][":id"].document.print.$post(
-        { param: { id: noteId }, json: { sellerId } },
+        { param: { id: noteId }, json: { sellerId, onlyCheck } },
         { init: { signal: controller.signal } },
       ),
     );
@@ -64,7 +71,7 @@ export async function sendNoteFirst(noteId: string): Promise<void> {
     ended = true;
   });
   const deadline = Date.now() + REQUEST_TIMEOUT_MS;
-  while (!ended && Date.now() < deadline && (await statusOf(noteId)) === "pending") {
+  while (!ended && Date.now() < deadline && (await statusOf(noteId).catch(() => null)) === "pending") {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
 }
@@ -74,12 +81,12 @@ export async function waitForDocument(
   ask: () => Promise<DocumentAnswer>,
   signal: AbortSignal,
   { waitMs = DOCUMENT_WAIT_MS, retryMs = RETRY_MS } = {},
-): Promise<Extract<DocumentAnswer, { status: "ready" | "refused" }> | null> {
+): Promise<Extract<DocumentAnswer, { status: "ready" | "available" | "refused" }> | null> {
   const deadline = Date.now() + waitMs;
   while (!signal.aborted) {
     const answer = await ask();
     if (signal.aborted) return null;
-    if (answer.status === "ready" || answer.status === "refused") return answer;
+    if (answer.status === "ready" || answer.status === "available" || answer.status === "refused") return answer;
     if (answer.status === "offline" || Date.now() + retryMs > deadline) return null;
     await new Promise((resolve) => setTimeout(resolve, retryMs));
   }

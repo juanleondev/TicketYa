@@ -26,6 +26,7 @@ export function DocumentField({
   check,
   showErrors,
   hasFreeLine,
+  comesNow,
 }: {
   ref?: Ref<HTMLFieldSetElement>;
   request: DocumentRequest;
@@ -35,6 +36,8 @@ export function DocumentField({
   check: DocumentCheck | null;
   showErrors: boolean;
   hasFreeLine: boolean;
+  /** The register can ask for the document as soon as it charges. */
+  comesNow: boolean;
 }) {
   const { document } = request;
   const { docType, docNumber } = request.customer;
@@ -98,9 +101,9 @@ export function DocumentField({
             </p>
           ) : null}
           <p className="text-muted-foreground text-sm">
-            {hasFreeLine
-              ? "Ahora se imprime la nota de venta."
-              : `La ${documentLabel(document).toLowerCase()} se imprime en unos segundos. Si no está lista, se imprime la nota de venta.`}
+            {comesNow
+              ? `La ${documentLabel(document).toLowerCase()} se imprime en unos segundos. Si no está lista, se imprime la nota de venta.`
+              : `Ahora se imprime la nota de venta. La ${documentLabel(document).toLowerCase()} se imprime después, desde Historial.`}
           </p>
         </>
       )}

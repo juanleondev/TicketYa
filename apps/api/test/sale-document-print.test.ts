@@ -73,6 +73,13 @@ describe("printing the document of a sale at its register", () => {
     const id = await sell();
     expect(await print(id)).toEqual({ status: 200, body: { status: "ready", document } });
     expect(asked).toEqual([{ tenantId, saleNoteId: id, userId }]);
+    answer = () => ({ status: "available", type: "boleta", series: "B001", number: 12, cost: 3 });
+    expect(await print(id, { sellerId: userId, onlyCheck: true })).toEqual({
+      status: 200,
+      body: { status: "available", type: "boleta", series: "B001", number: 12 },
+    });
+    expect(asked[1]).toMatchObject({ onlyCheck: true });
+    answer = () => ({ status: "ready", document });
     // Again, for another copy: the ERP is who saves it only once.
     expect((await print(id)).body).toMatchObject({ status: "ready" });
   });
