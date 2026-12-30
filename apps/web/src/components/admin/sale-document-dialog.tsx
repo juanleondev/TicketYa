@@ -133,9 +133,7 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
             Cerrar
           </Button>
           {blocked ? (
-            <Button
-              onClick={() => window.print()}
-            >
+            <Button onClick={() => window.print()}>
               <Printer aria-hidden />
               Imprimir ahora
             </Button>
