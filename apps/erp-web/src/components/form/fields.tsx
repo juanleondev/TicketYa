@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2Icon } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -37,16 +37,28 @@ export function Field({
   );
 }
 
+/** Whether the dialog around is saving: what is typed then would be lost when it closes. */
+const SavingContext = createContext(false);
+
 /** A text field of a form. Its `name` is also its id. */
 export function TextField({
   name,
   label,
   hint,
+  readOnly,
   ...props
 }: { name: string; label: string; hint?: string } & ComponentProps<"input">) {
+  const saving = useContext(SavingContext);
   return (
     <Field label={label} htmlFor={name} hint={hint}>
-      <Input id={name} name={name} autoComplete="off" className="h-11 lg:h-9" {...props} />
+      <Input
+        id={name}
+        name={name}
+        autoComplete="off"
+        className="h-11 lg:h-9"
+        readOnly={readOnly || saving}
+        {...props}
+      />
     </Field>
   );
 }
@@ -91,6 +103,12 @@ export function FormDialog({
   destructive?: boolean;
   children?: ReactNode;
 }) {
+  // The second tap of a double one may land on the button that confirms, before anyone read it.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), 500);
+    return () => clearTimeout(timer);
+  }, []);
   return (
     <Dialog
       open
@@ -110,13 +128,18 @@ export function FormDialog({
             <DialogTitle>{title}</DialogTitle>
             {description ? <DialogDescription>{description}</DialogDescription> : null}
           </DialogHeader>
-          {children}
+          <SavingContext value={pending}>{children}</SavingContext>
           <FormError error={error} />
           <DialogFooter>
             <Button type="button" variant="outline" size="lg" onClick={onClose} disabled={pending}>
               Cancelar
             </Button>
-            <Button type="submit" variant={destructive ? "destructive" : "default"} size="lg" disabled={pending}>
+            <Button
+              type="submit"
+              variant={destructive ? "destructive" : "default"}
+              size="lg"
+              disabled={pending || !ready}
+            >
               {pending ? <Loader2Icon className="animate-spin" aria-hidden /> : null}
               {submitLabel}
             </Button>

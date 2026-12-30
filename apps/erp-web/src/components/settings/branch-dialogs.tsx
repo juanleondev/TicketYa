@@ -43,8 +43,8 @@ function useSave(run: (data: FormData) => Promise<unknown>, onClose: () => void)
       onClose();
     },
     // It may be refused for something this screen does not show yet.
-    onError: () => {
-      refresh();
+    onError: (error) => {
+      if (!(error instanceof InputError)) refresh();
     },
   });
   return { onSubmit: (data: FormData) => mutate(data), pending: isPending, error, onClose };
@@ -161,6 +161,7 @@ export function NewSeriesDialog({ branch, onClose }: { branch: Branch; onClose: 
           id="type"
           className="w-full"
           value={type}
+          disabled={save.pending}
           onChange={(event) => setType(documentTypeSchema.parse(event.target.value))}
         >
           {documentTypeSchema.options.map((option) => (
@@ -191,6 +192,8 @@ export function SeriesNumberDialog({ series, onClose }: { series: Series; onClos
   const used = series.lastNumber !== null;
   const save = useSave(async (data) => {
     const nextNumber = Number(text(data, "nextNumber"));
+    // Not touched: someone else may have changed it meanwhile.
+    if (nextNumber === series.nextNumber) return null;
     if (used && nextNumber < series.nextNumber) {
       throw new InputError(`Ya usaste los números anteriores: escribe ${series.nextNumber} o uno mayor.`);
     }

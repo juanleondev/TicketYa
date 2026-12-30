@@ -117,7 +117,7 @@ test("changes the series of a branch", async ({ page, tenant }) => {
   await dialog.getByRole("button", { name: "Cancelar" }).click();
 
   await confirm(page, page.getByRole("button", { name: "Desactivar F001" }), "Desactivar serie");
-  await expect(list.filter({ hasText: "F001" })).toContainText("Desactivado");
+  await expect(list.filter({ hasText: "F001" })).toContainText("Desactivada");
   await page.getByRole("button", { name: "Agregar serie" }).click();
   await dialog.getByLabel("Serie", { exact: true }).fill("f010");
   await dialog.getByLabel("Próximo número").fill("250");
@@ -137,7 +137,7 @@ test("changes the series of a branch", async ({ page, tenant }) => {
   await expect(list.filter({ hasText: "F010" })).toContainText("Próximo número: 1");
   await confirm(page, page.getByRole("button", { name: "Eliminar F010" }), "Eliminar serie");
   await confirm(page, page.getByRole("button", { name: "Reactivar F001" }), "Reactivar serie");
-  await expect(list.filter({ hasText: "F001" })).not.toContainText("Desactivado");
+  await expect(list.filter({ hasText: "F001" })).not.toContainText("Desactivada");
 });
 
 test("a series with documents only goes up and cannot be deleted", async ({ page, tenant }) => {
@@ -158,6 +158,7 @@ test("a series with documents only goes up and cannot be deleted", async ({ page
   await dialog.getByLabel("Próximo número").fill("5");
   await dialog.getByRole("button", { name: "Guardar número" }).click();
   await expect(dialog.getByRole("alert")).toContainText("escribe 8 o uno mayor");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("shows a failure and recovers", async ({ page, tenant }) => {
@@ -184,6 +185,42 @@ test("says when the list could not be read again after a save", async ({ page, t
   await failure.getByRole("button", { name: "Reintentar" }).click();
   await expect(rows(section(page, FIRST), "Almacenes")).toHaveCount(2);
   await expect(failure).toHaveCount(0);
+});
+
+test("an untouched number does not undo what someone else set, and nothing is typed while it saves", async ({
+  page,
+  tenant,
+}) => {
+  await openWithCompany(page, tenant);
+  const { series } = (await tenant.read("/api/v1/document-series")) as { series: { id: string; series: string }[] };
+  const id = series.find((row) => row.series === "F001")?.id;
+  const dialog = page.getByRole("dialog");
+  const row = rows(section(page, FIRST), "Series").filter({ hasText: "F001" });
+  await page.getByRole("button", { name: "Cambiar número F001" }).click();
+  await tenant.write("PATCH", `/api/v1/document-series/${id}`, { nextNumber: 500 });
+  await dialog.getByRole("button", { name: "Guardar número" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row).toContainText("Próximo número: 500");
+
+  await page.route("**/api/v1/document-series/*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Cambiar número F001" }).click();
+  await dialog.getByLabel("Próximo número").fill("600");
+  await dialog.getByRole("button", { name: "Guardar número" }).click();
+  await expect(dialog.getByLabel("Próximo número")).toHaveAttribute("readonly");
+  await expect(row).toContainText("Próximo número: 600");
+});
+
+test("a double tap does not confirm by itself", async ({ page, tenant }) => {
+  await openWithCompany(page, tenant);
+  await page.setViewportSize({ width: 820, height: 1180 });
+  const button = page.getByRole("button", { name: "Desactivar F001" });
+  await button.click();
+  // The dialog opens where the finger is: its button waits before it can be pressed.
+  await expect(page.getByRole("button", { name: "Desactivar serie" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Desactivar serie" })).toBeEnabled();
 });
 
 test("other roles only read", async ({ page, tenant }) => {

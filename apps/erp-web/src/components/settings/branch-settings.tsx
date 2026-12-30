@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MAX_DOCUMENT_NUMBER } from "@ticketya/erp-api/schemas/document-series";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
@@ -35,6 +35,7 @@ export function BranchSettings() {
   const [dialog, setDialog] = useState<ReactNode>(null);
   const open: OpenDialog = (draw) => setDialog(draw(() => setDialog(null)));
 
+  const queryClient = useQueryClient();
   const enabled = company !== null;
   const branches = useQuery({
     enabled,
@@ -55,7 +56,7 @@ export function BranchSettings() {
   const failed = [branches, warehouses, series].filter((query) => query.isError);
 
   const failure = failed[0] ? (
-    <ErrorState error={failed[0].error} onRetry={() => failed.map((query) => query.refetch())} />
+    <ErrorState error={failed[0].error} onRetry={() => queryClient.invalidateQueries()} />
   ) : null;
 
   return (
@@ -73,12 +74,14 @@ export function BranchSettings() {
       />
       {!company ? (
         <EmptyState
-          title="Primero registra tu empresa"
+          title={canEdit ? "Primero registra tu empresa" : "Pide al dueño que registre los datos de la empresa"}
           description="Al registrarla creamos tu primera sucursal, con su almacén y sus series."
           action={
-            <Link href="/settings/company" className={buttonVariants({ variant: "outline", size: "lg" })}>
-              Ir a Empresa
-            </Link>
+            canEdit ? (
+              <Link href="/settings/company" className={buttonVariants({ variant: "outline", size: "lg" })}>
+                Ir a Empresa
+              </Link>
+            ) : null
           }
         />
       ) : branches.data && warehouses.data && series.data ? (
@@ -207,7 +210,7 @@ function BranchSection({
           {warehouses.map((warehouse) => (
             <Row
               key={warehouse.id}
-              active={warehouse.active}
+              inactive={warehouse.active ? null : "Desactivado"}
               actions={
                 editable ? (
                   <>
@@ -291,7 +294,7 @@ function BranchSection({
           {series.map((row) => (
             <Row
               key={row.id}
-              active={row.active}
+              inactive={row.active ? null : "Desactivada"}
               actions={
                 editable ? (
                   <>
@@ -379,12 +382,12 @@ function Rows({ title, add, children }: { title: string; add: ReactNode; childre
   );
 }
 
-function Row({ active, actions, children }: { active: boolean; actions: ReactNode; children: ReactNode }) {
+function Row({ inactive, actions, children }: { inactive: string | null; actions: ReactNode; children: ReactNode }) {
   return (
     <li className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-sm">
       <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
         {children}
-        {active ? null : <Badge variant="outline">Desactivado</Badge>}
+        {inactive ? <Badge variant="outline">{inactive}</Badge> : null}
       </span>
       {actions ? <span className="flex flex-wrap gap-1">{actions}</span> : null}
     </li>
