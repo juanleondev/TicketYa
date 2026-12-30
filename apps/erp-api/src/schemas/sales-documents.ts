@@ -1,7 +1,13 @@
 import { decimal } from "@ticketya/erp-db/decimal";
-import { isoDateTimeSchema, limaDateSchema } from "@ticketya/shared";
+import {
+  isoDateTimeSchema,
+  limaDateSchema,
+  pageInfoSchema,
+  pageQuerySchema,
+  paymentMethodKindSchema,
+} from "@ticketya/shared";
 import { z } from "zod";
-import { cleanText } from "./fields";
+import { cleanText, daySchema } from "./fields";
 import { SUNAT_UNITS } from "./product-catalogs";
 import { IGV_TYPES } from "./products";
 
@@ -15,6 +21,22 @@ const positive = (format: RegExp) =>
 
 export const SALES_DOCUMENT_TYPES = ["factura", "boleta"] as const;
 export const CURRENCIES = ["PEN", "USD"] as const;
+/** The same as in the table; the web app imports this file, which cannot bring the database with it. */
+export const SALES_DOCUMENT_STATUSES = [
+  "pending",
+  "sending",
+  "processing",
+  "unknown",
+  "needs_fix",
+  "conflict",
+  "accepted",
+  "rejected",
+  "expired",
+  "cancelled",
+  "superseded",
+  "voided",
+] as const;
+const PAYMENT_CONDITIONS = ["cash", "credit"] as const;
 const UNIT_CODES = Object.keys(SUNAT_UNITS) as (keyof typeof SUNAT_UNITS)[];
 
 const lineRequestSchema = z
@@ -34,6 +56,48 @@ const lineRequestSchema = z
     if (line.productId && line.unit) ctx.addIssue({ code: "custom", path: ["unit"] });
   });
 
+const amountSchema = positive(/^\d{1,12}(\.\d{1,2})?$/);
+
+/** All in the currency of the document. */
+export const paymentRequestSchema = z.discriminatedUnion("condition", [
+  z.strictObject({
+    condition: z.literal("cash"),
+    /** They add up to the total. When there is only one, its amount may be left out. */
+    payments: z
+      .array(
+        z.strictObject({
+          method: paymentMethodKindSchema,
+          amount: amountSchema.optional(),
+          /** Operation number. */
+          reference: cleanText(100).optional(),
+        }),
+      )
+      .min(1)
+      .max(10)
+      .superRefine((payments, ctx) => {
+        if (payments.length === 1) return;
+        for (const [index, { amount }] of payments.entries()) {
+          if (amount === undefined) ctx.addIssue({ code: "custom", path: [index, "amount"] });
+        }
+      }),
+  }),
+  z
+    .strictObject({
+      condition: z.literal("credit"),
+      /** Days to pay it all at once. By default, those of the customer, which are also the most allowed. */
+      days: z.number().int().min(1).max(365).optional(),
+      /** Instead of `days`: in order, adding up to the total. */
+      instalments: z
+        .array(z.strictObject({ amount: amountSchema, dueDate: daySchema }))
+        .min(1)
+        .max(36)
+        .refine((rows) => rows.every((row, index) => index === 0 || (rows[index - 1]?.dueDate ?? "") < row.dueDate))
+        .optional(),
+    })
+    .refine(({ days, instalments }) => !days || !instalments, { path: ["days"] }),
+]);
+export type PaymentRequest = z.infer<typeof paymentRequestSchema>;
+
 // Strict: ignoring a field, such as a date or a number, would look like it was used.
 export const issueSalesDocumentRequestSchema = z.strictObject({
   branchId: uuid,
@@ -42,6 +106,7 @@ export const issueSalesDocumentRequestSchema = z.strictObject({
   customerId: uuid.nullable().default(null),
   currency: z.enum(CURRENCIES).default("PEN"),
   lines: z.array(lineRequestSchema).min(1).max(500),
+  payment: paymentRequestSchema,
 });
 export type IssueSalesDocumentRequest = z.infer<typeof issueSalesDocumentRequestSchema>;
 
@@ -72,7 +137,7 @@ export const salesDocumentSchema = z.object({
   series: z.string(),
   number: z.number().int(),
   /** Where it is with SUNAT. The states are in docs/erp/einvoicing.md. */
-  status: z.string(),
+  status: z.enum(SALES_DOCUMENT_STATUSES),
   issuedAt: isoDateTimeSchema,
   /** In Lima. */
   issueDate: limaDateSchema,
@@ -105,6 +170,23 @@ export const salesDocumentSchema = z.object({
   /** It has free-text lines. */
   needsReview: z.boolean(),
   lines: z.array(salesDocumentLineSchema),
+  payment: z.object({
+    condition: z.enum(PAYMENT_CONDITIONS),
+    paid: z.string(),
+    /** What is still owed. */
+    balance: z.string(),
+    dueDate: limaDateSchema,
+    /** Of a credit sale. */
+    instalments: z.array(z.object({ amount: z.string(), dueDate: limaDateSchema })),
+    payments: z.array(
+      z.object({
+        method: paymentMethodKindSchema,
+        amount: z.string(),
+        reference: z.string().nullable(),
+        paidAt: isoDateTimeSchema,
+      }),
+    ),
+  }),
 });
 export type SalesDocument = z.infer<typeof salesDocumentSchema>;
 
@@ -116,3 +198,38 @@ export const issueSalesDocumentResponseSchema = z.object({
   notice: z.string().nullable(),
 });
 export type IssueSalesDocumentResponse = z.infer<typeof issueSalesDocumentResponseSchema>;
+
+export const salesDocumentResponseSchema = z.object({ document: salesDocumentSchema });
+export type SalesDocumentResponse = z.infer<typeof salesDocumentResponseSchema>;
+
+const flag = z.enum(["true", "false"]).optional();
+export const salesDocumentListQuerySchema = pageQuerySchema
+  .extend({
+    branchId: uuid.optional(),
+    type: z.enum(SALES_DOCUMENT_TYPES).optional(),
+    status: z.enum(SALES_DOCUMENT_STATUSES).optional(),
+    customerId: uuid.optional(),
+    /** `F001` or `F001-12`. To search by customer, find them first: names never go in a URL. */
+    number: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[FB][0-9A-Z]{3}(-\d{1,8})?$/)
+      .optional(),
+    /** Issue dates, both included. */
+    from: daySchema.optional(),
+    to: daySchema.optional(),
+    /** Whether something is still owed. */
+    unpaid: flag,
+    needsReview: flag,
+  })
+  .refine(({ from, to }) => !from || !to || from <= to, { path: ["to"] });
+export type SalesDocumentListQuery = z.infer<typeof salesDocumentListQuerySchema>;
+
+/** A row of the list: the document without its lines, issuer or payments. */
+export const salesDocumentSummarySchema = salesDocumentSchema
+  .omit({ lines: true, issuer: true, payment: true })
+  .extend({ payment: salesDocumentSchema.shape.payment.omit({ instalments: true, payments: true }) });
+export type SalesDocumentSummary = z.infer<typeof salesDocumentSummarySchema>;
+export const salesDocumentsResponseSchema = pageInfoSchema.extend({ documents: z.array(salesDocumentSummarySchema) });
+export type SalesDocumentsResponse = z.infer<typeof salesDocumentsResponseSchema>;

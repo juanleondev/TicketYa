@@ -1,6 +1,14 @@
 "use client";
 
-import { Building2Icon, ChevronRightIcon, HistoryIcon, type LucideIcon, StoreIcon, UsersIcon } from "lucide-react";
+import {
+  Building2Icon,
+  ChevronRightIcon,
+  FileKeyIcon,
+  HistoryIcon,
+  type LucideIcon,
+  StoreIcon,
+  UsersIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { useWorkspace } from "@/components/shell/workspace";
 
@@ -25,6 +33,13 @@ const ITEMS: readonly Item[] = [
     label: "Sucursales",
     description: "Locales, almacenes y series de comprobantes.",
     icon: StoreIcon,
+  },
+  {
+    href: "/settings/sunat",
+    label: "Conexión con SUNAT",
+    description: "Certificado digital y usuario SOL para enviar comprobantes.",
+    icon: FileKeyIcon,
+    ownerOnly: true,
   },
   {
     href: "/settings/users",

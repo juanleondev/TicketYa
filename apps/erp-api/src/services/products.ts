@@ -128,27 +128,43 @@ function byExactCode(q: string): SQL {
     then 0 ${internal} else 2 end`;
 }
 
-export async function listProducts(
-  db: Database,
+type ProductFilter = Pick<ProductListQuery, "q" | "familyId" | "groupId" | "brandId" | "supplierId">;
+
+/** Condition and order of any list of products. It leaves out neither the inactive nor the deleted ones. */
+export async function searchProducts(
+  db: Reader,
   tenantId: string,
-  roles: readonly Role[],
-  { q, familyId, groupId, brandId, supplierId, includeInactive, page, pageSize }: ProductListQuery,
-): Promise<ProductsResponse> {
+  { q, familyId, groupId, brandId, supplierId }: ProductFilter,
+) {
   const where = and(
     eq(product.tenantId, tenantId),
-    isNull(product.deletedAt),
-    includeInactive === "true" ? undefined : eq(product.active, true),
     familyId ? eq(product.familyId, familyId) : undefined,
     groupId ? eq(product.groupId, groupId) : undefined,
     brandId ? eq(product.brandId, brandId) : undefined,
     supplierId ? eq(product.supplierId, supplierId) : undefined,
     q ? await matches(db, tenantId, q) : undefined,
   );
+  const orderBy = [...(q ? [byExactCode(q)] : []), sql`${product.name} collate "es-x-icu"`, asc(product.id)];
+  return { where, orderBy };
+}
+
+export async function listProducts(
+  db: Database,
+  tenantId: string,
+  roles: readonly Role[],
+  { includeInactive, page, pageSize, ...filter }: ProductListQuery,
+): Promise<ProductsResponse> {
+  const search = await searchProducts(db, tenantId, filter);
+  const where = and(
+    search.where,
+    isNull(product.deletedAt),
+    includeInactive === "true" ? undefined : eq(product.active, true),
+  );
   const [total, rows] = await Promise.all([
     db.$count(product, where),
     selectProducts(db)
       .where(where)
-      .orderBy(...(q ? [byExactCode(q)] : []), sql`${product.name} collate "es-x-icu"`, asc(product.id))
+      .orderBy(...search.orderBy)
       .limit(pageSize)
       .offset((page - 1) * pageSize),
   ]);

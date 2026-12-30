@@ -9,9 +9,24 @@ few UI pieces both use are copies.
 Start the database and the API first (see [`apps/erp-api`](../erp-api/README.md)), then
 `pnpm --filter @ticketya/erp-web dev`, or `pnpm dev` for everything. Open http://localhost:3001.
 
-There is no sign-in yet (task A6). `next dev` signs you in as the owner of the first business of the
-seed. To be someone else, set the cookie `erp-dev-session` to a URI-encoded session, as in the README
-of the API. A deployed ERP answers 401 until A6.
+You sign in with a TicketYa account, so it needs TicketYa running too (`pnpm dev`) and a business
+[with the ERP enabled](../../README.md#enable-the-erp-for-a-business). To work without TicketYa, or
+with the data of the seed, set the cookie `erp-dev-session` in http://localhost:3001 to a URI-encoded
+session, as in the README of the API. In the console of the browser, for the owner of the first
+business of the seed:
+
+```js
+document.cookie = `erp-dev-session=${encodeURIComponent(
+  JSON.stringify({
+    tenantId: "demo-ferreteria",
+    user: { id: "demo-owner", name: "Ana Demo" },
+    roles: ["owner"],
+    branches: "all",
+  }),
+)}; path=/`;
+```
+
+Only `next dev` reads that cookie. Delete it to use the real sign-in again.
 
 ## Add a screen
 
@@ -37,11 +52,32 @@ complete example. The endpoint takes `pageQuerySchema` plus `q`, the names of yo
 `from` and `to` as Lima days, and answers `total`.
 
 - The search never goes in an address, because names and documents are personal data: `DataList` keeps
-  it in memory, and a list with `search` calls its endpoint with a `POST`.
+  it in memory, and a list with `search` calls its endpoint with a `POST`. The
+  exception is a list of products, which are neither: `GET /stock` takes `q`.
 - Put whatever else decides the rows in `queryKey`, such as the branch.
 - Sort by something that never ties, ending with the id: otherwise a row can be missing between pages.
 - In `excel`, send amounts and quantities as `{ type: "decimal", value }`, with the exact text of the
   API, and dates as `{ type: "date", value: toLimaExcelSerial(date) }`.
+
+### Forms
+
+`FormDialog`, `TextField` and `Field` (`src/components/form/fields.tsx`) are the pieces; `FormDialog` already
+brings what follows. In a form of its own:
+
+- `onKeyDown={moveWithKeys}`: Enter goes to the next field and from the last one to the button that saves,
+  and Ctrl+Enter saves from anywhere.
+- `useLeaveGuard(changed)`: asks before a link, the back button, a reload or `ask(close)` loses what was
+  typed. Render its `dialog` too.
+- `AmountInput` for money, unit prices (`kind="price"`, 7 decimals) and quantities (`kind="quantity"`, 4).
+  Its value is exact text, never a number. What it cannot read, or has more decimals, stays as it was
+  typed: check it with `parseAmount` before sending, which gives null.
+- `useSaveKey` for the `Idempotency-Key` of what a retry would duplicate.
+
+### SUNAT account
+
+`/settings/sunat` saves the certificate and the SOL login. Secrets only travel to the API: nothing gives them
+back, and the request that carries them is forgotten when its dialog closes. Tests make their own certificate
+with `apps/erp-api/test/einvoicing/certificates.ts`; never use a real one.
 
 ### Districts
 
@@ -61,5 +97,5 @@ pnpm --filter @ticketya/erp-web test        # logic, in Node
 pnpm --filter @ticketya/erp-web test:e2e    # screens on desktop and tablet, with the real APIs
 ```
 
-The e2e suite needs the local Postgres and ports 3001, 8788 and 8797 free. It creates its own database and
+The e2e suite needs the local Postgres and ports 3000, 3001, 8788 and 8797 free. It creates its own database and
 drops it at the end. Rows cannot be deleted, so each test uses its own business (`tenant`).
