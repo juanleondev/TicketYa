@@ -1,6 +1,6 @@
 {
-  "id": "1e455785-6b43-415c-8bb4-3bace96fcfce",
-  "prevId": "a21790e4-2c9d-4e96-97b8-9050f6122fcf",
+  "id": "f611db8d-4a5c-434d-a0b1-d57b0e354b9d",
+  "prevId": "91b84436-b663-41cf-9383-a55c5ca145c2",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -7671,6 +7671,120 @@
         "sunat_account_secrets_check": {
           "name": "sunat_account_secrets_check",
           "value": "octet_length(\"sunat_account\".\"secrets\") <= 65536"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sunat_guide_account": {
+      "name": "sunat_guide_account",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "secrets": {
+          "name": "secrets",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ruc": {
+          "name": "ruc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "sunat_guide_account_current_idx": {
+          "name": "sunat_guide_account_current_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"sunat_guide_account\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sunat_guide_account_tenant_id_company_tenant_id_fk": {
+          "name": "sunat_guide_account_tenant_id_company_tenant_id_fk",
+          "tableFrom": "sunat_guide_account",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sunat_guide_account_tenant_id_key": {
+          "name": "sunat_guide_account_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "sunat_guide_account_secrets_check": {
+          "name": "sunat_guide_account_secrets_check",
+          "value": "octet_length(\"sunat_guide_account\".\"secrets\") <= 4096"
         }
       },
       "isRLSEnabled": false
