@@ -101,6 +101,13 @@ pnpm --filter @ticketya/erp-db test
 Only do this with migrations that never reached staging or production. Locally, use a new database
 name in `ERP_DATABASE_URL` if yours already has the old version.
 
+## Back up and restore
+
+`scripts/backup.ts` writes a dump with a fingerprint of every table, and restores it into an empty
+database comparing them. It runs every night in GitHub Actions: see
+[docs/erp/backups.md](../../docs/erp/backups.md). Its tests need `pg_dump` and are skipped without it,
+except in CI.
+
 ## Neon: what the owner has to create
 
 Nothing in the repository depends on Neon yet. Once, with the Neon account:

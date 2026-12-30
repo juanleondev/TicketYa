@@ -217,7 +217,7 @@ These rules apply to every ERP pull request.
 - TicketYa code touched for the ERP does not add hard deletes of business data.
 - Our own daily backup, with a restore test, does not depend on the Neon plan.
 - **Restoring a backup is more than loading it**, also when Neon's own history is used to go
-  back in time. The backup task (A8) designs and tests the procedure, which must guarantee:
+  back in time. The procedure is in [erp/backups.md](erp/backups.md). It must guarantee:
   - Users get in only when it is finished.
   - No document number is used twice, and no sale gets a second document, debt or stock
     movement.
