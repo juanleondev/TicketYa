@@ -52,6 +52,7 @@ const UNCHECKED_SERVICES: Record<string, string> = {
   "parties.ts": "shared by the company, see above; only asks whether a draft uses one",
   "products.ts": "the same",
   "purchase-drafts.ts": "answers yes or no for the whole company",
+  "sendable.ts": "only for the queue, which acts for the whole business",
   "users.ts": "gives the access",
   "warehouses.ts": "shared by the company, see above",
 };

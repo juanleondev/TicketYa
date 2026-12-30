@@ -346,6 +346,10 @@ Issuing leaves the document `pending` and a message in the queue `ERP_SENDS`. `d
   nothing polls Neon. The scheduled run looks for documents whose message was lost.
 - A problem of the account **pauses the whole business** (`sunat_pause`) until its owner resumes it.
 - Whoever changes `status` from somewhere else locks the document, and sets `send_next_at` if it has to be sent.
+- **Another kind of thing that goes to SUNAT** (a void, a guide) uses the same queue. Its table has `status`,
+  `send_next_at` and `send_tries` with the same meaning, and `sunat_file` and `sunat_attempt` a column that points to it.
+  Describe it as a `Sendable` (`src/services/sendable.ts`) and pass it to `dispatch`. A ticket that SUNAT gave is in
+  `progress.past`, for `lookUp` to ask with it. Add it also to `findOverdue` and `wakeDocuments`.
 - To see each answer in development, write its tag in a line: `[sunat:rejected]`. The list is `FAKE_SCENARIOS`.
 
 ### Secrets of each business

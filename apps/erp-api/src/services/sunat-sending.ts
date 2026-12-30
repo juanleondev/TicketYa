@@ -3,38 +3,34 @@ import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { and, asc, count, eq, inArray, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { createProvider } from "../einvoicing/create";
 import type { FakeStore } from "../einvoicing/fake";
+import { type EInvoicingProvider, InvalidRequestError, type Issue, type Payload } from "../einvoicing/provider";
 import {
-  type DocumentRef,
-  type EInvoicingProvider,
-  InvalidRequestError,
-  type Issue,
-  type Payload,
-  type SendOutcome,
-  type StatusOutcome,
-} from "../einvoicing/provider";
-import {
-  afterLookup,
-  afterSend,
-  type Decision,
-  firstStep,
   IN_FLIGHT_MS,
-  needsNewFile,
   nextTry,
   type PastAttempt,
-  type Situation,
   WAITING_STATUSES,
   type WaitingStatus,
   winningSend,
 } from "../einvoicing/sending";
 import { recordAudit } from "../lib/audit";
-import { type BranchAccess, lockBranchRow, systemBranches } from "../lib/branch-access";
+import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { describeError, fail } from "../lib/errors";
 import type { SendJob } from "../lib/send-queue";
-import { inTransaction, lockRow } from "../lib/transaction";
+import { inTransaction } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import type { DocumentSending, SunatSending } from "../schemas/sunat-sending";
 import type { Bindings } from "../types";
-import { readSalesDocument, type SalesDocumentRow, toIssueRequest } from "./sales-documents";
+import {
+  type AnyOutcome,
+  type BaseFacts,
+  type Context,
+  type FailedCall,
+  type Kind,
+  type QueuedTable,
+  SALES_DOCUMENT,
+  type Sendable,
+  salesDocuments,
+} from "./sendable";
 import { openSunatAccount } from "./sunat-account";
 
 const { company, salesDocument, sunatAccount, sunatAnswer, sunatAttempt, sunatFake, sunatFile, sunatPause } = schema;
@@ -54,69 +50,87 @@ export interface DispatchOptions {
   now?: () => Date;
 }
 
-/**
- * Takes a document as far as it can go now: asks SUNAT, sends it, and saves each answer. Only one
- * worker holds a document at a time. Returns when to call it again, or null when nobody has to.
- */
-export async function dispatchDocument(
+/** Facturas and boletas: see `dispatch`. */
+export function dispatchDocument(
   db: Database,
   env: Bindings,
   { tenantId, documentId }: SendJob,
-  { redelivered = false, provider: given, now = () => new Date() }: DispatchOptions = {},
+  { provider, ...options }: DispatchOptions = {},
+): Promise<Date | null> {
+  const kind = salesDocuments((...args) => provider ?? createProvider(...args));
+  return dispatch(db, env, kind, { tenantId, id: documentId }, options);
+}
+
+/**
+ * Takes something as far as it can go now: asks SUNAT, sends it, and saves each answer. Only one
+ * worker holds it at a time. Returns when to call it again, or null when nobody has to.
+ */
+export async function dispatch<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
+  db: Database,
+  env: Bindings,
+  kind: Sendable<Provider, Facts, Outcome>,
+  { tenantId, id }: { tenantId: string; id: string },
+  { redelivered = false, now = () => new Date() }: Omit<DispatchOptions, "provider"> = {},
 ): Promise<Date | null> {
   const account = await openSunatAccount(db, env, tenantId);
-  const provider = given ?? createProvider(env, account, fakeStore(db, tenantId));
-  const run: Run = { db, tenantId, documentId, provider, account, now, redelivered };
+  const provider = kind.connect(env, account, fakeStore(db, tenantId));
+  const run: Run<Provider, Facts, Outcome> = { db, kind, tenantId, id, provider, account, now, redelivered };
 
   let wanted: "send" | "lookup" | null = null;
   let lease: Date | null = null;
   for (;;) {
-    const taken: Taken = await take(run, wanted, lease);
+    const taken: Taken<Provider, Facts> = await take(run, wanted, lease);
     if ("retryAt" in taken) return taken.retryAt;
-    const outcome = taken.outcome ?? (await call(taken));
-    const saved = await settleSurely(run, taken, outcome);
+    const outcome: Outcome | FailedCall = taken.failed ?? (await call(run, taken));
+    const saved: Awaited<ReturnType<typeof settle>> = await settleSurely(run, taken, outcome);
     if ("retryAt" in saved) return saved.retryAt;
     wanted = saved.next;
     lease = taken.lease;
   }
 }
 
-type Run = {
+/** What is being sent. */
+type Target = { kind: Kind; tenantId: string; id: string };
+type Run<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome> = {
   db: Database;
+  kind: Sendable<Provider, Facts, Outcome>;
   tenantId: string;
-  documentId: string;
+  id: string;
   /** Null: this business cannot send now. */
-  provider: EInvoicingProvider | null;
+  provider: Provider | null;
   account: { id: string; login: { ruc: string } } | null;
   now: () => Date;
   redelivered: boolean;
 };
-type Hold = {
-  provider: EInvoicingProvider;
+type Hold<Provider, Facts> = {
   step: "send" | "lookup";
   attemptId: string;
-  ref: DocumentRef;
-  situation: Situation;
+  on: Context<Provider, Facts>;
   lease: Date;
   payload: Payload | null;
   /** Whose certificate signed the file. */
   signedBy: string | null;
   /** Known without calling: the file could not be made. */
-  outcome?: SendOutcome;
+  failed?: FailedCall;
 };
-type Taken = Hold | { retryAt: Date | null };
+type Taken<Provider, Facts> = Hold<Provider, Facts> | { retryAt: Date | null };
 
-/** Holds the document and saves the attempt, before calling anyone. `lease`: the one this run already has. */
-function take(run: Run, wanted: "send" | "lookup" | null, held: Date | null): Promise<Taken> {
-  const { db, tenantId, documentId, provider, account } = run;
+/** Holds it and saves the attempt, before calling anyone. `held`: the lease that this run already has. */
+function take<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
+  run: Run<Provider, Facts, Outcome>,
+  wanted: "send" | "lookup" | null,
+  held: Date | null,
+): Promise<Taken<Provider, Facts>> {
+  const { db, kind, tenantId, id, provider, account } = run;
+  const own = { tenantId, [kind.owner]: id } as { tenantId: string; documentId: string };
   return inTransaction(db, async (tx) => {
     const now = run.now();
-    const row = await findDocument(tx, run);
+    const row = await lockQueued(tx, run);
     // Another database: a preview keeps its queue and gets a new copy of staging.
     if (!row) return { retryAt: null };
     const { sendNextAt } = row;
-    let { status } = row;
-    if (!sendNextAt || !isWaiting(status)) return { retryAt: null };
+    if (!sendNextAt || !isWaiting(row.status)) return { retryAt: null };
+    let status: WaitingStatus = row.status;
     if (held) {
       if (sendNextAt.getTime() !== held.getTime()) return { retryAt: null };
     } else if (sendNextAt > now) {
@@ -131,85 +145,72 @@ function take(run: Run, wanted: "send" | "lookup" | null, held: Date | null): Pr
       status = "unknown";
       await auditStatus(tx, run, row.status, status);
     }
-    if (!provider || (account && account.login.ruc !== row.issuerRuc)) {
+    const facts = await kind.load(tx, tenantId, id);
+    if (!provider || (account && account.login.ruc !== facts.issuerRuc)) {
       // No message: the scheduled run or whoever saves the certificate looks at it again.
-      await update(tx, row, { status, sendNextAt: new Date(now.getTime() + NOT_READY_MS) });
+      await update(tx, run, { status, sendNextAt: new Date(now.getTime() + NOT_READY_MS) });
       return { retryAt: null };
     }
     if (account && account.id !== (await currentAccountId(tx, tenantId))) {
       // The owner has just replaced it: start again with the new one.
-      await update(tx, row, { status, sendNextAt: now });
+      await update(tx, run, { status, sendNextAt: now });
       return { retryAt: now };
     }
 
-    const past = await pastAttempts(tx, row);
+    const past = toPast(await attemptsOf(tx, run));
     const files = await tx
       .select()
       .from(sunatFile)
-      .where(and(eq(sunatFile.tenantId, tenantId), eq(sunatFile.documentId, documentId)))
+      .where(and(eq(sunatFile.tenantId, tenantId), eq(sunatFile[kind.owner], id)))
       .orderBy(asc(sunatFile.id));
-    const { series, number, type, issuerRuc, total, issueDate } = row;
-    const situation: Situation = {
-      status,
-      past,
-      canLookUp: provider.canLookUp({ series }),
-      hashes: files.map(({ hash }) => hash),
-      total,
-      issueDate,
-      customerId: row.customerDocNumber,
-      now,
-    };
-    const step = wanted ? { do: wanted } : firstStep(situation);
+    const progress = { status, past, hashes: files.map(({ hash }) => hash), now };
+    const on: Context<Provider, Facts> = { provider, facts, progress };
+    const step = wanted ? { do: wanted } : kind.firstStep(on);
     if (step.do === "wait") {
-      await update(tx, row, { status, sendNextAt: step.until });
+      await update(tx, run, { status, sendNextAt: step.until });
       return { retryAt: step.until };
     }
 
     const lease = new Date(now.getTime() + LEASE_MS);
     let file = files.at(-1);
-    let outcome: SendOutcome | undefined;
-    if (step.do === "send" && (!file || needsNewFile(situation, file.accountId === (account?.id ?? null)))) {
-      const made = await prepare(tx, provider, row);
+    let failed: FailedCall | undefined;
+    if (step.do === "send" && (!file || kind.needsNewFile(on, file.accountId === (account?.id ?? null)))) {
+      const made = await prepare(kind, on);
       if ("issues" in made) {
         file = undefined;
-        outcome = { kind: "not_reported", retryable: false, issues: made.issues };
+        failed = { kind: "not_reported", retryable: false, issues: made.issues };
       } else {
         [file] = await tx
           .insert(sunatFile)
-          .values({ tenantId, documentId, accountId: account?.id, ...made })
+          .values({ ...own, accountId: account?.id, ...made })
           .returning();
-        situation.hashes.push(made.hash);
+        progress.hashes.push(made.hash);
       }
     }
     const [attempt] = await tx
       .insert(sunatAttempt)
-      .values({ tenantId, documentId, kind: step.do, fileId: file?.id, createdAt: now })
+      .values({ ...own, kind: step.do, fileId: file?.id, createdAt: now })
       .returning();
     if (!attempt) throw new Error("The attempt was not inserted");
-    await update(tx, row, { status: step.do === "send" ? "sending" : status, sendNextAt: lease });
+    await update(tx, run, { status: step.do === "send" ? "sending" : status, sendNextAt: lease });
     return {
-      provider,
       step: step.do,
       attemptId: attempt.id,
-      ref: { issuerRuc, type, series, number },
-      situation,
+      on,
       lease,
       payload: file ?? null,
       signedBy: file?.accountId ?? null,
-      ...(outcome && { outcome }),
+      ...(failed && { failed }),
     };
   });
 }
 
-/** Signs it, which calls nobody. */
-async function prepare(
-  tx: Reader,
-  provider: EInvoicingProvider,
-  row: SalesDocumentRow,
+async function prepare<Provider, Facts extends BaseFacts>(
+  kind: Pick<Sendable<Provider, Facts, AnyOutcome>, "prepare">,
+  on: Context<Provider, Facts>,
 ): Promise<Payload | { issues: Issue[] }> {
-  const saved = await readSalesDocument(tx, row.tenantId, systemBranches(), row.id);
   try {
-    const { fileName, xml, hash } = await provider.prepare(toIssueRequest(saved));
+    const { fileName, xml, hash } = await kind.prepare(on);
     return { fileName, xml, hash };
   } catch (error) {
     if (!(error instanceof InvalidRequestError)) throw error;
@@ -218,11 +219,14 @@ async function prepare(
 }
 
 /** Whatever breaks here, it may have arrived. */
-async function call({ provider, step, ref, payload }: Hold): Promise<SendOutcome | StatusOutcome> {
+async function call<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
+  { kind }: Run<Provider, Facts, Outcome>,
+  { step, on, payload }: Hold<Provider, Facts>,
+): Promise<Outcome | FailedCall> {
   try {
-    if (step === "lookup") return await provider.getStatus(ref);
+    if (step === "lookup") return await kind.lookUp(on, payload);
     if (!payload) throw new Error("There is no file to send");
-    return await provider.issue(payload);
+    return await kind.send(on, payload);
   } catch (error) {
     // Only its name: the message could carry data of the document.
     console.error(`The call to SUNAT broke: ${error instanceof Error ? error.name : "unknown error"}`);
@@ -231,7 +235,11 @@ async function call({ provider, step, ref, payload }: Hold): Promise<SendOutcome
 }
 
 /** The answer may be the only copy of SUNAT's receipt, so a database that fails for a moment must not lose it. */
-async function settleSurely(run: Run, hold: Hold, outcome: SendOutcome | StatusOutcome) {
+async function settleSurely<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
+  run: Run<Provider, Facts, Outcome>,
+  hold: Hold<Provider, Facts>,
+  outcome: Outcome | FailedCall,
+) {
   for (const seconds of [1, 5, 15]) {
     try {
       return await settle(run, hold, outcome);
@@ -244,27 +252,29 @@ async function settleSurely(run: Run, hold: Hold, outcome: SendOutcome | StatusO
 }
 
 /** Saves the answer and what follows from it. */
-function settle(
-  run: Run,
-  { step, attemptId, situation, lease, signedBy }: Hold,
-  outcome: SendOutcome | StatusOutcome,
+function settle<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
+  run: Run<Provider, Facts, Outcome>,
+  { step, attemptId, on, lease, signedBy }: Hold<Provider, Facts>,
+  outcome: Outcome | FailedCall,
 ): Promise<{ next: "send" | "lookup" } | { retryAt: Date | null }> {
-  const { db, tenantId } = run;
+  const { db, kind, tenantId } = run;
+  const answered: AnyOutcome = outcome;
   return inTransaction(db, async (tx) => {
     const now = run.now();
-    const blamesAccount = outcome.kind === "account_blocked" || (outcome.kind === "rejected" && outcome.accountProblem);
+    const blamesAccount = answered.kind === "account_blocked" || answered.accountProblem;
     // Waits for whoever is replacing the account. Before the document, in the same order as they do.
     if (blamesAccount) {
       await tx.select({ id: company.id }).from(company).where(eq(company.tenantId, tenantId)).for("no key update");
     }
-    const row = await lockDocument(tx, run);
-    const { receipt, ...detail } = { receipt: null, ...outcome };
+    const row = await lockQueued(tx, run);
+    if (!row) throw new Error("What was sent is not there");
+    const { receipt, ...detail } = { receipt: null, ...answered };
     const [answer] = await tx
       .insert(sunatAnswer)
       .values({
         tenantId,
         attemptId,
-        outcome: outcome.kind,
+        outcome: answered.kind,
         detail,
         ...(receipt && { receiptName: receipt.fileName, receipt: Buffer.from(receipt.zip) }),
       })
@@ -275,26 +285,27 @@ function settle(
     // It took longer than its lease and someone else has the document now. The answer stays, as proof.
     if (row.sendNextAt?.getTime() !== lease.getTime()) return { retryAt: null };
 
-    const decision: Decision =
-      step === "send" ? afterSend(outcome as SendOutcome, situation) : afterLookup(outcome, situation);
+    const decision = kind.decide(step, outcome, on);
     const { status } = decision;
     let { next } = decision;
-    if (decision.pause && "issues" in outcome) {
+    if (decision.pause && answered.issues) {
       // A rejection is about the certificate of the file; the rest, about the login of the call.
-      const guilty = outcome.kind === "rejected" ? signedBy : run.account?.id;
+      const guilty = answered.accountProblem ? signedBy : run.account?.id;
       // Without one, it is the fake.
-      if (!guilty || guilty === (await currentAccountId(tx, tenantId))) await pause(tx, run, outcome.issues);
+      if (!guilty || guilty === (await currentAccountId(tx, tenantId)))
+        await pause(tx, run, on.facts.documentId, answered.issues);
       // The owner already replaced it.
       else if (isWaiting(status)) next = "later";
     }
-    if (situation.status !== status) await auditStatus(tx, run, situation.status, status, attemptId);
+    const before = on.progress.status;
+    if (before !== status) await auditStatus(tx, run, before, status, attemptId);
     if (next === "send" || next === "lookup") {
-      await update(tx, row, { status });
+      await update(tx, run, { status });
       return { next };
     }
 
     const retryAt = next === "later" ? nextTry(now, row.sendTries) : null;
-    await update(tx, row, {
+    await update(tx, run, {
       status,
       // One that is paused waits for a person, but it must still be found when the sending resumes.
       sendNextAt: retryAt ?? (isWaiting(status) ? now : null),
@@ -306,7 +317,7 @@ function settle(
 
 const auditStatus = (
   tx: Transaction,
-  { tenantId, documentId }: Pick<Run, "tenantId" | "documentId">,
+  { kind, tenantId, id }: Target,
   before: string,
   after: string,
   attemptId?: string,
@@ -315,9 +326,9 @@ const auditStatus = (
     tx,
     { tenantId, userId: null },
     {
-      action: "sales_document.sent",
-      entity: "sales_document",
-      entityId: documentId,
+      action: `${kind.entity}.sent`,
+      entity: kind.entity,
+      entityId: id,
       before: { status: before },
       after: { status: after, attemptId },
     },
@@ -331,7 +342,12 @@ async function currentAccountId(tx: Reader, tenantId: string): Promise<string | 
   return row?.id ?? null;
 }
 
-async function pause(tx: Transaction, { tenantId, documentId }: Run, issues: Issue[]): Promise<void> {
+async function pause(
+  tx: Transaction,
+  { tenantId }: Pick<Target, "tenantId">,
+  documentId: string,
+  issues: Issue[],
+): Promise<void> {
   const [row] = await tx.insert(sunatPause).values({ tenantId, documentId, issues }).onConflictDoNothing().returning();
   // Only the first one: the rest were already on their way.
   if (!row) return;
@@ -341,27 +357,29 @@ async function pause(tx: Transaction, { tenantId, documentId }: Run, issues: Iss
 
 const isWaiting = (status: string): status is WaitingStatus => WAITING_STATUSES.includes(status as WaitingStatus);
 
-const lockDocument = (tx: Transaction, { tenantId, documentId }: Pick<Run, "tenantId" | "documentId">) =>
-  lockRow(tx, salesDocument, tenantId, documentId, NOT_FOUND);
+type QueuedRow = { status: string; sendNextAt: Date | null; sendTries: number };
+/** Every kind has these columns, with the types of `sales_document`. */
+const queued = (table: QueuedTable) => table as typeof salesDocument;
 
-async function findDocument(tx: Transaction, run: Pick<Run, "tenantId" | "documentId">) {
-  const mine = and(eq(salesDocument.tenantId, run.tenantId), eq(salesDocument.id, run.documentId));
-  const [row] = await tx.select().from(salesDocument).where(mine).for("no key update");
+async function lockQueued(tx: Transaction, { kind, tenantId, id }: Target): Promise<QueuedRow | undefined> {
+  const table = queued(kind.table);
+  const [row] = await tx
+    .select({ status: table.status, sendNextAt: table.sendNextAt, sendTries: table.sendTries })
+    .from(table)
+    .where(and(eq(table.tenantId, tenantId), eq(table.id, id)))
+    .for("no key update");
   return row;
 }
 
-async function update(
-  tx: Transaction,
-  { tenantId, id }: SalesDocumentRow,
-  values: Partial<Pick<SalesDocumentRow, "status" | "sendNextAt" | "sendTries">>,
-): Promise<void> {
+async function update(tx: Transaction, { kind, tenantId, id }: Target, values: Partial<QueuedRow>): Promise<void> {
+  const table = queued(kind.table);
   await tx
-    .update(salesDocument)
-    .set(values)
-    .where(and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, id)));
+    .update(table)
+    .set(values as Partial<typeof table.$inferInsert>)
+    .where(and(eq(table.tenantId, tenantId), eq(table.id, id)));
 }
 
-const attemptsOf = (db: Reader, tenantId: string, documentId: string) =>
+const attemptsOf = (db: Reader, { kind, tenantId, id }: Target) =>
   db
     .select({
       id: sunatAttempt.id,
@@ -378,23 +396,24 @@ const attemptsOf = (db: Reader, tenantId: string, documentId: string) =>
       sunatAnswer,
       and(eq(sunatAnswer.tenantId, sunatAttempt.tenantId), eq(sunatAnswer.attemptId, sunatAttempt.id)),
     )
-    .where(and(eq(sunatAttempt.tenantId, tenantId), eq(sunatAttempt.documentId, documentId)))
+    .where(and(eq(sunatAttempt.tenantId, tenantId), eq(sunatAttempt[kind.owner], id)))
     .orderBy(asc(sunatAttempt.id));
 
-type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid">> & { issues?: Issue[]; observations?: Issue[] };
-
-const pastAttempts = async (tx: Reader, { tenantId, id }: SalesDocumentRow) =>
-  toPast(await attemptsOf(tx, tenantId, id));
+type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "ticket">> & {
+  issues?: Issue[];
+  observations?: Issue[];
+};
 
 function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAttempt[] {
   return attempts.map(({ kind, at, outcome, detail }) => {
-    const { retryable, invalid } = (detail ?? {}) as Detail;
+    const { retryable, invalid, ticket } = (detail ?? {}) as Detail;
     return {
       kind,
       at,
       outcome: outcome as PastAttempt["outcome"],
       ...(retryable !== undefined && { retryable }),
       ...(invalid !== undefined && { invalid }),
+      ...(ticket !== undefined && { ticket }),
     };
   });
 }
@@ -409,44 +428,50 @@ async function currentPause(db: Reader, tenantId: string) {
 const isPaused = async (db: Reader, tenantId: string) => (await currentPause(db, tenantId)) !== undefined;
 
 /** Documents whose message got lost, or that waited for something. For the scheduled run. */
-export function findOverdue(db: Database, now = new Date(), limit = 1000): Promise<SendJob[]> {
+export async function findOverdue(db: Database, now = new Date(), limit = 1000): Promise<SendJob[]> {
+  return (await overdueOf(db, SALES_DOCUMENT, now, limit)).map(({ tenantId, id }) => ({ tenantId, documentId: id }));
+}
+
+function overdueOf(db: Database, kind: Kind, now: Date, limit: number) {
+  const table = queued(kind.table);
   const paused = db
     .select({ id: sunatPause.id })
     .from(sunatPause)
-    .where(and(eq(sunatPause.tenantId, salesDocument.tenantId), isNull(sunatPause.resumedAt)));
+    .where(and(eq(sunatPause.tenantId, table.tenantId), isNull(sunatPause.resumedAt)));
   // One of each business in turn: a business that cannot send must not leave the others out.
-  const turn = sql`row_number() over (partition by ${salesDocument.tenantId} order by ${salesDocument.sendNextAt})`;
+  const turn = sql`row_number() over (partition by ${table.tenantId} order by ${table.sendNextAt})`;
   return db
-    .select({ tenantId: salesDocument.tenantId, documentId: salesDocument.id })
-    .from(salesDocument)
+    .select({ tenantId: table.tenantId, id: table.id })
+    .from(table)
     .where(
       and(
         // The others have a message on its way.
-        lt(salesDocument.sendNextAt, new Date(now.getTime() - 2 * 60_000)),
-        inArray(salesDocument.status, [...WAITING_STATUSES]),
+        lt(table.sendNextAt, new Date(now.getTime() - 2 * 60_000)),
+        inArray(table.status, [...WAITING_STATUSES]),
         notExists(paused),
       ),
     )
-    .orderBy(turn, asc(salesDocument.sendNextAt))
+    .orderBy(turn, asc(table.sendNextAt))
     .limit(limit);
 }
 
 /** Everything of the business that waits, to try it now. One being sent right now is left alone. */
-export async function wakeDocuments({ tx, tenantId }: Pick<Write, "tx" | "tenantId">): Promise<SendJob[]> {
+export async function wakeDocuments(w: Pick<Write, "tx" | "tenantId">): Promise<SendJob[]> {
+  return (await wake(w, SALES_DOCUMENT)).map(({ id }) => ({ tenantId: w.tenantId, documentId: id }));
+}
+
+function wake({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, kind: Kind) {
+  const table = queued(kind.table);
   const now = new Date();
   // Its worker is gone.
-  const abandoned = and(eq(salesDocument.status, "sending"), lte(salesDocument.sendNextAt, now));
-  const rows = await tx
-    .update(salesDocument)
+  const abandoned = and(eq(table.status, "sending"), lte(table.sendNextAt, now));
+  return tx
+    .update(table)
     .set({ sendNextAt: now, sendTries: 0 })
     .where(
-      and(
-        eq(salesDocument.tenantId, tenantId),
-        or(inArray(salesDocument.status, ["pending", "processing", "unknown"]), abandoned),
-      ),
+      and(eq(table.tenantId, tenantId), or(inArray(table.status, ["pending", "processing", "unknown"]), abandoned)),
     )
-    .returning({ documentId: salesDocument.id });
-  return rows.map(({ documentId }) => ({ tenantId, documentId }));
+    .returning({ id: table.id });
 }
 
 export async function getSending(db: Database, tenantId: string): Promise<SunatSending> {
@@ -492,7 +517,7 @@ export async function getDocumentSending(
       ),
     );
   if (!row) fail(404, NOT_FOUND);
-  const attempts = await attemptsOf(db, tenantId, documentId);
+  const attempts = await attemptsOf(db, { kind: SALES_DOCUMENT, tenantId, id: documentId });
   const fileId = attempts[winningSend(toPast(attempts))]?.fileId;
   const [file] = fileId
     ? await db
@@ -532,7 +557,7 @@ export async function retryDocument(w: Write, documentId: string): Promise<SendJ
   }
   if (row.status !== "needs_fix" && !isWaiting(row.status)) fail(409, "Este comprobante no se puede enviar otra vez.");
   const status = row.status === "needs_fix" ? "pending" : row.status;
-  await update(tx, row, { status, sendNextAt: now, sendTries: 0 });
+  await update(tx, { kind: SALES_DOCUMENT, tenantId, id: documentId }, { status, sendNextAt: now, sendTries: 0 });
   await audit({
     action: "sales_document.retried",
     entity: "sales_document",
