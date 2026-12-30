@@ -37,3 +37,15 @@ test("says what was deleted or is back, though the row stays the same", () => {
     { field: "Vigente desde", before: "—", after: "2027-01-01" },
   ]);
 });
+
+test("names roles and branches", () => {
+  const change = {
+    action: "user_access.updated",
+    before: { roles: ["sales"], branches: ["a", "x"], allBranches: false },
+    after: { roles: ["owner", "accountant"], branches: "all", allBranches: true },
+  };
+  expect(describeChanges(change, { a: "Centro" })).toEqual([
+    { field: "Roles", before: "Ventas", after: "Dueño, Contador" },
+    { field: "Sucursales", before: "Centro, x", after: "Todas" },
+  ]);
+});

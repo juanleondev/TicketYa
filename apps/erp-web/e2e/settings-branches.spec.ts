@@ -22,7 +22,7 @@ async function confirm(page: Page, button: Locator, label: string) {
 
 test("asks for the company first", async ({ page, tenant: _ }) => {
   await page.goto("/settings");
-  await page.getByRole("link", { name: "Sucursales" }).click();
+  await page.getByRole("link", { name: /^Sucursales/ }).click();
   await expect(page.getByText("Primero registra tu empresa")).toBeVisible();
   await page.getByRole("link", { name: "Ir a Empresa" }).click();
   await expect(page).toHaveURL(/\/settings\/company$/);
