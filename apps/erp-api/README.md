@@ -107,7 +107,7 @@ for this machine.
 | POST   | `/api/v1/purchases/:id/void`                      | warehouse  | `{ reason }`. Undoes stock, debt and last cost. `shortages`: what was already sold.                                                      |
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
-| GET    | `/api/v1/payables`                                | warehouse  | What is owed, the first due first. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. Also for the accountant. |
+| GET    | `/api/v1/payables`                                | warehouse  | Owed, the first due first, with `totals`. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. And accountant.   |
 | GET    | `/api/v1/register-sales`                          | all        | Sales of the registers, newest first. `status`, `branchId`, `number`, `from`, `to`, `needsReview`, `awaitingDocument`. Also `/:id`.      |
 | POST   | `/api/v1/register-sales/:id/retry`                | sales      | Takes the stock of a waiting one now. 409 when it does not wait, or its store still has no branch.                                       |
 | POST   | `/api/v1/register-sales/:id/document`             | sales      | Issues the document it waits for, also with another `type` or `customerId`. Needs `Idempotency-Key`.                                     |
@@ -116,6 +116,9 @@ for this machine.
 | GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments, payments and the guides it invoices.                                                                   |
 | POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta, also of the lines of a guide. Needs `Idempotency-Key`. Warns in `shortages`, `notice`.                     |
 | POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
+| POST   | the same, `/:id/void`                             | owner      | `{ reason, notDelivered, goodsLeft }`. Asks SUNAT to void it, within 7 days. Needs `Idempotency-Key`.                                    |
+| GET    | the same, `/:id/void/sending`                     | sales      | How its last void goes with SUNAT. Also for the accountant.                                                                              |
+| POST   | the same, `/:id/void/sending/retry`               | owner      | Tries it, or asks for it, now.                                                                                                           |
 | GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `transferId`, `status`, `number`, `from`, `to`. Also `/:id`.                 |
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
 | GET    | `/api/v1/carriers`                                | sales      | Also `/drivers` and `/vehicles`: saved to fill in guides. Not paged. Also for the warehouse, like the rest.                              |
@@ -124,6 +127,10 @@ for this machine.
 | GET    | `/api/v1/collections`                             | sales      | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
 | POST   | `/api/v1/collections`                             | sales      | For one or several documents of a customer, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
 | POST   | `/api/v1/collections/:id/void`                    | owner      | `{ reason }`. The documents owe again. Nothing is erased.                                                                                |
+| GET    | `/api/v1/refunds/pending`                         | sales      | Money of customers still to give back, after a credit note or an undone sale. `branchId`, `customerId`, `creditId`. Also the accountant. |
+| GET    | `/api/v1/refunds`                                 | sales      | Money given back. `branchId`, `customerId`, `status`, `from`, `to`. Also `/:id`, and for the accountant.                                 |
+| POST   | `/api/v1/refunds`                                 | owner      | `{ creditId, amount, method }`, all or part. Needs `Idempotency-Key`. 409 for more than what is left.                                    |
+| POST   | `/api/v1/refunds/:id/void`                        | owner      | `{ reason }`. The money is owed to the customer again. Nothing is erased.                                                                |
 | GET    | `/api/v1/receivables/statement`                   | sales      | What a customer owed and what changed it, by currency. `customerId`, `branchId`, `from`, `to` (a year at most). Also for the accountant. |
 | GET    | `/api/v1/receivables/aging`                       | sales      | What each customer owes today by days overdue, by currency. `status`, `branchId`, `customerId`, `currency`. Also for the accountant.     |
 | GET    | `/api/v1/stock`                                   | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                        |
@@ -420,8 +427,8 @@ types, `affected_id`, a reason and an explanation, so it is numbered, frozen, re
   as `accepted`: the goods come back to the warehouse they left, at their cost, and the debt goes down. It does it
   once, however many times it is called: its row in `receivable_credit` says that it was done.
 - The statement of the customer (`receivable-reports.ts`) shows it as a `credit`, on the day SUNAT accepted it.
-- **What was already paid is not a debt**: it goes to `to_return`, money of the customer. Nothing records yet when it is
-  given back. A collection of a document with money to return cannot be voided.
+- **What was already paid is not a debt**: it goes to `to_return`, money of the customer. `customer_refund` says when it was
+  given back (`services/refunds.ts`), and `GET /refunds/pending` what is left. A collection of a document with money to return cannot be voided.
 - **A sale that was cancelled**, with a document that SUNAT never took or that was voided, goes through `undoSale`,
   once, with its own row in `receivable_credit`. Refuse it before if the sale has credit notes. `closeDocument` calls it.
 - **A document that SUNAT will never accept is closed by hand** (`src/services/close-document.ts`), also when the sale
@@ -490,6 +497,21 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
 
+### Voids
+
+`requestVoid(w, documentId, input)` (`src/services/sales-voids.ts`) asks SUNAT to void a factura or a boleta that it
+accepted, that the customer never got, and that is at most 7 days old. It is a row of `sales_void`, sent by the same
+queue as the documents, with the rules of `src/einvoicing/voiding.ts`.
+
+- **The document stays valid until SUNAT voids it.** Then `settled` marks it as `voided` and calls `undoSale`, in the
+  transaction that marks the void as `done`: the goods come back, nothing is owed, and what was paid is money to give
+  back. `goodsLeft` says whether the goods left the shelf, for who counted them meanwhile. If SUNAT refuses it, or the days run out, nothing changes and a credit note can be issued.
+- **One at a time**: no void while a credit note is accepted or on its way, and no credit note while a void is.
+- **Never one that was given**: with a row in `document_delivery` it cannot be voided, and it cannot be printed for the
+  customer while its void is open. No row proves nothing, so the owner confirms it too (`notDelivered`).
+- SUNAT answers with a ticket, and the queue asks for it a minute later. `POST /:id/void/sending/retry` asks now.
+- Order of the locks: the void, then its document. `requestVoid` only inserts, so it locks the document alone.
+
 ## Send to SUNAT
 
 `src/einvoicing` builds, signs and sends documents. `createProvider` chooses who is on the other side:
@@ -509,7 +531,7 @@ still not proven are in [`docs/erp/einvoicing.md`](../../docs/erp/einvoicing.md)
 
 ### The queue
 
-Issuing leaves the document `pending` and a message in the queue `ERP_SENDS`. `dispatchDocument`
+Issuing leaves the document `pending` and a message in the queue `ERP_SENDS`. `dispatchJob`
 (`src/services/sunat-sending.ts`) takes it from there, and `src/einvoicing/sending.ts` has the rules, without database.
 
 - **Postgres knows the state**, not the queue: a message only says "look at this document", so a repeated, late or lost one

@@ -6,6 +6,7 @@ import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import { type AddDeliveryRequest, type Delivery, isDeliverable } from "../schemas/document-deliveries";
+import { hasOpenVoid } from "./credit-notes";
 
 const { documentDelivery, salesDocument } = schema;
 const NOT_FOUND = "Comprobante no encontrado.";
@@ -42,6 +43,9 @@ export async function addDelivery(
   const late = document.status !== "accepted" && lastDayOf(document) < toLimaDateString(new Date());
   if (late || !isDeliverable(document.status)) {
     fail(409, "Este comprobante ya no se puede entregar. Actualiza la página para ver qué pasó.");
+  }
+  if (await hasOpenVoid(tx, tenantId, documentId)) {
+    fail(409, "Este comprobante tiene una anulación en curso, así que no se puede entregar.");
   }
   const [row] = await tx
     .insert(documentDelivery)

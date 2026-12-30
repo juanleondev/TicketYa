@@ -10,7 +10,7 @@ import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { issueSalesDocument } from "../src/services/sales-documents";
 import { listSunatAttention, listSunatDays } from "../src/services/sunat-attention";
-import { dispatchDocument } from "../src/services/sunat-sending";
+import { dispatchJob } from "../src/services/sunat-sending";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
 const { salesDocument } = schema;
@@ -191,7 +191,7 @@ describe("the list", () => {
     const id = await issue("factura");
     const sunat = new FakeProvider();
     sunat.next("conflict");
-    await dispatchDocument(db, env, { tenantId, documentId: id }, { provider: sunat });
+    await dispatchJob(db, env, { tenantId, documentId: id }, { provider: sunat });
     const [document] = (await list(0)).documents;
     expect(document).toMatchObject({ id, status: "conflict", reason: "stopped" });
     expect(document?.issues).toEqual([{ code: expect.any(String), message: expect.any(String) }]);

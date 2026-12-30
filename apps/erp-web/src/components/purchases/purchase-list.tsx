@@ -186,7 +186,7 @@ export function PurchaseList() {
 }
 
 /** The address only has the id: after a reload, or with a link, the name comes from the API. */
-function SupplierFilter({ id, onChange }: { id: string; onChange: (id: string) => void }) {
+export function SupplierFilter({ id, onChange }: { id: string; onChange: (id: string) => void }) {
   const { api } = useWorkspace();
   const field = useId();
   const [chosen, setChosen] = useState<Supplier | null>(null);

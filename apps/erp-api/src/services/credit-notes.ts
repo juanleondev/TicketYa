@@ -1,7 +1,7 @@
 import { newId, schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { lockBranchRow } from "../lib/branch-access";
 import { totalsOf } from "../lib/document-amounts";
@@ -29,8 +29,17 @@ import {
 } from "./sales-documents";
 import { moveStock, reverseStock } from "./stock";
 
-const { company, receivable, receivableCredit, salesDocument, salesDocumentLine, stockMovement, UNRESOLVED_STATUSES } =
-  schema;
+const {
+  company,
+  FAILED_VOID_STATUSES,
+  receivable,
+  receivableCredit,
+  salesDocument,
+  salesDocumentLine,
+  salesVoid,
+  stockMovement,
+  UNRESOLVED_STATUSES,
+} = schema;
 
 /** What is left to credit of a line. */
 type Left = { line: SalesDocumentLineRow; quantity: Decimal; value: Decimal; igv: Decimal; total: Decimal };
@@ -59,6 +68,7 @@ export async function issueCreditNote(
   if (affected.type === "boleta" && CREDIT_NOTE_REASONS[input.reasonCode].credits === "amount") {
     fail(409, "En una boleta solo puedes acreditar devoluciones y anulaciones.");
   }
+  if (await hasOpenVoid(tx, tenantId, affectedId)) fail(409, "Este comprobante tiene una anulación en curso.");
   const { left, untouched } = await whatIsLeft(w, affected);
   const credits = creditsOf(input, left, untouched);
 
@@ -122,7 +132,7 @@ export async function issueCreditNote(
     .returning();
   lines.sort((a, b) => a.position - b.position);
 
-  const none = { receivable: null, instalments: [], payments: [], creditRows: [], guides: [] };
+  const none = { lastVoid: null, receivable: null, instalments: [], payments: [], creditRows: [], guides: [] };
   const saved = { document, lines, affected, ...none };
   assertSunatTakesIt(saved);
   // Neither is of a note: it is not paid, and nothing was sold.
@@ -240,6 +250,17 @@ export async function undoSale(
   await creditReceivable(w, sale, sale.id);
   await reverseStock(w, { ...source, occurredAt: backAt }, undefined, { neverMoved });
 }
+
+/** Whether it is voided or may still be: SUNAT could undo the same sale twice. Lock the document first. */
+export const hasOpenVoid = async (tx: Write["tx"], tenantId: string, documentId: string): Promise<boolean> =>
+  (await tx.$count(
+    salesVoid,
+    and(
+      eq(salesVoid.tenantId, tenantId),
+      eq(salesVoid.documentId, documentId),
+      notInArray(salesVoid.status, [...FAILED_VOID_STATUSES]),
+    ),
+  )) > 0;
 
 /** The lines of a note that have stock, each with the line of the sale that it credits. */
 async function goodsOf({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, noteId: string) {

@@ -29,7 +29,8 @@
       "localConnectionString": "postgres://erp:erp@127.0.0.1:5432/erp_dev"
     }
   ],
-  // Documents to send to SUNAT. Without a dead letter queue: Postgres has the state of each document,
+  // Documents to send to SUNAT, two at a time: with five, its gateway starts to refuse calls
+  // (docs/erp/einvoicing.md). Without a dead letter queue: Postgres has the state of each document,
   // and the scheduled run finds those whose message was lost.
   // The other queue brings the sales of TicketYa, which creates it (apps/api) and reads its dead letters.
   "queues": {
@@ -40,7 +41,7 @@
         "max_batch_size": 10,
         "max_batch_timeout": 1,
         "max_retries": 10,
-        "max_concurrency": 5
+        "max_concurrency": 2
       },
       {
         "queue": "ticketya-sales-dev",
@@ -73,7 +74,7 @@
             "max_batch_size": 10,
             "max_batch_timeout": 1,
             "max_retries": 10,
-            "max_concurrency": 5
+            "max_concurrency": 2
           },
           {
             "queue": "ticketya-sales-staging",
@@ -103,7 +104,7 @@
             "max_batch_size": 10,
             "max_batch_timeout": 1,
             "max_retries": 10,
-            "max_concurrency": 5
+            "max_concurrency": 2
           },
           {
             "queue": "ticketya-sales",
@@ -135,7 +136,7 @@
             "max_batch_size": 10,
             "max_batch_timeout": 1,
             "max_retries": 10,
-            "max_concurrency": 5
+            "max_concurrency": 2
           },
           {
             "queue": "ticketya-sales-pr-xxx",

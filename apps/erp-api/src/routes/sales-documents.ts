@@ -15,15 +15,25 @@ import {
   issueSalesDocumentRequestSchema,
   type SalesDocumentResponse,
   type SalesDocumentsResponse,
+  type SalesVoidResponse,
   salesDocumentListQuerySchema,
   searchSalesDocumentsRequestSchema,
+  voidSalesDocumentRequestSchema,
 } from "../schemas/sales-documents";
 import { closeDocumentRequestSchema, type DocumentSendingResponse } from "../schemas/sunat-sending";
 import { closeDocument } from "../services/close-document";
 import { issueCreditNote } from "../services/credit-notes";
 import { addDelivery, listDeliveries } from "../services/document-deliveries";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
-import { getDocumentSending, getReceipt, getSentFile, retryDocument } from "../services/sunat-sending";
+import { requestVoid } from "../services/sales-voids";
+import {
+  getDocumentSending,
+  getReceipt,
+  getSentFile,
+  getVoidSending,
+  retryDocument,
+  retryVoid,
+} from "../services/sunat-sending";
 import type { AppEnv } from "../types";
 
 const download = (contentType: string, fileName: string) => ({
@@ -78,6 +88,32 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
       return c.json(body, 201);
     },
   )
+  .post(
+    "/:id/void",
+    requireRole("owner"),
+    validate("param", idParamSchema),
+    validate("json", voidSalesDocumentRequestSchema),
+    async (c) => {
+      const { id, ...body } = await write(c, (w) => requestVoid(w, c.req.valid("param").id, c.req.valid("json")), {
+        requireKey: true,
+      });
+      await trySendSoon(c.env, [{ tenantId: c.get("tenantId"), voidId: id }]);
+      return c.json(body satisfies SalesVoidResponse, 201);
+    },
+  )
+  .get("/:id/void/sending", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const sending = await getVoidSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    const body: DocumentSendingResponse = { sending };
+    return c.json(body);
+  })
+  .post("/:id/void/sending/retry", requireRole("owner"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    await trySendSoon(c.env, [await write(c, (w) => retryVoid(w, id))]);
+    const sending = await getVoidSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    const body: DocumentSendingResponse = { sending };
+    return c.json(body, 202);
+  })
   .get("/:id/deliveries", validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const deliveries = await listDeliveries(c.get("db"), c.get("tenantId"), c.get("branches"), id);

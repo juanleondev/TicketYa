@@ -17,7 +17,7 @@ import { createParty } from "../src/services/parties";
 import { issueSalesDocument, readSalesDocument } from "../src/services/sales-documents";
 import { saveSunatAccount } from "../src/services/sunat-account";
 import {
-  dispatchDocument,
+  dispatchJob,
   fakeStore,
   findOverdue,
   getDocumentSending,
@@ -59,7 +59,7 @@ async function setUp() {
     return (await as((w) => issueSalesDocument(w, input))).document.id;
   };
   const dispatch = (documentId: string, more = {}) =>
-    dispatchDocument(db, env, { tenantId, documentId }, { provider: sunat, now: () => new Date(clock), ...more });
+    dispatchJob(db, env, { tenantId, documentId }, { provider: sunat, now: () => new Date(clock), ...more });
   const sendingOf = (id: string) => getDocumentSending(db, tenantId, systemBranches(), id);
   /** Goes to when it asked to be called again, like the queue does. */
   const follow = async (id: string, runs = 1) => {
@@ -298,7 +298,7 @@ describe("one worker at a time", () => {
         // The first one takes the document; the second one saves the answer.
         ++calls === 2 ? Promise.reject(new Error("Connection terminated")) : transaction(...args),
     });
-    const at = await dispatchDocument(
+    const at = await dispatchJob(
       flaky,
       env,
       { tenantId, documentId: id },
@@ -341,8 +341,8 @@ describe("a blocked account", () => {
     expect((await other.follow(await other.issue())).status).toBe("accepted");
 
     const jobs = await as(resumeSending);
-    expect(jobs.map(({ documentId }) => documentId).sort()).toEqual([first, second].sort());
-    for (const { documentId } of jobs) await dispatch(documentId);
+    expect(jobs.map((job) => "documentId" in job && job.documentId).sort()).toEqual([first, second].sort());
+    for (const job of jobs) if ("documentId" in job) await dispatch(job.documentId);
     expect(await getSending(db, tenantId)).toEqual({ pause: null, unresolved: {} });
     await expect(as(resumeSending)).rejects.toMatchObject({ status: 409 });
   });
@@ -418,7 +418,7 @@ describe("a business that cannot send", () => {
     const documentId = await issue();
     const production = { ...env, ERP_ENV: "production" };
     const later = () => new Date(Date.now() + MINUTE);
-    expect(await dispatchDocument(db, production, { tenantId, documentId }, { now: later })).toBeNull();
+    expect(await dispatchJob(db, production, { tenantId, documentId }, { now: later })).toBeNull();
     const { status, attempts, nextTryAt } = await sendingOf(documentId);
     expect([status, attempts]).toEqual(["pending", []]);
     const overdue = await findOverdue(db, new Date(Date.parse(nextTryAt ?? "") + 3 * MINUTE), 100_000);
@@ -432,7 +432,7 @@ describe("what is left behind", () => {
     const documentId = await issue();
     const sendNextAt = new Date(Date.now() - MINUTE);
     await db.update(salesDocument).set({ status: "sending", sendNextAt }).where(eq(salesDocument.id, documentId));
-    await dispatchDocument(db, { ...env, ERP_ENV: "production" }, { tenantId, documentId });
+    await dispatchJob(db, { ...env, ERP_ENV: "production" }, { tenantId, documentId });
     expect((await sendingOf(documentId)).status).toBe("unknown");
     expect(await as(wakeDocuments)).toEqual([{ tenantId, documentId }]);
   });
@@ -453,7 +453,7 @@ describe("what is left behind", () => {
       },
     });
     const now = new Date(Date.now() + MINUTE);
-    expect(await dispatchDocument(racing, production, { tenantId, documentId: id }, { now: () => now })).toEqual(now);
+    expect(await dispatchJob(racing, production, { tenantId, documentId: id }, { now: () => now })).toEqual(now);
   });
 
   it("a message of a document that does not exist is dropped", async () => {

@@ -246,6 +246,20 @@
       "when": 1798633272255,
       "tag": "20261230122112_guide_invoicing",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798633467347,
+      "tag": "20261230122427_customer_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798633471341,
+      "tag": "20261230122431_sales_voids",
+      "breakpoints": true
     }
   ]
 }

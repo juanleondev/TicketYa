@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import { RUC } from "./samples";
 
-/** SUNAT's answers, written by us from its manual: none was copied from the real service. */
+/** SUNAT's answers, written by us from its manual. Those copied from its test service are in `answers`. */
 export const soap = (body: string) =>
   `<?xml version="1.0" encoding="UTF-8"?><soap-env:Envelope xmlns:soap-env="http://schemas.xmlsoap.org/soap/envelope/"><soap-env:Header/><soap-env:Body>${body}</soap-env:Body></soap-env:Envelope>`;
 

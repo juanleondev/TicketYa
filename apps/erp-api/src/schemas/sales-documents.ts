@@ -48,6 +48,16 @@ export const INVALID_STATUSES = [
   "superseded",
   "voided",
 ] as const satisfies readonly (typeof SALES_DOCUMENT_STATUSES)[number][];
+export const SALES_VOID_STATUSES = [
+  "pending",
+  "sending",
+  "processing",
+  "unknown",
+  "needs_fix",
+  "done",
+  "refused",
+  "late",
+] as const;
 /** Those of a sale, and their credit notes. */
 export const ALL_DOCUMENT_TYPES = [...SALES_DOCUMENT_TYPES, "factura_credit_note", "boleta_credit_note"] as const;
 
@@ -175,6 +185,14 @@ export const salesDocumentLineSchema = z.object({
 });
 export type SalesDocumentLine = z.infer<typeof salesDocumentLineSchema>;
 
+export const salesVoidSchema = z.object({
+  status: z.enum(SALES_VOID_STATUSES),
+  reason: z.string(),
+  goodsLeft: z.boolean(),
+  requestedAt: isoDateTimeSchema,
+});
+export type SalesVoid = z.infer<typeof salesVoidSchema>;
+
 export const salesDocumentSchema = z.object({
   id: z.uuid(),
   branchId: z.uuid(),
@@ -230,6 +248,8 @@ export const salesDocumentSchema = z.object({
       returnsGoods: z.boolean(),
     })
     .nullable(),
+  /** The last time somebody asked to void it. */
+  void: salesVoidSchema.nullable(),
   /** Of a sale. Null in a credit note, which is not paid. */
   payment: z
     .object({
@@ -240,7 +260,7 @@ export const salesDocumentSchema = z.object({
       /** What is still owed. */
       balance: z.string(),
       dueDate: limaDateSchema,
-      /** Already paid and then credited: money to give back. */
+      /** Already paid and then credited: money of the customer. `GET /refunds/pending` says what is still to give back. */
       toReturn: z.string(),
       /** Of the first instalment that is not paid in full. Null when nothing is owed. */
       nextDueDate: limaDateSchema.nullable(),
@@ -269,6 +289,17 @@ export const issueSalesDocumentResponseSchema = z.object({
   notice: z.string().nullable(),
 });
 export type IssueSalesDocumentResponse = z.infer<typeof issueSalesDocumentResponseSchema>;
+
+export const voidSalesDocumentRequestSchema = z.strictObject({
+  /** SUNAT reads it. */
+  reason: cleanText(100).pipe(z.string().min(3)),
+  /** The customer never got it: otherwise only a credit note is allowed. Somebody must have said it. */
+  notDelivered: z.literal(true),
+  /** Whether the goods left the warehouse, and are back by now. It tells what a count made since the sale saw. */
+  goodsLeft: z.boolean(),
+});
+export type VoidSalesDocumentRequest = z.infer<typeof voidSalesDocumentRequestSchema>;
+export type SalesVoidResponse = { void: SalesVoid };
 
 const creditFields = {
   /** What the customer reads in it. */
@@ -348,7 +379,7 @@ export type SalesDocumentListQuery = z.infer<typeof searchSalesDocumentsRequestS
 
 /** A row of the list: the document without its lines, issuer or payments. */
 export const salesDocumentSummarySchema = salesDocumentSchema
-  .omit({ lines: true, issuer: true, payment: true, guides: true })
+  .omit({ lines: true, issuer: true, void: true, payment: true, guides: true })
   .extend({
     payment: salesDocumentSchema.shape.payment
       .unwrap()
