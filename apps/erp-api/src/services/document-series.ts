@@ -58,18 +58,19 @@ export async function listSeries(db: Database, tenantId: string, branches: Branc
  * Takes the next number of the branch's active series. Save the document in the same transaction:
  * if it fails, the number is free again. Others wait for the series until this one ends, so take
  * the number last, after locking stock and balances. Issue with the `ruc` it returns: one read
- * earlier may have changed.
+ * earlier may have changed. `includeInactive` also takes it from a closed branch, for a sale made before.
  */
 export async function takeNumber(
   hold: Pick<Write, "tx" | "tenantId" | "branches">,
   branchId: string,
   type: DocumentType,
+  options: { includeInactive?: boolean } = {},
 ) {
   const { tx, tenantId } = hold;
   // Held so that neither the RUC changes nor the branch closes under a document being issued.
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId)).for("share");
   if (!issuer) fail(409, "Primero registra los datos de tu empresa.");
-  const { name } = await holdActiveBranch(hold, branchId);
+  const { name } = await holdActiveBranch(hold, branchId, options);
   const [row] = await tx
     .select()
     .from(documentSeries)

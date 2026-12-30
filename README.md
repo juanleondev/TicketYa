@@ -277,6 +277,7 @@ npx wrangler kv namespace create ticketya-staging-config
 npx wrangler r2 bucket create ticketya-staging-files
 npx wrangler queues create ticketya-ingest-staging
 npx wrangler queues create ticketya-ingest-dlq-staging
+../../.github/scripts/ensure-queues.sh staging   # sales for the ERP; every deploy runs it too
 # Semantic search (Workers AI embeddings, @cf/baai/bge-m3), see the section above
 npx wrangler vectorize create ticketya-products-staging --dimensions=1024 --metric=cosine
 npx wrangler secret put BETTER_AUTH_SECRET --env staging
@@ -298,7 +299,7 @@ account's `workers.dev` subdomain:
 | production  | https://ticketya-web.jjleoncamilo.workers.dev         | Publishing a GitHub release with a `v*` tag        |
 
 The **Deploy** workflow (`.github/workflows/deploy.yml`) applies the D1
-migrations, deploys the API Worker and then the web Worker. To ship to
+migrations, creates the queues for the ERP if they are missing, deploys the API Worker and then the web Worker. To ship to
 production, publish a release with a `v*` tag (for example
 `gh release create v0.1.0 --generate-notes`); the workflow deploys that tag.
 The GitHub `production` environment only accepts deployments from `v*` tags,
@@ -368,6 +369,10 @@ npx wrangler d1 execute DB --remote --env staging \
 Use `--local` instead of `--remote --env staging` in development, and `NULL` to turn it off, which
 closes the ERP to everyone in the business until it is turned on again. No data is deleted.
 
+From that moment TicketYa sends its sales and voids to the ERP. **Enable it before the opening stock
+count starts**: sales received earlier are never sent. While it is off, sales wait or, if they are
+new, are left out when it is turned on again, because the new time is the new cut-off.
+
 `ERP_SERVICE_SECRET` lets the ERP API ask this one about users and sessions. Generate one value per
 environment (`openssl rand -base64 32`) and set it in both `apps/api` and `apps/erp-api` with
 `npx wrangler secret put ERP_SERVICE_SECRET --env <env>`. Without it only the ERP stops working.
@@ -387,12 +392,12 @@ request from this repository its own stack on `workers.dev`, so reviewers can
 try the branch, including its API changes and migrations, without touching
 staging:
 
-| Resource   | Name                                                                         |
-| ---------- | ---------------------------------------------------------------------------- |
-| Web Worker | `ticketya-web-pr-<n>` (https://ticketya-web-pr-<n>.jjleoncamilo.workers.dev) |
-| API Worker | `ticketya-api-pr-<n>`                                                        |
-| D1         | `ticketya-pr-<n>`                                                            |
-| Queue      | `ticketya-ingest-pr-<n>`                                                     |
+| Resource   | Name                                                                           |
+| ---------- | ------------------------------------------------------------------------------ |
+| Web Worker | `ticketya-web-pr-<n>` (https://ticketya-web-pr-<n>.jjleoncamilo.workers.dev)   |
+| API Worker | `ticketya-api-pr-<n>`                                                          |
+| D1         | `ticketya-pr-<n>`                                                              |
+| Queues     | `ticketya-ingest-pr-<n>`, `ticketya-sales-pr-<n>`, `ticketya-sales-dlq-pr-<n>` |
 
 A new preview database starts as a copy of the staging data: the branch's
 migrations create the schema and then the staging rows are imported, so you can
@@ -406,7 +411,7 @@ Each push redeploys the stack and applies the branch's migrations, keeping the
 preview's data. If the branch renamed or removed a migration the preview already
 had, the database starts again from staging. The workflow
 comments the URL on the PR. Closing the PR deletes the Workers, the database and
-the queue. The R2 bucket `ticketya-preview-files` and the KV namespace
+the queues. The R2 bucket `ticketya-preview-files` and the KV namespace
 `ticketya-preview-config` are shared by all previews. Previews have no Workers
 AI or Vectorize bindings, so the POS uses local search only. PRs from forks get
 no preview because GitHub does not give them secrets.

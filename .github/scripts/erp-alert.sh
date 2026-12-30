@@ -13,8 +13,8 @@ title=${2:?usage: erp-alert.sh raise|clear <title> [text]}
 issues="repos/$GITHUB_REPOSITORY/issues"
 run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
-number=$(gh api "$issues?state=open&per_page=100" |
-  jq -r --arg title "$title" '[.[] | select(.title == $title and .user.login == "github-actions[bot]")][0].number // empty')
+number=$(gh api --paginate --slurp "$issues?state=open&per_page=100" |
+  jq -r --arg title "$title" '[.[][] | select(.title == $title and .user.login == "github-actions[bot]")][0].number // empty')
 
 case "$action" in
   raise)
