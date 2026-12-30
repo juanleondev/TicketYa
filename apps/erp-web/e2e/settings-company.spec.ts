@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { toLimaDateString } from "@ticketya/shared";
-import { COMPANY, comeBack, expect, test } from "./helpers";
+import { COMPANY, comeBack, expect, leaveUnsaved, test } from "./helpers";
 
 /** 1×1, transparent. */
 const PNG = Buffer.from(
@@ -167,12 +167,14 @@ test("programs a change of IGV and removes it", async ({ page, tenant }) => {
   await dialog.getByRole("button", { name: "Guardar tasa" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("Escribe la fecha como dd/mm/aaaa, desde hoy en adelante.");
   await dialog.getByRole("button", { name: "Cancelar" }).click();
+  await leaveUnsaved(page);
   await add();
   await expect(dialog).toHaveCount(0);
   await expect(igv.getByRole("listitem")).toHaveText([/^10\.5%desde el /, "18%desde el 01/03/2011Vigente"]);
   await add();
   await expect(dialog.getByRole("alert")).toHaveText("Ya hay una tasa de IGV desde esa fecha. Quítala primero.");
   await dialog.getByRole("button", { name: "Cancelar" }).click();
+  await leaveUnsaved(page);
 
   await igv.getByRole("button", { name: `Quitar la tasa desde el ${shown}` }).click();
   await dialog.getByRole("button", { name: "Quitar tasa" }).click();
