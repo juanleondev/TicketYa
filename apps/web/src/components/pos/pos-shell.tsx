@@ -17,7 +17,14 @@ import { LogoMark } from "@/components/brand/logo";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useDeviceRegistration } from "@/lib/device";
-import { useBootstrap, useOnline, useSyncScheduler, useSyncState } from "@/lib/pos/hooks";
+import {
+  useBootstrap,
+  useDeactivated,
+  useOnline,
+  useSyncScheduler,
+  useSyncState,
+  useUnsentCounts,
+} from "@/lib/pos/hooks";
 import { runSync } from "@/lib/pos/sync-engine";
 import { cn } from "@/lib/utils";
 import { PosSessionProvider, usePosSession } from "./pos-context";
@@ -53,14 +60,16 @@ function RegisteredPos({ children }: { children: ReactNode }) {
   useSyncScheduler();
   const bootstrap = useBootstrap();
   const sync = useSyncState();
+  const deactivated = useDeactivated();
 
-  if (bootstrap === undefined) {
+  if (bootstrap === undefined || deactivated === undefined) {
     return (
       <CenteredScreen>
         <LoaderCircle className="size-8 animate-spin text-muted-foreground" aria-label="Cargando" />
       </CenteredScreen>
     );
   }
+  if (bootstrap === null && deactivated) return <DeactivatedScreen />;
   if (bootstrap === null) return sync.unauthorized ? <UnauthorizedScreen /> : <PreparingScreen />;
 
   // A rejected token only stops syncing: the seller, the cart in progress and
@@ -70,8 +79,8 @@ function RegisteredPos({ children }: { children: ReactNode }) {
       <PrintProvider>
         <div className="flex min-h-dvh flex-col">
           <PosHeader businessName={bootstrap.settings.businessName} registerName={bootstrap.register.name} />
-          {sync.unauthorized && <UnauthorizedBanner />}
-          {children}
+          {sync.unauthorized && !deactivated && <UnauthorizedBanner />}
+          <PosContent deactivated={deactivated}>{children}</PosContent>
         </div>
       </PrintProvider>
     </PosSessionProvider>
@@ -170,8 +179,8 @@ function UnauthorizedScreen() {
       <div className="max-w-md space-y-2">
         <h1 className="font-semibold text-2xl">Este dispositivo ya no está autorizado</h1>
         <p className="text-muted-foreground">
-          La caja fue desactivada o se activó en otro dispositivo. Pide a un administrador que la active de nuevo en
-          este equipo. Las notas pendientes se guardan y se enviarán al reactivarla.
+          La caja se activó en otro dispositivo. Pide a un administrador que la active de nuevo en este equipo. Las
+          notas pendientes se guardan y se enviarán al reactivarla.
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-3">
@@ -179,6 +188,76 @@ function UnauthorizedScreen() {
           Ir a Cajas
         </Link>
         <Button variant="outline" className="h-12 px-6 text-base" onClick={() => void runSync()}>
+          Reintentar
+        </Button>
+      </div>
+    </CenteredScreen>
+  );
+}
+
+/**
+ * The page, or the deactivated screen once an admin turned the register off. A sale already in the
+ * cart can be finished (the customer may have paid): the page then stays mounted under the notice,
+ * so an open payment and its photo are kept. History and cash stay readable.
+ */
+function PosContent({ deactivated, children }: { deactivated: boolean; children: ReactNode }) {
+  const pathname = usePathname();
+  const { cart } = usePosSession();
+  if (deactivated && pathname === "/pos" && cart.items.length === 0) return <DeactivatedScreen />;
+  return (
+    <>
+      {deactivated && (
+        <Alert className="rounded-none border-x-0 border-t-0 bg-warning/15 text-warning">
+          <ShieldAlert aria-hidden />
+          <AlertTitle>Esta caja está desactivada</AlertTitle>
+          <AlertDescription className="text-warning">
+            {pathname === "/pos"
+              ? "Termina esta venta. Después no podrás hacer otra hasta que un administrador la reactive."
+              : "Puedes revisar lo registrado, pero no vender hasta que un administrador la reactive."}
+          </AlertDescription>
+        </Alert>
+      )}
+      {children}
+    </>
+  );
+}
+
+function DeactivatedScreen() {
+  const { running, unauthorized } = useSyncState();
+  const unsent = useUnsentCounts();
+
+  return (
+    <CenteredScreen>
+      <span className="flex size-20 items-center justify-center rounded-full bg-warning/15 text-warning">
+        <ShieldAlert className="size-10" aria-hidden />
+      </span>
+      <div className="max-w-md space-y-2">
+        <h1 className="font-semibold text-2xl">Esta caja está desactivada</h1>
+        {unsent && unsent.pending > 0 ? (
+          <p>
+            Por enviar: {unsent.pending}. Están guardados aquí y se enviarán{" "}
+            {unauthorized
+              ? "cuando un administrador vuelva a activar la caja en este equipo."
+              : "cuando haya conexión."}
+          </p>
+        ) : null}
+        {unsent && unsent.rejected > 0 ? (
+          <p className="text-destructive">Rechazados: {unsent.rejected}. Revísalos en Historial y en Caja.</p>
+        ) : null}
+        {unsent && unsent.pending + unsent.rejected === 0 ? (
+          <p>Todas sus ventas y movimientos ya se enviaron.</p>
+        ) : null}
+        <p className="text-muted-foreground">
+          {unauthorized
+            ? "La caja se activó en otro equipo. Para usarla aquí, un administrador debe activarla de nuevo en este."
+            : "Para volver a vender, un administrador debe reactivarla desde Cajas."}
+        </p>
+      </div>
+      <div className="flex flex-wrap justify-center gap-3">
+        <Link href="/admin/registers" className={cn(buttonVariants({ size: "lg" }), "h-12 px-6 text-base")}>
+          Ir a Cajas
+        </Link>
+        <Button variant="outline" className="h-12 px-6 text-base" disabled={running} onClick={() => void runSync()}>
           Reintentar
         </Button>
       </div>

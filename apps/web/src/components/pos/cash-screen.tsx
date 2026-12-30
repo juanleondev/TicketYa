@@ -26,7 +26,7 @@ import {
   recordCashMovement,
   summarizeCashDay,
 } from "@/lib/pos/cash";
-import { useBootstrap, useBootstrapAt, useCashMovements, usePaymentMethods } from "@/lib/pos/hooks";
+import { useBootstrap, useBootstrapAt, useCashMovements, useDeactivated, usePaymentMethods } from "@/lib/pos/hooks";
 import { runSync } from "@/lib/pos/sync-engine";
 import { cn } from "@/lib/utils";
 import { CashDaySummaryCard } from "./cash-day-summary";
@@ -73,6 +73,7 @@ function CashScreen({ bootstrap, seller }: { bootstrap: Bootstrap; seller: Local
   const movements = useCashMovements();
   const bootstrapAt = useBootstrapAt();
   const paymentMethods = usePaymentMethods();
+  const deactivated = useDeactivated();
   const todaysNotes = useLiveQuery(() => {
     const { start, end } = limaDayRange(today, today);
     return localDb.saleNotes.where("issuedAt").between(start.toISOString(), end.toISOString(), true, false).toArray();
@@ -170,6 +171,7 @@ function CashScreen({ bootstrap, seller }: { bootstrap: Bootstrap; seller: Local
         </div>
         <Button
           className="h-14 px-6 text-base shadow-md shadow-primary/20"
+          disabled={deactivated}
           onClick={() => setDialogForm(emptyCashMovementForm())}
         >
           <Plus aria-hidden />
@@ -186,7 +188,7 @@ function CashScreen({ bootstrap, seller }: { bootstrap: Bootstrap; seller: Local
             Calculando la caja de hoy…
           </p>
         )}
-        <LoansSection loans={openLoans} onRepay={(loan) => setDialogForm(repaymentForm(loan))} />
+        <LoansSection loans={openLoans} disabled={deactivated} onRepay={(loan) => setDialogForm(repaymentForm(loan))} />
       </div>
 
       <section aria-labelledby="cash-moves-title" className="grid content-start gap-3">
@@ -238,9 +240,11 @@ function CashScreen({ bootstrap, seller }: { bootstrap: Bootstrap; seller: Local
 
 function LoansSection({
   loans,
+  disabled,
   onRepay,
 }: {
   loans: OpenLoanView[] | undefined;
+  disabled?: boolean;
   onRepay: (loan: OpenLoanView) => void;
 }) {
   return (
@@ -275,7 +279,12 @@ function LoansSection({
                     .join(" · ")}
                 </p>
               </div>
-              <Button variant="outline" className="h-11 justify-self-start px-4" onClick={() => onRepay(loan)}>
+              <Button
+                variant="outline"
+                className="h-11 justify-self-start px-4"
+                disabled={disabled}
+                onClick={() => onRepay(loan)}
+              >
                 <HandCoins aria-hidden />
                 Registrar devolución
               </Button>

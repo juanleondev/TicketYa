@@ -2,8 +2,13 @@ import { Hono } from "hono";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
 import { requireRole } from "../middleware/session";
-import { type CompanyResponse, createCompanyRequestSchema, updateCompanyRequestSchema } from "../schemas/company";
-import { createCompany, getCompany, updateCompany } from "../services/company";
+import {
+  type CompanyResponse,
+  createCompanyRequestSchema,
+  logoRequestSchema,
+  updateCompanyRequestSchema,
+} from "../schemas/company";
+import { createCompany, deleteLogo, getCompany, getLogo, replaceLogo, updateCompany } from "../services/company";
 import type { AppEnv } from "../types";
 
 export const companyRoutes = new Hono<AppEnv>()
@@ -21,5 +26,21 @@ export const companyRoutes = new Hono<AppEnv>()
     const body = await write<CompanyResponse>(c, async (w) => ({
       company: await updateCompany(w, c.req.valid("json")),
     }));
+    return c.json(body);
+  })
+  .get("/logo", async (c) => {
+    const logo = await getLogo(c.get("db"), c.get("tenantId"));
+    return c.body(new Uint8Array(logo.data), 200, {
+      "Content-Type": logo.contentType,
+      "Cache-Control": "private, no-cache",
+      "X-Content-Type-Options": "nosniff",
+    });
+  })
+  .put("/logo", requireRole("owner"), validate("json", logoRequestSchema), async (c) => {
+    const body = await write<CompanyResponse>(c, async (w) => ({ company: await replaceLogo(w, c.req.valid("json")) }));
+    return c.json(body);
+  })
+  .delete("/logo", requireRole("owner"), async (c) => {
+    const body = await write<CompanyResponse>(c, async (w) => ({ company: await deleteLogo(w) }));
     return c.json(body);
   });

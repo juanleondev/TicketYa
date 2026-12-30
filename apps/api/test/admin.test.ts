@@ -79,7 +79,10 @@ describe("onboarding", () => {
     });
 
     const { stores } = await client.json<StoresResponse>("/v1/admin/stores");
-    expect(stores).toEqual([{ id: onboarding.storeId, name: "Tienda principal", address: "Av. Perú 123" }]);
+    // No address of its own: tickets print the business one.
+    expect(stores).toEqual([
+      { id: onboarding.storeId, name: "Tienda principal", address: null, phone: null, active: true },
+    ]);
     const { registers } = await client.json<RegistersResponse>("/v1/admin/registers");
     expect(registers).toEqual([
       expect.objectContaining({ id: onboarding.registerId, name: "Caja 1", series: "NV01", hasDevice: false }),
@@ -260,7 +263,12 @@ describe("registers and devices", () => {
     expect(response.status).toBe(200);
     const bootstrap = await response.json<PosBootstrapResponse>();
     expect(bootstrap.settings).toMatchObject({ businessName: "Ferretería El Tornillo", ruc: "20123456789" });
-    expect(bootstrap.store).toEqual({ id: onboarding.storeId, name: "Tienda principal", address: null });
+    expect(bootstrap.store).toEqual({
+      id: onboarding.storeId,
+      name: "Tienda principal",
+      address: null,
+      phone: null,
+    });
     expect(bootstrap.register).toEqual({ id: onboarding.registerId, name: "Caja 1", series: "NV01", lastNumber: 0 });
     expect(bootstrap.paymentMethods).toHaveLength(5);
     expect(bootstrap.sellers.map((s) => s.name)).toEqual(["Ana"]);
@@ -276,7 +284,7 @@ describe("registers and devices", () => {
     const { client, onboarding } = await createOnboardedOwner();
     const token = await activateDevice(client, onboarding.registerId);
     await env.DB.prepare("UPDATE register SET active = 0 WHERE id = ?").bind(onboarding.registerId).run();
-    expect((await deviceFetch(token, "/v1/pos/bootstrap")).status).toBe(401);
+    expect((await deviceFetch(token, "/v1/pos/bootstrap")).status).toBe(403);
   });
 });
 

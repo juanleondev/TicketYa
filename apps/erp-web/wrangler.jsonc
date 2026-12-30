@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ticketya-erp-web",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "observability": { "enabled": true },
+  // `/api/*` is proxied to the ERP API Worker through this binding, so the browser only ever
+  // talks to one origin (first-party cookies, no CORS).
+  "services": [{ "binding": "ERP_API", "service": "ticketya-erp-api" }],
+  "env": {
+    "staging": {
+      "name": "ticketya-erp-web-staging",
+      "services": [{ "binding": "ERP_API", "service": "ticketya-erp-api-staging" }]
+    },
+    "production": {
+      "name": "ticketya-erp-web",
+      "services": [{ "binding": "ERP_API", "service": "ticketya-erp-api" }]
+    }
+  }
+}

@@ -117,6 +117,8 @@ describe("Excel exports", () => {
     const files = unzipSync(new Uint8Array(await download.arrayBuffer()));
     const read = (name: string) => strFromU8(files[name] ?? new Uint8Array());
     expect(read("xl/workbook.xml")).toMatch(/name="Notas".*name="Ítems".*name="Pagos".*name="Movimientos"/);
+    // Only for businesses with several stores.
+    expect(read("xl/workbook.xml")).not.toContain('name="Resumen"');
 
     const notesSheet = read("xl/worksheets/sheet1.xml");
     expect(notesSheet).toContain(">Vendedor<");

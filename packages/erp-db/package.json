@@ -19,6 +19,7 @@
     "db:migrate:local": "tsx scripts/migrate.ts local",
     "db:migrate:staging": "tsx scripts/migrate.ts staging",
     "db:migrate:production": "tsx scripts/migrate.ts production",
+    "db:migrate:preview": "tsx scripts/migrate.ts preview",
     "db:seed": "tsx scripts/seed.ts"
   },
   "dependencies": {

@@ -93,7 +93,7 @@ catalog lives in an on-premise database.
 | Files                   | **R2** for tenant logos and generated Excel files                                                                                                                                 | Signed/short-lived download URLs.                                                                                                    |
 | Printing                | Browser printing (`window.print`) of an HTML ticket template; barcode scanner in keyboard mode                                                                                    | Zero install. ESC/POS or a print agent can come later.                                                                               |
 | Payments                | Record only; **multiple payment methods per note**; methods configurable per tenant                                                                                               | Cash, Yape, Plin, card (external terminal), transfer, etc.                                                                           |
-| Excel export            | Admin panel, by date range; sheets: notes, items, payments                                                                                                                        | Generated in the API Worker (minimal fflate-based writer) and stored in R2; large ranges can move to Queues later.                   |
+| Excel export            | Admin panel, by date range and store; sheets: notes, items, payments, cash movements, totals per store                                                                            | Generated in the API Worker (minimal fflate-based writer) and stored in R2; large ranges can move to Queues later.                   |
 | Third-party ERP (later) | Public REST API with per-tenant API keys + **webhooks** delivered through Queues with retries                                                                                     | An events/outbox table is part of the MVP schema so this is additive.                                                                |
 | Monorepo                | **pnpm workspaces + Turborepo**                                                                                                                                                   |                                                                                                                                      |
 | UI                      | Tailwind CSS + **shadcn/ui**, TanStack Query                                                                                                                                      | Touch-first POS layout.                                                                                                              |
@@ -131,7 +131,7 @@ Money is stored as **integer céntimos** (PEN).
 
 - `organization`, `member`, `user`, `session` — Better Auth tables (organization = tenant).
 - `tenant_settings` — business name, RUC, address, phone, logo R2 key, ticket footer, ticket width, default currency.
-- `store` — branch data.
+- `store` — branch: name, own address and phone (null prints the business ones), `deleted_at` while deactivated.
 - `register` — device registration, store, note series (e.g. `NV01`), last issued number.
 - `cashier_pin` — user ↔ hashed PIN per tenant (synced to registered devices as a hash for offline login).
 - `connector` — type (`sqlserver_agent` | `rest_api`), config (encrypted), schedule, agent token hash, status.
@@ -260,8 +260,8 @@ Risks found while building the MVP:
    attempt limit, server-side verification when online. Decide before the
    production launch.
 7. **Device token lifecycle** — the token lives in the browser's IndexedDB and
-   is cut off only by re-activating the register. There is no admin action to
-   deactivate a register yet.
+   is cut off by activating the register on another device. A deactivated register
+   can only send what it already recorded.
 8. **Synchronous Excel export** — exports are built inside one Worker request.
    Large date ranges may hit Worker CPU or memory limits; move them to Queues
    (as planned above) when that happens.
