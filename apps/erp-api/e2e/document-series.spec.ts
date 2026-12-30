@@ -115,16 +115,18 @@ test("an unused series is deleted, and can be created again in another branch", 
   const { owner, north } = await createTwoBranches(newClient);
   const f001 = await find(owner, "F001");
   const f002 = await find(owner, "F002");
+  expect((await owner.patch(`${PATH}/${f001.id}`, { data: { nextNumber: 500 } })).status()).toBe(200);
   for (const { id } of [f001, f002]) expect((await owner.delete(`${PATH}/${id}`)).status()).toBe(200);
   expect((await owner.delete(`${PATH}/${f001.id}`)).status()).toBe(404);
   expect((await owner.patch(`${PATH}/${f001.id}`, { data: { nextNumber: 2 } })).status()).toBe(404);
   const created = await owner.post(PATH, { data: { branchId: north.id, type: "factura", series: "F001" } });
   expect(created.status()).toBe(201);
-  expect((await created.json()).series).toMatchObject({ branchId: north.id, series: "F001", nextNumber: 1 });
+  expect((await created.json()).series).toMatchObject({ branchId: north.id, series: "F001", nextNumber: 500 });
   const log = await (await owner.get(`/api/v1/audit-log?entity=document_series&entityId=${f001.id}`)).json();
   expect(log.entries.map((entry: { action: string }) => entry.action)).toEqual([
     "document_series.restored",
     "document_series.deleted",
+    "document_series.updated",
     "document_series.created",
   ]);
 });

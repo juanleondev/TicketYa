@@ -57,11 +57,13 @@ export async function listSeries(db: Database, tenantId: string, query: BranchLi
 /**
  * Takes the next number of the branch's active series. Save the document in the same transaction:
  * if it fails, the number is free again. Others wait for the series until this one ends, so take
- * the number last, after locking stock and balances.
+ * the number last, after locking stock and balances. Issue with the `ruc` it returns: one read
+ * earlier may have changed.
  */
 export async function takeNumber(tx: Transaction, tenantId: string, branchId: string, type: DocumentType) {
   // Held so that neither the RUC changes nor the branch closes under a document being issued.
-  await tx.select({ id: company.id }).from(company).where(eq(company.tenantId, tenantId)).for("share");
+  const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId)).for("share");
+  if (!issuer) fail(409, "Primero registra los datos de tu empresa.");
   const { name } = await holdActiveBranch(tx, tenantId, branchId);
   const [row] = await tx
     .select()
@@ -83,7 +85,7 @@ export async function takeNumber(tx: Transaction, tenantId: string, branchId: st
     .update(documentSeries)
     .set({ lastNumber: number, nextNumber: number + 1 })
     .where(eq(documentSeries.id, row.id));
-  return { seriesId: row.id, series: row.series, number };
+  return { ruc: issuer.ruc, seriesId: row.id, series: row.series, number };
 }
 
 /** Whether the company has given a number to any document. */

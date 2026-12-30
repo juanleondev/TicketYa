@@ -50,7 +50,7 @@ describe("takeNumber", () => {
     });
     await expect(failing).rejects.toThrow("not saved");
     expect(await row("F001")).toMatchObject({ nextNumber: 1, lastNumber: null });
-    expect(await take(first.id)).toMatchObject({ number: 1 });
+    expect(await take(first.id)).toMatchObject({ ruc: "20999999991", number: 1 });
   });
 
   it("stops at the last number SUNAT accepts", async () => {

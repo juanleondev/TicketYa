@@ -32,8 +32,8 @@ export const createSeriesRequestSchema = z
       .trim()
       .toUpperCase()
       .regex(/^[A-Z][0-9A-Z]{3}$/),
-    /** More than 1 when it was already used in another system. */
-    nextNumber: numberSchema.default(1),
+    /** 1 by default, or the one it had if it was deleted. More when another system already used it. */
+    nextNumber: numberSchema.optional(),
   })
   .refine(({ type, series }) => series.startsWith(SERIES_PREFIX[type]), { path: ["series"] });
 export type CreateSeriesRequest = z.infer<typeof createSeriesRequestSchema>;
