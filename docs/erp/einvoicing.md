@@ -313,7 +313,8 @@ and only then becomes `voided`.
 - `refused` (SUNAT says the document cannot be voided) and `late` (the 7 days are over and no notice may have reached
   SUNAT; one in `needs_fix` is only looked at when a person tries it again) alert: what is left is a credit note. A void still in progress never becomes `late`
   by itself: a person closes it as `done` or `late` after looking in SUNAT's portal (`services/close-void.ts`). As `late`,
-  only a day after the last notice that SUNAT may have: until then it could still void the document.
+  only a day after a notice whose ticket SUNAT has not settled, or half an hour after one it never answered: until then it
+  could void the document. If it does it later, that person closes the same void as `done`.
 - **One at a time**: while a void is unresolved, no credit note or second void for that document, and while a credit note is
   unresolved or accepted, no void. Before issuing a credit note, check **under a lock** that it plus
   the document's other credit notes, accepted or unresolved, do not exceed the document, by line and in total. Otherwise

@@ -261,7 +261,7 @@ const VALUES: Record<string, Record<string, string>> = {
     void: "Anulada",
     done: "Anulado en SUNAT",
     refused: "SUNAT no lo anuló",
-    late: "Pasaron los días para anularlo",
+    late: "No se anuló",
     waiting: "En espera",
     to_invoice: "Sin comprobante",
     awaiting_sale: "Anulada antes de llegar",

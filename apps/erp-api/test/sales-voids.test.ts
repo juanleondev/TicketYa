@@ -365,19 +365,19 @@ describe("closed by hand", () => {
       .from(auditLog)
       .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_void.closed")));
     expect(log).toMatchObject([
-      { before: { status: "unknown" }, after: { status: "done", reason, checkedInSunat: true } },
+      { before: { status: "unknown" }, after: { document: "F001-1", status: "done", reason, checkedInSunat: true } },
     ]);
   });
 
-  it("as late only a day after what SUNAT may have, and the document can be credited", async () => {
+  it("as late only half an hour after what SUNAT may have, and the document can be credited", async () => {
     const { as, id, close, stateOf, pass } = await stuck();
-    pass(0.5);
+    pass(15 / (24 * 60));
     await expect(close("late", false)).rejects.toMatchObject({ status: 409, message: LOOK_FIRST });
     await expect(close("late")).rejects.toMatchObject({
       status: 409,
       message: expect.stringContaining("SUNAT todavía puede anularlo"),
     });
-    pass(1);
+    pass(20 / (24 * 60));
     await close("late");
     expect(await stateOf(id)).toEqual(VALID);
     expect((await as((w) => issueCreditNote(w, id, NOTE))).document.type).toBe("factura_credit_note");
@@ -394,6 +394,57 @@ describe("closed by hand", () => {
     pass(1);
     await late();
     expect(await stateOf(id)).toEqual(VALID);
+  });
+
+  it("one that SUNAT never answers, however many times it is sent again", async () => {
+    const { tenantId, as, sunat, accepted, request, stateOf, pass, options } = await setUp();
+    const id = await accepted("boleta");
+    const { id: voidId } = await request(id);
+    for (let n = 0; n < 4; n++) {
+      sunat.next("timeout_before_arriving");
+      await dispatchJob(db, env, { tenantId, voidId }, options);
+      pass(1 / 24);
+    }
+    const { status, attempts } = await getVoidSending(db, tenantId, systemBranches(), id);
+    expect([status, attempts.length]).toEqual(["unknown", 4]);
+    await as((w) => closeVoid(w, id, { as: "late", reason, checkedInSunat: true }, options.now()));
+    expect(await stateOf(id)).toEqual(VALID);
+  });
+
+  it("a notice that SUNAT refused does not count, also when its ticket said it", async () => {
+    const { tenantId, as, sunat, accepted, request, stateOf, pass, options } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    await dispatchJob(db, env, { tenantId, voidId }, options);
+    vi.spyOn(sunat, "getVoidStatus").mockResolvedValueOnce({
+      kind: "not_reported",
+      retryable: false,
+      accountProblem: true,
+      receipt: null,
+      issues: [{ code: "2325", message: "Certificado malo" }],
+    });
+    pass(1 / 24);
+    await dispatchJob(db, env, { tenantId, voidId }, options);
+    expect((await getVoidSending(db, tenantId, systemBranches(), id)).status).toBe("pending");
+    await as((w) => closeVoid(w, id, { as: "late", reason, checkedInSunat: false }, options.now()));
+    expect(await stateOf(id)).toEqual(VALID);
+  });
+
+  it("as done after it ended as late, when SUNAT voided it anyway, unless it has a credit note", async () => {
+    const { id, close, stateOf } = await stuck(1);
+    await close("late");
+    await expect(close("late")).rejects.toMatchObject({ status: 409, message: "Esta anulación ya terminó." });
+    await close("done");
+    expect(await stateOf(id)).toEqual(VOIDED);
+
+    const other = await stuck(1);
+    await other.close("late");
+    await other.as((w) => issueCreditNote(w, other.id, NOTE));
+    await expect(other.close("done")).rejects.toMatchObject({
+      status: 409,
+      message: "Este comprobante tiene una nota de crédito, así que no se puede anular.",
+    });
+    expect(await other.stateOf(other.id)).toEqual(VALID);
   });
 
   it("one that SUNAT never had needs nobody to look", async () => {

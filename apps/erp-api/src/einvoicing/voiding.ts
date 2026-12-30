@@ -45,9 +45,25 @@ const isSpent = (past: PastAttempt[]) =>
 /** With which to ask for the last notice. */
 export const ticketOf = (past: PastAttempt[]) => (isSpent(past) ? undefined : lastSend(past)?.ticket);
 
-/** SUNAT is processing a notice, or may have one whose result it never gave. */
-export const isInSunat = ({ status, past }: { status: string; past: PastAttempt[] }) =>
-  mayBeThere(past) || (status !== "needs_fix" && ticketOf(past) !== undefined);
+/** SUNAT answers a notice in minutes, but one with a ticket is for sure in its line. */
+const TICKET_MS = 24 * 60 * 60_000;
+/** Less than the time between two tries, or nobody could ever close one that SUNAT does not answer. */
+const NO_ANSWER_MS = 30 * 60_000;
+
+/**
+ * Until when SUNAT may still void the document with what it has, whatever its portal shows now. Null when it has
+ * nothing: it refused every notice, or none was sent.
+ */
+export function inSunatUntil({ status, past }: { status: string; past: PastAttempt[] }): Date | null {
+  // In these two it does not have the last one, though its ticket is still here.
+  const inLine = status !== "needs_fix" && status !== "pending" && ticketOf(past) !== undefined;
+  if (inLine) return new Date((lastSend(past)?.at.getTime() ?? 0) + TICKET_MS);
+  if (!mayBeThere(past)) return null;
+  const arrived = past.findLast(
+    ({ kind, outcome }) => kind === "send" && (outcome === null || outcome === "unknown" || outcome === "processing"),
+  );
+  return new Date((arrived?.at.getTime() ?? 0) + NO_ANSWER_MS);
+}
 
 /** `pending` is only for what SUNAT does not have. */
 export function firstVoidStep({ status, past, canLookUp, now }: VoidSituation): Step {

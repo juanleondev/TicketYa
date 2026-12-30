@@ -472,7 +472,8 @@ queue as the documents, with the rules of `src/einvoicing/voiding.ts`.
 - SUNAT answers with a ticket, and the queue asks for it a minute later. `POST /:id/void/sending/retry` asks now.
 - One that SUNAT never answers is closed by its owner with `closeVoid` (`src/services/close-void.ts`): as `done`, the same
   happens as when SUNAT says it, and as `late` the document stays valid. If SUNAT may have it, only after looking in its
-  portal, and as `late` only a day after the last notice.
+  portal, and as `late` only when what it has can no longer void it (`inSunatUntil`). One that ended without voiding can
+  still be closed as `done`, if SUNAT voided it later and there is no credit note.
 - Order of the locks: the void, then its document. `requestVoid` only inserts, so it locks the document alone.
 
 ## Send to SUNAT

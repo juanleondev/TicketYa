@@ -50,15 +50,9 @@ export async function requestVoid(
     fail(409, `Ya pasaron los ${VOID_DAYS} días para anularlo. Emite una nota de crédito.`);
   }
   if (await hasOpenVoid(tx, tenantId, documentId)) fail(409, "Este comprobante ya tiene una anulación en curso.");
-  const notes = await tx.$count(
-    salesDocument,
-    and(
-      eq(salesDocument.tenantId, tenantId),
-      eq(salesDocument.affectedId, documentId),
-      inArray(salesDocument.status, [...UNRESOLVED_STATUSES, "accepted"]),
-    ),
-  );
-  if (notes > 0) fail(409, "Este comprobante tiene una nota de crédito, así que no se puede anular.");
+  if (await hasCreditNote(tx, tenantId, documentId)) {
+    fail(409, "Este comprobante tiene una nota de crédito, así que no se puede anular.");
+  }
   const [row] = await tx
     .insert(salesVoid)
     .values({ tenantId, documentId, reason, goodsLeft, requestedBy: userId })
@@ -72,6 +66,17 @@ export async function requestVoid(
   });
   return { void: toVoid(row), id: row.id };
 }
+
+/** One that SUNAT accepted or may still accept. Lock the document first. */
+export const hasCreditNote = async (tx: Write["tx"], tenantId: string, documentId: string): Promise<boolean> =>
+  (await tx.$count(
+    salesDocument,
+    and(
+      eq(salesDocument.tenantId, tenantId),
+      eq(salesDocument.affectedId, documentId),
+      inArray(salesDocument.status, [...UNRESOLVED_STATUSES, "accepted"]),
+    ),
+  )) > 0;
 
 const isCreditNote = (type: string) => CREDIT_NOTE_TYPES.some((note) => note === type);
 
