@@ -18,18 +18,20 @@ import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/amounts";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { documentNumber, isInvalid, isMoving, paymentStatus } from "@/lib/document-status";
-import { fetchAllRows } from "@/lib/list";
 import { DOC_TYPES } from "@/lib/parties";
 import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
+import { hasOpenVoid, mayVoid } from "@/lib/sales-void";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
 import { cn } from "@/lib/utils";
 import { CreditNotes, canCredit, isCreditable, isSale, useAnswered } from "./credit-notes";
 import { FirstDelivery } from "./deliveries";
+import { documentMovementsQuery } from "./document-movements";
 import { DocumentSending } from "./document-sending";
 import { PrintDocument } from "./print-document";
 import { StatusBadge } from "./status-badge";
 import { nameOfUser, useUserNames } from "./user-names";
+import { VoidLimit, VoidProgress, VoidSale } from "./void-sale";
 
 const LOADING = <Skeleton className="h-64 w-full" role="status" aria-label="Cargando" />;
 
@@ -88,7 +90,7 @@ function Detail({ document }: { document: SalesDocument }) {
         actions={
           <>
             <StatusBadge status={document.status} />
-            {isCreditable(document) && canCredit(session.roles) ? (
+            {isCreditable(document) && !hasOpenVoid(document) && canCredit(session.roles) ? (
               <Link
                 href={`/sales/${document.id}/credit-note`}
                 className={cn(buttonVariants({ variant: "outline", size: "lg", className: "h-11 lg:h-9" }))}
@@ -97,6 +99,7 @@ function Detail({ document }: { document: SalesDocument }) {
               </Link>
             ) : null}
             <PrintDocument document={document} />
+            <VoidSale document={document} />
           </>
         }
       />
@@ -105,6 +108,10 @@ function Detail({ document }: { document: SalesDocument }) {
           <Section title="Productos" description="Los precios incluyen IGV.">
             <Lines document={document} money={money} />
           </Section>
+          {document.void ? (
+            // Another request starts again: nothing of the one before.
+            <VoidProgress key={document.void.requestedAt} document={document} asked={document.void} />
+          ) : null}
           {isSale(document) ? <CreditNotes document={document} /> : null}
           <DocumentSending document={document} />
           <StockMoves sourceId={document.id} branchId={document.branchId} empty="Este comprobante no movió stock." />
@@ -137,6 +144,11 @@ function Detail({ document }: { document: SalesDocument }) {
               <Row label="Entregado">
                 <FirstDelivery id={document.id} />
               </Row>
+              {mayVoid(session, document) ? (
+                <Row label="Se puede anular">
+                  <VoidLimit document={document} />
+                </Row>
+              ) : null}
               {Date.parse(document.issuedAt) - Date.parse(document.soldAt) >= 60_000 ? (
                 <Row label="Vendido">{formatLimaDateTime(document.soldAt)}</Row>
               ) : null}
@@ -274,18 +286,7 @@ function Lines({ document, money }: { document: SalesDocument; money: (amount: s
 export function StockMoves({ sourceId, branchId, empty }: { sourceId: string; branchId: string; empty: string }) {
   const { api } = useWorkspace();
   const places = useQuery(placesQuery(api));
-  const moves = useQuery({
-    queryKey: ["document-movements", sourceId],
-    queryFn: () =>
-      fetchAllRows(
-        async (page) => {
-          const { movements, total } = await parseResponse(api.stock.movements.$get({ query: { ...page, sourceId } }));
-          return { rows: movements, total };
-        },
-        ({ id }) => id,
-        {},
-      ),
-  });
+  const moves = useQuery(documentMovementsQuery(api, sourceId));
   const named = places.data ? namePlaces(places.data.branches, places.data.warehouses, branchId) : [];
   return (
     <Section title="Movimientos de stock">

@@ -1,4 +1,11 @@
-import { type CatalogProduct, type ErpCatalog, parseMessage } from "@ticketya/contracts";
+import {
+  type CatalogProduct,
+  type ErpCatalog,
+  type PrintDocumentAnswer,
+  type PrintDocumentRequest,
+  parseMessage,
+  printDocumentAnswerSchema,
+} from "@ticketya/contracts";
 import type { ProductInput } from "@ticketya/shared";
 import { type CatalogProvider, type ProviderContext, ProviderNotConfiguredError, SourceError } from "./types";
 
@@ -38,7 +45,7 @@ async function withTimeout<T>(task: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-function openErp({ env }: ProviderContext): { erp: ErpCatalog; secret: string } {
+function openErp({ env }: Pick<ProviderContext, "env">): { erp: ErpCatalog; secret: string } {
   if (!env.ERP_CATALOG || !env.ERP_SERVICE_SECRET) throw new ProviderNotConfiguredError();
   return { erp: env.ERP_CATALOG as ErpCatalog, secret: env.ERP_SERVICE_SECRET };
 }
@@ -56,6 +63,16 @@ export async function lookupErpProducts(
     throw new Error("The ERP answered something else");
   }
   return message.data.products;
+}
+
+/** The boleta or factura of a sale, for its paper. Throws when the ERP does not answer in time. */
+export async function printErpDocument(
+  { env }: Pick<ProviderContext, "env">,
+  request: PrintDocumentRequest,
+  timeoutMs: number,
+): Promise<PrintDocumentAnswer> {
+  const { erp, secret } = openErp({ env });
+  return printDocumentAnswerSchema.parse(await withTimeout(erp.printDocument(secret, request), timeoutMs));
 }
 
 async function readPage(context: ProviderContext, cursor: string | null) {

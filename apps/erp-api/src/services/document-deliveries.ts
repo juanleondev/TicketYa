@@ -18,17 +18,32 @@ const toResponse = ({ id, method, createdAt, deliveredBy }: typeof documentDeliv
   by: deliveredBy,
 });
 
+type Deliverable = Pick<typeof salesDocument.$inferSelect, "id" | "status" | "type" | "issueDate">;
+
+/** Why it cannot be given to the customer now: it is `invalid`, or somebody asked to `void` it. Lock it first. */
+export async function whyNotDeliverable(
+  { tx, tenantId }: Pick<Write, "tx" | "tenantId">,
+  document: Deliverable,
+): Promise<"invalid" | "void" | null> {
+  // Sent now, it would no longer be valid.
+  const late = document.status !== "accepted" && lastDayOf(document) < toLimaDateString(new Date());
+  if (late || !isDeliverable(document.status)) return "invalid";
+  return (await hasOpenVoid(tx, tenantId, document.id)) ? "void" : null;
+}
+
 /**
  * Saved before the paper comes out. Whoever may read the document may give it, also in a branch where they change
  * nothing. The document is locked: whoever voids it does the same, and then looks here.
  */
-export async function addDelivery(
-  { tx, tenantId, userId, branches, audit }: Write,
-  documentId: string,
-  { method }: AddDeliveryRequest,
-): Promise<Delivery> {
+export async function addDelivery(w: Write, documentId: string, { method }: AddDeliveryRequest): Promise<Delivery> {
+  const { tx, tenantId, branches } = w;
   const [document] = await tx
-    .select({ status: salesDocument.status, type: salesDocument.type, issueDate: salesDocument.issueDate })
+    .select({
+      id: salesDocument.id,
+      status: salesDocument.status,
+      type: salesDocument.type,
+      issueDate: salesDocument.issueDate,
+    })
     .from(salesDocument)
     .where(
       and(
@@ -39,14 +54,22 @@ export async function addDelivery(
     )
     .for("no key update");
   if (!document) fail(404, NOT_FOUND);
-  // Sent now, it would no longer be valid.
-  const late = document.status !== "accepted" && lastDayOf(document) < toLimaDateString(new Date());
-  if (late || !isDeliverable(document.status)) {
+  const problem = await whyNotDeliverable(w, document);
+  if (problem === "invalid") {
     fail(409, "Este comprobante ya no se puede entregar. Actualiza la página para ver qué pasó.");
   }
-  if (await hasOpenVoid(tx, tenantId, documentId)) {
+  if (problem === "void") {
     fail(409, "Este comprobante tiene una anulación en curso, así que no se puede entregar.");
   }
+  return saveDelivery(w, documentId, method);
+}
+
+/** The document must be locked and deliverable. */
+export async function saveDelivery(
+  { tx, tenantId, userId, audit }: Pick<Write, "tx" | "tenantId" | "userId" | "audit">,
+  documentId: string,
+  method: Delivery["method"],
+): Promise<Delivery> {
   const [row] = await tx
     .insert(documentDelivery)
     .values({ tenantId, documentId, method, deliveredBy: userId })

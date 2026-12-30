@@ -15,12 +15,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiErrorMessage, parseResponse } from "@/lib/api";
 import { type DocumentStatus, documentNumber } from "@/lib/document-status";
 import { saveFile } from "@/lib/files";
-import { canRetry, describeAttempt, describeDeadline, describeIssues, describeSituation } from "@/lib/sunat-attention";
+import { canRetry, describeAttempt, describeDeadline, describeSituation } from "@/lib/sunat-attention";
+import { SendingAttempts } from "./sending-attempts";
 import { readsSending, useSending } from "./use-sending";
 
 const UNSETTLED = ["pending", "sending", "processing", "unknown", "needs_fix", "conflict", "rejected"] as const;
 /** A first send is answered well before. After it, something is wrong and there is something to say. */
-const FIRST_SEND_MS = 5 * 60_000;
+export const FIRST_SEND_MS = 5 * 60_000;
 type Unsettled = (typeof UNSETTLED)[number];
 const isUnsettled = (status: string): status is Unsettled => UNSETTLED.some((one) => one === status);
 
@@ -86,24 +87,12 @@ function History({ document, sending, mayRetry }: { document: SalesDocument; sen
           {nextTryAt && state === "on" && !busy ? ` Próximo intento: ${formatLimaDateTime(nextTryAt)}.` : null}
         </p>
       ) : null}
-      {attempts.length === 0 ? (
-        <p className="text-muted-foreground">{isUnsettled(status) ? "Todavía no se envía." : "No se envió a SUNAT."}</p>
-      ) : (
-        <ol aria-label="Historial de envíos" className="grid gap-3">
-          {attempts.map((attempt) => {
-            const { action, result } = describeAttempt(attempt, status);
-            return (
-              <li key={attempt.id} className="grid gap-0.5 border-l-2 pl-3">
-                <span className="text-muted-foreground tabular-nums">
-                  {action} · {formatLimaDateTime(attempt.at)}
-                </span>
-                <span className="font-medium">{result}</span>
-                {attempt.issues.length > 0 ? <span>{describeIssues(attempt.issues)}</span> : null}
-              </li>
-            );
-          })}
-        </ol>
-      )}
+      <SendingAttempts
+        label="Historial de envíos"
+        attempts={attempts}
+        empty={isUnsettled(status) ? "Todavía no se envía." : "No se envió a SUNAT."}
+        explain={(attempt) => describeAttempt(attempt, status)}
+      />
       <div className="flex flex-wrap items-start gap-2">
         {files.xml ? <Download id={document.id} kind="xml" label="Descargar XML" /> : null}
         {files.cdr ? <Download id={document.id} kind="cdr" label="Descargar CDR" /> : null}

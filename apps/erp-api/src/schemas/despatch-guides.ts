@@ -184,26 +184,34 @@ export const issueDespatchGuideResponseSchema = despatchGuideResponseSchema.exte
 });
 export type IssueDespatchGuideResponse = z.infer<typeof issueDespatchGuideResponseSchema>;
 
-export const despatchGuideListQuerySchema = pageQuerySchema
+const filtersSchema = pageQuerySchema.extend({
+  branchId: uuid.optional(),
+  status: z.enum(SALES_DOCUMENT_STATUSES).optional(),
+  recipientId: uuid.optional(),
+  salesDocumentId: uuid.optional(),
+  transferId: uuid.optional(),
+  /** `T001` or `T001-12`. */
+  number: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^T[0-9A-Z]{3}(-\d{1,8})?$/)
+    .optional(),
+  /** Issue dates, both included. */
+  from: daySchema.optional(),
+  to: daySchema.optional(),
+});
+const inOrder = ({ from, to }: { from?: string; to?: string }) => !from || !to || from <= to;
+export const despatchGuideListQuerySchema = filtersSchema.refine(inOrder, { path: ["to"] });
+/** Sent in the body, never in the URL: Cloudflare logs URLs, and names and documents are personal data. */
+export const searchDespatchGuidesRequestSchema = filtersSchema
   .extend({
-    branchId: uuid.optional(),
-    status: z.enum(SALES_DOCUMENT_STATUSES).optional(),
-    recipientId: uuid.optional(),
-    salesDocumentId: uuid.optional(),
-    transferId: uuid.optional(),
-    /** `T001` or `T001-12`. */
-    number: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^T[0-9A-Z]{3}(-\d{1,8})?$/)
-      .optional(),
-    /** Issue dates, both included. */
-    from: daySchema.optional(),
-    to: daySchema.optional(),
+    /** A number (`T001-12`, `T001` or `12`), or words of the name or the document of the recipient. */
+    q: z.string().trim().min(1).max(100).optional(),
   })
-  .refine(({ from, to }) => !from || !to || from <= to, { path: ["to"] });
-export type DespatchGuideListQuery = z.infer<typeof despatchGuideListQuerySchema>;
+  .refine(inOrder, { path: ["to"] });
+/** Both ways of asking: only a search has `q`. */
+export type DespatchGuideListQuery = z.infer<typeof searchDespatchGuidesRequestSchema>;
 
 /** A row of the list: without its lines, issuer, transport or places. */
 export const despatchGuideSummarySchema = despatchGuideSchema.pick({
