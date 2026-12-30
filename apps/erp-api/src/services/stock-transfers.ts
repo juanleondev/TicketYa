@@ -19,7 +19,7 @@ import type {
 } from "../schemas/stock-transfers";
 import { holdActiveWarehouse } from "./branches";
 import { describeLine, holdProducts, PRODUCT_NOT_FOUND, paddedCode } from "./products";
-import { arrivalOf, moveStock, reverseStock, type StockLine } from "./stock";
+import { movedBetween, moveStock, reverseStock, type StockLine } from "./stock";
 import { WAREHOUSE_NOT_FOUND } from "./warehouses";
 
 const { branch, product, stockMovement, stockTransfer, stockTransferLine, warehouse } = schema;
@@ -284,7 +284,7 @@ export async function receiveTransfer(w: Write, id: string, input: ReceiveTransf
   if (hasDifferences && !input.note) fail(400, "Llegó una cantidad distinta de la enviada: escribe qué pasó.");
 
   const counted = { since: before.sentAt, warehouseId: before.toWarehouseId, productIds: productsOf(lines) };
-  const occurredAt = await arrivalOf(w, counted, input.alreadyCounted);
+  const occurredAt = await movedBetween(w, counted, input.countedProductIds);
   await moveStock(w, { type: "transfer", id, occurredAt }, moves);
   const receivedAt = new Date();
   const [row] = await tx
@@ -318,13 +318,13 @@ export async function receiveTransfer(w: Write, id: string, input: ReceiveTransf
 export async function cancelTransfer(
   w: Write,
   id: string,
-  { reason, alreadyCounted }: CancelTransferRequest,
+  { reason, countedProductIds }: CancelTransferRequest,
 ): Promise<TransferDetail> {
   const { tx, tenantId, userId, branches, audit } = w;
   const { row: before, lines } = await lockSent(w, id);
   branches.assertCanWrite(before.fromBranchId);
   const counted = { since: before.sentAt, warehouseId: before.fromWarehouseId, productIds: productsOf(lines) };
-  await reverseStock(w, { type: "transfer", id, occurredAt: await arrivalOf(w, counted, alreadyCounted) });
+  await reverseStock(w, { type: "transfer", id, occurredAt: await movedBetween(w, counted, countedProductIds) });
   const cancelledAt = new Date();
   const [after] = await tx
     .update(stockTransfer)

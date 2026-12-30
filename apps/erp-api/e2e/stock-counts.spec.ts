@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type APIRequestContext, errorOf, expect, test } from "./helpers";
+import { setUp } from "./purchase-setup";
 import { createStock, post } from "./stock";
 
 const PATH = "/api/v1/stock-counts";
@@ -176,7 +177,7 @@ test("a difference is corrected only once", async ({ newClient }) => {
   const late = [{ productId: nail.id, quantity: "90", countedAt: third.startedAt }];
   expect(await errorOf(await save(owner, third.id, late))).toEqual([
     409,
-    'El stock de "Clavo" se ajustó después de esa hora. Cuéntalo de nuevo.',
+    'Después de esa hora se registró un ingreso, devolución o ajuste de "Clavo". Cuéntalo de nuevo.',
   ]);
   expect((await save(owner, third.id, [{ productId: nail.id, quantity: "90" }])).status()).toBe(200);
 });
@@ -233,26 +234,84 @@ test("a transfer on the road while its goods are counted", async ({ newClient })
     owner.post(`/api/v1/stock-transfers/${id}/${action}`, { data });
   const asks = (number: number) => [
     409,
-    `El conteo ${number} se hizo después de enviar el traslado: indica si ya incluía estos productos.`,
+    `"Clavo" se contó en el conteo ${number} por esas fechas. Indica si ese conteo ya incluía este movimiento.`,
   ];
   // The truck never left: the 100 are still there.
   const stayed = await send();
   const first = await count(from.id, "100");
   expect(await errorOf(await act(stayed.id, "cancel", { reason: "No salió" }))).toEqual(asks(first));
-  expect((await act(stayed.id, "cancel", { reason: "No salió", alreadyCounted: true })).status()).toBe(200);
+  expect((await act(stayed.id, "cancel", { reason: "No salió", countedProductIds: [nail.id] })).status()).toBe(200);
   expect(await stock.balance(nail.id, from.id)).toBe("100.0000");
   // It left, and it came back after the count.
   const back = await send();
   await count(from.id, "90");
-  expect((await act(back.id, "cancel", { reason: "Regresó", alreadyCounted: false })).status()).toBe(200);
+  expect((await act(back.id, "cancel", { reason: "Regresó", countedProductIds: [] })).status()).toBe(200);
   expect(await stock.balance(nail.id, from.id)).toBe("100.0000");
   // On the shelf before anyone received it here. Two were lost on the way.
   const { id, lines } = await send();
   const second = await count(to.id, "8");
   const arrived = { lines: [{ id: lines[0]?.id, receivedQuantity: "8" }], note: "Faltan 2" };
   expect(await errorOf(await act(id, "receive", arrived))).toEqual(asks(second));
-  expect((await act(id, "receive", { ...arrived, alreadyCounted: true })).status()).toBe(200);
+  expect((await act(id, "receive", { ...arrived, countedProductIds: [nail.id] })).status()).toBe(200);
   expect([await stock.balance(nail.id, from.id), await stock.balance(nail.id, to.id)]).toEqual(["90.0000", "8.0000"]);
+});
+
+test("a transfer that arrives in the middle of a count", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, from, to, nail, pipe } = stock;
+  const sent = [nail, pipe].map(({ id }) => ({ productId: id, quantity: "10" }));
+  const ends = { fromWarehouseId: from.id, toWarehouseId: to.id };
+  const { transfer } = await (await post(owner, "stock-transfers", { ...ends, lines: sent })).json();
+  const { id } = await started(stock, { warehouseId: to.id });
+  await save(owner, id, [{ productId: nail.id, quantity: "0" }]);
+  await save(owner, id, [{ productId: pipe.id, quantity: "10" }]);
+  await apply(owner, id);
+  const lines = transfer.lines.map((line: { id: string }) => ({ id: line.id, receivedQuantity: "10" }));
+  const receive = { lines, countedProductIds: [pipe.id] };
+  expect((await owner.post(`/api/v1/stock-transfers/${transfer.id}/receive`, { data: receive })).status()).toBe(200);
+  expect([await stock.balance(nail.id, to.id), await stock.balance(pipe.id, to.id)]).toEqual(["10.0000", "10.0000"]);
+});
+
+test("a purchase on the day its goods were counted", async ({ newClient }) => {
+  const { owner, here, nail, purchase, buy, cancel, stockOf } = await setUp(newClient);
+  const stock = { owner, from: { id: here } } as Stock;
+  const count = async (quantity: string) => {
+    const { id } = await started(stock);
+    expect((await save(owner, id, [{ productId: nail.id, quantity }])).status()).toBe(200);
+    expect((await apply(owner, id)).status()).toBe(200);
+  };
+  // The goods were on the shelf before anyone typed their purchase.
+  await count("10");
+  const response = await post(owner, "purchases", purchase());
+  expect(await errorOf(response)).toEqual([
+    409,
+    '"Clavo" se contó en el conteo 1 por esas fechas. Indica si ese conteo ya incluía este movimiento.',
+  ]);
+  const first = await buy({ countedProductIds: [nail.id] });
+  expect(await stockOf(nail.id)).toBe("10.0000");
+  // It had a mistake: voided and typed again, the goods are still there.
+  expect((await cancel(first.id)).status()).toBe(200);
+  expect(await stockOf(nail.id)).toBe("10.0000");
+  await buy({ countedProductIds: [nail.id] });
+  expect(await stockOf(nail.id)).toBe("10.0000");
+  // These came after the count.
+  const later = await buy({ countedProductIds: [] });
+  expect(await stockOf(nail.id)).toBe("20.0000");
+  expect((await cancel(later.id)).status()).toBe(200);
+  expect(await stockOf(nail.id)).toBe("10.0000");
+  // Bought, counted, and only then voided.
+  const counted = await buy({ countedProductIds: [] });
+  await count("20");
+  expect((await cancel(counted.id)).status()).toBe(200);
+  expect(await stockOf(nail.id)).toBe("20.0000");
+
+  // On paper, before the purchase was typed.
+  const { id, startedAt } = await started(stock);
+  await buy({ countedProductIds: [] });
+  expect(await errorOf(await save(owner, id, [{ productId: nail.id, quantity: "30", countedAt: startedAt }]))).toEqual([
+    409,
+    'Después de esa hora se registró un ingreso, devolución o ajuste de "Clavo". Cuéntalo de nuevo.',
+  ]);
 });
 
 test("late sales while it is applied", async ({ newClient }) => {

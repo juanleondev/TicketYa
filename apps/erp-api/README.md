@@ -103,7 +103,7 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/stock-counts`                            | all        | Only of the branches they read. Filters `branchId` and `status`. `/:id` says how many are pending and differ.                            |
 | GET    | `/api/v1/stock-counts/:id/lines`                  | all        | The products, with what was counted and expected. Filters `q` and `state`.                                                               |
 | POST   | `/api/v1/stock-counts`                            | warehouse  | Starts one, of a warehouse or of a `familyId` in it. Needs `Idempotency-Key`.                                                            |
-| PUT    | `/api/v1/stock-counts/:id/lines`                  | warehouse  | What was counted, 500 products at most each time. `quantity: null` clears it. Moves no stock.                                            |
+| PUT    | `/api/v1/stock-counts/:id/lines`                  | warehouse  | Needs `Idempotency-Key`. What was counted, 500 products at most each time. `quantity: null` clears it. Moves no stock.                   |
 | POST   | `…/:id/apply`, `…/:id/cancel`                     | warehouse  | Puts the differences in the stock, or gives up with a `reason`. 409 once it is closed.                                                   |
 | GET    | `/api/v1/stock-transfers`                         | branches   | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.                             |
 | GET    | `/api/v1/stock-transfers/:id`                     | branches   | With its lines: what was sent and what arrived.                                                                                          |
@@ -350,11 +350,15 @@ during the count, before or after reaching the product, is not a difference. Onl
 - **An applied count includes what moved before it, whenever it arrives.** A sale made offline before counting is
   recorded as always, with its `sale` movement, and next to it `moveStock` writes the opposite one with the reason
   `count`: the count had taken those goods for a difference. The balance does not change, and both stay in the history.
-- **`occurredAt` decides that, so pass one only when it is sure.** The clock of a register, or a day without its hour,
-  may be on the wrong side of a count made at about that time: whoever receives those asks someone first. The same for
-  a void: goods that come back now, no `occurredAt`; a document typed by mistake, whose goods never moved, the one it had.
-  A transfer whose goods were counted while it was on the road asks for `alreadyCounted` (`arrivalOf`).
-- What someone typed late is refused if that product was adjusted, or counted in another applied count, after `countedAt`.
+- **`occurredAt` decides that, so pass one only when it is sure.** The clock of a register may be on the wrong side of a
+  count made at about that time: whoever receives its sales asks someone first.
+- **What says a day without its hour asks**, only when someone counted one of its products at about that time: a
+  purchase and a return to the supplier, on their day; a transfer that is received or cancelled, since it was sent.
+  `movedBetween` answers 409 until `countedProductIds` says which products the last count already included.
+- A void says whether goods come back: with `neverMoved`, as a purchase, who counted after it had already seen
+  the shelf without it.
+- What someone typed late is refused if that product was counted later in another applied count, or if something without
+  an exact hour was registered after `countedAt`.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.

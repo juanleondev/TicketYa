@@ -314,24 +314,41 @@ async function assertNotOutdated({ tx, tenantId }: Write, id: string, productIds
   if (found) fail(409, `El conteo ${found.number} contó "${found.name}" después de esa hora. Cuéntalo de nuevo.`);
 }
 
-/** Whoever adjusted a product after it was counted may have corrected the same difference, or not: only they know. */
-async function assertNotAdjusted({ tx, tenantId }: Write, id: string, productIds: string[]) {
+/**
+ * For what is typed later. Someone registered in between something that says a day but not its hour, or that corrects the
+ * stock: it may have been on the shelf already, or not, and only who counts it again knows.
+ */
+async function assertNothingUnclear({ tx, tenantId }: Write, id: string, productIds: string[]) {
   const [found] = await tx
     .select({ name: stockCountLine.productName })
     .from(stockCountLine)
-    .innerJoin(stockMovement, movedLater)
+    .innerJoin(
+      stockMovement,
+      and(
+        eq(stockMovement.tenantId, stockCountLine.tenantId),
+        eq(stockMovement.productId, stockCountLine.productId),
+        eq(stockMovement.warehouseId, stockCountLine.warehouseId),
+        gt(stockMovement.createdAt, stockCountLine.countedAt),
+      ),
+    )
     .where(
       and(
         eq(stockCountLine.tenantId, tenantId),
         eq(stockCountLine.countId, id),
         inArray(stockCountLine.productId, productIds),
         isCounted,
-        // Not what a transfer lost on the road.
-        eq(stockMovement.sourceType, "adjustment"),
+        or(
+          inArray(stockMovement.sourceType, ["adjustment", "purchase", "supplier_credit_note"]),
+          eq(stockMovement.reason, "transfer_in"),
+          // A cancelled one.
+          and(eq(stockMovement.reason, "transfer_out"), isNotNull(stockMovement.reversesId)),
+        ),
       ),
     )
     .limit(1);
-  if (found) fail(409, `El stock de "${found.name}" se ajustó después de esa hora. Cuéntalo de nuevo.`);
+  if (found) {
+    fail(409, `Después de esa hora se registró un ingreso, devolución o ajuste de "${found.name}". Cuéntalo de nuevo.`);
+  }
 }
 
 /** Saves what was counted. It replaces what those products had, and moves no stock yet. */
@@ -343,7 +360,6 @@ export async function saveCountLines(w: Write, id: string, input: SaveCountLines
   const lines = [...input.lines].sort((a, b) => (a.productId < b.productId ? -1 : 1));
   const ids = lines.map((line) => line.productId);
   const products = await holdProducts(tx, tenantId, ids, { includeInactive: true });
-  await assertHasStock(w, count.warehouseId, products);
   const startedAt = count.startedAt.getTime();
   const values = lines.map(({ productId, quantity, countedAt }) => {
     const row = products.get(productId) ?? fail(404, PRODUCT_NOT_FOUND);
@@ -370,6 +386,9 @@ export async function saveCountLines(w: Write, id: string, input: SaveCountLines
     .where(and(mine, inArray(stockCountLine.productId, ids)))
     .orderBy(asc(stockCountLine.productId))
     .for("no key update");
+  // What is already in the count can always be corrected.
+  const there = new Set(before.map((row) => row.productId));
+  await assertHasStock(w, count.warehouseId, new Map([...products].filter(([productId]) => !there.has(productId))));
   await tx
     .insert(stockCountLine)
     .values(values)
@@ -386,7 +405,7 @@ export async function saveCountLines(w: Write, id: string, input: SaveCountLines
     })
     .catch(onConflict);
   await assertNotOutdated(w, id, ids);
-  await assertNotAdjusted(w, id, ids);
+  await assertNothingUnclear(w, id, ids);
   const quantitiesOf = (rows: { productId: string; countedQuantity: string | null }[]) =>
     rows.flatMap(({ productId, countedQuantity }) =>
       countedQuantity === null
