@@ -13,7 +13,7 @@ import {
   issueSalesDocumentRequestSchema,
 } from "../schemas/sales-documents";
 import { createParty } from "./parties";
-import { findMessage, getRegisterSale, SALE_NOT_FOUND } from "./register-sale-reads";
+import { findMessage, getRegisterSale, readItems, SALE_NOT_FOUND } from "./register-sale-reads";
 import { asSystem, changeSale, type Hold, lockSale, notInTheFuture, type Sale } from "./register-sales";
 import { holdCustomer, issueSalesDocument } from "./sales-documents";
 
@@ -257,7 +257,8 @@ async function linesOf(hold: Hold, sale: Sale, data: SaleIssuedV1): Promise<Issu
       "Los precios de esta venta no incluyen IGV, y el comprobante saldría por otro total.",
     );
   }
-  const products = await productsOf(hold, sale);
+  const items = await readItems(hold.tx, hold.tenantId, sale);
+  const products = new Map(items.map(({ id, productId }) => [id, productId]));
   const totals = spreadDiscount(
     data.items.map(({ total }) => total),
     data.discount,
@@ -276,16 +277,6 @@ async function linesOf(hold: Hold, sale: Sale, data: SaleIssuedV1): Promise<Issu
     const productId = products.get(id.toLowerCase());
     return { ...(productId && { productId }), description, quantity: units.toFixed(), unitPrice };
   });
-}
-
-/** The product of each line, by its id in TicketYa. */
-async function productsOf({ tx, tenantId }: Hold, sale: Sale): Promise<Map<string, string>> {
-  const { registerSaleItem } = schema;
-  const rows = await tx
-    .select({ itemId: registerSaleItem.itemId, productId: registerSaleItem.productId })
-    .from(registerSaleItem)
-    .where(and(eq(registerSaleItem.tenantId, tenantId), eq(registerSaleItem.registerSaleId, sale.id)));
-  return new Map(rows.flatMap(({ itemId, productId }) => (productId ? [[itemId, productId]] : [])));
 }
 
 /** Takes a discount off the lines, in céntimos and in proportion to each. The céntimos left go to the largest remainders. */

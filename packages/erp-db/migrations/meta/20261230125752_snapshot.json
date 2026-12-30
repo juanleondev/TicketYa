@@ -1,6 +1,6 @@
 {
-  "id": "1b40b2be-7917-4e1d-bfbe-a3551361fa86",
-  "prevId": "2ef80e4b-2ed4-4ec4-a0b2-62124b6589c3",
+  "id": "2c0532db-f9d7-4d43-92e7-98e742e80b83",
+  "prevId": "18fd609a-be2f-4167-a36c-0da856c3c9c8",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -5589,6 +5589,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "warehouse_id": {
+          "name": "warehouse_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "status": {
           "name": "status",
           "type": "text",
@@ -5878,6 +5884,21 @@
           "columnsFrom": [
             "tenant_id",
             "branch_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "register_sale_warehouse_fk": {
+          "name": "register_sale_warehouse_fk",
+          "tableFrom": "register_sale",
+          "tableTo": "warehouse",
+          "columnsFrom": [
+            "tenant_id",
+            "warehouse_id"
           ],
           "columnsTo": [
             "tenant_id",
@@ -6184,6 +6205,185 @@
         "register_sale_item_amount_check": {
           "name": "register_sale_item_amount_check",
           "value": "\"register_sale_item\".\"position\" > 0 and \"register_sale_item\".\"quantity\" > 0 and least(\"register_sale_item\".\"unit_price\", \"register_sale_item\".\"discount\", \"register_sale_item\".\"total\") >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.register_sale_link": {
+      "name": "register_sale_link",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message_id": {
+          "name": "message_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sale_note_id": {
+          "name": "sale_note_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "product_id": {
+          "name": "product_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "linked_at": {
+          "name": "linked_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "register_sale_link_message_idx": {
+          "name": "register_sale_link_message_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "message_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "register_sale_link_item_idx": {
+          "name": "register_sale_link_item_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sale_note_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "item_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "linked_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "message_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "register_sale_link_tenant_id_company_tenant_id_fk": {
+          "name": "register_sale_link_tenant_id_company_tenant_id_fk",
+          "tableFrom": "register_sale_link",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "register_sale_link_product_fk": {
+          "name": "register_sale_link_product_fk",
+          "tableFrom": "register_sale_link",
+          "tableTo": "product",
+          "columnsFrom": [
+            "tenant_id",
+            "product_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "register_sale_link_tenant_id_key": {
+          "name": "register_sale_link_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "register_sale_link_source_check": {
+          "name": "register_sale_link_source_check",
+          "value": "\"register_sale_link\".\"source\" = 'erp' or (\"register_sale_link\".\"source\" in ('none', 'other') and \"register_sale_link\".\"product_id\" is null)"
         }
       },
       "isRLSEnabled": false

@@ -36,6 +36,26 @@ export const documentSendingSchema = z.object({
 export type DocumentSending = z.infer<typeof documentSendingSchema>;
 export type DocumentSendingResponse = { sending: DocumentSending };
 
+export const closeDocumentRequestSchema = z.strictObject({
+  /**
+   * `expired`: its days to be sent are over. `cancelled`: the sale was cancelled and the customer never got the
+   * document, or SUNAT rejected it. `superseded`, for a `conflict`, one with wrong data or one that SUNAT rejected: the sale stands, and is
+   * issued again under a new number. `accepted`, only for a `conflict`: what SUNAT has is this document.
+   */
+  as: z.enum(["expired", "cancelled", "superseded", "accepted"]),
+  reason: z.string().trim().min(1).max(500),
+  /** Whoever closes it looked its number up in SUNAT's portal. */
+  checkedInSunat: z.boolean().default(false),
+  /**
+   * Whether the goods of the sale ever left the shelf. Needed to undo one, and never assumed: somebody may have
+   * counted them since. If the sale stands and they left, they are `returned` until it is issued again.
+   */
+  goods: z.enum(["never_left", "returned"]).optional(),
+  /** When they were back on the shelf, if it was not now. */
+  returnedAt: isoDateTimeSchema.optional(),
+});
+export type CloseDocumentRequest = z.output<typeof closeDocumentRequestSchema>;
+
 const serviceSendingSchema = z.object({
   /** Null while it works. */
   pause: z.object({ since: isoDateTimeSchema, issues: z.array(issueSchema) }).nullable(),

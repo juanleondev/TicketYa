@@ -264,8 +264,15 @@
     {
       "idx": 37,
       "version": "7",
-      "when": 1798635335155,
-      "tag": "20261230125535_guide_sending",
+      "when": 1798634330838,
+      "tag": "20261230123850_register_sale_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798635472699,
+      "tag": "20261230125752_guide_sending",
       "breakpoints": true
     }
   ]

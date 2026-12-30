@@ -12,6 +12,7 @@ import {
 } from "../schemas/document-deliveries";
 import { idParamSchema } from "../schemas/fields";
 import {
+  type CreditableResponse,
   issueCreditNoteRequestSchema,
   issueSalesDocumentRequestSchema,
   type SalesDocumentResponse,
@@ -21,8 +22,9 @@ import {
   searchSalesDocumentsRequestSchema,
   voidSalesDocumentRequestSchema,
 } from "../schemas/sales-documents";
-import type { DocumentSendingResponse } from "../schemas/sunat-sending";
-import { issueCreditNote } from "../services/credit-notes";
+import { closeDocumentRequestSchema, type DocumentSendingResponse } from "../schemas/sunat-sending";
+import { closeDocument } from "../services/close-document";
+import { getCreditable, issueCreditNote } from "../services/credit-notes";
 import { addDelivery, listDeliveries } from "../services/document-deliveries";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
 import { requestVoid } from "../services/sales-voids";
@@ -67,6 +69,11 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     const body = await write(c, (w) => issueSalesDocument(w, c.req.valid("json")), { requireKey: true });
     await trySendSoon(c.env, [{ tenantId: c.get("tenantId"), documentId: body.document.id }]);
     return c.json(body, 201);
+  })
+  .get("/:id/creditable", requireRole("owner"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const body: CreditableResponse = await getCreditable(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    return c.json(body);
   })
   .post(
     "/:id/credit-notes",
@@ -148,4 +155,17 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
     const body: DocumentSendingResponse = { sending };
     return c.json(body, 202);
-  });
+  })
+  .post(
+    "/:id/close",
+    requireRole("owner"),
+    validate("param", idParamSchema),
+    validate("json", closeDocumentRequestSchema),
+    async (c) => {
+      const { id } = c.req.valid("param");
+      await write(c, (w) => closeDocument(w, id, c.req.valid("json")));
+      const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+      const body: DocumentSendingResponse = { sending };
+      return c.json(body);
+    },
+  );

@@ -120,7 +120,14 @@ export function winningSend(past: PastAttempt[]): number {
  * of something else: a refused resend, or whoever else has the number.
  */
 export function decidingAnswer(status: string, past: PastAttempt[]): number {
-  const wanted = { accepted: "accepted", voided: "accepted", rejected: "rejected", superseded: "rejected" }[status];
+  const wanted = {
+    accepted: "accepted",
+    voided: "accepted",
+    rejected: "rejected",
+    // Closed by hand after it.
+    superseded: "rejected",
+    cancelled: "rejected",
+  }[status];
   return wanted ? past.findLastIndex(({ outcome }) => outcome === wanted) : -1;
 }
 

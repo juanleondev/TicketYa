@@ -1,10 +1,11 @@
 import { type Database, schema } from "@ticketya/db";
-import type { UnlistedItem, UnlistedItemsQuery, UnlistedItemsResponse } from "@ticketya/shared";
-import { and, asc, count, eq, isNotNull, isNull, type SQL } from "drizzle-orm";
+import { newId, type UnlistedItem, type UnlistedItemsQuery, type UnlistedItemsResponse } from "@ticketya/shared";
+import { and, asc, count, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { fail } from "../lib/errors";
+import { ITEM_LINKED } from "./erp-messages";
 
-const { product, saleNote, saleNoteItem, user } = schema;
+const { domainEvent, product, saleNote, saleNoteItem, user } = schema;
 
 const seller = alias(user, "seller");
 const reconciler = alias(user, "reconciler");
@@ -90,7 +91,7 @@ export async function reconcileItem(
 ): Promise<UnlistedItem> {
   const item = await db.query.saleNoteItem.findFirst({
     where: and(eq(saleNoteItem.tenantId, tenantId), eq(saleNoteItem.id, itemId), eq(saleNoteItem.isUnlisted, true)),
-    columns: { id: true },
+    columns: { saleNoteId: true },
   });
   if (!item) fail(404, "Ítem no encontrado.");
   if (productId) {
@@ -101,10 +102,28 @@ export async function reconcileItem(
     if (!found) fail(404, "Producto no encontrado.");
   }
 
-  await db
-    .update(saleNoteItem)
-    .set({ reconciledProductId: productId, reconciledBy: userId, reconciledAt: new Date() })
-    .where(and(eq(saleNoteItem.tenantId, tenantId), eq(saleNoteItem.id, itemId)));
+  const now = Date.now();
+  await db.batch([
+    db
+      .update(saleNoteItem)
+      .set({
+        reconciledProductId: productId,
+        reconciledBy: userId,
+        // Always later than the previous one: the ERP keeps the newest link.
+        reconciledAt: sql`max(${now}, coalesce(${saleNoteItem.reconciledAt}, 0) + 1)`,
+      })
+      .where(and(eq(saleNoteItem.tenantId, tenantId), eq(saleNoteItem.id, itemId))),
+    // For the ERP, with the link as it is now: the item may be linked again before it is sent.
+    db.insert(domainEvent).values({
+      id: newId(),
+      tenantId,
+      type: ITEM_LINKED,
+      aggregateId: item.saleNoteId,
+      createdAt: new Date(now),
+      payload: sql`(select json_object('itemId', id, 'productId', reconciled_product_id, 'linkedAt', reconciled_at)
+        from sale_note_item where tenant_id = ${tenantId} and id = ${itemId})`,
+    }),
+  ]);
 
   const [row] = await selectItems(db).where(and(eq(saleNoteItem.tenantId, tenantId), eq(saleNoteItem.id, itemId)));
   if (!row) fail(404, "Ítem no encontrado.");

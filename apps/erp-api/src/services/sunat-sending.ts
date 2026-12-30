@@ -403,7 +403,8 @@ async function pause(
   await recordAudit(tx, { tenantId, userId: null }, entry);
 }
 
-const isWaiting = (status: string): status is WaitingStatus => WAITING_STATUSES.includes(status as WaitingStatus);
+export const isWaiting = (status: string): status is WaitingStatus =>
+  WAITING_STATUSES.includes(status as WaitingStatus);
 
 type QueuedRow = { status: string; sendNextAt: Date | null; sendTries: number };
 /** Every kind has these columns, with the types of `sales_document`. */
@@ -419,7 +420,11 @@ async function lockQueued(tx: Transaction, { kind, tenantId, id }: Target): Prom
   return row;
 }
 
-async function update(tx: Transaction, { kind, tenantId, id }: Target, values: Partial<QueuedRow>): Promise<void> {
+export async function update(
+  tx: Transaction,
+  { kind, tenantId, id }: Target,
+  values: Partial<QueuedRow>,
+): Promise<void> {
   const table = queued(kind.table);
   await tx
     .update(table)
@@ -427,7 +432,7 @@ async function update(tx: Transaction, { kind, tenantId, id }: Target, values: P
     .where(and(eq(table.tenantId, tenantId), eq(table.id, id)));
 }
 
-const attemptsOf = (db: Reader, { kind, tenantId, id }: Target) =>
+export const attemptsOf = (db: Reader, { kind, tenantId, id }: Target) =>
   db
     .select({
       id: sunatAttempt.id,
@@ -453,7 +458,7 @@ type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "accountProble
   observations?: Issue[];
 };
 
-function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAttempt[] {
+export function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAttempt[] {
   return attempts.map(({ kind, at, outcome, detail }) => {
     const { retryable, invalid, accountProblem, what, ticket } = (detail ?? {}) as Detail;
     return {
