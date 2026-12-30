@@ -103,3 +103,20 @@ test("repeated and simultaneous ones", async ({ newClient }) => {
   expect(numbers.sort((a, b) => a - b)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
   expect(await stock.balance(nail.id, from.id)).toBe("91.0000");
 });
+
+test("neither services nor deleted products, unless something of them is left", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, from } = stock;
+  const service = (await (await post(owner, "units", { name: "Servicio", sunatCode: "ZZ" })).json()).unit;
+  const cut = await stock.add("Corte", { unitId: service.id });
+  const [sold, gone] = [await stock.add("Balde"), await stock.add("Brocha")];
+  for (const { id } of [sold, gone]) expect((await owner.delete(`/api/v1/products/${id}`)).status()).toBe(200);
+  // A register sold it before it knew.
+  await stock.sell(sold.id, "1");
+  const adjust = (productId: string) =>
+    post(owner, "stock-adjustments", { warehouseId: from.id, reason: "Error", lines: [{ productId, quantity: "1" }] });
+  expect(await errorOf(await adjust(cut.id))).toEqual([409, '"Corte" es un servicio: no tiene stock.']);
+  expect(await errorOf(await adjust(gone.id))).toEqual([404, "Producto no encontrado."]);
+  expect((await adjust(sold.id)).status()).toBe(201);
+  expect(await stock.balance(sold.id, from.id)).toBe("0.0000");
+});

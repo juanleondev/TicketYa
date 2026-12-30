@@ -152,8 +152,15 @@
     {
       "idx": 21,
       "version": "7",
-      "when": 1798620281983,
-      "tag": "20261230084441_stock_counts",
+      "when": 1798621822502,
+      "tag": "20261230091022_stock_adjustments",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798621920841,
+      "tag": "20261230091200_stock_counts",
       "breakpoints": true
     }
   ]
