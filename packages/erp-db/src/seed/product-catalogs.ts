@@ -1,0 +1,41 @@
+import type { Database } from "../index";
+import { brand, productFamily, productGroup, unit } from "../schema";
+
+const tenantId = "demo-ferreteria";
+const id = (suffix: string) => `01900000-0000-7000-8000-0000000002${suffix}`;
+
+export const SEED_CATALOGS = {
+  tools: id("01"),
+  pipes: id("02"),
+  drills: id("11"),
+  pvc: id("12"),
+  brand: id("21"),
+  unit: id("31"),
+  meter: id("32"),
+};
+
+export async function seedProductCatalogs(db: Database) {
+  const ids = SEED_CATALOGS;
+  await db
+    .insert(productFamily)
+    .values([
+      { id: ids.tools, tenantId, name: "Herramientas" },
+      { id: ids.pipes, tenantId, name: "Tuberías" },
+    ])
+    .onConflictDoNothing();
+  await db
+    .insert(productGroup)
+    .values([
+      { id: ids.drills, tenantId, familyId: ids.tools, name: "Taladros" },
+      { id: ids.pvc, tenantId, familyId: ids.pipes, name: "PVC" },
+    ])
+    .onConflictDoNothing();
+  await db.insert(brand).values({ id: ids.brand, tenantId, name: "Marca Demo" }).onConflictDoNothing();
+  await db
+    .insert(unit)
+    .values([
+      { id: ids.unit, tenantId, name: "Unidad", sunatCode: "NIU" },
+      { id: ids.meter, tenantId, name: "Metro", sunatCode: "MTR" },
+    ])
+    .onConflictDoNothing();
+}

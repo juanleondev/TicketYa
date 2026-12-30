@@ -11,6 +11,7 @@ import { healthRoutes } from "./routes/health";
 import { igvRateRoutes } from "./routes/igv-rates";
 import { meRoutes } from "./routes/me";
 import { partyRoutes } from "./routes/parties";
+import { brandRoutes, productFamilyRoutes, productGroupRoutes, unitRoutes } from "./routes/product-catalogs";
 import { warehouseRoutes } from "./routes/warehouses";
 import type { AppEnv } from "./types";
 
@@ -23,11 +24,15 @@ const app = new Hono<AppEnv>()
   .use("/v1/*", requireSession)
   .route("/v1/audit-log", auditLogRoutes)
   .route("/v1/branches", branchRoutes)
+  .route("/v1/brands", brandRoutes)
   .route("/v1/company", companyRoutes)
   .route("/v1/document-series", documentSeriesRoutes)
   .route("/v1/igv-rates", igvRateRoutes)
   .route("/v1/me", meRoutes)
   .route("/v1/parties", partyRoutes)
+  .route("/v1/product-families", productFamilyRoutes)
+  .route("/v1/product-groups", productGroupRoutes)
+  .route("/v1/units", unitRoutes)
   .route("/v1/warehouses", warehouseRoutes);
 
 app.notFound((c) => c.json({ error: "Recurso no encontrado." }, 404));
