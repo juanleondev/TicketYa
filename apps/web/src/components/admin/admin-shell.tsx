@@ -5,6 +5,7 @@ import { LogOutIcon, MonitorSmartphoneIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect } from "react";
+import { toast } from "sonner";
 import { Logo } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -66,12 +67,17 @@ export function AdminShell({ children }: { children: ReactNode }) {
     retry: false,
   });
 
-  const status = apiErrorStatus(me.error);
+  // Without a session, the cached error belongs to the one that ended.
+  const status = signedIn ? apiErrorStatus(me.error) : undefined;
   const needsOnboarding = (status === 403 && !hasActiveOrganization) || (me.data !== undefined && !me.data.onboarded);
 
   useEffect(() => {
-    if (!session.isPending && !session.data) router.replace("/login");
-  }, [session.isPending, session.data, router]);
+    if (session.isPending || session.data) return;
+    // The session may have ended elsewhere (another tab, expiry): the next account to sign in
+    // must not see this one's cached data.
+    queryClient.clear();
+    router.replace("/login");
+  }, [session.isPending, session.data, queryClient, router]);
 
   useEffect(() => {
     if (signedIn && needsOnboarding) router.replace("/onboarding");
@@ -82,7 +88,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }, [status, router]);
 
   if (session.isPending || !signedIn || me.isPending || needsOnboarding || status === 401) {
-    if (me.isError && status !== 401 && status !== 403) {
+    if (signedIn && me.isError && status !== 401 && status !== 403) {
       return (
         <div className="mx-auto max-w-5xl p-6">
           <ErrorState error={me.error} onRetry={() => me.refetch()} />
@@ -102,7 +108,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const profile = me.data;
 
   async function handleSignOut() {
-    await signOut();
+    const result = await signOut().catch(() => null);
+    if (!result || result.error) {
+      toast.error("No se pudo cerrar la sesión. Revisa tu conexión e inténtalo de nuevo.");
+      return;
+    }
     queryClient.clear();
     router.replace("/login");
   }
