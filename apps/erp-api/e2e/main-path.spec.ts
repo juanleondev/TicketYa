@@ -32,7 +32,7 @@ async function openSecondStore({ owner }: Business) {
   return { stores: [stores[0].id, store.id] as const, registerId: register.id, sellerId: seller.id };
 }
 
-test("a purchase, a transfer, a sale at the register and two documents match in both branches", async ({
+test("a purchase, a transfer, a sale at the register and its documents match in both branches", async ({
   newBusiness,
   playwright,
 }, info) => {
@@ -106,7 +106,7 @@ test("a purchase, a transfer, a sale at the register and two documents match in 
     await expectStock();
   });
 
-  await test.step("the register of the other branch sells 3 at the price of the ERP, and asks for a boleta", async () => {
+  await test.step("the register of the other branch sells 3 at the price of the ERP, with a boleta", async () => {
     // 409: a copy is already running.
     await expect
       .poll(async () => (await pos.put("/api/v1/admin/connectors/erp")).status(), { timeout: 30_000 })
@@ -150,9 +150,13 @@ test("a purchase, a transfer, a sale at the register and two documents match in 
     const { saleNotes } = await get(pos, "admin/sale-notes");
     expect(saleNotes).toHaveLength(1);
     expect(saleNotes[0]).toMatchObject({ series: "NV02", number: 1, total: 7500, requestedDocument: "boleta" });
-    // It takes the stock of its branch by itself. The boleta is not issued yet: when it is, this step expects it too.
+    // It takes the stock of its branch by itself, and then the ERP issues its boleta, which takes nothing else.
     expected.north -= 3;
     await expect(expectStock).toPass({ timeout: 30_000 });
+    await expect
+      .poll(async () => (await get(erp, `sales-documents?branchId=${north.id}`)).documents, { timeout: 30_000 })
+      .toMatchObject([{ type: "boleta", series: "B002", number: 1, total: "75.00" }]);
+    await expectStock();
     await expect
       .poll(async () => (await get(pos, "admin/erp-deliveries?view=pending")).deliveries, { timeout: 30_000 })
       .toEqual([]);
@@ -177,7 +181,7 @@ test("a purchase, a transfer, a sale at the register and two documents match in 
     expected.main -= 10;
     await expectStock();
     const boleta = { series: "B002", taxed: "105.93", igv: "19.07", total: "125.00" };
-    for (const number of [1, 2]) {
+    for (const number of [2, 3]) {
       expect(await issue(north.id, "boleta", "5")).toMatchObject({
         ...{ ...boleta, number },
         issuer: { establishmentCode: "0001" },
@@ -194,8 +198,9 @@ test("a purchase, a transfer, a sale at the register and two documents match in 
         .reverse();
     expect(await totals(main.id)).toEqual([["F001", 1, "250.00"]]);
     expect(await totals(north.id)).toEqual([
-      ["B002", 1, "125.00"],
+      ["B002", 1, "75.00"],
       ["B002", 2, "125.00"],
+      ["B002", 3, "125.00"],
     ]);
     expect(await kardex(main.id)).toEqual([
       ["purchase", 100, 100],
