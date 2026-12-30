@@ -332,7 +332,8 @@ function ResumeAgentDialog({
         <ul className="grid list-disc gap-1 pl-5 text-sm">
           {replaced.map(({ id, name, provider }) => (
             <li key={id}>
-              Los productos de {name} dejarán de aparecer en las cajas{agent.lastSyncAt ? "" : " en ese momento"}.
+              Los productos {provider === ERP ? "del ERP" : `de ${name}`} dejarán de aparecer en las cajas
+              {agent.lastSyncAt ? "" : " en ese momento"}.
               {provider === ERP
                 ? " En el ERP no se borra nada, pero lo que vendan las cajas ya no descontará su stock."
                 : null}
