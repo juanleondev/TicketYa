@@ -510,13 +510,13 @@ describe("goods that were already counted", () => {
     if (!since || !countedAt || !until) throw new Error("no dates");
     await db.update(stockCountLine).set({ countedAt }).where(eq(stockCountLine.countId, id));
     const range = { warehouseId, productIds: [a, b], since, until };
-    const ask = (counted?: string[]) => as((w) => movedBetween(w, range, counted, since));
+    const ask = (countedProductIds?: string[]) => as((w) => movedBetween(w, range, { countedProductIds }, since));
     await expect(ask()).rejects.toThrow("Indica si ese conteo ya incluía este movimiento.");
     const [included, not] = [await ask([a]), await ask([])];
     expect([included(a), included(b)]).toEqual([since, since]);
     expect([not(a), not(b)]).toEqual([until, since]);
     // Nobody counted it then.
     const before = { ...range, since: new Date(since.getTime() - day), until: since };
-    expect((await as((w) => movedBetween(w, before)))(a)).toEqual(since);
+    expect((await as((w) => movedBetween(w, before, {})))(a)).toEqual(since);
   });
 });
