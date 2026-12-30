@@ -32,6 +32,19 @@ export const documentSendingSchema = z.object({
 export type DocumentSending = z.infer<typeof documentSendingSchema>;
 export type DocumentSendingResponse = { sending: DocumentSending };
 
+export const closeDocumentRequestSchema = z.object({
+  /**
+   * `expired`: its days to be sent are over. `cancelled`: the sale was cancelled and the customer never got the
+   * document. The other two are for a `conflict`: `superseded`, the sale goes out under a new number, and
+   * `accepted`, what SUNAT has is this document.
+   */
+  as: z.enum(["expired", "cancelled", "superseded", "accepted"]),
+  reason: z.string().trim().min(10, "Explica el motivo con al menos 10 letras").max(500),
+  /** Whoever closes it looked its number up in SUNAT's portal. */
+  checkedInSunat: z.boolean().default(false),
+});
+export type CloseDocumentRequest = z.output<typeof closeDocumentRequestSchema>;
+
 export const sunatSendingSchema = z.object({
   /** Null while it works. */
   pause: z.object({ since: isoDateTimeSchema, issues: z.array(issueSchema) }).nullable(),

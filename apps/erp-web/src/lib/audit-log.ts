@@ -40,9 +40,12 @@ const VERBS: Record<string, string> = {
   sent: "Envió a SUNAT",
   retried: "Reintentó el envío",
   resumed: "Reanudó",
+  closed: "Cerró",
 };
 
 const FIELDS: Record<string, string> = {
+  reason: "Motivo",
+  checkedInSunat: "Revisado en el portal de SUNAT",
   ruc: "RUC",
   legalName: "Razón social",
   name: "Nombre",

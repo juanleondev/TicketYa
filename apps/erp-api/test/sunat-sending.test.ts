@@ -8,7 +8,9 @@ import type { StatusOutcome } from "../src/einvoicing/provider";
 import { readCertificate } from "../src/einvoicing/sunat/certificate";
 import { systemBranches } from "../src/lib/branch-access";
 import type { PaymentRequest } from "../src/schemas/sales-documents";
+import type { CloseDocumentRequest } from "../src/schemas/sunat-sending";
 import { createBranch } from "../src/services/branches";
+import { closeDocument } from "../src/services/close-document";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { issueSalesDocument } from "../src/services/sales-documents";
@@ -457,6 +459,104 @@ describe("a person tries again", () => {
     await follow(id);
     await expect(as((w) => retryDocument(w, id))).rejects.toMatchObject({ status: 409 });
     await expect(as((w) => retryDocument(w, randomUUID()))).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("the owner closes one by hand", () => {
+  const DAY = 24 * 60;
+  async function setUpToClose() {
+    const tenant = await setUp();
+    const { as, now } = tenant;
+    const close = (id: string, how: CloseDocumentRequest["as"], checkedInSunat = false) =>
+      as((w) => closeDocument(w, id, { as: how, reason: "El cliente desistió", checkedInSunat }, now()));
+    const refused = (id: string, how: CloseDocumentRequest["as"], message: string, checkedInSunat = false) =>
+      expect(close(id, how, checkedInSunat)).rejects.toMatchObject({
+        status: 409,
+        message: expect.stringContaining(message),
+      });
+    return { ...tenant, close, refused };
+  }
+
+  it("cancelled before anyone sent it: it never goes out, and the history says why", async () => {
+    const { tenantId, issue, close, follow, sendingOf, refused } = await setUpToClose();
+    const id = await issue();
+    await close(id, "cancelled");
+    expect(await follow(id)).toEqual({ at: null, status: "cancelled", calls: [] });
+    expect((await sendingOf(id)).nextTryAt).toBeNull();
+    const [entry] = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_document.closed")));
+    expect(entry).toMatchObject({
+      userId: expect.any(String),
+      before: { status: "pending" },
+      after: { status: "cancelled", reason: "El cliente desistió", checkedInSunat: false },
+    });
+    await refused(id, "cancelled", "ya no se puede cerrar");
+  });
+
+  it.each([
+    ["factura", 3],
+    ["boleta", 5],
+  ] as const)("a %s expires only after its %i days", async (type, days) => {
+    const { sunat, issue, follow, pass, close, refused, sendingOf } = await setUpToClose();
+    sunat.next("invalid");
+    const id = await issue(type);
+    expect((await follow(id)).status).toBe("needs_fix");
+    pass(days * DAY);
+    await refused(id, "expired", "todavía se puede enviar");
+    pass(DAY);
+    await close(id, "expired");
+    expect((await sendingOf(id)).status).toBe("expired");
+  });
+
+  it("one that SUNAT may have waits for its last day, and for someone to look it up", async () => {
+    const { sunat, issue, follow, pass, close, refused, sendingOf } = await setUpToClose();
+    sunat.next("timeout_before_arriving");
+    const id = await issue("boleta");
+    expect((await follow(id)).status).toBe("unknown");
+    await refused(id, "cancelled", "SUNAT puede tener este comprobante", true);
+    pass(6 * DAY);
+    await refused(id, "cancelled", "portal de SUNAT");
+    await refused(id, "expired", "portal de SUNAT");
+    await close(id, "expired", true);
+    expect((await sendingOf(id)).status).toBe("expired");
+  });
+
+  it("one that SUNAT said it does not have can be cancelled at once", async () => {
+    const { sunat, issue, follow, close, refused, sendingOf } = await setUpToClose();
+    sunat.next("timeout_before_arriving", "unavailable");
+    const id = await issue();
+    // The lookup five minutes later does not find it.
+    expect((await follow(id, 3)).calls).toContain("lookup:not_found");
+    await refused(id, "superseded", "en conflicto");
+    await close(id, "cancelled");
+    expect((await sendingOf(id)).status).toBe("cancelled");
+  });
+
+  it("not while a worker waits for SUNAT", async () => {
+    const { sunat, issue, dispatch, refused, sendingOf } = await setUpToClose();
+    const id = await issue();
+    const send = sunat.issue.bind(sunat);
+    sunat.issue = async (payload) => {
+      await refused(id, "cancelled", "Intenta en unos minutos");
+      return send(payload);
+    };
+    await dispatch(id);
+    expect((await sendingOf(id)).status).toBe("accepted");
+    await refused(id, "cancelled", "ya no se puede cerrar");
+  });
+
+  it("a conflict is replaced, or confirmed as ours", async () => {
+    const { sunat, issue, follow, close, refused, sendingOf } = await setUpToClose();
+    sunat.next("conflict", "conflict");
+    const [replaced, ours] = [await issue(), await issue()];
+    for (const id of [replaced, ours]) expect((await follow(id)).status).toBe("conflict");
+    await refused(replaced, "cancelled", "SUNAT ya tiene un comprobante");
+    await close(replaced, "superseded");
+    await refused(ours, "accepted", "portal de SUNAT");
+    await close(ours, "accepted", true);
+    expect([(await sendingOf(replaced)).status, (await sendingOf(ours)).status]).toEqual(["superseded", "accepted"]);
   });
 });
 

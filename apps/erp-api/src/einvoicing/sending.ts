@@ -54,11 +54,17 @@ const mayArrive = ({ kind, outcome }: PastAttempt) =>
   kind === "send" && (outcome === null || ["unknown", "processing", "accepted"].includes(outcome));
 const lastSend = (past: PastAttempt[]) => past.findLast(({ kind }) => kind === "send");
 
+/** Last day to send it, in Lima (R1 and R2): what goes later is not a factura or a boleta. */
+export function lastSendingDay({ series, issueDate }: { series: string; issueDate: string }): string {
+  const days = series.startsWith("F") ? 3 : 5;
+  return new Date(Date.parse(issueDate) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
 /** One of our files may be what SUNAT has under the number. */
 const mayBeOurs = (past: PastAttempt[]) => past.some(mayArrive);
 
 /** Whether one that may have arrived has not been ruled out by asking SUNAT once it had the time to arrive. */
-function mayStillBeThere(past: PastAttempt[]): boolean {
+export function mayStillBeThere(past: PastAttempt[]): boolean {
   let sentAt: Date | null = null;
   for (const attempt of past) {
     if (mayArrive(attempt)) sentAt = attempt.at;

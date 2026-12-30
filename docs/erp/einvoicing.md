@@ -230,7 +230,8 @@ What this asks of the code:
 
 > "Provider" below means whoever is on the other side: today, SUNAT itself. Sending facturas and boletas is built
 > (`apps/erp-api/src/einvoicing/sending.ts` has the rules) and tested with the fake adapter, not against SUNAT.
-> Voids, credit notes, guides, alerts and closing a document as `expired`, `cancelled` or `superseded` are still a design.
+> Voids, credit notes, guides, and alerts are still a design. Closing a document by
+> hand is built (`services/close-document.ts`), except checking it again during the 7 days after.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs. Development and tests use a
@@ -270,8 +271,8 @@ A number belongs to one document forever. When a daily summary is rejected, its 
 
 - `not_reported` leads to `pending` if retryable, to `needs_fix` if not. `account_blocked` leads to `pending` with the
   tenant paused. A lease that runs out leads to `unknown`.
-- **`expired` and `cancelled` need proof that nobody will send it later**: `getStatus` must have just answered
-  `not_found` **twice, 5 minutes apart**, or the document was never sent. If the provider holds it and may still deliver it, keep it as `processing`
+- **`expired` and `cancelled` need proof that nobody will send it later**: `getStatus` must have answered
+  `not_found` at least 5 minutes after the last send that may have arrived, or no send may have arrived. If the provider holds it and may still deliver it, keep it as `processing`
   and alert. `expired` also needs its sending deadline to have passed (R1, R2, R17). When the provider cannot give that
   proof, a **person** may close the document after looking the number up in SUNAT's portal, with who, when and why saved.
   Not in SUNAT today does not mean never: do it only after the deadline or once the provider has withdrawn it, and keep

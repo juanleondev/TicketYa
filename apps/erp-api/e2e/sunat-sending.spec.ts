@@ -137,6 +137,70 @@ test.describe("try again now", () => {
   });
 });
 
+test.describe("close by hand", () => {
+  const close = (client: APIRequestContext, id: string, data: object) => client.post(`${PATH}/${id}/close`, { data });
+  const reason = "El cliente desistió de la compra";
+
+  test("one with wrong data is cancelled, and is not sent again", async ({ newClient }) => {
+    const { owner, issue } = await setUp(newClient);
+    const id = await issue("invalid");
+    await settled(owner, id, "needs_fix");
+    expect(await errorOf(await close(owner, id, { as: "expired", reason }))).toEqual([
+      409,
+      expect.stringContaining("todavía se puede enviar"),
+    ]);
+    const closed = await close(owner, id, { as: "cancelled", reason });
+    expect(closed.status(), await closed.text()).toBe(200);
+    expect((await closed.json()).sending).toMatchObject({ status: "cancelled", nextTryAt: null });
+    expect((await close(owner, id, { as: "cancelled", reason })).status()).toBe(409);
+    expect((await owner.post(`${PATH}/${id}/sending/retry`)).status()).toBe(409);
+    // It is still there, with its number.
+    expect((await (await owner.get(`${PATH}/${id}`)).json()).document).toMatchObject({
+      status: "cancelled",
+      number: 1,
+    });
+    const { entries } = await (await owner.get("/api/v1/audit-log?entity=sales_document")).json();
+    expect(entries[0]).toMatchObject({ action: "sales_document.closed", after: { status: "cancelled", reason } });
+  });
+
+  test("a conflict is replaced, or confirmed after looking it up", async ({ newClient }) => {
+    const { owner, issue } = await setUp(newClient);
+    const [replaced, ours] = [await issue("conflict"), await issue("conflict")];
+    for (const id of [replaced, ours]) await settled(owner, id, "conflict");
+    expect((await close(owner, replaced, { as: "superseded", reason })).status()).toBe(200);
+    expect((await close(owner, ours, { as: "accepted", reason })).status()).toBe(409);
+    expect((await close(owner, ours, { as: "accepted", reason, checkedInSunat: true })).status()).toBe(200);
+    expect((await sendingOf(owner, replaced)).status).toBe("superseded");
+    expect((await sendingOf(owner, ours)).status).toBe("accepted");
+  });
+
+  test("not an accepted one, nor one that SUNAT may have", async ({ newClient }) => {
+    const { owner, issue } = await setUp(newClient);
+    const [accepted, unknown] = [await issue(), await issue("timeout_after_accepting")];
+    await settled(owner, accepted, "accepted");
+    await settled(owner, unknown, "unknown");
+    for (const id of [accepted, unknown]) {
+      expect((await close(owner, id, { as: "cancelled", reason, checkedInSunat: true })).status()).toBe(409);
+    }
+  });
+
+  test("only the owner, of that business, and with a reason", async ({ newClient, request }) => {
+    const { tenantId, owner, issue } = await setUp(newClient);
+    const id = await issue("invalid");
+    await settled(owner, id, "needs_fix");
+    const data = { as: "cancelled", reason };
+    for (const role of ["accountant", "sales", "warehouse"] as const) {
+      expect((await close(await newClient(tenantId, role), id, data)).status()).toBe(403);
+    }
+    expect((await close(request, id, data)).status()).toBe(401);
+    expect((await close((await setUp(newClient)).owner, id, data)).status()).toBe(404);
+    for (const wrong of [{ as: "cancelled" }, { as: "cancelled", reason: "no" }, { as: "voided", reason }]) {
+      expect((await close(owner, id, wrong)).status()).toBe(400);
+    }
+    expect((await sendingOf(owner, id)).status).toBe("needs_fix");
+  });
+});
+
 test.describe("a blocked account", () => {
   test("stops everything until the owner resumes it", async ({ newClient }) => {
     const { tenantId, owner, issue } = await setUp(newClient);

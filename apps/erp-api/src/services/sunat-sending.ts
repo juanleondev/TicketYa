@@ -339,7 +339,8 @@ async function pause(tx: Transaction, { tenantId, documentId }: Run, issues: Iss
   await recordAudit(tx, { tenantId, userId: null }, entry);
 }
 
-const isWaiting = (status: string): status is WaitingStatus => WAITING_STATUSES.includes(status as WaitingStatus);
+export const isWaiting = (status: string): status is WaitingStatus =>
+  WAITING_STATUSES.includes(status as WaitingStatus);
 
 const lockDocument = (tx: Transaction, { tenantId, documentId }: Pick<Run, "tenantId" | "documentId">) =>
   lockRow(tx, salesDocument, tenantId, documentId, NOT_FOUND);
@@ -350,7 +351,7 @@ async function findDocument(tx: Transaction, run: Pick<Run, "tenantId" | "docume
   return row;
 }
 
-async function update(
+export async function update(
   tx: Transaction,
   { tenantId, id }: SalesDocumentRow,
   values: Partial<Pick<SalesDocumentRow, "status" | "sendNextAt" | "sendTries">>,
@@ -361,7 +362,7 @@ async function update(
     .where(and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, id)));
 }
 
-const attemptsOf = (db: Reader, tenantId: string, documentId: string) =>
+export const attemptsOf = (db: Reader, tenantId: string, documentId: string) =>
   db
     .select({
       id: sunatAttempt.id,
@@ -386,7 +387,7 @@ type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid">> & { issues?: I
 const pastAttempts = async (tx: Reader, { tenantId, id }: SalesDocumentRow) =>
   toPast(await attemptsOf(tx, tenantId, id));
 
-function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAttempt[] {
+export function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAttempt[] {
   return attempts.map(({ kind, at, outcome, detail }) => {
     const { retryable, invalid } = (detail ?? {}) as Detail;
     return {
