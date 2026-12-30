@@ -90,6 +90,9 @@ rejections are explained in `src/lib/sunat-errors.ts`, by code; `/sales/attentio
 with what was accepted. The owner closes from there what the sending cannot settle: `src/lib/close-document.ts` offers only
 what fits each state, as `closeDocument` in the API does, and the API has the last word.
 
+Guides go to another service of SUNAT, with their own login: `guides` of the same answer has theirs, and `SendingPause` shows each
+pause with its own button. What they say is in `src/lib/guide-sending.ts`, because a guide has fewer ways out than a document.
+
 ### Issuing documents
 
 `/sales/new` keeps what is being written and what was sent in `useIssuing` (`src/components/sales/use-issuing.ts`), outside

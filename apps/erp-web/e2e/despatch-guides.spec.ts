@@ -88,13 +88,8 @@ test("lists the guides of the branch, and finds them by number or recipient", as
 
 test("a guide with what travels, how, and the stock that left with it", async ({ page, tenant }) => {
   const { issue } = await setUp(tenant);
-  await issue({ note: "Tocar el timbre" });
-  // As before SUNAT answers, however fast the one of the tests does it.
-  await page.route(/\/despatch-guides\/[0-9a-f-]{36}$/, async (route) => {
-    const response = await route.fetch();
-    const { guide } = await response.json();
-    await route.fulfill({ response, json: { guide: { ...guide, status: "pending" } } });
-  });
+  // The fake SUNAT takes a minute to accept this one.
+  await issue({ note: "Tocar el timbre [sunat:processing]" });
   await page.goto("/despatch-guides");
   await page.getByRole("link", { name: "T001-1" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Guía T001-1" })).toBeVisible();
