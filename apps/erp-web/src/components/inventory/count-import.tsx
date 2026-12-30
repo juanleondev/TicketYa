@@ -11,6 +11,7 @@ import { InputError, parseResponse } from "@/lib/api";
 import {
   CODE_TYPES,
   type CodeType,
+  codeTypeOf,
   countRows,
   MAX_ROWS,
   problemsOf,
@@ -18,24 +19,25 @@ import {
   readTable,
   type Table,
 } from "@/lib/count-import";
-import { text } from "@/lib/forms";
 import { useSaveKey } from "@/lib/save-key";
 import { refreshStock } from "./refresh-stock";
 
 const MAX_FILE = 5 * 1024 * 1024;
 
-async function readFile(file: File): Promise<Table & { sheet: string }> {
+async function readFile(file: File): Promise<Table & { sheet: string; file: string }> {
   if (file.size > MAX_FILE) throw new InputError("El archivo pesa más de 5 MB. Deja solo la hoja del conteo.");
-  const { NotXlsxError, readXlsx } = await import("@ticketya/shared/xlsx-read");
+  const { NotXlsxError, readXlsx, TooBigError } = await import("@ticketya/shared/xlsx-read");
   try {
     const sheet = readXlsx(new Uint8Array(await file.arrayBuffer()));
     if (sheet.rows.length === 0) throw new InputError(`La primera hoja, "${sheet.name}", está vacía.`);
-    return { ...readTable(sheet), sheet: sheet.name };
+    return { ...readTable(sheet), sheet: sheet.name, file: file.name };
   } catch (error) {
     if (error instanceof InputError) throw error;
     if (error instanceof NotXlsxError) {
       throw new InputError("No es un Excel que podamos leer. Ábrelo y guárdalo como .xlsx, sin contraseña.");
     }
+    if (error instanceof TooBigError)
+      throw new InputError("La hoja es demasiado grande. Copia solo la tabla del conteo a un archivo nuevo.");
     throw new InputError("No pudimos leer el archivo. Vuelve a elegirlo.");
   }
 }
@@ -57,17 +59,25 @@ export function ImportDialog({
   const keyOf = useSaveKey();
   const [columns, setColumns] = useState<{ code: number | null; quantity: number | null }>();
   const [codeType, setCodeType] = useState<CodeType>("any");
+  const [countedAt, setCountedAt] = useState("");
   const [replace, setReplace] = useState(false);
+  // By position in what is sent: what the count had of each one, already accepted to be replaced.
+  const [accepted, setAccepted] = useState<ReadonlyMap<number, string>>(new Map());
+  const [table, setTable] = useState<Awaited<ReturnType<typeof readFile>>>();
   const file = useMutation({
     mutationFn: readFile,
-    onSuccess: (table) => {
-      setColumns({ code: table.code, quantity: table.quantity });
-      setCodeType(table.codeType);
+    onSuccess: (next) => {
+      setTable(next);
+      // The same file, with its rows fixed: what they chose is still right.
+      if (JSON.stringify(next.names) === JSON.stringify(table?.names)) return;
+      setColumns({ code: next.code, quantity: next.quantity });
+      setCodeType(next.codeType);
     },
+    onError: () => setTable(undefined),
   });
-  const table = file.data;
   const { code = null, quantity = null } = columns ?? {};
-  const read = table && code !== null && quantity !== null ? countRows(table, { code, quantity }) : null;
+  const same = code !== null && code === quantity;
+  const read = table && code !== null && quantity !== null && !same ? countRows(table, { code, quantity }) : null;
   const save = useMutation({
     mutationFn: ({ json }: { json: ImportCountRequest; numbers: readonly number[] }) =>
       parseResponse(api["stock-counts"][":id"].import.$post({ param: { id: count.id }, json }, keyOf(json))),
@@ -89,15 +99,19 @@ export function ImportDialog({
   const counted = answer?.problems.some(({ problem }) => problem === "already_counted") ?? false;
   const tooMany = read !== null && read.rows.length > MAX_ROWS;
 
-  function submit(data: FormData) {
-    if (!read || read.problems.length > 0 || read.rows.length === 0 || tooMany) return;
+  function submit() {
+    const at = new Date(`${countedAt}:00-05:00`);
+    if (Number.isNaN(at.getTime()) || !read || read.problems.length > 0 || read.rows.length === 0 || tooMany) return;
+    const replaced = new Map(accepted);
+    if (replace) for (const { row, counted } of answer?.problems ?? []) if (counted) replaced.set(row, counted);
+    setAccepted(replaced);
+    setReplace(false);
     save.mutate({
       json: {
-        rows: read.rows,
+        rows: read.rows.map((row, index) => ({ ...row, replaces: replaced.get(index) })),
         codeType,
         // Always the time of Lima.
-        countedAt: new Date(`${text(data, "countedAt")}:00-05:00`).toISOString(),
-        replace,
+        countedAt: at.toISOString(),
       },
       numbers: read.numbers,
     });
@@ -106,6 +120,7 @@ export function ImportDialog({
   function change(update: () => void) {
     save.reset();
     setReplace(false);
+    setAccepted(new Map());
     update();
   }
   const columnField = (name: "code" | "quantity", label: string) => (
@@ -117,7 +132,11 @@ export function ImportDialog({
         disabled={save.isPending}
         value={columns?.[name] ?? ""}
         onChange={({ target: { value } }) =>
-          change(() => setColumns({ code, quantity, [name]: value === "" ? null : Number(value) }))
+          change(() => {
+            const column = value === "" ? null : Number(value);
+            setColumns({ code, quantity, [name]: column });
+            if (name === "code") setCodeType(codeTypeOf(table?.names ?? [], column));
+          })
         }
       >
         <NativeSelectOption value="">Elige una</NativeSelectOption>
@@ -141,21 +160,25 @@ export function ImportDialog({
       onSubmit={submit}
       submitLabel="Importar"
     >
-      <Field label="Archivo" htmlFor="import-file" hint={table ? `Se lee la hoja "${table.sheet}".` : "Un .xlsx."}>
+      <Field
+        label="Archivo"
+        htmlFor="import-file"
+        hint={table ? `Se lee la hoja "${table.sheet}" de ${table.file}.` : "Un .xlsx."}
+      >
         <Input
           id="import-file"
           type="file"
           accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           className="h-11 content-center"
-          required
-          disabled={save.isPending}
+          required={!table}
+          disabled={save.isPending || file.isPending}
           onClick={(event) => {
             // So that choosing the same file, once it is fixed, reads it again.
             event.currentTarget.value = "";
           }}
           onChange={({ target }) => {
             const chosen = target.files?.[0];
-            change(() => (chosen ? file.mutate(chosen) : file.reset()));
+            if (chosen) change(() => file.mutate(chosen));
           }}
         />
       </Field>
@@ -184,6 +207,9 @@ export function ImportDialog({
             name="countedAt"
             label="Cuándo se contó"
             type="datetime-local"
+            value={countedAt}
+            onChange={({ target }) => setCountedAt(target.value)}
+            max="9999-12-31T23:59"
             required
             hint="Lo que se vendió después de esa hora no aparece como diferencia."
           />
@@ -195,6 +221,11 @@ export function ImportDialog({
             ? "Ninguna fila tiene código y cantidad."
             : `${rowsText(read.rows.length)} para importar.`}
           {read.blank > 0 ? ` ${rowsText(read.blank)} sin cantidad: esos productos siguen como están.` : ""}
+        </p>
+      ) : null}
+      {same ? (
+        <p role="alert" className="text-destructive text-sm">
+          El código y lo contado no pueden salir de la misma columna.
         </p>
       ) : null}
       {tooMany ? (

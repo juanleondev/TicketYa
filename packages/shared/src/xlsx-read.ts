@@ -17,6 +17,9 @@ export interface Sheet {
   rows: SheetRow[];
 }
 
+/** Unzipped, it has far more than a table to import. */
+export class TooBigError extends Error {}
+
 /** It is not an .xlsx: an old .xls, one with a password or anything else. */
 export class NotXlsxError extends Error {}
 
@@ -53,17 +56,21 @@ function columnIndex(ref: string): number {
   return index - 1;
 }
 
-/** Which styles show a number as a date or an hour: Excel turns a `1-2` typed by hand into one. */
-function dateStyles(xml: string): Set<number> {
-  const isDate = new Map<string | undefined, boolean>();
-  for (const id of [14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]) isDate.set(String(id), true);
+/**
+ * How each style shows a number: as a date or an hour, which is what Excel makes of a `1-2` typed by hand, or with
+ * zeros before it, as many digits as it says.
+ */
+function numberStyles(xml: string): ("date" | number)[] {
+  const formats = new Map<string | undefined, "date" | number>();
+  for (const id of [14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]) formats.set(String(id), "date");
   for (const { attributes } of elements(elements(xml, "numFmts")[0]?.content ?? "", "numFmt")) {
     // Without texts, colors and currencies.
     const code = (attribute(attributes, "formatCode") ?? "").replace(/"[^"]*"|\[[^\]]*\]|[\\_*]./g, "");
-    isDate.set(attribute(attributes, "numFmtId"), /[ymdhs]/i.test(code) && !/general/i.test(code));
+    const digits = /^0+$/.exec(code)?.[0].length ?? 0;
+    formats.set(attribute(attributes, "numFmtId"), /[ymdhs]/i.test(code) && !/general/i.test(code) ? "date" : digits);
   }
   const styles = elements(elements(xml, "cellXfs")[0]?.content ?? "", "xf");
-  return new Set(styles.flatMap(({ attributes }, i) => (isDate.get(attribute(attributes, "numFmtId")) ? [i] : [])));
+  return styles.map(({ attributes }) => formats.get(attribute(attributes, "numFmtId")) ?? 0);
 }
 
 /** `30/12/2026`. */
@@ -89,12 +96,12 @@ export function readXlsx(file: Uint8Array): Sheet {
         filter: ({ name, originalSize }) => {
           if (!wanted(name)) return false;
           size += originalSize;
-          if (size > MAX_BYTES) throw new RangeError("Too big");
+          if (size > MAX_BYTES) throw new TooBigError();
           return true;
         },
       });
     } catch (error) {
-      throw error instanceof RangeError ? error : new NotXlsxError();
+      throw error instanceof TooBigError ? error : new NotXlsxError();
     }
   };
   const parts = unzip((name) =>
@@ -116,19 +123,24 @@ export function readXlsx(file: Uint8Array): Sheet {
   if (!content) throw new NotXlsxError();
 
   const strings = elements(part("xl/sharedStrings.xml"), "si").map(({ content }) => textOf(content));
-  const dates = dateStyles(part("xl/styles.xml"));
+  const styles = numberStyles(part("xl/styles.xml"));
   const cellText = (attributes: string, content: string): string => {
     const type = attribute(attributes, "t") ?? "n";
     if (type === "inlineStr") return textOf(content);
     const value = elements(content, "v")[0]?.content;
-    if (value === undefined) {
-      // A formula nobody calculated: said, instead of taken for an empty cell.
-      const formula = elements(content, "f")[0];
+    // A formula nobody calculated: said, instead of taken for an empty cell.
+    const formula = elements(content, "f")[0];
+    if (value === undefined || (value === "" && type !== "str")) {
       return formula ? `=${unescapeXml(formula.content)}` : "";
     }
     if (type === "s") return strings[Number(value)] ?? "";
+    // A check box is not a quantity.
+    if (type === "b") return value === "1" ? "VERDADERO" : "FALSO";
     if (type !== "n") return unescapeXml(value);
-    return dates.has(Number(attribute(attributes, "s") ?? 0)) ? dateText(Number(value)) : numberText(value);
+    const style = styles[Number(attribute(attributes, "s") ?? 0)] ?? 0;
+    if (style === "date") return dateText(Number(value));
+    const text = numberText(value);
+    return /^\d+$/.test(text) ? text.padStart(style, "0") : text;
   };
 
   const rows: SheetRow[] = [];

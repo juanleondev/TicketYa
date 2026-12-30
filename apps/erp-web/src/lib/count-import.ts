@@ -1,6 +1,6 @@
 import type { ImportCountRequest, ImportCountResponse } from "@ticketya/erp-api/schemas/stock-counts";
 import type { Sheet, SheetRow } from "@ticketya/shared/xlsx-read";
-import { parseAmount } from "./amounts";
+import { formatQuantity, parseAmount } from "./amounts";
 import { checkQuantity } from "./transfers";
 
 /** What the API takes at once. */
@@ -42,6 +42,14 @@ const CODE_NAMES: [string, CodeType][] = [
 ];
 const QUANTITY_NAMES = ["contado", "cantidad contada", "conteo", "conteo fisico", "fisico", "cantidad", "cant"];
 
+/** Which code a column has, by its header. "Código" may be of any system, unless the file is what we export. */
+export function codeTypeOf(names: readonly string[], column: number | null): CodeType {
+  const all = names.map(plain);
+  const type = CODE_NAMES.find(([name]) => name === all[column ?? -1])?.[1] ?? "any";
+  const ours = ["codigo comercial", "sistema", "diferencia"].every((name) => all.includes(name));
+  return ours && all[column ?? -1] === "codigo" ? "internal" : type;
+}
+
 export interface Table {
   /** What each column is called, by its header or its letter. */
   names: string[];
@@ -65,14 +73,14 @@ export function readTable({ rows }: Sheet): Table {
     const found = CODE_NAMES.find(([name]) => names.includes(name));
     const counted = QUANTITY_NAMES.find((name) => names.includes(name));
     if (!found || !counted) continue;
-    // Next to a commercial one, as in what we export, the other is ours.
-    const ours = found[1] === "any" && names.includes("codigo comercial");
+    const code = names.indexOf(found[0]);
+    const headers = letters.map((name, index) => cells[index]?.trim() || name);
     return {
-      names: letters.map((name, index) => cells[index]?.trim() || name),
+      names: headers,
       rows: rows.slice(position + 1),
-      code: names.indexOf(found[0]),
+      code,
       quantity: names.indexOf(counted),
-      codeType: ours ? "internal" : found[1],
+      codeType: codeTypeOf(headers, code),
     };
   }
   return { names: letters, rows, code: null, quantity: null, codeType: "any" };
@@ -97,7 +105,7 @@ export interface CountRows {
 /** What is sent, and what is wrong before sending it. Nothing with something written is left out in silence. */
 export function countRows(table: Pick<Table, "rows" | "code">, columns: Columns): CountRows {
   const result: CountRows = { rows: [], numbers: [], problems: [], blank: 0 };
-  for (const [position, { number, cells }] of table.rows.entries()) {
+  for (const { number, cells } of table.rows) {
     const code = cells[columns.code]?.trim() ?? "";
     const typed = cells[columns.quantity]?.trim() ?? "";
     if (!typed) {
@@ -106,7 +114,8 @@ export function countRows(table: Pick<Table, "rows" | "code">, columns: Columns)
     }
     const wrong = checkQuantity(typed, { zero: true });
     // Chosen by hand, the header may still be there.
-    if (table.code === null && position === 0 && wrong && !/\d/.test(typed + code)) continue;
+    const isFirst = result.rows.length + result.problems.length === 0;
+    if (table.code === null && isFirst && wrong && !/\d/.test(typed + code)) continue;
     if (!code) result.problems.push({ number, code, problem: "Falta el código." });
     else if (code.length > 100) result.problems.push({ number, code, problem: "El código es demasiado largo." });
     else if (wrong) result.problems.push({ number, code, problem: `La cantidad no es válida: ${typed.slice(0, 40)}` });
@@ -129,4 +138,8 @@ export const PROBLEMS: Record<ImportCountResponse["problems"][number]["problem"]
 
 /** What the API found, with the rows as Excel numbers them. */
 export const problemsOf = ({ problems }: ImportCountResponse, numbers: readonly number[]): RowProblem[] =>
-  problems.map(({ row, code, problem }) => ({ number: numbers[row] ?? 0, code, problem: PROBLEMS[problem] }));
+  problems.map(({ row, code, problem, counted }) => ({
+    number: numbers[row] ?? 0,
+    code,
+    problem: counted ? `En este conteo ya hay ${formatQuantity(counted)}.` : PROBLEMS[problem],
+  }));

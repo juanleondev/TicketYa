@@ -72,7 +72,7 @@ function CountData({ count, offset }: { count: CountDetail; offset: number | nul
   const { session, branch, branches, readOnly } = useWorkspace();
   const [open, setOpen] = useState<"apply" | "cancel" | "import" | null>(null);
   const [unsaved, setUnsaved] = useState(0);
-  const [imported, setImported] = useState(0);
+  const [imported, setImported] = useState<number | null>(null);
   const entries = useRef<EntriesHandle>(null);
   const { number, status, branchId, warehouse } = count;
   const branchName = branches.find((row) => row.id === branchId)?.name;
@@ -123,9 +123,13 @@ function CountData({ count, offset }: { count: CountDetail; offset: number | nul
           {count.cancelReason ? <Text label="Por qué se anuló">{count.cancelReason}</Text> : null}
         </dl>
         {status === "cancelled" ? <Notice title="Este conteo se anuló">No cambió el stock.</Notice> : null}
-        {status === "open" && imported > 0 ? (
+        {status === "open" && imported !== null ? (
           <p role="status" className="text-sm text-success">
-            {imported === 1 ? "Se importó 1 producto." : `Se importaron ${imported.toLocaleString("es-PE")} productos.`}
+            {imported === 0
+              ? "Lo del archivo ya estaba contado igual."
+              : imported === 1
+                ? "Se importó 1 producto."
+                : `Se importaron ${imported.toLocaleString("es-PE")} productos.`}
           </p>
         ) : null}
         {mayCount && !here ? (

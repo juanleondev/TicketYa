@@ -1,12 +1,17 @@
 import { expect, test } from "vitest";
-import { countRows, readTable } from "./count-import";
+import { codeTypeOf, countRows, readTable } from "./count-import";
 
 const sheet = (...rows: string[][]) => ({ name: "Hoja1", rows: rows.map((cells, i) => ({ number: i + 1, cells })) });
 
 test("recognizes what we export, and a file with a title above", () => {
-  const ours = readTable(sheet(["Producto", "Código", "Código comercial", "Contado", "Sistema"], ["Clavo", "000001"]));
+  const ours = readTable(
+    sheet(["Producto", "Código", "Código comercial", "Contado", "Sistema", "Diferencia"], ["Clavo", "000001"]),
+  );
   expect(ours).toMatchObject({ code: 1, quantity: 3, codeType: "internal" });
   expect(ours.rows).toHaveLength(1);
+  expect(codeTypeOf(ours.names, 2)).toBe("commercial");
+  // Another system may have one with the same name.
+  expect(readTable(sheet(["Código", "Código comercial", "Cantidad"])).codeType).toBe("any");
   const other = readTable(sheet(["Inventario de diciembre"], [" CÓDIGO DE BARRAS: ", "", "Cant."], ["775", "", "2"]));
   expect(other).toMatchObject({ code: 0, quantity: 2, codeType: "barcode" });
   expect(other.names).toEqual(["CÓDIGO DE BARRAS:", "Columna B", "Cant."]);

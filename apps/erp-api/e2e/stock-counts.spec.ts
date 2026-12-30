@@ -519,9 +519,9 @@ test("imports the rows of an Excel file, all or none", async ({ newClient }) => 
   const elbow = await stock.add("Codo", { sku: "COD-1", barcode: "7750000000017", previousCode: "A-77" });
   const tricky = await stock.add("Cinta", { sku: String(Number(pipe.code)) });
   const { id } = await started(stock);
-  const send = (client: APIRequestContext, rows: object[], key?: string, more: object = {}) =>
-    post(client, `stock-counts/${id}/import`, { rows, ...more }, key);
-  const again = async (row: object) => (await send(owner, [row], undefined, { replace: true })).json();
+  const send = (client: APIRequestContext, rows: object[], key?: string) =>
+    post(client, `stock-counts/${id}/import`, { rows }, key);
+  const again = async (row: object) => (await send(owner, [row])).json();
   const wrong = await send(owner, [
     { code: nail.code, quantity: "90" },
     { code: "no-existe", quantity: "1" },
@@ -555,10 +555,17 @@ test("imports the rows of an Excel file, all or none", async ({ newClient }) => 
   const barcode = { code: "7750000000017", quantity: "5" };
   expect(await (await send(owner, [barcode])).json()).toEqual({
     saved: 0,
-    problems: [{ row: 0, code: barcode.code, problem: "already_counted" }],
+    problems: [{ row: 0, code: barcode.code, problem: "already_counted", counted: "4.0000" }],
   });
-  expect((await again(barcode)).saved).toBe(1);
-  expect((await again({ code: "a-77", quantity: "6" })).saved).toBe(1);
+  expect((await again({ ...barcode, replaces: "4" })).saved).toBe(1);
+  // Someone else counted it since it was shown.
+  expect((await again({ code: "a-77", quantity: "6", replaces: "4" })).problems).toMatchObject([{ counted: "5.0000" }]);
+  expect((await again({ code: "a-77", quantity: "6", replaces: "5" })).saved).toBe(1);
+  // The same quantity keeps its time.
+  const timeOf = async () => (await linesOf(owner, id, "q=COD-1"))[0].countedAt;
+  const time = await timeOf();
+  expect(await again({ code: "a-77", quantity: "6.0" })).toEqual({ saved: 0, problems: [] });
+  expect(await timeOf()).toBe(time);
   expect((await apply(owner, id)).status()).toBe(200);
   const left = [nail, elbow, pipe].map((product) => stock.balance(product.id, from.id));
   expect(await Promise.all(left)).toEqual(["90.0000", "6.0000", "10.5000"]);
@@ -615,7 +622,7 @@ test("an imported code is never saved on another product", async ({ newClient })
   const zero = { warehouseId: from.id, reason: "Se vendió", lines: [{ productId: old.id, quantity: "-5" }] };
   expect((await post(owner, "stock-adjustments", zero)).status()).toBe(201);
   // As Excel may have it: with a space that does not break and one nobody sees.
-  expect(await send(["\u00a0lla-1\u200b"], { replace: true })).toEqual({ saved: 1, problems: [] });
+  expect(await send(["\u00a0lla-1\u200b"])).toEqual({ saved: 0, problems: [] });
 });
 
 test("imports more rows than fit in one part, all of the same moment", async ({ newClient }) => {

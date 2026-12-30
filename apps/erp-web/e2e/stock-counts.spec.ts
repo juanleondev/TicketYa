@@ -344,6 +344,9 @@ test("imports an Excel, and says which rows to fix", async ({ page, tenant }) =>
   await dialog.getByLabel("Columna del código").selectOption({ label: "Columna A" });
   await dialog.getByLabel("Columna de lo contado").selectOption({ label: "Columna B" });
   await expect(dialog).toContainText("2 filas para importar.");
+  // Chosen again, once it is fixed: what they chose stays.
+  await file.setInputFiles(excel(["Item", "Total"], ["CLA-1", 97], ["000002", 10]));
+  await expect(dialog.getByLabel("Columna de lo contado")).toHaveValue("1");
   await dialog.getByLabel("Cuándo se contó").fill(now());
   await move(nail, center.warehouseId, "sale", "5", { type: "sale_note", id: randomUUID() });
   await submit.click();
@@ -357,7 +360,7 @@ test("imports an Excel, and says which rows to fix", async ({ page, tenant }) =>
   await file.setInputFiles(excel(headers, ["CLA-1", NAIL, 90]));
   await dialog.getByLabel("Cuándo se contó").fill(now());
   await submit.click();
-  await expect(problems).toContainText("Fila 2 · CLA-1Ya se contó en este conteo.");
+  await expect(problems).toContainText("Fila 2 · CLA-1En este conteo ya hay 97.");
   await dialog.getByLabel("Reemplazar lo que ya se contó con lo del archivo").check();
   await submit.click();
   await expect(page.getByText("Se importó 1 producto.")).toBeVisible();
