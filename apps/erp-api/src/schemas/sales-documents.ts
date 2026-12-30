@@ -40,6 +40,14 @@ export const SALES_DOCUMENT_STATUSES = [
   "superseded",
   "voided",
 ] as const;
+/** They have no value for SUNAT, so they are not sales. What was owed stays owed until something replaces or reverses it. */
+export const INVALID_STATUSES = [
+  "rejected",
+  "expired",
+  "cancelled",
+  "superseded",
+  "voided",
+] as const satisfies readonly (typeof SALES_DOCUMENT_STATUSES)[number][];
 /** Those of a sale, and their credit notes. */
 export const ALL_DOCUMENT_TYPES = [...SALES_DOCUMENT_TYPES, "factura_credit_note", "boleta_credit_note"] as const;
 
@@ -172,6 +180,8 @@ export const salesDocumentSchema = z.object({
   /** In Lima. */
   issueDate: limaDateSchema,
   soldAt: isoDateTimeSchema,
+  /** User id of who issued it, whose name is at `GET /users/names`; null when the system did. */
+  issuedBy: z.string().nullable(),
   issuer: z.object({
     ruc: z.string(),
     name: z.string(),
@@ -223,6 +233,8 @@ export const salesDocumentSchema = z.object({
       dueDate: limaDateSchema,
       /** Already paid and then credited: money to give back. */
       toReturn: z.string(),
+      /** Of the first instalment that is not paid in full. Null when nothing is owed. */
+      nextDueDate: limaDateSchema.nullable(),
       /** Of a credit sale. */
       instalments: z.array(z.object({ amount: z.string(), dueDate: limaDateSchema })),
       payments: z.array(
@@ -289,30 +301,41 @@ export const salesDocumentResponseSchema = z.object({ document: salesDocumentSch
 export type SalesDocumentResponse = z.infer<typeof salesDocumentResponseSchema>;
 
 const flag = z.enum(["true", "false"]).optional();
-export const salesDocumentListQuerySchema = pageQuerySchema
+const filtersSchema = pageQuerySchema.extend({
+  branchId: uuid.optional(),
+  type: z.enum(ALL_DOCUMENT_TYPES).optional(),
+  status: z.enum(SALES_DOCUMENT_STATUSES).optional(),
+  customerId: uuid.optional(),
+  /** The credit notes of a document. */
+  affectedId: uuid.optional(),
+  /** `F001` or `F001-12`. To search by customer, find them first: names never go in a URL. */
+  number: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[FB][0-9A-Z]{3}(-\d{1,8})?$/)
+    .optional(),
+  /** Issue dates, both included. */
+  from: daySchema.optional(),
+  to: daySchema.optional(),
+  /** Whether something is still owed. Credit notes are in neither. */
+  unpaid: flag,
+  needsReview: flag,
+  issuedBy: z.string().min(1).max(128).optional(),
+});
+const inOrder = ({ from, to }: { from?: string; to?: string }) => !from || !to || from <= to;
+
+export const salesDocumentListQuerySchema = filtersSchema.refine(inOrder, { path: ["to"] });
+
+/** Sent in the body, never in the URL: Cloudflare logs URLs, and names and documents are personal data. */
+export const searchSalesDocumentsRequestSchema = filtersSchema
   .extend({
-    branchId: uuid.optional(),
-    type: z.enum(ALL_DOCUMENT_TYPES).optional(),
-    status: z.enum(SALES_DOCUMENT_STATUSES).optional(),
-    customerId: uuid.optional(),
-    /** The credit notes of a document. */
-    affectedId: uuid.optional(),
-    /** `F001` or `F001-12`. To search by customer, find them first: names never go in a URL. */
-    number: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^[FB][0-9A-Z]{3}(-\d{1,8})?$/)
-      .optional(),
-    /** Issue dates, both included. */
-    from: daySchema.optional(),
-    to: daySchema.optional(),
-    /** Whether something is still owed. Credit notes are in neither. */
-    unpaid: flag,
-    needsReview: flag,
+    /** A number (`F001-12`, `F001` or `12`), or words of the name or the document of the customer. */
+    q: z.string().trim().min(1).max(100).optional(),
   })
-  .refine(({ from, to }) => !from || !to || from <= to, { path: ["to"] });
-export type SalesDocumentListQuery = z.infer<typeof salesDocumentListQuerySchema>;
+  .refine(inOrder, { path: ["to"] });
+/** Both ways of asking: only a search has `q`. */
+export type SalesDocumentListQuery = z.infer<typeof searchSalesDocumentsRequestSchema>;
 
 /** A row of the list: the document without its lines, issuer or payments. */
 export const salesDocumentSummarySchema = salesDocumentSchema
@@ -324,5 +347,14 @@ export const salesDocumentSummarySchema = salesDocumentSchema
       .nullable(),
   });
 export type SalesDocumentSummary = z.infer<typeof salesDocumentSummarySchema>;
-export const salesDocumentsResponseSchema = pageInfoSchema.extend({ documents: z.array(salesDocumentSummarySchema) });
+export const salesDocumentsResponseSchema = pageInfoSchema.extend({
+  documents: z.array(salesDocumentSummarySchema),
+  /**
+   * Of every page, by currency. `documents` and `total` leave out those in `INVALID_STATUSES`, and credit
+   * notes are taken off `total`.
+   */
+  totals: z.array(
+    z.object({ currency: z.enum(CURRENCIES), documents: z.number().int(), total: z.string(), balance: z.string() }),
+  ),
+});
 export type SalesDocumentsResponse = z.infer<typeof salesDocumentsResponseSchema>;

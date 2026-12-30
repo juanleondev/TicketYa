@@ -244,13 +244,14 @@ export async function listMovements(
   tenantId: string,
   branches: BranchAccess,
   roles: readonly Role[],
-  { productId, branchId, warehouseId, from, to, page, pageSize }: StockMovementsQuery,
+  { productId, branchId, warehouseId, sourceId, from, to, page, pageSize }: StockMovementsQuery,
 ): Promise<StockMovementsResponse> {
   const where = and(
     eq(stockMovement.tenantId, tenantId),
     branches.where(warehouse.branchId, branchId),
     warehouseId ? eq(stockMovement.warehouseId, warehouseId) : undefined,
     productId ? eq(stockMovement.productId, productId) : undefined,
+    sourceId ? eq(stockMovement.sourceId, sourceId) : undefined,
     from ? gte(stockMovement.createdAt, limaDayRange(from, from).start) : undefined,
     to ? lt(stockMovement.createdAt, limaDayRange(to, to).end) : undefined,
   );
