@@ -1,19 +1,24 @@
-import { type ErpService, erpIdentitySchema, erpMemberSchema } from "@ticketya/contracts";
+import { type ErpService, erpIdentitySchema, erpMemberSchema, erpStoreSchema } from "@ticketya/contracts";
 import { z } from "zod";
 import type { Bindings } from "../types";
 import { fail } from "./errors";
+
+const NO_ACCESS_CHECK = "No pudimos comprobar tu acceso con TicketYa. Inténtalo de nuevo en unos minutos.";
 
 /**
  * TicketYa, through the service binding. When it cannot answer, users see 503 and not 401: their
  * session may be fine, and sending them to sign in again would not help.
  */
 export function ticketya(env: Bindings) {
-  const call = async <T>(run: (service: ErpService, secret: string) => Promise<T>): Promise<T> => {
+  const call = async <T>(
+    run: (service: ErpService, secret: string) => Promise<T>,
+    message = NO_ACCESS_CHECK,
+  ): Promise<T> => {
     try {
       return await run(env.TICKETYA, env.ERP_SERVICE_SECRET ?? "");
     } catch (error) {
       console.error("TicketYa did not answer", error);
-      fail(503, "No pudimos comprobar tu acceso con TicketYa. Inténtalo de nuevo en unos minutos.");
+      fail(503, message);
     }
   };
   return {
@@ -30,5 +35,10 @@ export function ticketya(env: Bindings) {
     signOut: (token: string) => call((service, secret) => service.signOut(secret, token)),
     listMembers: (tenantId: string) =>
       call(async (service, secret) => z.array(erpMemberSchema).parse(await service.listMembers(secret, tenantId))),
+    listStores: (tenantId: string) =>
+      call(
+        async (service, secret) => z.array(erpStoreSchema).parse(await service.listStores(secret, tenantId)),
+        "No pudimos leer tus tiendas de TicketYa. Inténtalo de nuevo en unos minutos.",
+      ),
   };
 }

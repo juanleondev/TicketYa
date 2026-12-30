@@ -46,6 +46,7 @@ const FIELDS: Record<string, string> = {
   allowNegativeStock: "Vender sin stock",
   phone: "Teléfono",
   establishmentCode: "Código de establecimiento",
+  storeId: "Tienda de TicketYa",
   active: "En uso",
   isDefault: "Principal",
   type: "Tipo",
