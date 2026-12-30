@@ -9,12 +9,13 @@ import {
   type PrintDocumentAnswer,
   type PrintDocumentRequest,
   printDocumentRequestSchema,
+  type ShareDocumentAnswer,
 } from "@ticketya/contracts";
 import type { Database } from "@ticketya/erp-db";
 import { openDb } from "../lib/db";
 import { checkServiceSecret } from "../lib/service-secret";
 import { listCatalogChanges, lookupCatalog } from "../services/catalog-feed";
-import { printRegisterDocument } from "../services/register-sale-print";
+import { printRegisterDocument, shareRegisterDocument } from "../services/register-sale-print";
 import type { Bindings } from "../types";
 
 /**
@@ -46,6 +47,12 @@ export class ErpCatalog extends WorkerEntrypoint<Bindings> implements ErpCatalog
     await checkServiceSecret(this.env.ERP_SERVICE_SECRET, secret);
     const request = printDocumentRequestSchema.parse(input);
     return this.#open((db) => printRegisterDocument(db, request, { preview: true }));
+  }
+
+  async shareDocument(secret: string, input: PrintDocumentRequest): Promise<ShareDocumentAnswer> {
+    await checkServiceSecret(this.env.ERP_SERVICE_SECRET, secret);
+    const request = printDocumentRequestSchema.parse(input);
+    return this.#open((db) => shareRegisterDocument(db, this.env, request));
   }
 
   async #open<T>(run: (db: Database) => Promise<T>): Promise<T> {

@@ -1,7 +1,7 @@
-import type { PrintDocumentAnswer } from "@ticketya/contracts";
+import type { PrintDocumentAnswer, ShareDocumentAnswer } from "@ticketya/contracts";
 import { type Database, schema } from "@ticketya/db";
 import { and, eq } from "drizzle-orm";
-import { printErpDocument } from "../connectors/erp-provider";
+import { printErpDocument, shareErpDocument } from "../connectors/erp-provider";
 import { fail } from "../lib/errors";
 import type { Bindings } from "../types";
 import { isErpAvailable } from "./erp-catalog";
@@ -22,13 +22,21 @@ const PRINT_TIMEOUT_MS = 5000;
 /** `unavailable`: the ERP did not answer in time. It may have saved that the customer got it, so ask again. */
 export type SaleDocumentPrintResponse = PrintDocumentAnswer | { status: "unavailable" };
 
-interface PrintRequest {
+export type SaleDocumentShareResponse = ShareDocumentAnswer | { status: "unavailable" };
+
+type Env = Pick<Bindings, "INGEST_QUEUE" | "ERP_CATALOG" | "ERP_SERVICE_SECRET">;
+type NotGiven = { status: "unavailable" } | Extract<ShareDocumentAnswer, { status: "refused" }>;
+
+interface GiveRequest {
   tenantId: string;
   saleNoteId: string;
   /** Who gives it to the customer. */
   userId: string;
   /** Only when this register made the sale. Without it, any of the business: for its panel. */
   registerId?: string;
+}
+
+interface PrintRequest extends GiveRequest {
   /** Only to look at it, without giving it. */
   preview?: boolean;
   /** Only to know whether it can be printed, without its paper. */
@@ -37,10 +45,29 @@ interface PrintRequest {
 
 /** The boleta or factura of a sale. The ERP keeps when it was given. */
 export async function printSaleDocument(
-  env: Pick<Bindings, "INGEST_QUEUE" | "ERP_CATALOG" | "ERP_SERVICE_SECRET">,
+  env: Env,
   db: Database,
-  { tenantId, registerId, saleNoteId, userId, preview = false, onlyCheck }: PrintRequest,
+  { preview = false, onlyCheck, ...request }: PrintRequest,
 ): Promise<SaleDocumentPrintResponse> {
+  const { tenantId, saleNoteId, userId } = request;
+  return askErp(env, db, request, () =>
+    printErpDocument({ env }, { tenantId, saleNoteId, userId, onlyCheck }, { preview, timeoutMs: PRINT_TIMEOUT_MS }),
+  );
+}
+
+/** A link with which the customer opens it without an account. It counts as given too. */
+export const shareSaleDocument = (env: Env, db: Database, request: GiveRequest): Promise<SaleDocumentShareResponse> => {
+  const { tenantId, saleNoteId, userId } = request;
+  return askErp(env, db, request, () => shareErpDocument({ env }, { tenantId, saleNoteId, userId }, PRINT_TIMEOUT_MS));
+};
+
+/** What TicketYa knows by itself comes first, and then the ERP decides. */
+async function askErp<T>(
+  env: Env,
+  db: Database,
+  { tenantId, registerId, saleNoteId, userId }: GiveRequest,
+  ask: () => Promise<T>,
+): Promise<T | NotGiven> {
   const [note] = await db
     .select({ status: saleNote.status, requestedDocument: saleNote.requestedDocument })
     .from(saleNote)
@@ -80,13 +107,9 @@ export async function printSaleDocument(
     );
   if (event?.hold) return { status: "refused", reason: HELD[event.hold] };
   try {
-    return await printErpDocument(
-      { env },
-      { tenantId, saleNoteId, userId, onlyCheck },
-      { preview, timeoutMs: PRINT_TIMEOUT_MS },
-    );
+    return await ask();
   } catch (error) {
-    console.error("The ERP did not give a document to print", { tenantId, saleNoteId, error });
+    console.error("The ERP did not give a document", { tenantId, saleNoteId, error });
     return { status: "unavailable" };
   }
 }

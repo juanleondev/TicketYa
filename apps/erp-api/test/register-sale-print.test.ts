@@ -1,19 +1,19 @@
 import type { SaleIssuedV1 } from "@ticketya/contracts";
-import { printDocumentAnswerSchema } from "@ticketya/contracts";
+import { printDocumentAnswerSchema, shareDocumentAnswerSchema } from "@ticketya/contracts";
 import { schema } from "@ticketya/erp-db";
 import { and, eq } from "drizzle-orm";
 import { afterEach, expect, it, vi } from "vitest";
 import { FakeProvider } from "../src/einvoicing/fake";
 import { ErpCatalog } from "../src/entrypoints/catalog";
 import { issueRequestedDocuments } from "../src/services/register-sale-documents";
-import { printRegisterDocument } from "../src/services/register-sale-print";
+import { printRegisterDocument, shareRegisterDocument } from "../src/services/register-sale-print";
 import type { SaleMessage } from "../src/services/register-sales";
 import { requestVoid } from "../src/services/sales-voids";
 import { dispatchJob, getSignature } from "../src/services/sunat-sending";
 import { env, useDb } from "./helpers";
 import { setUpSales } from "./register-sale-data";
 
-const { auditLog, documentDelivery, salesDocument } = schema;
+const { auditLog, documentDelivery, documentLink, salesDocument } = schema;
 const db = useDb();
 afterEach(() => {
   vi.useRealTimers();
@@ -119,6 +119,48 @@ it("only to know if it can be printed, it saves nothing", async () => {
   const { message, documentId } = await ready();
   const answer = await print(message, tenantId, { onlyCheck: true });
   expect(answer).toEqual({ status: "available", type: "factura", series: "F001", number: expect.any(Number) });
+  expect(await deliveries(documentId)).toEqual([]);
+});
+
+it("shares one link, which counts as given, until it is turned off or its key changes", async () => {
+  const { tenantId, print, ready, newSale, issue, deliveries } = await setUp();
+  const share = async (message: SaleMessage, on = env) => {
+    const request = { tenantId, saleNoteId: message.data.saleNoteId, userId: SELLER };
+    const answer = await shareRegisterDocument(db, on, request);
+    expect(shareDocumentAnswerSchema.parse(answer)).toEqual(answer);
+    return answer;
+  };
+  const unsigned = newSale();
+  await issue(unsigned);
+  expect(await share(unsigned)).toEqual({ status: "pending" });
+  const { message, documentId } = await ready();
+  const [first, again] = await Promise.all([share(message), share(message)]);
+  expect(first).toEqual({ status: "ready", url: expect.stringContaining(`${env.ERP_APP_URL}/d/`) });
+  expect(again).toEqual(first);
+  expect(await deliveries(documentId)).toMatchObject([{ method: "link", deliveredBy: SELLER }]);
+  // The customer already has it, so its paper does not count again.
+  await print(message);
+  expect(await deliveries(documentId)).toHaveLength(1);
+
+  await db.update(documentLink).set({ deletedAt: new Date() }).where(eq(documentLink.documentId, documentId));
+  const second = await share(message);
+  expect(second).toMatchObject({ status: "ready" });
+  expect(second).not.toEqual(first);
+  const otherKey = { ...env, ERP_SECRETS_KEY: Buffer.alloc(32, 7).toString("base64") };
+  const third = await share(message, otherKey);
+  expect(third).toMatchObject({ status: "ready" });
+  expect(third).not.toEqual(second);
+  const links = await db.select().from(documentLink).where(eq(documentLink.documentId, documentId));
+  expect(links).toHaveLength(3);
+  expect(links.filter(({ deletedAt }) => !deletedAt)).toHaveLength(1);
+});
+
+it("does not share the document of a void sale", async () => {
+  const { tenantId, ready, setDocument, deliveries } = await setUp();
+  const { message, documentId } = await ready();
+  await setDocument(documentId, { status: "voided" });
+  const request = { tenantId, saleNoteId: message.data.saleNoteId, userId: SELLER };
+  expect(await shareRegisterDocument(db, env, request)).toMatchObject({ status: "refused" });
   expect(await deliveries(documentId)).toEqual([]);
 });
 
