@@ -2,6 +2,7 @@ import { toLimaDateString } from "@ticketya/shared";
 import { systemBranches } from "../../erp-api/src/lib/branch-access";
 import { openDb } from "../../erp-api/src/lib/db";
 import { inTransaction } from "../../erp-api/src/lib/transaction";
+import { applyCreditNote } from "../../erp-api/src/services/credit-notes";
 import { issueSalesDocument } from "../../erp-api/src/services/sales-documents";
 import type { Tenant } from "./helpers";
 import { openShop } from "./stock-data";
@@ -57,7 +58,27 @@ export async function openShopWithCredit(tenant: Tenant) {
     await db.execute(`update sales_document set status = 'accepted' where id = '${id}'`);
     await close();
   };
-  return { ...shop, accept, addCustomer, sell, sellBefore, collect };
+  /** Sold, paid at once and credited: all of it is money to give back. */
+  const credit = async (customerId: string | null, total: string, more: object = {}) => {
+    const payment = { condition: "cash", payments: [{ method: "cash" }] };
+    const document = await sell(customerId as string, total, { payment, ...more });
+    await accept(document);
+    const path = `/api/v1/sales-documents/${document.id}/credit-notes`;
+    const data = { reasonCode: "06", reason: "Devolvió todo", returnsGoods: false };
+    const { document: note } = await tenant.write<{ document: { id: string } }>("POST", path, data);
+    await accept(note);
+    const { db, close } = connect();
+    try {
+      await inTransaction(db, async (tx) => {
+        const row = await tx.query.salesDocument.findFirst({ where: (table, { eq }) => eq(table.id, note.id) });
+        const w = { tx, tenantId: tenant.id, userId: "ana", branches: systemBranches(), audit: async () => {} };
+        await applyCreditNote(w, row as NonNullable<typeof row>);
+      });
+    } finally {
+      await close();
+    }
+  };
+  return { ...shop, accept, addCustomer, sell, sellBefore, collect, credit };
 }
 
 function connect() {

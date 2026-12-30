@@ -1,5 +1,6 @@
 import type { CollectionSummary, RecordCollectionRequest } from "@ticketya/erp-api/schemas/collections";
 import type { AgingResponse, StatementResponse } from "@ticketya/erp-api/schemas/receivables";
+import type { PendingRefund, RecordRefundRequest } from "@ticketya/erp-api/schemas/refunds";
 import type { SalesDocumentSummary } from "@ticketya/erp-api/schemas/sales-documents";
 import type { Role } from "@ticketya/erp-api/session";
 import { decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
@@ -17,6 +18,8 @@ export type Entry = Account["entries"][number];
 export const canSeeDebts = (roles: readonly Role[]) => roles.some((role) => role !== "warehouse");
 
 export const PAYMENTS_PATH = "/collections/payments";
+export const PENDING_REFUNDS_PATH = "/collections/pending-refunds";
+export const REFUNDS_PATH = "/collections/refunds";
 
 export const statementPath = (customerId: string) => `/collections/debts/${customerId}`;
 
@@ -39,10 +42,11 @@ const namesOf = ({ documents }: Pick<Entry, "documents">) =>
 
 /** `Factura F001-12`, `Cobro: Transferencia BCP 123` or `Nota de crédito FC01-3`. */
 export function describeEntry(entry: Pick<Entry, "kind" | "documents" | "method" | "reference">): string {
-  const type = entry.documents[0]?.type;
-  const name = `${type?.endsWith("credit_note") ? "Nota de crédito" : type === "boleta" ? "Boleta" : "Factura"} ${namesOf(entry)}`;
+  const [document] = entry.documents;
+  // Only a collection has several.
+  const name = document ? documentName(document) : "";
   if (entry.kind === "sale") return name;
-  if (entry.kind === "credit") return type?.endsWith("credit_note") ? name : `Anulación: ${name}`;
+  if (entry.kind === "credit") return document?.type.endsWith("credit_note") ? name : `Anulación: ${name}`;
   const method = entry.method ? COLLECTION_METHODS[entry.method] : "";
   return `Cobro: ${[method, entry.reference].filter(Boolean).join(" ")}`;
 }
@@ -102,7 +106,7 @@ export type UnpaidDocument = Pick<
 };
 
 export const documentName = ({ type, series, number }: Pick<SalesDocumentSummary, "type" | "series" | "number">) =>
-  `${type === "boleta" ? "Boleta" : "Factura"} ${series}-${number}`;
+  `${type.endsWith("credit_note") ? "Nota de crédito" : type === "boleta" ? "Boleta" : "Factura"} ${series}-${number}`;
 
 /** A payment is of one branch and one currency: the documents of each, first the ones due before. */
 export function unpaidAccounts<T extends UnpaidDocument>(documents: readonly T[]) {
@@ -194,3 +198,34 @@ export function checkCollection(
 }
 /** As in the API. */
 const MAX_DOCUMENTS = 100;
+
+export type RefundMethod = RecordRefundRequest["method"];
+
+export interface RefundTyped {
+  amount: string;
+  date: string;
+  method: RefundMethod | "";
+  reference: string;
+}
+
+/** Checks a refund as the API will. What is wrong, by field; or what to send. */
+export function checkRefund(
+  { amount, date, method, reference }: RefundTyped,
+  { creditId, currency, pending, soldDate }: Pick<PendingRefund, "creditId" | "currency" | "pending" | "soldDate">,
+  today: string,
+): { errors: { amount?: string; date?: string; method?: string }; request: RecordRefundRequest | null } {
+  const errors: { amount?: string; date?: string; method?: string } = {};
+  const money = parseAmount(amount, "amount", currency);
+  if (!money && amount) errors.amount = "Escribe un monto válido, como 120.50.";
+  else if (!money || decimal(money).eq("0")) errors.amount = "Escribe cuánto devuelves.";
+  else if (decimal(money).gt(pending)) {
+    errors.amount = `Es más de lo que falta devolver: ${formatMoney(pending, currency)}.`;
+  }
+  if (!method) errors.method = "Elige cómo lo devuelves.";
+  if (!isIsoDate(date)) errors.date = "Escribe la fecha.";
+  else if (date > today) errors.date = "No puede ser futura.";
+  else if (date < soldDate) errors.date = `La venta fue el ${formatDate(soldDate)}.`;
+  if (!money || !method || Object.keys(errors).length > 0) return { errors, request: null };
+  const note = method === "cash" ? "" : reference.trim();
+  return { errors, request: { creditId, amount: money, method, refundedDate: date, ...(note && { reference: note }) } };
+}
