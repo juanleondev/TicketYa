@@ -195,12 +195,19 @@ test("a RUC or DNI fills in the name when there is connection, and never gets in
   await page.waitForTimeout(7000);
   await expect(payment.getByText("No encontramos este número.")).toBeVisible();
 
+  // The seller starts to type the name, sees the wrong digit, and empties it.
+  answer = { status: "found", name: "PERSONA DE PRUEBA 914" };
+  await name.fill("Ana");
+  await number.fill("45678914");
+  await name.fill("");
+  await expect(name).toHaveValue("PERSONA DE PRUEBA 914");
+
   answer = { status: "found", name: "EMPRESA DE PRUEBA 097 S.A.C." };
   await payment.getByText("Factura", { exact: true }).click();
   await payment.getByLabel("RUC").fill("20100070971");
   await payment.getByLabel("RUC").fill(RUC);
   await expect(payment.getByLabel("Razón social")).toHaveValue("EMPRESA DE PRUEBA 097 S.A.C.");
-  expect(asked.slice(2)).toEqual([RUC]);
+  expect(asked.slice(2)).toEqual(["45678914", RUC]);
 
   // Offline it is typed, as always, and the sale goes on.
   await context.setOffline(true);
@@ -209,7 +216,7 @@ test("a RUC or DNI fills in the name when there is connection, and never gets in
   await payment.getByLabel("Razón social").fill("Comercial Prueba SAC");
   await payment.getByRole("button", { name: "Emitir nota de venta" }).click();
   await expect(page.getByText("Nota NV01-00000001 emitida")).toBeVisible();
-  expect(asked).toHaveLength(3);
+  expect(asked).toHaveLength(4);
 
   // An answer that does not come does not stop the sale, and does not write over the seller.
   await context.setOffline(false);
@@ -221,13 +228,13 @@ test("a RUC or DNI fills in the name when there is connection, and never gets in
   await page.getByRole("button", { name: "Agregar cliente (opcional)" }).click();
   const customer = page.getByRole("dialog", { name: "Cliente" });
   await customer.getByLabel("Número").fill("45678915");
-  await expect.poll(() => asked.length).toBe(4);
+  await expect.poll(() => asked.length).toBe(5);
   const customerName = customer.getByLabel("Nombre o razón social");
   await expect(customerName).toHaveAttribute("placeholder", "Buscando el nombre…");
   await context.setOffline(true);
   await expect(customerName).not.toHaveAttribute("placeholder", /./);
   await context.setOffline(false);
-  await expect.poll(() => asked.length).toBe(5);
+  await expect.poll(() => asked.length).toBe(6);
   await customerName.fill("Luis Soto");
   await customer.getByRole("button", { name: "Guardar" }).click();
   await expect(page.getByText("Luis Soto")).toBeVisible();

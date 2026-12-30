@@ -16,11 +16,8 @@ it("drops a found name when the number changes, and keeps one typed by hand", ()
   // The same number.
   expect(changeCustomer(found, customer(" 45678912", "ANA RUIZ")).name).toBe("ANA RUIZ");
   expect(changeCustomer(customer("45678912", "Ana"), customer("4567891", "Ana")).name).toBe("Ana");
-  // One that nobody has, or that was never asked.
-  rememberName(customer("45678913"), null);
-  for (const number of ["45678913", "45678914"]) {
-    expect(changeCustomer(customer(number, "Ana"), customer("4567891", "Ana")).name).toBe("Ana");
-  }
+  // One that was never found.
+  expect(changeCustomer(customer("45678914", "Ana"), customer("4567891", "Ana")).name).toBe("Ana");
 });
 
 it("knows the names of the last numbers, until another register takes the page", () => {

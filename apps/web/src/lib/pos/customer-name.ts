@@ -14,8 +14,8 @@ const FRESH_MS = 10 * 60_000;
 
 type Lookup = "idle" | "searching" | "not_found";
 
-/** What this register already asked; a null name when nobody has that number. Never stored: it is personal data. */
-const known = new Map<string, { name: string | null; at: number }>();
+/** The names this register already found. Never stored: they are personal data. */
+const known = new Map<string, { name: string; at: number }>();
 
 /** When another register, perhaps of another business, takes this page. */
 export function forgetNames(): void {
@@ -32,7 +32,7 @@ const keyOf = (customer: CartCustomer) => {
   return request && `${request.docType} ${request.docNumber}`;
 };
 
-export function rememberName(customer: CartCustomer, name: string | null): void {
+export function rememberName(customer: CartCustomer, name: string): void {
   const key = keyOf(customer);
   if (!key) return;
   known.delete(key);
@@ -83,7 +83,7 @@ export function useCustomerName(
         if (signal.aborted) return;
         if (answer.status === "unavailable") return setLookup(null);
         const name = answer.status === "found" ? answer.name : null;
-        rememberName(customer, name);
+        if (name !== null) rememberName(customer, name);
         settle(name);
       },
       () => {
@@ -92,11 +92,13 @@ export function useCustomerName(
     );
   });
 
+  const isFound = useEffectEvent(() => key !== null && known.get(key)?.name === customer.name);
+
   useEffect(() => {
     if (answered.current !== key) answered.current = null;
-    // Also a name that was already there when these fields opened.
-    if (!isEmpty) answered.current = key;
-    if (!key || answered.current === key) return;
+    // Also when it was found before these fields opened.
+    if (!isEmpty && isFound()) answered.current = key;
+    if (!key || !isEmpty || answered.current === key) return;
     const before = known.get(key);
     if (before && Date.now() - before.at < FRESH_MS) return settle(before.name);
     if (!online) return;

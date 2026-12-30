@@ -38,10 +38,14 @@ export function toProductInput(item: CatalogProduct): ProductInput {
   };
 }
 
+class ErpTimeoutError extends Error {
+  override name = "ErpTimeoutError";
+}
+
 async function withTimeout<T>(task: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("The ERP took too long")), ms);
+    timer = setTimeout(() => reject(new ErpTimeoutError("The ERP took too long")), ms);
   });
   try {
     return await Promise.race([task, timeout]);

@@ -17,6 +17,7 @@ import {
 import type { Database } from "@ticketya/erp-db";
 import { openDb } from "../lib/db";
 import { createDocumentLookup } from "../lib/document-lookup";
+import { describeError } from "../lib/errors";
 import { checkServiceSecret } from "../lib/service-secret";
 import { listCatalogChanges, lookupCatalog } from "../services/catalog-feed";
 import { findCustomerName } from "../services/parties";
@@ -63,7 +64,13 @@ export class ErpCatalog extends WorkerEntrypoint<Bindings> implements ErpCatalog
   async customerName(secret: string, input: CustomerNameRequest): Promise<CustomerNameAnswer> {
     await checkServiceSecret(this.env.ERP_SERVICE_SECRET, secret);
     const request = customerNameRequestSchema.parse(input);
-    return this.#open((db) => findCustomerName(db, request, createDocumentLookup(this.env)));
+    try {
+      return await this.#open((db) => findCustomerName(db, request, createDocumentLookup(this.env)));
+    } catch (error) {
+      // Not the error itself: a failed query carries the number.
+      console.error(`Customer name failed: ${describeError(error)}`);
+      return { status: "unavailable" };
+    }
   }
 
   async #open<T>(run: (db: Database) => Promise<T>): Promise<T> {
