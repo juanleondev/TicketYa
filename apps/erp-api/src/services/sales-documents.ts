@@ -25,6 +25,7 @@ import {
 import { holdActiveBranch } from "./branches";
 import { takeNumber } from "./document-series";
 import { rateForOperation } from "./exchange-rates";
+import { guidesOf, holdGuideLines, type InvoicedGuide } from "./guide-invoicing";
 import { findIgvRate } from "./igv-rates";
 import { normalize } from "./parties";
 import { holdProducts } from "./products";
@@ -66,6 +67,8 @@ export interface SavedDocument {
   payments: PaymentRow[];
   /** What its credit notes, or undoing it, did to its debt. */
   creditRows: CreditRow[];
+  /** Those it invoices, by number. */
+  guides: InvoicedGuide[];
 }
 
 /** Longest code SUNAT accepts in a line. */
@@ -97,17 +100,23 @@ export async function issueSalesDocument(
   w.branches.assertCanWrite(branchId);
   const late = soldAt !== undefined;
 
+  const { guides, guideLines } = await holdGuideLines(w, input);
+  const sellsNow = input.lines.flatMap(({ productId }) => productId ?? []);
+  // Only what guides took out: like a late sale, nothing that was closed since then stops it.
+  const alreadyLeft = late || (guides.length > 0 && sellsNow.length === 0);
   const products = await holdProducts(
     tx,
     tenantId,
-    input.lines.flatMap(({ productId }) => productId ?? []),
-    { includeInactive: !movesStock || late },
+    input.lines.flatMap(({ productId }, index) => productId ?? guideLines[index]?.productId ?? []),
+    { includeInactive: !movesStock || late || guides.length > 0 },
   );
-  const customer = input.customerId ? await holdCustomer(w, input.customerId, late) : null;
+  // Already locked: only checks that they can be sold.
+  if (guides.length > 0 && !late) await holdProducts(tx, tenantId, sellsNow, { includeInactive: !movesStock });
+  const customer = input.customerId ? await holdCustomer(w, input.customerId, alreadyLeft) : null;
   if (type === "factura" && !(customer?.docType === "ruc" && isValidRuc(customer.docNumber))) {
     fail(409, "Para emitir una factura el cliente debe tener un RUC válido.");
   }
-  const place = await holdActiveBranch(w, branchId, { includeInactive: late });
+  const place = await holdActiveBranch(w, branchId, { includeInactive: alreadyLeft });
 
   const issuedAt = new Date();
   const issueDate = toLimaDateString(issuedAt);
@@ -116,28 +125,41 @@ export async function issueSalesDocument(
   if (decimal(igvRate.percentage).eq("0")) fail(409, "La tasa de IGV de hoy es 0 %: con ella no se puede emitir.");
   const rate = await rateForOperation(tx, tenantId, { currency, date: issueDate });
 
-  const copies = input.lines.map(({ productId, description, unit = "NIU", quantity, unitPrice }) => {
+  const copies = input.lines.map(({ description, unit = "NIU", quantity, unitPrice, ...line }, index) => {
+    const sent = guideLines[index];
+    const productId = line.productId ?? sent?.productId;
     const row = productId ? products.get(productId) : undefined;
     if (productId && !row) throw new Error("A product was not held");
-    const own = row
+    const own = sent
       ? {
-          productId: row.id,
-          code: row.sku && row.sku.length <= MAX_CODE_LENGTH ? row.sku : String(row.code).padStart(6, "0"),
-          sunatCode: row.sunatCode,
-          description: description ?? row.name,
-          unitName: row.unit.name,
-          unitSunatCode: row.unit.sunatCode,
-          igvType: row.igvType,
+          guideLineId: sent.id,
+          productId: sent.productId,
+          code: sent.code,
+          sunatCode: sent.sunatCode,
+          description: description ?? sent.description,
+          unitName: sent.unitName,
+          unitSunatCode: sent.unitSunatCode,
+          igvType: row?.igvType ?? ("taxed" as const),
         }
-      : {
-          productId: null,
-          code: null,
-          sunatCode: null,
-          description: description ?? "",
-          unitName: SUNAT_UNITS[unit],
-          unitSunatCode: unit,
-          igvType: "taxed" as const,
-        };
+      : row
+        ? {
+            productId: row.id,
+            code: row.sku && row.sku.length <= MAX_CODE_LENGTH ? row.sku : String(row.code).padStart(6, "0"),
+            sunatCode: row.sunatCode,
+            description: description ?? row.name,
+            unitName: row.unit.name,
+            unitSunatCode: row.unit.sunatCode,
+            igvType: row.igvType,
+          }
+        : {
+            productId: null,
+            code: null,
+            sunatCode: null,
+            description: description ?? "",
+            unitName: SUNAT_UNITS[unit],
+            unitSunatCode: unit,
+            igvType: "taxed" as const,
+          };
     return { ...own, quantity: toQuantity(quantity), unitPrice: toUnitPrice(unitPrice) };
   });
   const amounts = priceLines(copies, igvRate.percentage);
@@ -159,7 +181,9 @@ export async function issueSalesDocument(
 
   const id = newId();
   const toMove = copies.flatMap(({ productId, unitSunatCode, quantity }, index) =>
-    movesStock && productId && !isServiceUnit(unitSunatCode) ? [{ productId, quantity, line: String(index + 1) }] : [],
+    movesStock && productId && !guideLines[index] && !isServiceUnit(unitSunatCode)
+      ? [{ productId, quantity, line: String(index + 1) }]
+      : [],
   );
   let shortages: IssueSalesDocumentResponse["shortages"] = [];
   if (toMove.length > 0) {
@@ -172,7 +196,7 @@ export async function issueSalesDocument(
     ));
   }
 
-  const { ruc, seriesId, series, number } = await takeNumber(w, branchId, type, { includeInactive: late });
+  const { ruc, seriesId, series, number } = await takeNumber(w, branchId, type, { includeInactive: alreadyLeft });
   // `takeNumber` holds the company, so this is still the one of that RUC.
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
   if (!issuer) throw new Error("The company is missing");
@@ -203,7 +227,7 @@ export async function issueSalesDocument(
       igvPercentage: igvRate.percentage,
       ...totals,
       paymentCondition: input.payment.condition,
-      movesStock,
+      movesStock: movesStock && !(guides.length > 0 && toMove.length === 0),
     })
     .returning();
   if (!document) throw new Error("The document was not inserted");
@@ -221,17 +245,19 @@ export async function issueSalesDocument(
     .returning();
   lines.sort((a, b) => a.position - b.position);
 
-  const saved = {
-    document,
-    lines,
-    affected: null,
-    creditRows: [],
-    ...(await createReceivable(w, document, input.payment, agreed)),
-  };
+  const debt = await createReceivable(w, document, input.payment, agreed);
+  const saved = { document, lines, affected: null, creditRows: [], ...debt, guides };
   assertSunatTakesIt(saved);
-  await w.audit({ action: "sales_document.created", entity: "sales_document", entityId: id, after: document });
+  await w.audit({
+    action: "sales_document.created",
+    entity: "sales_document",
+    entityId: id,
+    after: { ...document, ...(guides.length > 0 && { guides: guides.map(nameOf).join(", ") }) },
+  });
   return { document: toResponse(saved), shortages, notice: rate?.notice ?? null };
 }
+
+const nameOf = ({ series, number }: InvoicedGuide) => `${series}-${number}`;
 
 /** What a document prints of the company and of the branch that issues it. */
 export function issuerCopies(
@@ -305,7 +331,8 @@ export function toIssueRequest({
   lines,
   instalments,
   affected,
-}: Pick<SavedDocument, "document" | "lines" | "instalments" | "affected">): IssueRequestInput {
+  guides,
+}: Pick<SavedDocument, "document" | "lines" | "instalments" | "affected" | "guides">): IssueRequestInput {
   const { customerDocType, customerDocNumber, customerName } = document;
   // Lima is always UTC-5: see `toLimaDateString`.
   const issueTime = new Date(document.issuedAt.getTime() - 5 * 3_600_000).toISOString().slice(11, 19);
@@ -355,7 +382,7 @@ export function toIssueRequest({
       igv: document.igv,
       total: document.total,
     },
-    guides: [],
+    guides: guides.map(nameOf),
   };
   if (document.type === "boleta") return { type: "boleta", ...common };
   if (document.type !== "factura") {
@@ -481,8 +508,18 @@ export function toResponse(saved: SavedDocument): SalesDocument {
       establishmentCode: document.establishmentCode,
     },
     lines: lines.map(
-      ({ id: _i, tenantId: _t, documentId: _d, affectedLineId: _a, createdAt: _c, updatedAt: _u, ...line }) => line,
+      ({
+        id: _i,
+        tenantId: _t,
+        documentId: _d,
+        affectedLineId: _a,
+        guideLineId: _g,
+        createdAt: _c,
+        updatedAt: _u,
+        ...line
+      }) => line,
     ),
+    guides: saved.guides,
     payment: summary.payment && {
       ...summary.payment,
       toReturn: toAmount(sum(creditRows.map((row) => row.toReturn))),
@@ -509,7 +546,7 @@ const withAffected = and(eq(affected.tenantId, salesDocument.tenantId), eq(affec
 
 /** All the rows of a document, or 404. Queues pass `systemBranches()`. */
 export async function readSalesDocument(
-  db: Pick<Database, "select">,
+  db: Pick<Database, "select" | "selectDistinct">,
   tenantId: string,
   branches: BranchAccess,
   id: string,
@@ -527,7 +564,8 @@ export async function readSalesDocument(
     .from(salesDocumentLine)
     .where(and(eq(salesDocumentLine.tenantId, tenantId), eq(salesDocumentLine.documentId, id)))
     .orderBy(asc(salesDocumentLine.position));
-  if (!found.receivable) return { ...found, lines, instalments: [], payments: [], creditRows: [] };
+  const guides = lines.some((line) => line.guideLineId) ? await guidesOf(db, tenantId, id) : [];
+  if (!found.receivable) return { ...found, lines, instalments: [], payments: [], creditRows: [], guides };
   const receivableId = found.receivable.id;
   const instalments = await db
     .select()
@@ -543,7 +581,7 @@ export async function readSalesDocument(
     .select()
     .from(receivableCredit)
     .where(and(eq(receivableCredit.tenantId, tenantId), eq(receivableCredit.receivableId, receivableId)));
-  return { ...found, lines, instalments, payments, creditRows };
+  return { ...found, lines, instalments, payments, creditRows, guides };
 }
 
 export const getSalesDocument = async (db: Database, tenantId: string, branches: BranchAccess, id: string) =>

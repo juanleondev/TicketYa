@@ -122,7 +122,8 @@ export async function issueCreditNote(
     .returning();
   lines.sort((a, b) => a.position - b.position);
 
-  const saved = { document, lines, affected, receivable: null, instalments: [], payments: [], creditRows: [] };
+  const none = { receivable: null, instalments: [], payments: [], creditRows: [], guides: [] };
+  const saved = { document, lines, affected, ...none };
   assertSunatTakesIt(saved);
   // Neither is of a note: it is not paid, and nothing was sold.
   const { paymentCondition: _payment, soldAt: _soldAt, ...after } = document;

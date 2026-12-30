@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { toLimaDateString } from "@ticketya/shared";
+import { Client } from "pg";
 import { type APIRequestContext, COMPANY, createTwoBranches, errorOf, expect, test } from "./helpers";
 
 const PATH = "/api/v1/despatch-guides";
@@ -24,6 +25,17 @@ async function issued(client: APIRequestContext, data: object) {
   const response = await issue(client, data);
   expect(response.status(), await response.text()).toBe(201);
   return response.json();
+}
+
+/** What SUNAT answered: nothing sends guides yet. */
+async function answer(id: string, status: string) {
+  const client = new Client({ connectionString: process.env.ERP_E2E_DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query("update despatch_guide set status = $1 where id = $2", [status, id]);
+  } finally {
+    await client.end();
+  }
 }
 
 /** Two branches with their address, two products and two customers. */
@@ -103,6 +115,7 @@ test.describe("issue", () => {
           unitName: expect.any(String),
           unitSunatCode: "NIU",
           quantity: "2.0000",
+          toInvoice: "2.0000",
         },
         expect.objectContaining({ position: 2, productId: null, description: "Caja de muestras", unitSunatCode: "BX" }),
       ],
@@ -427,4 +440,158 @@ test("the list filters", async ({ newClient }) => {
   }
   expect((await owner.get(`${PATH}/x`)).status()).toBe(400);
   expect((await owner.get(`${PATH}/${UNKNOWN}`)).status()).toBe(404);
+});
+
+test.describe("invoice", () => {
+  const CASH = { condition: "cash", payments: [{ method: "cash" }] };
+
+  async function setUpGuide(newClient: NewClient) {
+    const tenant = await setUp(newClient);
+    const { owner, main, business, nail, guide } = tenant;
+    const accepted = async (more: object = {}) => {
+      const lines = [{ productId: nail.id, quantity: "5" }];
+      const { guide: saved } = await issued(owner, guide({ lines, ...more }));
+      await answer(saved.id, "accepted");
+      return saved as { id: string };
+    };
+    const line = (id: string, quantity: string, more: object = {}) => ({
+      guide: { id, position: 1 },
+      quantity,
+      unitPrice: "10",
+      ...more,
+    });
+    const invoice = (lines: object[], more: object = {}, key?: string) =>
+      send(
+        owner,
+        "/api/v1/sales-documents",
+        { branchId: main.id, type: "factura", customerId: business.id, lines, payment: CASH, ...more },
+        key,
+      );
+    const toInvoice = async (id: string) =>
+      (await (await owner.get(`${PATH}/${id}`)).json()).guide.lines.map((row: { toInvoice: string }) => row.toInvoice);
+    return { ...tenant, accepted, line, invoice, toInvoice };
+  }
+
+  test("in parts, and the stock goes out once", async ({ newClient }) => {
+    const { owner, nail, accepted, line, invoice, toInvoice, stockOf, guide } = await setUpGuide(newClient);
+    const saved = await accepted();
+    expect(await stockOf(nail.id)).toBe("-5.0000");
+
+    const key = randomUUID();
+    const first = await invoice([line(saved.id, "2")], {}, key);
+    expect(first.status(), await first.text()).toBe(201);
+    const { document, shortages } = await first.json();
+    expect(document).toMatchObject({
+      total: "20.00",
+      guides: [{ id: saved.id, series: "T001", number: 1 }],
+      lines: [{ productId: nail.id, code: "CLA-2", description: "Clavo 2 pulgadas", quantity: "2.0000" }],
+    });
+    expect(shortages).toEqual([]);
+    expect((await (await invoice([line(saved.id, "2")], {}, key)).json()).document.id).toBe(document.id);
+    expect((await (await owner.get(`/api/v1/sales-documents/${document.id}`)).json()).document).toMatchObject({
+      guides: [{ id: saved.id }],
+    });
+    expect(await toInvoice(saved.id)).toEqual(["3.0000"]);
+
+    expect(await errorOf(await invoice([line(saved.id, "3.5")]))).toEqual([
+      409,
+      'De la guía T001-1 quedan 3 de "Clavo 2 pulgadas" por facturar.',
+    ]);
+    // The same line twice counts both.
+    expect((await invoice([line(saved.id, "2"), line(saved.id, "2")])).status()).toBe(409);
+    // Two at once for what is left: only one gets it.
+    const both = await Promise.all([invoice([line(saved.id, "3")]), invoice([line(saved.id, "3")])]);
+    expect(both.map((response) => response.status()).sort()).toEqual([201, 409]);
+    expect(await toInvoice(saved.id)).toEqual(["0.0000"]);
+    expect(await stockOf(nail.id)).toBe("-5.0000");
+
+    // Its goods travelled already, so another guide of the factura has nothing to take.
+    const again = guide({ salesDocumentId: document.id, lines: [{ productId: nail.id, quantity: "1" }] });
+    expect(await errorOf(await issue(owner, again))).toEqual([
+      409,
+      'Del comprobante F001-1 quedan 0 de "Clavo 2 pulgadas" por enviar.',
+    ]);
+  });
+
+  test("several guides with other products, which do leave the stock now", async ({ newClient }) => {
+    const { bolt, nail, accepted, line, invoice, stockOf } = await setUpGuide(newClient);
+    const [one, two] = [await accepted(), await accepted()];
+    const lines = [
+      line(two.id, "5"),
+      line(one.id, "5", { description: "Clavo de dos pulgadas" }),
+      { productId: bolt.id, quantity: "3", unitPrice: "1" },
+      { description: "Flete", unit: "ZZ", quantity: "1", unitPrice: "30" },
+    ];
+    const response = await invoice(lines);
+    expect(response.status(), await response.text()).toBe(201);
+    const { document, shortages } = await response.json();
+    expect(document.guides).toMatchObject([{ number: 1 }, { number: 2 }]);
+    expect(document.lines[1].description).toBe("Clavo de dos pulgadas");
+    expect(shortages).toMatchObject([{ productId: bolt.id, balance: "-3.0000" }]);
+    expect([await stockOf(nail.id), await stockOf(bolt.id)]).toEqual(["-10.0000", "-3.0000"]);
+  });
+
+  test("refuse what is not a guide to invoice", async ({ newClient }) => {
+    const { main, north, person, nail, accepted, line, invoice, guide, owner, sell, stockOf } =
+      await setUpGuide(newClient);
+    const saved = await accepted();
+    const refused = async (lines: object[], more?: object) => errorOf(await invoice(lines, more));
+    for (const more of [{ productId: nail.id }, { unit: "NIU" }, { quantity: "0" }, { guide: { id: saved.id } }]) {
+      expect((await refused([line(saved.id, "1", more)]))[0], JSON.stringify(more)).toBe(400);
+    }
+    expect(await refused([line(UNKNOWN, "1")])).toEqual([404, "Guía no encontrada en esta sucursal."]);
+    expect(await refused([line(saved.id, "1")], { branchId: north.id })).toEqual([
+      404,
+      "Guía no encontrada en esta sucursal.",
+    ]);
+    expect(await refused([line(saved.id, "1", { guide: { id: saved.id, position: 2 } })])).toEqual([
+      404,
+      "La guía T001-1 no tiene la línea 2.",
+    ]);
+    expect(await refused([line(saved.id, "1")], { type: "boleta", customerId: person.id })).toEqual([
+      409,
+      "El cliente debe ser el destinatario de la guía T001-1.",
+    ]);
+
+    const { guide: waiting } = await issued(owner, guide());
+    expect(await refused([line(waiting.id, "1")])).toEqual([
+      409,
+      "SUNAT todavía no aceptó la guía T001-2: no se puede facturar.",
+    ]);
+    const other = await accepted({ reason: { kind: "other", description: "Muestras", movesStock: false } });
+    expect(await refused([line(other.id, "1")])).toEqual([
+      409,
+      "La guía T001-3 no es de una venta: no se puede facturar.",
+    ]);
+    const factura = await sell({ branchId: main.id });
+    const sold = "Los productos de la guía T001-4 ya se vendieron con otro comprobante.";
+    expect(await refused([line((await accepted({ salesDocumentId: factura.id })).id, "1")])).toEqual([409, sold]);
+    const register = await accepted({ reason: { kind: "sale", movesStock: false } });
+    expect(await refused([line(register.id, "1")])).toEqual([409, sold.replace("T001-4", "T001-5")]);
+    // 5 and 2 with their guides, and 5 with the factura.
+    expect(await stockOf(nail.id)).toBe("-12.0000");
+  });
+
+  test("only who sells, and only in their branch", async ({ newClient, newBranchClient }) => {
+    const { tenantId, main, north, business, accepted, line } = await setUpGuide(newClient);
+    const saved = await accepted();
+    const data = {
+      branchId: main.id,
+      type: "factura",
+      customerId: business.id,
+      lines: [line(saved.id, "1")],
+      payment: CASH,
+    };
+    const warehouse = await newClient(tenantId, "warehouse");
+    expect((await send(warehouse, "/api/v1/sales-documents", data)).status()).toBe(403);
+    const elsewhere = await newBranchClient(tenantId, [north.id], "sales");
+    expect(await errorOf(await send(elsewhere, "/api/v1/sales-documents", { ...data, branchId: north.id }))).toEqual([
+      404,
+      "Guía no encontrada en esta sucursal.",
+    ]);
+    // Of another company.
+    const stranger = await setUp(newClient);
+    const theirs = { ...data, branchId: stranger.main.id, customerId: stranger.business.id };
+    expect((await send(stranger.owner, "/api/v1/sales-documents", theirs)).status()).toBe(404);
+  });
 });
