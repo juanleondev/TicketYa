@@ -176,6 +176,27 @@
       "when": 1798623599203,
       "tag": "20261230093959_stock_counts",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798624008282,
+      "tag": "20261230094648_credit_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798625505498,
+      "tag": "20261230101145_sunat_guide_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1798625800996,
+      "tag": "20261230101640_sunat_alerts",
+      "breakpoints": true
     }
   ]
 }

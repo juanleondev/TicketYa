@@ -1,0 +1,244 @@
+import { newId, schema } from "@ticketya/erp-db";
+import { type Decimal, decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
+import { toLimaDateString } from "@ticketya/shared";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { lockBranchRow } from "../lib/branch-access";
+import { totalsOf } from "../lib/document-amounts";
+import { fail } from "../lib/errors";
+import { splitIgv, withoutIgv } from "../lib/igv";
+import type { Write } from "../lib/write";
+import {
+  CREDIT_NOTE_REASONS,
+  type CreditNoteReason,
+  type IssueCreditNoteRequest,
+  type SalesDocumentResponse,
+} from "../schemas/sales-documents";
+import { holdActiveBranch } from "./branches";
+import { takeNumber } from "./document-series";
+import {
+  assertSunatTakesIt,
+  issuerCopies,
+  type SalesDocumentLineRow,
+  type SalesDocumentRow,
+  toResponse,
+} from "./sales-documents";
+
+const { company, salesDocument, salesDocumentLine, UNRESOLVED_STATUSES } = schema;
+
+/** What is left to credit of a line. */
+type Left = { line: SalesDocumentLineRow; quantity: Decimal; value: Decimal; igv: Decimal; total: Decimal };
+/** What a note credits of a line. */
+type Credit = { left: Left; quantity: string; total: string };
+
+/**
+ * Issues a credit note of a factura or a boleta that SUNAT accepted. Like them it is born `pending` and
+ * never changes. **The stock and the debt wait** until SUNAT accepts the note: here nothing moves.
+ *
+ * The document stays locked, so that several notes together never credit more than it has.
+ */
+export async function issueCreditNote(
+  w: Write,
+  affectedId: string,
+  input: IssueCreditNoteRequest,
+): Promise<SalesDocumentResponse> {
+  const { tx, tenantId, userId } = w;
+  const affected = await lockBranchRow(w, salesDocument, affectedId, "Comprobante no encontrado.");
+  if (affected.type !== "factura" && affected.type !== "boleta") {
+    fail(409, "Una nota de crédito no se puede acreditar.");
+  }
+  if (affected.status !== "accepted") {
+    fail(409, "Solo puedes emitir una nota de crédito de un comprobante que SUNAT aceptó.");
+  }
+  if (affected.type === "boleta" && CREDIT_NOTE_REASONS[input.reasonCode].credits === "amount") {
+    fail(409, "En una boleta solo puedes acreditar devoluciones y anulaciones.");
+  }
+  const { left, untouched } = await whatIsLeft(w, affected);
+  const credits = creditsOf(input, left, untouched);
+
+  // Goods sold by a branch may come back after it was closed.
+  const place = await holdActiveBranch(w, affected.branchId, { includeInactive: true });
+  const type = `${affected.type}_credit_note` as const;
+  const { ruc, seriesId, series, number } = await takeNumber(w, affected.branchId, type, { includeInactive: true });
+  const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
+  if (!issuer) throw new Error("The company is missing");
+
+  const amounts = priceCredits(credits, affected.igvPercentage);
+  const id = newId();
+  const issuedAt = new Date();
+  const { customerId, customerDocType, customerDocNumber, customerName, customerAddress } = affected;
+  const [document] = await tx
+    .insert(salesDocument)
+    .values({
+      id,
+      tenantId,
+      branchId: affected.branchId,
+      type,
+      seriesId,
+      series,
+      number,
+      issuedAt,
+      issueDate: toLimaDateString(issuedAt),
+      soldAt: issuedAt,
+      issuedBy: userId,
+      issuerRuc: ruc,
+      ...issuerCopies(issuer, place),
+      affectedId: affected.id,
+      reasonCode: input.reasonCode,
+      reason: input.reason,
+      // The same customer, currency and rates as what it credits, whatever they are today.
+      ...{ customerId, customerDocType, customerDocNumber, customerName, customerAddress },
+      currency: affected.currency,
+      exchangeRate: affected.exchangeRate,
+      igvPercentage: affected.igvPercentage,
+      ...totalsOf(amounts),
+      movesStock: input.returnsGoods,
+    })
+    .returning();
+  if (!document) throw new Error("The credit note was not inserted");
+  const lines = await tx
+    .insert(salesDocumentLine)
+    .values(
+      amounts.map(({ line, ...amount }, index) => ({
+        tenantId,
+        documentId: id,
+        position: index + 1,
+        affectedLineId: line.id,
+        productId: line.productId,
+        code: line.code,
+        sunatCode: line.sunatCode,
+        description: line.description,
+        unitName: line.unitName,
+        unitSunatCode: line.unitSunatCode,
+        ...amount,
+      })),
+    )
+    .returning();
+  lines.sort((a, b) => a.position - b.position);
+
+  const saved = { document, lines, affected, receivable: null, instalments: [], payments: [] };
+  assertSunatTakesIt(saved);
+  // Neither is of a note: it is not paid, and nothing was sold.
+  const { paymentCondition: _payment, soldAt: _soldAt, ...after } = document;
+  await w.audit({
+    action: "sales_document.created",
+    entity: "sales_document",
+    entityId: id,
+    after: { affected: `${affected.series}-${affected.number}`, ...after },
+  });
+  return { document: toResponse(saved) };
+}
+
+/** Each line without what its notes credited, also those that SUNAT has not answered yet. */
+async function whatIsLeft({ tx, tenantId }: Write, affected: SalesDocumentRow) {
+  const lines = await tx
+    .select()
+    .from(salesDocumentLine)
+    .where(and(eq(salesDocumentLine.tenantId, tenantId), eq(salesDocumentLine.documentId, affected.id)))
+    .orderBy(asc(salesDocumentLine.position));
+  const credited = await tx
+    .select({
+      lineId: salesDocumentLine.affectedLineId,
+      quantity: salesDocumentLine.quantity,
+      value: salesDocumentLine.value,
+      igv: salesDocumentLine.igv,
+      total: salesDocumentLine.total,
+      reasonCode: salesDocument.reasonCode,
+    })
+    .from(salesDocument)
+    .innerJoin(
+      salesDocumentLine,
+      and(eq(salesDocumentLine.tenantId, salesDocument.tenantId), eq(salesDocumentLine.documentId, salesDocument.id)),
+    )
+    .where(
+      and(
+        eq(salesDocument.tenantId, tenantId),
+        eq(salesDocument.affectedId, affected.id),
+        // A rejected one credited nothing.
+        inArray(salesDocument.status, [...UNRESOLVED_STATUSES, "accepted"]),
+      ),
+    );
+  const left = lines.map((line): Left => {
+    const mine = credited.filter(({ lineId }) => lineId === line.id);
+    // Lowering the price takes no units.
+    const units = mine.filter(
+      ({ reasonCode }) => CREDIT_NOTE_REASONS[reasonCode as CreditNoteReason].credits !== "amount",
+    );
+    return {
+      line,
+      quantity: decimal(line.quantity).minus(sum(units.map(({ quantity }) => quantity))),
+      value: decimal(line.value).minus(sum(mine.map(({ value }) => value))),
+      igv: decimal(line.igv).minus(sum(mine.map(({ igv }) => igv))),
+      total: decimal(line.total).minus(sum(mine.map(({ total }) => total))),
+    };
+  });
+  return { left, untouched: credited.length === 0 };
+}
+
+function creditsOf(input: IssueCreditNoteRequest, left: Left[], untouched: boolean): Credit[] {
+  if (!("lines" in input)) {
+    if (!untouched) {
+      fail(409, "Este comprobante ya tiene una nota de crédito. Para lo que queda, elige una devolución por ítem.");
+    }
+    return left.map((row) => ({ left: row, quantity: row.line.quantity, total: row.line.total }));
+  }
+  return input.lines.map((asked) => {
+    const { position } = asked;
+    const found = left.find(({ line }) => line.position === position);
+    if (!found) fail(404, `El comprobante no tiene la línea ${position}.`);
+    const { quantity, total } = found;
+    if ("amount" in asked) {
+      if (total.lt(asked.amount)) {
+        fail(409, `De la línea ${position} quedan ${toAmount(total)} por acreditar.`);
+      }
+      return { left: found, quantity: "1.0000", total: toAmount(asked.amount) };
+    }
+    if (quantity.lt(asked.quantity)) {
+      fail(409, `De la línea ${position} quedan ${quantity.toFixed()} por devolver.`);
+    }
+    if (total.eq("0")) {
+      fail(409, `La línea ${position} ya se acreditó por completo. Si los productos volvieron, ajusta su stock.`);
+    }
+    // Its part of what is left, so that the last units take exactly the rest.
+    return {
+      left: found,
+      quantity: toQuantity(asked.quantity),
+      total: toAmount(total.times(decimal(asked.quantity)).div(quantity)),
+    };
+  });
+}
+
+/**
+ * What finishes a line takes exactly what is left of its base and its IGV. The rest is split like a sale,
+ * but never takes more than that: rounding each note on its own would credit more IGV than was charged.
+ */
+function priceCredits(credits: Credit[], percentage: string) {
+  const split = splitIgv(
+    credits.filter(({ left }) => left.line.igvType === "taxed").map(({ total }) => total),
+    percentage,
+  ).values();
+  return credits.map(({ left, quantity, total }) => {
+    const { line } = left;
+    const { igvType } = line;
+    let value = decimal(total);
+    if (igvType === "taxed") {
+      const own = split.next().value;
+      if (!own) throw new Error("A taxed line was not split");
+      const least = value.minus(left.igv);
+      value = left.total.eq(total) ? left.value : decimal(own.value);
+      if (value.gt(left.value)) value = left.value;
+      if (value.lt(least)) value = least;
+    }
+    const igv = decimal(total).minus(value);
+    const whole = line.quantity === quantity && line.total === total;
+    const unitPrice = whole ? line.unitPrice : toUnitPrice(decimal(total).div(decimal(quantity)));
+    const unitValue = whole
+      ? line.unitValue
+      : igvType === "taxed"
+        ? toUnitPrice(withoutIgv(unitPrice, percentage))
+        : unitPrice;
+    if (value.lte("0") || decimal(unitValue).eq("0") || (igvType === "taxed" && igv.lte("0"))) {
+      fail(409, `El importe de la línea ${line.position} es demasiado pequeño para una nota de crédito.`);
+    }
+    return { line, igvType, quantity, unitPrice, unitValue, value: toAmount(value), igv: toAmount(igv), total };
+  });
+}

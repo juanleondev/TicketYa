@@ -1,0 +1,242 @@
+import { randomUUID } from "node:crypto";
+import { toLimaDateString } from "@ticketya/shared";
+import { Client } from "pg";
+import { type APIRequestContext, createTwoBranches, errorOf, expect, newTenantId, test } from "./helpers";
+
+const PATH = "/api/v1/sales-documents";
+const UNKNOWN = "01900000-0000-7000-8000-00000000ffff";
+const ALL = { reasonCode: "06", reason: "Devolvió todo", returnsGoods: true };
+const SOME = { reasonCode: "07", reason: "Devolvió una parte", returnsGoods: true };
+const LESS = { reasonCode: "09", reason: "Precio mal puesto", returnsGoods: false };
+
+const send = (client: APIRequestContext, path: string, data: object, key: string = randomUUID()) =>
+  client.post(`/api/v1/${path}`, { data, headers: { "Idempotency-Key": key } });
+const credit = (client: APIRequestContext, id: string, data: object, key?: string) =>
+  send(client, `sales-documents/${id}/credit-notes`, data, key);
+
+async function created(request: ReturnType<typeof send>) {
+  const response = await request;
+  expect(response.status(), await response.text()).toBe(201);
+  return Object.values(await response.json())[0] as { id: string } & Record<string, unknown>;
+}
+
+/** What SUNAT answered, without waiting for the queue, which leaves the document alone from here on. */
+async function answer(id: string, status: string) {
+  const client = new Client({ connectionString: process.env.ERP_E2E_DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query("update sales_document set status = $1, send_next_at = null where id = $2", [status, id]);
+  } finally {
+    await client.end();
+  }
+}
+
+/** A factura of 3 nails at S/ 10 and a service of S/ 50, already accepted, in the main branch. */
+async function setUp(newClient: Parameters<typeof createTwoBranches>[0]) {
+  const tenant = await createTwoBranches(newClient);
+  const { owner, main } = tenant;
+  const { units } = await (await owner.get("/api/v1/units")).json();
+  const unitId = units.find((row: { sunatCode: string }) => row.sunatCode === "NIU").id;
+  const nail = await created(send(owner, "products", { name: "Clavo", sku: "CLA", unitId }));
+  const customer = await created(
+    send(owner, "parties", { docType: "ruc", docNumber: "20999999027", name: "Cliente S.A.", isCustomer: true }),
+  );
+  const issue = async (more: object = {}) => {
+    const lines = [
+      { productId: nail.id, quantity: "3", unitPrice: "10" },
+      { description: "Corte", unit: "ZZ", quantity: "1", unitPrice: "50" },
+    ];
+    const payment = { condition: "cash", payments: [{ method: "cash" }] };
+    const sale = { branchId: main.id, type: "factura", customerId: customer.id, lines, payment, ...more };
+    return created(send(owner, "sales-documents", sale));
+  };
+  const accepted = async (more: object = {}) => {
+    const document = await issue(more);
+    await answer(document.id, "accepted");
+    return document;
+  };
+  const notesOf = async (id: string) => (await (await owner.get(`${PATH}?affectedId=${id}`)).json()).documents;
+  return { ...tenant, nail, customer, issue, accepted, notesOf };
+}
+
+test("credits a whole factura, and says what it credits", async ({ newClient }) => {
+  const { owner, main, nail, accepted, notesOf } = await setUp(newClient);
+  const sale = await accepted();
+  const note = await created(credit(owner, sale.id, { ...ALL, reason: " Devolvió  todo " }));
+  const { customer, taxed, igv, total, lines, currency, igvPercentage } = sale;
+  expect(note).toMatchObject({
+    ...{ customer, taxed, igv, total, lines, currency, igvPercentage },
+    branchId: main.id,
+    type: "factura_credit_note",
+    series: "FC01",
+    number: 1,
+    status: "pending",
+    issueDate: toLimaDateString(new Date()),
+    needsReview: false,
+    credits: {
+      id: sale.id,
+      series: "F001",
+      number: 1,
+      reasonCode: "06",
+      reason: "Devolvió todo",
+      returnsGoods: true,
+    },
+    payment: null,
+  });
+  // Sent by itself, like a sale.
+  const read = async () => (await (await owner.get(`${PATH}/${note.id}`)).json()).document;
+  await expect.poll(async () => (await read()).status, { timeout: 20_000 }).toBe("accepted");
+  expect(await read()).toEqual({ ...note, status: "accepted" });
+  expect((await (await owner.get(`${PATH}/${sale.id}`)).json()).document).toEqual({ ...sale, status: "accepted" });
+
+  // It is in the list, but it neither owes anything nor is something paid.
+  const ids = async (query: string) =>
+    (await (await owner.get(`${PATH}?${query}`)).json()).documents.map((row: { id: string }) => row.id);
+  expect(await notesOf(sale.id)).toMatchObject([{ id: note.id, credits: note.credits, payment: null }]);
+  expect(await ids("")).toEqual([note.id, sale.id]);
+  expect(await ids("type=factura_credit_note")).toEqual([note.id]);
+  expect(await ids("number=FC01-1")).toEqual([note.id]);
+  expect(await ids("unpaid=true")).toEqual([]);
+  expect(await ids("unpaid=false")).toEqual([sale.id]);
+  expect(await ids("needsReview=true")).toEqual([sale.id]);
+  expect(await ids("needsReview=false")).toEqual([note.id]);
+
+  const { entries } = await (await owner.get(`/api/v1/audit-log?entityId=${note.id}`)).json();
+  expect(entries.at(-1)).toMatchObject({ action: "sales_document.created", entity: "sales_document" });
+  expect(entries.at(-1).after).toMatchObject({ affected: "F001-1", reasonCode: "06" });
+  expect(nail.id).toBe((note.lines as { productId: string }[])[0]?.productId);
+});
+
+test("credits a part, until nothing is left", async ({ newClient }) => {
+  const { owner, accepted, notesOf } = await setUp(newClient);
+  const { id } = await accepted();
+  const units = (quantity: string) => ({ ...SOME, lines: [{ position: 1, quantity }] });
+  const amount = (value: string) => ({ ...LESS, lines: [{ position: 2, amount: value }] });
+  expect(await created(credit(owner, id, units("1")))).toMatchObject({
+    total: "10.00",
+    lines: [{ position: 1, quantity: "1.0000", unitPrice: "10.0000000", value: "8.47", igv: "1.53" }],
+  });
+  expect(await created(credit(owner, id, amount("20.50")))).toMatchObject({
+    number: 2,
+    total: "20.50",
+    credits: { reasonCode: "09", returnsGoods: false },
+    lines: [{ position: 1, description: "Corte", quantity: "1.0000" }],
+  });
+  const refused: [object, string][] = [
+    [units("2.0001"), "De la línea 1 quedan 2 por devolver."],
+    [amount("29.51"), "De la línea 2 quedan 29.50 por acreditar."],
+    [ALL, "Este comprobante ya tiene una nota de crédito. Para lo que queda, elige una devolución por ítem."],
+  ];
+  for (const [data, error] of refused) expect(await errorOf(await credit(owner, id, data))).toEqual([409, error]);
+  await created(credit(owner, id, units("2")));
+  await created(credit(owner, id, amount("29.50")));
+  expect(await errorOf(await credit(owner, id, units("1")))).toEqual([409, "De la línea 1 quedan 0 por devolver."]);
+  expect(await notesOf(id)).toHaveLength(4);
+});
+
+test("a boleta has its own series, and no discounts after the sale", async ({ newClient }) => {
+  const { owner, accepted } = await setUp(newClient);
+  const { id } = await accepted({ type: "boleta", customerId: null });
+  const discount = { ...LESS, lines: [{ position: 1, amount: "1" }] };
+  expect(await errorOf(await credit(owner, id, discount))).toEqual([
+    409,
+    "En una boleta solo puedes acreditar devoluciones y anulaciones.",
+  ]);
+  expect(await created(credit(owner, id, ALL))).toMatchObject({
+    type: "boleta_credit_note",
+    series: "BC01",
+    number: 1,
+    customer: null,
+  });
+});
+
+test("only of a document that SUNAT accepted", async ({ newClient }) => {
+  const { owner, issue, accepted, notesOf } = await setUp(newClient);
+  const { id } = await issue();
+  const refused = [409, "Solo puedes emitir una nota de crédito de un comprobante que SUNAT aceptó."];
+  for (const status of ["pending", "unknown", "rejected", "voided"]) {
+    await answer(id, status);
+    expect(await errorOf(await credit(owner, id, ALL)), status).toEqual(refused);
+  }
+  expect(await notesOf(id)).toEqual([]);
+  const note = await created(credit(owner, (await accepted()).id, ALL));
+  await answer(note.id, "accepted");
+  expect(await errorOf(await credit(owner, note.id, ALL))).toEqual([409, "Una nota de crédito no se puede acreditar."]);
+  expect(await errorOf(await credit(owner, UNKNOWN, ALL))).toEqual([404, "Comprobante no encontrado."]);
+});
+
+test("invalid data", async ({ newClient }) => {
+  const { owner, accepted, notesOf } = await setUp(newClient);
+  const { id } = await accepted();
+  const bad: object[] = [
+    {},
+    { ...ALL, reasonCode: "08" },
+    { ...ALL, reason: " " },
+    { ...ALL, reason: "x".repeat(251) },
+    // Nobody said whether the goods come back.
+    { ...ALL, returnsGoods: undefined },
+    { ...ALL, lines: [{ position: 1, quantity: "1" }] },
+    { ...ALL, number: 5 },
+    { ...ALL, reasonCode: "02" },
+    SOME,
+    { ...SOME, lines: [] },
+    { ...SOME, lines: [{ position: 1, amount: "1" }] },
+    { ...SOME, lines: [{ position: 1, quantity: "0" }] },
+    { ...SOME, lines: [{ position: 0, quantity: "1" }] },
+    { ...SOME, lines: Array(2).fill({ position: 1, quantity: "1" }) },
+    { ...LESS, returnsGoods: true, lines: [{ position: 1, amount: "1" }] },
+    { ...LESS, lines: [{ position: 1, amount: "1.001" }] },
+  ];
+  for (const data of bad) {
+    expect((await credit(owner, id, data)).status(), JSON.stringify(data).slice(0, 120)).toBe(400);
+  }
+  expect((await credit(owner, "x", ALL)).status()).toBe(400);
+  expect(await errorOf(await credit(owner, id, { ...SOME, lines: [{ position: 3, quantity: "1" }] }))).toEqual([
+    404,
+    "El comprobante no tiene la línea 3.",
+  ]);
+  expect(await errorOf(await credit(owner, id, { ...LESS, lines: [{ position: 1, amount: "0.01" }] }))).toEqual([
+    409,
+    "El importe de la línea 1 es demasiado pequeño para una nota de crédito.",
+  ]);
+  const withoutKey = await owner.post(`${PATH}/${id}/credit-notes`, { data: ALL });
+  expect(await errorOf(withoutKey)).toEqual([400, "Falta la clave de operación (Idempotency-Key)."]);
+  expect(await notesOf(id)).toEqual([]);
+});
+
+test("only the owner, in their branches and their business", async ({ request, newClient, newBranchClient }) => {
+  const { tenantId, north, owner, accepted, notesOf } = await setUp(newClient);
+  const { id } = await accepted();
+  expect((await credit(request, id, ALL)).status()).toBe(401);
+  for (const role of ["sales", "warehouse", "accountant"] as const) {
+    expect(await errorOf(await credit(await newClient(tenantId, role), id, ALL)), role).toEqual([
+      403,
+      "No tienes permiso para hacer esto.",
+    ]);
+  }
+  const stranger = await newClient(newTenantId(), "owner");
+  expect(await errorOf(await credit(stranger, id, ALL))).toEqual([404, "Comprobante no encontrado."]);
+  const elsewhere = await newBranchClient(tenantId, [north.id], "sales");
+  expect(await notesOf(id)).toEqual([]);
+  // Who only has another branch does not see it either.
+  const note = await created(credit(owner, id, ALL));
+  expect((await (await elsewhere.get(`${PATH}?affectedId=${id}`)).json()).total).toBe(0);
+  expect((await elsewhere.get(`${PATH}/${note.id}`)).status()).toBe(404);
+});
+
+test("once: repeated and simultaneous requests", async ({ newClient }) => {
+  const { owner, accepted, notesOf } = await setUp(newClient);
+  const { id } = await accepted();
+  const key = randomUUID();
+  const units = (quantity: string) => ({ ...SOME, lines: [{ position: 1, quantity }] });
+  const repeated = await Promise.all([1, 2, 3].map(() => credit(owner, id, units("1"), key)));
+  const bodies = await Promise.all(repeated.map((response) => response.json()));
+  expect(repeated.map((response) => response.status())).toEqual([201, 201, 201]);
+  expect(bodies[1]).toEqual(bodies[0]);
+  expect(bodies[2]).toEqual(bodies[0]);
+  expect((await credit(owner, id, units("2"), key)).status()).toBe(422);
+
+  const atOnce = await Promise.all([1, 2, 3, 4].map(() => credit(owner, id, units("1.5"))));
+  expect(atOnce.map((response) => response.status()).sort()).toEqual([201, 409, 409, 409]);
+  expect((await notesOf(id)).map((row: { number: number }) => row.number)).toEqual([2, 1]);
+});

@@ -1,4 +1,5 @@
 import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
+import { CREDIT_NOTE_REASONS } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { formatDate } from "./dates";
 import { IGV_TYPES } from "./products";
@@ -28,6 +29,7 @@ export const ENTITIES: Record<string, string> = {
   register_sale: "Venta de caja",
   sales_document: "Comprobante de venta",
   sunat_account: "Conexión con SUNAT",
+  sunat_guide_account: "Credenciales de guías",
   sunat_pause: "Pausa del envío a SUNAT",
   supplier_credit_note: "Nota de crédito de proveedor",
   unit: "Unidad",
@@ -184,10 +186,14 @@ const FIELDS: Record<string, string> = {
   amount: "Importe",
   paid: "Pagado",
   dueDate: "Vence",
+  affected: "Comprobante que modifica",
+  reasonCode: "Tipo de nota de crédito",
   customer: "Cliente",
   method: "Medio de pago",
   documents: "Comprobantes",
   solUser: "Usuario SOL",
+  clientId: "ID de las credenciales",
+  newSecret: "Escribió la clave",
   validTo: "Vigente hasta",
   namesRuc: "El certificado dice el RUC",
   newCertificate: "Subió un certificado",
@@ -206,6 +212,7 @@ const VALUES: Record<string, Record<string, string>> = {
     boleta_credit_note: "Nota de crédito de boleta",
     despatch_guide: "Guía de remisión",
   },
+  reasonCode: Object.fromEntries(Object.entries(CREDIT_NOTE_REASONS).map(([code, { name }]) => [code, name])),
   documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },
   method: {
     cash: "Efectivo",

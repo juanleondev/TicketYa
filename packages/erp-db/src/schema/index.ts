@@ -21,6 +21,7 @@ export * from "./stock-adjustment";
 export * from "./stock-count";
 export * from "./stock-transfer";
 export * from "./sunat-account";
+export * from "./sunat-guide-account";
 export * from "./sunat-sending";
 export * from "./supplier-credit-note";
 export * from "./user-access";

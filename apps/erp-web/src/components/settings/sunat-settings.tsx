@@ -18,6 +18,7 @@ import { apiErrorStatus, InputError, parseResponse } from "@/lib/api";
 import { readBase64 } from "@/lib/files";
 import { text } from "@/lib/forms";
 import { describeProblem, expiresSoon, lastDay, needsBoth, type SunatAccount } from "@/lib/sunat-account";
+import { SunatGuideSettings } from "./sunat-guide-settings";
 
 const QUERY_KEY = ["sunat-account"];
 
@@ -69,15 +70,19 @@ export function SunatSettings() {
       {saved ? (
         <Saved account={saved} onChange={setChanging} onRemove={() => setRemoving(true)} />
       ) : (
-        <EmptyState
-          title="Todavía no registras tu certificado"
-          description="Ten a la mano el archivo .pfx o .p12 con su contraseña, y un usuario SOL secundario."
-          action={
-            <Button size="lg" className="mt-2 h-11 lg:h-9" onClick={() => setChanging("both")}>
-              Registrar certificado
-            </Button>
-          }
-        />
+        <div className="grid gap-6">
+          <EmptyState
+            title="Todavía no registras tu certificado"
+            description="Ten a la mano el archivo .pfx o .p12 con su contraseña, y un usuario SOL secundario."
+            action={
+              <Button size="lg" className="mt-2 h-11 lg:h-9" onClick={() => setChanging("both")}>
+                Registrar certificado
+              </Button>
+            }
+          />
+          {/* Without a certificate they are of no use, but they can still be deleted. */}
+          <SunatGuideSettings onlySaved />
+        </div>
       )}
       {changing ? <AccountDialog change={changing} account={saved} onClose={() => setChanging(null)} /> : null}
       {removing ? <RemoveDialog onClose={() => setRemoving(false)} /> : null}
@@ -144,6 +149,7 @@ function Saved({
       >
         <p className="font-medium text-sm">{solUser}</p>
       </Section>
+      <SunatGuideSettings />
       <div>
         <Button variant="ghost" size="lg" className="h-11 lg:h-9" onClick={onRemove}>
           Eliminar certificado y usuario SOL

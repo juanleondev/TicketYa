@@ -52,6 +52,9 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/sunat-account`                           | owner      | SOL user, validity of the certificate and its `problem`. Never a secret. 404 without one.                                                |
 | PUT    | `/api/v1/sunat-account`                           | owner      | `{ certificate: { data, password }, sol: { user, password } }`: the PFX in base64, 64 KB at most. Later either one can go alone.         |
 | DELETE | `/api/v1/sunat-account`                           | owner      | Soft delete. Nothing can be sent until there is a new one.                                                                               |
+| GET    | `/api/v1/sunat-guide-account`                     | owner      | The `clientId` of the credentials of guides and its `problem`. Never the secret. 404 without them.                                       |
+| PUT    | `/api/v1/sunat-guide-account`                     | owner      | `{ clientId, clientSecret }`, from SUNAT's SOL menu. Replaces the ones before.                                                           |
+| DELETE | `/api/v1/sunat-guide-account`                     | owner      | Soft delete.                                                                                                                             |
 | GET    | `/api/v1/branches`                                | all        | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                                                      |
 | POST   | `/api/v1/branches`                                | owner      | Also creates its default warehouse and series.                                                                                           |
 | PATCH  | `/api/v1/branches/:id`                            | owner      | Partial. `storeId` links a TicketYa store, only one branch each. `active: false` answers 409 for the last active one.                    |
@@ -92,9 +95,10 @@ answer is 409 and nothing is read or saved.
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
 | GET    | `/api/v1/payables`                                | warehouse  | What is owed, the first due first. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. Also for the accountant. |
-| GET    | `/api/v1/sales-documents`                         | all        | Facturas and boletas, newest first. Filters: branch, type, status, customer, number, dates, `unpaid`.                                    |
+| GET    | `/api/v1/sales-documents`                         | all        | With credit notes, newest first. Filters: branch, type, status, customer, number, dates, `unpaid`, `affectedId`.                         |
 | GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments and payments.                                                                                           |
 | POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                                |
+| POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
 | GET    | `/api/v1/collections`                             | sales      | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
 | POST   | `/api/v1/collections`                             | sales      | For one or several documents of a customer, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
 | POST   | `/api/v1/collections/:id/void`                    | owner      | `{ reason }`. The documents owe again. Nothing is erased.                                                                                |
@@ -109,6 +113,7 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/stock-counts/:id/lines`                  | all        | The products, with what was counted and expected. Filters `q` and `state`.                                                               |
 | POST   | `/api/v1/stock-counts`                            | warehouse  | Starts one, of a warehouse or of a `familyId` in it. Needs `Idempotency-Key`.                                                            |
 | PUT    | `/api/v1/stock-counts/:id/lines`                  | warehouse  | Needs `Idempotency-Key`. What was counted, 500 products at most each time. `quantity: null` clears it. Moves no stock.                   |
+| POST   | `/api/v1/stock-counts/:id/import`                 | warehouse  | Needs `Idempotency-Key`. Rows of `code` and `quantity`, 5,000 at most. All or none: `problems` says which rows.                          |
 | POST   | `…/:id/apply`, `…/:id/cancel`                     | warehouse  | Puts the differences in the stock, or gives up with a `reason`. 409 once it is closed.                                                   |
 | GET    | `/api/v1/stock-transfers`                         | branches   | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.                             |
 | GET    | `/api/v1/stock-transfers/:id`                     | branches   | With its lines: what was sent and what arrived.                                                                                          |
@@ -345,8 +350,20 @@ transfer alone never changes the total of the company, transit included, and wha
 sends works in the first branch and whoever receives in the second: neither needs access to the other. A warehouse
 with a transfer on the road, from it or to it, cannot be deactivated.
 
-**Adjustments** (`src/services/stock-adjustments.ts`) are a ledger: one moves the stock when it is created and is
-never changed.
+### Credit notes
+
+`issueCreditNote(w, affectedId, input)` (`src/services/credit-notes.ts`). It is a row of `sales_document` with its own
+types, `affected_id`, a reason and an explanation, so it is numbered, frozen, read and sent like a sale.
+
+- **Whatever reads `sales_document` must say what it does with a credit note**: its amounts are positive, it has no
+  `receivable`, and `moves_stock` says whether the goods come back.
+- **Nothing moves until SUNAT accepts it**: neither the stock nor the debt.
+- **It never credits more than the document has**, by line, counting its other notes that are accepted or not
+  resolved yet. The document stays locked while it checks.
+- `CREDIT_NOTE_REASONS` has the codes that can be issued, what each one credits and if the goods may come back.
+  Whoever issues it always says whether they do.
+  **Adjustments** (`src/services/stock-adjustments.ts`) are a ledger: one moves the stock when it is created and is
+  never changed.
 
 **Counts** (`src/services/stock-counts.ts`) stop nobody from selling. Each product is compared with the stock at the
 moment it was counted (`countedAt`): the balance of now without the goods that moved after that. So a sale
@@ -400,7 +417,11 @@ Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOn
 | `staging`                | SUNAT's test service, always with its public test login. No tax value                      |
 | `production`             | The real SUNAT, only if the secret `ERP_SUNAT_PRODUCTION` is `on`; if not, nothing is sent |
 
-Set that secret by hand the day the first business goes live, and nowhere else. The rules and what is
+Despatch guides go to another service of SUNAT, with credentials of their own, and `createGuideProvider` chooses:
+the fake in development and previews, and the real one only in production with **another** secret,
+`ERP_SUNAT_GUIDES_PRODUCTION`. In staging nothing is sent: no test service was found for guides.
+
+Set those secrets by hand the day the first business goes live, and nowhere else. The rules and what is
 still not proven are in [`docs/erp/einvoicing.md`](../../docs/erp/einvoicing.md).
 
 ### The queue
@@ -426,15 +447,15 @@ Issuing leaves the document `pending` and a message in the queue `ERP_SENDS`. `d
 
 ### Secrets of each business
 
-The certificate, its private key and the SOL password are encrypted (AES-256-GCM, `src/lib/secrets.ts`) before they reach
-the database, with the Worker secret `ERP_SECRETS_KEY`. Backups of the database do not have that key. Create one for each
+The certificate, its private key, the SOL password and the secret of the guides are encrypted (AES-256-GCM,
+`src/lib/secrets.ts`) before they reach the database, with the Worker secret `ERP_SECRETS_KEY`. Backups of the database do not have that key. Create one for each
 environment and set it by hand:
 
 ```sh
 openssl rand -base64 32 | npx wrangler secret put ERP_SECRETS_KEY --env <env>
 ```
 
-**Keep a copy somewhere safe**: if it is lost or changed, every business must save its certificate and SOL login again (`problem: "unreadable"`). Without it, saving
+**Keep a copy somewhere safe**: if it is lost or changed, every business must save its certificate, SOL login and credentials of guides again (`problem: "unreadable"`). Without it, saving
 answers 503. `pnpm dev`, the tests and the previews pass their own.
 
 ## Tests
@@ -453,7 +474,7 @@ API on 8797 and a Worker made for the tests (`e2e/sunat`) on 8796; all must be f
 
 ## Scheduled work
 
-`scheduled` in `src/index.ts` loads the exchange rate, sends the documents that were left behind, takes the stock of the register sales that waited for a branch and, at 12:00 in Lima, checks the stock. `wrangler dev` does not
+`scheduled` in `src/index.ts` loads the exchange rate, sends the documents that were left behind, saves the alerts of those SUNAT has not accepted, takes the stock of the register sales that waited for a branch and, at 12:00 in Lima, checks the stock. `wrangler dev` does not
 run it by itself: `curl localhost:8788/cdn-cgi/local/scheduled`. Add `?time=<milliseconds>`, at 17:00 UTC of
 any day, to also check the stock.
 
