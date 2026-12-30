@@ -94,8 +94,8 @@ test("a guide with what travels, how, and the stock that left with it", async ({
   await expect(page.getByRole("heading", { level: 1, name: "Guía T001-1" })).toBeVisible();
   await expect(page.getByText("Los productos no pueden salir hasta que SUNAT acepte la guía.")).toBeVisible();
   await expect(region(page, "Productos")).toContainText("Caja de muestras");
-  await expect(region(page, "Recorrido")).toContainText("Av. Principal 100, Lima, Lima, Lima");
-  await expect(region(page, "Recorrido")).toContainText("Jr. Obra 5, Ancón, Lima, Lima");
+  await expect(region(page, "Recorrido")).toContainText("Av. Principal 100 · Lima, Lima, Lima");
+  await expect(region(page, "Recorrido")).toContainText("Jr. Obra 5 · Ancón, Lima, Lima");
   await expect(region(page, "Transporte")).toContainText("1,200.5 kg");
   await expect(region(page, "Transporte")).toContainText("ABC123");
   await expect(region(page, "Transporte")).toContainText("Luis Prueba");
@@ -123,7 +123,7 @@ test("the guide of a transfer, with a carrier", async ({ page, tenant }) => {
   await page.getByRole("link", { name: "T001-1" }).click();
   await expect(region(page, "Transporte")).toContainText("Transportes Prueba S.A.C.");
   await expect(region(page, "Transporte")).toContainText("15123CNG");
-  await expect(region(page, "Recorrido")).toContainText("Norte");
+  await expect(region(page, "Recorrido")).toContainText("Av. Norte 20 · Ancón, Lima, Lima");
   await expect(page.getByText("lo hace su traslado")).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Por facturar" })).toHaveCount(0);
   await region(page, "Resumen").getByRole("link", { name: "Traslado N.º 1" }).click();

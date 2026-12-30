@@ -3,8 +3,8 @@ import { normalize } from "../services/parties";
 
 /**
  * Finds what has a number and names somebody by the text that a person types: `F001-12`, `F001`, `12`, or words of a
- * name or its document. `letters`: those that its series may start with. `person`: who it names as it was when it was
- * issued, and `searchText`, as it is now.
+ * name or its document. `letters`: those that its series may start with. `name` and `docNumber`: the copies saved
+ * when it was issued. `searchText`: of the same person, as it is now.
  */
 export function matchesDocument(
   q: string | undefined,

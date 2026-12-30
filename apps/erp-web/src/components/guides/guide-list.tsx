@@ -12,7 +12,7 @@ import { DataList } from "@/components/list/data-list";
 import { StatusBadge } from "@/components/sales/status-badge";
 import { useWorkspace } from "@/components/shell/workspace";
 import { parseResponse } from "@/lib/api";
-import { formatDate } from "@/lib/dates";
+import { excelDate, formatDate } from "@/lib/dates";
 import { DOCUMENT_STATUSES, documentNumber } from "@/lib/document-status";
 import { describeGuideReason } from "@/lib/guides";
 import type { Column, ListQuery } from "@/lib/list";
@@ -82,7 +82,7 @@ const columnsOf = (branches: Readonly<Record<string, string>> | null): Column<De
     {
       header: "Fecha del traslado",
       cell: ({ transportDate }) => <span className="tabular-nums">{formatDate(transportDate)}</span>,
-      excel: ({ transportDate }) => formatDate(transportDate),
+      excel: ({ transportDate }) => excelDate(transportDate),
       width: 18,
     },
     {

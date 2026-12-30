@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeGuideReason, describeLeaving, describePlace, formatWeight } from "./guides";
+import { describeGuideReason, describeLeaving, formatWeight } from "./guides";
 
 describe("guides", () => {
   it("names the reason", () => {
@@ -12,10 +12,6 @@ describe("guides", () => {
     expect(describeGuideReason({ reason: reason("branch_transfer"), transfer: { id: "x", number: 4 } })).toBe(
       "Traslado N.º 4",
     );
-  });
-  it("writes the district of an address, and its code when it is not known", () => {
-    expect(describePlace({ address: "Jr. Obra 5", ubigeo: "150101" })).toBe("Jr. Obra 5, Lima, Lima, Lima");
-    expect(describePlace({ address: "Jr. Obra 5", ubigeo: "999999" })).toBe("Jr. Obra 5, 999999");
   });
   it("writes the weight", () => {
     expect(formatWeight({ value: "1200.500", unit: "KGM" })).toBe("1,200.5 kg");

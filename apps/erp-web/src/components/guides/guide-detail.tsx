@@ -18,15 +18,8 @@ import { formatQuantity } from "@/lib/amounts";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { documentNumber, isMoving } from "@/lib/document-status";
-import {
-  DRIVER_IDS,
-  describeGuideReason,
-  describeLeaving,
-  describePlace,
-  describeTransport,
-  formatWeight,
-} from "@/lib/guides";
-import { DOC_TYPES } from "@/lib/parties";
+import { DRIVER_IDS, describeGuideReason, describeLeaving, describeTransport, formatWeight } from "@/lib/guides";
+import { DOC_TYPES, formatAddress } from "@/lib/parties";
 import { DOCUMENT_TYPES } from "@/lib/sales-document";
 
 const LINK = "font-medium text-primary underline-offset-4 hover:underline";
@@ -71,10 +64,6 @@ function Guide({ guide }: { guide: DespatchGuide }) {
   const places = useQuery(placesQuery(api));
   const { recipient, salesDocument, transfer, transport, origin, destination } = guide;
   const leaving = describeLeaving(guide.status);
-  const nameOf = (code: string | null) => {
-    const found = code ? places.data?.branches.find((branch) => branch.establishmentCode === code) : undefined;
-    return found ? <span className="block text-muted-foreground">{found.name}</span> : null;
-  };
   return (
     <>
       <PageHeader
@@ -90,14 +79,8 @@ function Guide({ guide }: { guide: DespatchGuide }) {
           </Section>
           <Section title="Recorrido">
             <dl className="grid gap-4 text-sm sm:grid-cols-2">
-              <Block label="Sale de">
-                {describePlace(origin)}
-                {nameOf(guide.issuer.establishmentCode)}
-              </Block>
-              <Block label="Llega a">
-                {describePlace(destination)}
-                {nameOf(destination.establishmentCode)}
-              </Block>
+              <Block label="Sale de">{formatAddress(origin)}</Block>
+              <Block label="Llega a">{formatAddress(destination)}</Block>
             </dl>
           </Section>
           {guide.movesStock ? (

@@ -1,5 +1,4 @@
 import type { DespatchGuide, DespatchGuideSummary } from "@ticketya/erp-api/schemas/despatch-guides";
-import { findDistrict, formatDistrict } from "@ticketya/shared/ubigeo";
 import { formatQuantity } from "./amounts";
 import { type DocumentStatus, isInvalid } from "./document-status";
 
@@ -9,12 +8,6 @@ export const describeGuideReason = ({ reason, transfer }: Pick<DespatchGuideSumm
     return transfer ? `Traslado N.º ${transfer.number}` : "Traslado entre sucursales";
   return reason.description ?? "Otro motivo";
 };
-
-/** The address with its district, or its code when SUNAT has a newer one. */
-export function describePlace({ address, ubigeo }: { address: string; ubigeo: string }): string {
-  const district = findDistrict(ubigeo);
-  return `${address}, ${district ? formatDistrict(district) : ubigeo}`;
-}
 
 export const formatWeight = ({ value, unit }: DespatchGuide["grossWeight"]) =>
   `${formatQuantity(value)} ${unit === "KGM" ? "kg" : Number(value) === 1 ? "tonelada" : "toneladas"}`;
