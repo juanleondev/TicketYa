@@ -2,6 +2,7 @@ import { createExecutionContext } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import type { ErpService as ErpServiceContract } from "@ticketya/contracts";
 import { createDb, schema } from "@ticketya/db";
+import type { AdminMeResponse } from "@ticketya/shared";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
@@ -38,6 +39,7 @@ async function addMember(tenantId: string, role: string) {
   return person;
 }
 
+const NO_ERP = "http://localhost:3001/login?error=no-erp";
 const authorize = (client: TestClient) => client.fetch(AUTHORIZE, { redirect: "manual" });
 
 async function getCode(client: TestClient): Promise<string> {
@@ -51,6 +53,31 @@ async function signIn(client: TestClient): Promise<string> {
   if (!token) throw new Error("The code was refused");
   return token;
 }
+
+describe("POST /v1/erp/sign-out", () => {
+  const signOut = (client: TestClient, origin: string) =>
+    client.fetch("/v1/erp/sign-out", { method: "POST", headers: { Origin: origin }, redirect: "manual" });
+
+  it("ends the session open now, and can be repeated", async () => {
+    const { client, userId } = await createErpOwner();
+    for (let i = 0; i < 2; i++) {
+      const response = await signOut(client, "http://localhost:3001");
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe("http://localhost:3001/api/auth/login");
+      expect(response.headers.getSetCookie().join()).toMatch(/session_token=;.*Max-Age=0/);
+    }
+    expect(await db.select().from(schema.session).where(eq(schema.session.userId, userId))).toEqual([]);
+    expect((await client.fetch("/v1/admin/me")).status).toBe(401);
+  });
+
+  it("only from the ERP", async () => {
+    const { client } = await createErpOwner();
+    for (const origin of ["http://localhost:3000", "https://evil.test", "null", ""]) {
+      expect((await signOut(client, origin)).status).toBe(403);
+    }
+    expect((await client.fetch("/v1/admin/me")).status).toBe(200);
+  });
+});
 
 describe("GET /v1/erp/authorize", () => {
   it("sends the browser to the configured ERP with a code and its state", async () => {
@@ -84,13 +111,16 @@ describe("GET /v1/erp/authorize", () => {
     }
   });
 
-  it("answers 403 without the ERP, which is off by default", async () => {
+  it("explains it without the ERP, which is off by default", async () => {
     const onboarded = await createOnboardedOwner();
     for (const { client } of [onboarded, await createOwner(), await signUp()]) {
-      expect((await authorize(client)).status).toBe(403);
+      expect((await authorize(client)).headers.get("location")).toBe(NO_ERP);
     }
+    expect((await onboarded.client.json<AdminMeResponse>("/v1/admin/me")).erpUrl).toBeNull();
     await setErp(onboarded.tenantId, new Date());
-    expect((await authorize(onboarded.client)).status).toBe(302);
+    expect((await authorize(onboarded.client)).headers.get("location")).toContain("/api/auth/callback?code=");
+    const { erpUrl } = await onboarded.client.json<AdminMeResponse>("/v1/admin/me");
+    expect(erpUrl).toBe("http://localhost:3001/api/auth/login");
   });
 
   it("enters the business that has the ERP when the active one does not", async () => {
@@ -123,11 +153,11 @@ describe("GET /v1/erp/authorize", () => {
     expect((await current())?.getTime()).toBeGreaterThan(expiresAt.getTime());
   });
 
-  it("answers 403 to someone who left the business", async () => {
+  it("refuses someone who left the business", async () => {
     const { tenantId } = await createErpOwner();
     const person = await addMember(tenantId, "member");
     await db.delete(schema.member).where(eq(schema.member.userId, person.userId));
-    expect((await authorize(person.client)).status).toBe(403);
+    expect((await authorize(person.client)).headers.get("location")).toBe(NO_ERP);
   });
 });
 
@@ -250,6 +280,23 @@ describe("ErpService", () => {
     ]);
   });
 
+  it("lists the stores of the tenant, deactivated ones included", async () => {
+    const { client, tenantId } = await createErpOwner();
+    const { stores } = await client.json<{ stores: { id: string; name: string }[] }>("/v1/admin/stores");
+    const { store } = await client.json<{ store: { id: string } }>(
+      "/v1/admin/stores",
+      { method: "POST", json: { name: "Zona Norte", address: "Jr. Lima 1" } },
+      201,
+    );
+    await client.json(`/v1/admin/stores/${store.id}`, { method: "PATCH", json: { active: false } });
+    await createErpOwner();
+    expect(await erp.listStores(SECRET, tenantId)).toEqual([
+      ...stores.map(({ id, name }) => ({ id, name, active: true })),
+      { id: store.id, name: "Zona Norte", active: false },
+    ]);
+    expect(await erp.listStores(SECRET, "unknown")).toEqual([]);
+  });
+
   it("refuses every call without the shared secret", async () => {
     const { client, tenantId } = await createErpOwner();
     const code = await getCode(client);
@@ -259,6 +306,7 @@ describe("ErpService", () => {
         () => erp.getIdentity(secret, "x"),
         () => erp.signOut(secret, "x"),
         () => erp.listMembers(secret, tenantId),
+        () => erp.listStores(secret, tenantId),
       ]) {
         expect(await errorOf(call)).toBe("Wrong ERP_SERVICE_SECRET");
       }

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Deploys or deletes the ERP part of a pull request's preview: a Neon branch `pr-<n>` of the staging
-# project, a Hyperdrive configuration and the ticketya-erp-*-pr-<n> Workers.
+# project, a Hyperdrive configuration, a queue and the ticketya-erp-*-pr-<n> Workers.
 #
 #   preview-erp-stack.sh up <pr-number>     copy the staging database again, migrate and deploy
-#   preview-erp-stack.sh down <pr-number>   delete the Workers, the configuration and the branch
+#   preview-erp-stack.sh down <pr-number>   delete the Workers, the queue, the configuration and the branch
 #
 # Needs CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, NEON_API_KEY and NEON_PROJECT_ID; `up` also
 # GH_TOKEN and GITHUB_REPOSITORY, to find previews of closed pull requests. `up` rewrites the
@@ -61,6 +61,11 @@ hyperdrive_id() {
     jq -r --arg name "ticketya-erp-pr-$1" '.result[] | select(.name == $name) | .id'
 }
 
+queue_id() {
+  cloudflare GET "/queues?per_page=100" |
+    jq -r --arg name "ticketya-erp-sends-pr-$1" '.result[] | select(.queue_name == $name) | .queue_id'
+}
+
 # Deletes something; already gone is fine.
 remove() {
   local status=0
@@ -97,9 +102,16 @@ delete_branch() {
 # Safe to run again. The web Worker goes first, because it is bound to the API; the
 # configuration goes after the Worker that uses it.
 down() {
-  local n=$1 failed=0 id
+  local n=$1 failed=0 id queue consumer consumers
   remove cloudflare DELETE "/workers/scripts/ticketya-erp-web-pr-$n?force=true" || failed=1
+  # Cloudflare refuses to delete the consumer of a queue, and a queue bound to a Worker.
+  queue=$(queue_id "$n") || failed=1
+  if [ -n "$queue" ]; then
+    consumers=$(cloudflare GET "/queues/$queue/consumers" | jq -r '.result[].consumer_id') || failed=1
+    for consumer in $consumers; do remove cloudflare DELETE "/queues/$queue/consumers/$consumer" || failed=1; done
+  fi
   remove cloudflare DELETE "/workers/scripts/ticketya-erp-api-pr-$n?force=true" || failed=1
+  [ -z "$queue" ] || remove cloudflare DELETE "/queues/$queue" || failed=1
   if id=$(hyperdrive_id "$n"); then
     [ -z "$id" ] || remove cloudflare DELETE "/hyperdrive/configs/$id" || failed=1
   else failed=1; fi
@@ -174,6 +186,11 @@ up() {
       fail "Cloudflare did not create the Hyperdrive configuration. The Free plan allows 10 per account."
   fi
 
+  if [ -z "$(queue_id "$pr")" ]; then
+    cloudflare POST /queues "{\"queue_name\": \"ticketya-erp-sends-pr-$pr\"}" >/dev/null ||
+      fail "Cloudflare did not create the queue ticketya-erp-sends-pr-$pr."
+  fi
+
   # The API goes first: the web Worker's service binding points at it.
   for app in erp-api erp-web; do
     [ -f "$root/apps/$app/wrangler.jsonc" ] || continue
@@ -182,7 +199,10 @@ up() {
   # The ERP API binds to TicketYa's API, which must be deployed already (see preview.yml).
   password=$("$root/.github/scripts/preview-erp-secret.sh" "$pr")
   echo "::add-mask::$password"
-  jq -n --arg secret "$password" '{ERP_SERVICE_SECRET: $secret}' >"$secrets"
+  # Another secret made from that one: it encrypts what each business saves in the preview.
+  key=$(printf 'erp-secrets-key:%s' "$password" | openssl dgst -sha256 -binary | base64)
+  echo "::add-mask::$key"
+  jq -n --arg secret "$password" --arg key "$key" '{ERP_SERVICE_SECRET: $secret, ERP_SECRETS_KEY: $key}' >"$secrets"
   pnpm --filter @ticketya/erp-api run deploy:preview --secrets-file "$secrets"
   [ ! -f "$root/apps/erp-web/wrangler.jsonc" ] || pnpm --filter @ticketya/erp-web run deploy:preview
 }

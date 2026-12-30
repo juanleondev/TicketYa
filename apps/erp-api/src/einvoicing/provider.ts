@@ -84,7 +84,9 @@ export interface EInvoicingProvider {
   /** Builds and signs, without calling anyone. Throws `InvalidRequestError`. */
   prepare(request: IssueRequestInput): Promise<Payload>;
   issue(payload: Payload): Promise<SendOutcome>;
-  /** Always `unknown` for boletas and their credit notes: SUNAT only lets us look up series that start with F. */
+  /** False for boletas and their credit notes: SUNAT only lets us look up series that start with F. */
+  canLookUp(ref: Pick<DocumentRef, "series">): boolean;
+  /** Always `unknown` when it cannot be looked up. */
   getStatus(ref: DocumentRef): Promise<StatusOutcome>;
   /** Builds and signs the notice that voids documents of one day. Throws `InvalidRequestError`. */
   prepareVoid(request: VoidRequestInput): Promise<Payload>;

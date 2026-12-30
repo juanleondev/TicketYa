@@ -8,6 +8,7 @@
     "./decimal": "./src/decimal.ts",
     "./roles": "./src/roles.ts",
     "./schema": "./src/schema/index.ts",
+    "./stock": "./src/stock.ts",
     "./testing": "./src/testing.ts"
   },
   "scripts": {

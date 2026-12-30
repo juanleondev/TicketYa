@@ -1,14 +1,14 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LogOutIcon, MonitorSmartphoneIcon } from "lucide-react";
+import { ArrowUpRightIcon, LogOutIcon, MonitorSmartphoneIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Logo } from "@/components/brand/logo";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { adminApi, apiErrorStatus, parseResponse } from "@/lib/api";
 import { authClient, signOut, useSession } from "@/lib/auth-client";
@@ -184,11 +184,26 @@ export function AdminShell({ children }: { children: ReactNode }) {
               </Link>
             );
           })}
+          {/* The header has no room for it on phones. */}
+          {profile.erpUrl ? (
+            <a
+              href={profile.erpUrl}
+              className="flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground md:hidden"
+            >
+              <ArrowUpRightIcon className="size-4 shrink-0" aria-hidden />
+              Ir al ERP
+            </a>
+          ) : null}
         </nav>
         <div className="mt-auto hidden min-w-0 grid-cols-1 gap-2 border-t p-4 md:grid">
           <Button className="w-full" nativeButton={false} render={<Link href="/pos" />}>
             <MonitorSmartphoneIcon /> Abrir caja
           </Button>
+          {profile.erpUrl ? (
+            <a href={profile.erpUrl} className={cn(buttonVariants({ variant: "outline" }), "w-full")}>
+              <ArrowUpRightIcon aria-hidden /> Ir al ERP
+            </a>
+          ) : null}
           <div className="flex items-center justify-between gap-2">
             <p className="min-w-0 truncate text-muted-foreground text-xs" title={profile.user.email}>
               {profile.user.email}

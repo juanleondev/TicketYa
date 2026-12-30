@@ -1,13 +1,22 @@
 import { app } from "./app";
 import { openDb } from "./lib/db";
+import { describeError } from "./lib/errors";
 import { createRateSource } from "./lib/rate-source";
+import { enqueueSends, type SendJob } from "./lib/send-queue";
 import { loadExchangeRate } from "./services/exchange-rates";
+import { checkStock } from "./services/stock-reads";
+import { dispatchDocument, findOverdue } from "./services/sunat-sending";
 import type { Bindings } from "./types";
 
 // Compile-time check that `Bindings` matches the wrangler-generated `Env`.
 export type _BindingsMatchWrangler = Env extends Omit<
   Bindings,
-  "ERP_DEV_SESSIONS" | "ERP_LOOKUP_TOKEN" | "ERP_SERVICE_SECRET" | "ERP_SUNAT_PRODUCTION" | "TICKETYA"
+  | "ERP_DEV_SESSIONS"
+  | "ERP_LOOKUP_TOKEN"
+  | "ERP_SECRETS_KEY"
+  | "ERP_SERVICE_SECRET"
+  | "ERP_SUNAT_PRODUCTION"
+  | "TICKETYA"
 > & { TICKETYA: unknown }
   ? true
   : never;
@@ -16,12 +25,39 @@ void _bindingsMatchWrangler;
 
 export default {
   fetch: app.fetch,
-  async scheduled(_controller, env) {
+  async scheduled({ scheduledTime }, env) {
     const { db, close } = openDb(env);
     try {
-      await loadExchangeRate(db, createRateSource(env));
+      const jobs = [
+        loadExchangeRate(db, createRateSource(env)),
+        findOverdue(db).then((overdue) => enqueueSends(env, overdue)),
+      ];
+      // Once a day, in the run of 12:00 in Lima.
+      if (new Date(scheduledTime).getUTCHours() === 17) jobs.push(checkStock(db));
+      // One that fails does not stop the others. The first error marks the run as failed.
+      const failed = (await Promise.allSettled(jobs)).filter((result) => result.status === "rejected");
+      for (const { reason } of failed.slice(1)) console.error(reason);
+      if (failed[0]) throw failed[0].reason;
     } finally {
       await close();
     }
   },
-} satisfies ExportedHandler<Bindings>;
+  /** One document per message. Postgres knows its state: a message only says to look at it. */
+  async queue(batch, env) {
+    const { db, close } = openDb(env);
+    try {
+      for (const message of batch.messages) {
+        try {
+          const at = await dispatchDocument(db, env, message.body, { redelivered: message.attempts > 1 });
+          if (at) await enqueueSends(env, [message.body], at);
+          message.ack();
+        } catch (error) {
+          console.error(`Document ${message.body.documentId} could not be sent: ${describeError(error)}`);
+          message.retry({ delaySeconds: 60 });
+        }
+      }
+    } finally {
+      await close();
+    }
+  },
+} satisfies ExportedHandler<Bindings, SendJob>;

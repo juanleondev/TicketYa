@@ -1,0 +1,359 @@
+import { newId, schema } from "@ticketya/erp-db";
+import { decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
+import { isValidRuc, toLimaDateString } from "@ticketya/shared";
+import { and, eq, isNull } from "drizzle-orm";
+import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
+import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/request";
+import { fail } from "../lib/errors";
+import { splitIgv, withoutIgv } from "../lib/igv";
+import { lockRow } from "../lib/transaction";
+import type { Write } from "../lib/write";
+import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
+import type { IssueSalesDocumentRequest, IssueSalesDocumentResponse, SalesDocument } from "../schemas/sales-documents";
+import { holdActiveBranch } from "./branches";
+import { takeNumber } from "./document-series";
+import { rateForOperation } from "./exchange-rates";
+import { findIgvRate } from "./igv-rates";
+import { holdProducts } from "./products";
+import { moveStock } from "./stock";
+
+const { company, party, salesDocument, salesDocumentLine, warehouse } = schema;
+export type SalesDocumentRow = typeof salesDocument.$inferSelect;
+export type SalesDocumentLineRow = typeof salesDocumentLine.$inferSelect;
+type LineAmounts = Pick<SalesDocumentLineRow, "igvType" | "value" | "igv" | "total">;
+
+/** Above it, SUNAT wants to know who bought (R8 of docs/erp/einvoicing.md). */
+const ANONYMOUS_LIMIT = "700";
+/** Longest code SUNAT accepts in a line. */
+const MAX_CODE_LENGTH = 30;
+
+export interface IssueOptions {
+  /**
+   * When the sale was made, if it was before: a register without internet. The document has today's date.
+   * As the goods already left, nothing that changed since then stops it: the stock, a product or a branch
+   * that was deactivated, or a customer that was deleted.
+   */
+  soldAt?: Date;
+  /** False when the goods already left with something else that moved the stock, such as a despatch guide. */
+  movesStock?: boolean;
+}
+
+/**
+ * Issues a factura or a boleta: stock, number, document and lines, all or nothing. It is saved as
+ * `pending`, which is the queue of the sending. The locks follow the order in "Stock" of the README.
+ */
+export async function issueSalesDocument(
+  w: Write,
+  input: IssueSalesDocumentRequest,
+  { soldAt, movesStock = true }: IssueOptions = {},
+): Promise<IssueSalesDocumentResponse> {
+  const { tx, tenantId, userId } = w;
+  const { branchId, type, currency } = input;
+  // Before anything else, so that nobody learns from the errors what another branch has.
+  w.branches.assertCanWrite(branchId);
+  const late = soldAt !== undefined;
+
+  const products = await holdProducts(
+    tx,
+    tenantId,
+    input.lines.flatMap(({ productId }) => productId ?? []),
+    { includeInactive: !movesStock || late },
+  );
+  const customer = input.customerId ? await holdCustomer(w, input.customerId, late) : null;
+  if (type === "factura" && !(customer?.docType === "ruc" && isValidRuc(customer.docNumber))) {
+    fail(409, "Para emitir una factura el cliente debe tener un RUC válido.");
+  }
+  const place = await holdActiveBranch(w, branchId, { includeInactive: late });
+
+  const issuedAt = new Date();
+  const issueDate = toLimaDateString(issuedAt);
+  const igvRate = await findIgvRate(tx, tenantId, issueDate);
+  if (!igvRate) fail(409, "Falta la tasa de IGV de hoy. Regístrala primero.");
+  if (decimal(igvRate.percentage).eq("0")) fail(409, "La tasa de IGV de hoy es 0 %: con ella no se puede emitir.");
+  const rate = await rateForOperation(tx, tenantId, { currency, date: issueDate });
+
+  const copies = input.lines.map(({ productId, description, unit = "NIU", quantity, unitPrice }) => {
+    const row = productId ? products.get(productId) : undefined;
+    if (productId && !row) throw new Error("A product was not held");
+    const own = row
+      ? {
+          productId: row.id,
+          code: row.sku && row.sku.length <= MAX_CODE_LENGTH ? row.sku : String(row.code).padStart(6, "0"),
+          sunatCode: row.sunatCode,
+          description: description ?? row.name,
+          unitName: row.unit.name,
+          unitSunatCode: row.unit.sunatCode,
+          igvType: row.igvType,
+        }
+      : {
+          productId: null,
+          code: null,
+          sunatCode: null,
+          description: description ?? "",
+          unitName: SUNAT_UNITS[unit],
+          unitSunatCode: unit,
+          igvType: "taxed" as const,
+        };
+    return { ...own, quantity: toQuantity(quantity), unitPrice: toUnitPrice(unitPrice) };
+  });
+  const amounts = priceLines(copies, igvRate.percentage);
+  const totals = totalsOf(amounts);
+  if (!customer && currency === "USD") fail(409, "Una boleta en dólares necesita los datos del cliente.");
+  if (!customer && decimal(totals.total).gt(ANONYMOUS_LIMIT)) {
+    fail(409, `Una boleta de más de S/ ${ANONYMOUS_LIMIT} necesita los datos del cliente.`);
+  }
+
+  const id = newId();
+  const toMove = copies.flatMap(({ productId, unitSunatCode, quantity }, index) =>
+    movesStock && productId && !isServiceUnit(unitSunatCode) ? [{ productId, quantity, line: String(index + 1) }] : [],
+  );
+  let shortages: IssueSalesDocumentResponse["shortages"] = [];
+  if (toMove.length > 0) {
+    const warehouseId = await defaultWarehouse(w, branchId);
+    ({ shortages } = await moveStock(
+      w,
+      { type: "sales_document", id, occurredAt: soldAt ?? issuedAt },
+      toMove.map((line) => ({ ...line, warehouseId, reason: "sale" as const })),
+      { alreadyHappened: late },
+    ));
+  }
+
+  const { ruc, seriesId, series, number } = await takeNumber(w, branchId, type, { includeInactive: late });
+  // `takeNumber` holds the company, so this is still the one of that RUC.
+  const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
+  if (!issuer) throw new Error("The company is missing");
+  // Establishment 0000 is the fiscal address, and the copy its branch started with may be an old one.
+  const address = place.establishmentCode === "0000" && issuer.address ? issuer : place;
+
+  const [document] = await tx
+    .insert(salesDocument)
+    .values({
+      id,
+      tenantId,
+      branchId,
+      type,
+      seriesId,
+      series,
+      number,
+      issuedAt,
+      issueDate,
+      soldAt: soldAt ?? issuedAt,
+      issuedBy: userId,
+      issuerRuc: ruc,
+      issuerName: issuer.legalName,
+      issuerAddress: address.address,
+      issuerUbigeo: address.ubigeo,
+      establishmentCode: place.establishmentCode,
+      customerId: customer?.id,
+      customerDocType: customer?.docType,
+      customerDocNumber: customer?.docNumber,
+      customerName: customer?.name,
+      customerAddress: customer?.address,
+      currency,
+      exchangeRate: rate?.rate.sell,
+      igvPercentage: igvRate.percentage,
+      ...totals,
+      movesStock,
+    })
+    .returning();
+  if (!document) throw new Error("The document was not inserted");
+  const lines = await tx
+    .insert(salesDocumentLine)
+    .values(
+      copies.map((line, index) => ({
+        ...line,
+        ...(amounts[index] as LineAmounts & { unitValue: string }),
+        tenantId,
+        documentId: id,
+        position: index + 1,
+      })),
+    )
+    .returning();
+  lines.sort((a, b) => a.position - b.position);
+
+  assertSunatTakesIt(document, lines);
+  await w.audit({ action: "sales_document.created", entity: "sales_document", entityId: id, after: document });
+  return { document: toResponse(document, lines), shortages, notice: rate?.notice ?? null };
+}
+
+/** Locks the customer, whose debt may change. `late`: also one that was deleted, or stopped being one, since the sale. */
+async function holdCustomer({ tx, tenantId }: Write, id: string, late: boolean) {
+  const notFound = "Cliente no encontrado.";
+  if (late) {
+    const mine = and(eq(party.tenantId, tenantId), eq(party.id, id));
+    const [row] = await tx.select().from(party).where(mine).for("no key update");
+    return row ?? fail(404, notFound);
+  }
+  const row = await lockRow(tx, party, tenantId, id, notFound);
+  if (!row.isCustomer) fail(409, `"${row.name}" no está registrado como cliente.`);
+  return row;
+}
+
+/** The sales of a branch take their stock from here. Its branch is held, so it cannot change. */
+async function defaultWarehouse({ tx, tenantId }: Write, branchId: string): Promise<string> {
+  const [row] = await tx
+    .select({ id: warehouse.id })
+    .from(warehouse)
+    .where(
+      and(
+        eq(warehouse.tenantId, tenantId),
+        eq(warehouse.branchId, branchId),
+        eq(warehouse.isDefault, true),
+        isNull(warehouse.deletedAt),
+      ),
+    );
+  return row?.id ?? fail(409, "La sucursal no tiene un almacén principal.");
+}
+
+/** The amounts of each line. Prices have IGV; those of exempt and unaffected products have none in them. */
+function priceLines(
+  lines: Pick<SalesDocumentLineRow, "igvType" | "quantity" | "unitPrice">[],
+  percentage: string,
+): (LineAmounts & { unitValue: string })[] {
+  const totals = lines.map(({ quantity, unitPrice }) => toAmount(decimal(quantity).times(decimal(unitPrice))));
+  const taxed = totals.filter((_, index) => lines[index]?.igvType === "taxed");
+  const split = splitIgv(taxed, percentage).values();
+  return lines.map(({ igvType, unitPrice }, index) => {
+    const total = totals[index] as string;
+    const unitValue = igvType === "taxed" ? toUnitPrice(withoutIgv(unitPrice, percentage)) : unitPrice;
+    const { value, igv } = igvType === "taxed" ? (split.next().value ?? {}) : { value: total, igv: "0.00" };
+    if (!value || !igv) throw new Error("A taxed line was not split");
+    if (decimal(value).eq("0") || decimal(unitValue).eq("0")) {
+      fail(409, `El importe de la línea ${index + 1} es demasiado pequeño para un comprobante.`);
+    }
+    return { igvType, unitValue, value, igv, total };
+  });
+}
+
+function totalsOf(lines: LineAmounts[]) {
+  const valueIn = (type: LineAmounts["igvType"]) =>
+    toAmount(sum(lines.filter(({ igvType }) => igvType === type).map(({ value }) => value)));
+  return {
+    taxed: valueIn("taxed"),
+    exempt: valueIn("exempt"),
+    unaffected: valueIn("unaffected"),
+    igv: toAmount(sum(lines.map(({ igv }) => igv))),
+    total: toAmount(sum(lines.map(({ total }) => total))),
+  };
+}
+
+/** Once it has a number it must be possible to send it, so what SUNAT would refuse stops here. */
+function assertSunatTakesIt(document: SalesDocumentRow, lines: SalesDocumentLineRow[]) {
+  try {
+    parseRequest(issueRequestSchema, toIssueRequest(document, lines));
+  } catch (error) {
+    if (!(error instanceof InvalidRequestError)) throw error;
+    const [path = ""] = error.issues.map((issue) => issue.path);
+    // Only the paths: the messages could carry the customer's data.
+    console.error(`Document refused before issuing: ${error.issues.map((issue) => issue.path).join(", ")}`);
+    if (path.startsWith("customer")) {
+      fail(409, "SUNAT no aceptaría los datos de este cliente. Revisa su documento y su nombre.");
+    }
+    fail(409, "SUNAT no aceptaría este comprobante. Revisa sus líneas y los datos de tu empresa.");
+  }
+}
+
+/**
+ * What the sending needs, only from what was saved: never from the products, customers or company of
+ * today. `lines` go in the order of their position.
+ */
+export function toIssueRequest(document: SalesDocumentRow, lines: SalesDocumentLineRow[]): IssueRequestInput {
+  const { customerDocType, customerDocNumber, customerName } = document;
+  // Lima is always UTC-5: see `toLimaDateString`.
+  const issueTime = new Date(document.issuedAt.getTime() - 5 * 3_600_000).toISOString().slice(11, 19);
+  const common = {
+    issuer: {
+      ruc: document.issuerRuc,
+      legalName: document.issuerName,
+      tradeName: null,
+      address: document.issuerAddress,
+      ubigeo: document.issuerUbigeo,
+      establishmentCode: document.establishmentCode,
+    },
+    series: document.series,
+    number: document.number,
+    issueDate: document.issueDate,
+    issueTime,
+    customer:
+      customerDocType && customerDocNumber && customerName
+        ? {
+            idType: customerDocType,
+            idNumber: customerDocNumber,
+            name: customerName,
+            address: document.customerAddress,
+          }
+        : null,
+    currency: document.currency,
+    igvPercentage: document.igvPercentage,
+    lines: lines.map((line) => ({
+      code: line.code,
+      // Nobody checks yet that it is in Catalog 25, and a wrong one uses up the number (R9). Saved, not sent.
+      sunatCode: null,
+      description: line.description,
+      unit: line.unitSunatCode,
+      quantity: line.quantity,
+      igvTreatment: line.igvType,
+      unitValue: line.unitValue,
+      unitPrice: line.unitPrice,
+      discount: "0.00",
+      value: line.value,
+      igv: line.igv,
+    })),
+    totals: {
+      taxed: document.taxed,
+      exempt: document.exempt,
+      unaffected: document.unaffected,
+      free: "0.00",
+      igv: document.igv,
+      total: document.total,
+    },
+    guides: [],
+  };
+  return document.type === "factura"
+    ? { type: "factura", ...common, payment: { kind: "cash" }, detraction: null }
+    : { type: "boleta", ...common };
+}
+
+function toResponse(row: SalesDocumentRow, lines: SalesDocumentLineRow[]): SalesDocument {
+  const { id, branchId, type, series, number, status, issueDate, currency, exchangeRate, igvPercentage } = row;
+  const { taxed, exempt, unaffected, igv, total } = row;
+  const { customerId, customerDocType, customerDocNumber, customerName } = row;
+  return {
+    id,
+    branchId,
+    type,
+    series,
+    number,
+    status,
+    issuedAt: row.issuedAt.toISOString(),
+    issueDate,
+    soldAt: row.soldAt.toISOString(),
+    issuer: {
+      ruc: row.issuerRuc,
+      name: row.issuerName,
+      address: row.issuerAddress,
+      ubigeo: row.issuerUbigeo,
+      establishmentCode: row.establishmentCode,
+    },
+    customer:
+      customerId && customerDocType && customerDocNumber && customerName
+        ? {
+            id: customerId,
+            docType: customerDocType,
+            docNumber: customerDocNumber,
+            name: customerName,
+            address: row.customerAddress,
+          }
+        : null,
+    currency,
+    exchangeRate,
+    igvPercentage,
+    taxed,
+    exempt,
+    unaffected,
+    igv,
+    total,
+    needsReview: lines.some((line) => line.productId === null),
+    lines: lines.map(({ id: _i, tenantId: _t, documentId: _d, createdAt: _c, updatedAt: _u, ...line }) => line),
+  };
+}
