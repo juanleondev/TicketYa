@@ -57,7 +57,7 @@ function DataListContent<Row>({
 }: DataListProps<Row>) {
   const names = [...(search ? ["q"] : []), ...Object.keys(selects), ...(dates ? ["from", "to"] : [])];
   const source = JSON.stringify(queryKey);
-  const { filters, page, resetKey, setPage, setFilters, clearFilters } = useListState(names, source);
+  const { filters, latestFilters, page, resetKey, setPage, setFilters, clearFilters } = useListState(names, source);
   const filtered = Object.keys(filters).length > 0;
   const wrongDates = Boolean(filters.from && filters.to && filters.from > filters.to);
 
@@ -106,7 +106,8 @@ function DataListContent<Row>({
             rowKey={rowKey}
             fetchPage={fetchPage}
             filters={filters}
-            disabled={wrongDates || list.isPlaceholderData || total === 0}
+            latestFilters={latestFilters}
+            disabled={wrongDates || (total === 0 && !list.isPlaceholderData)}
           />
         </div>
       </div>
@@ -118,7 +119,8 @@ function DataListContent<Row>({
     if (wrongDates) return <EmptyState title="Revisa las fechas" description="«Desde» es posterior a «Hasta»." />;
     // Rows that could not be refreshed may be out of date: say so instead of showing them.
     if (list.isError) return <ErrorState error={list.error} onRetry={list.refetch} />;
-    if (!list.data) return <LoadingRows />;
+    // Having no rows is the answer of the previous filters, not of the ones being loaded.
+    if (!list.data || (list.isPlaceholderData && total === 0)) return <LoadingRows />;
     if (total === 0) {
       return filtered ? (
         <EmptyState title="No hay resultados" description="Prueba con otra búsqueda o quita los filtros." />

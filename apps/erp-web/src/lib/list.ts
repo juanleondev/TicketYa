@@ -33,7 +33,8 @@ export class ListExportError extends Error {}
 
 /**
  * Every row that matches the filters. Rows added meanwhile push others to the next page, so repeated
- * ones are left out; if any is missing, it fails instead of giving an incomplete file.
+ * ones are left out; with fewer rows than at the start, it fails instead of giving an incomplete
+ * file. It cannot tell when one is removed and another added further down during the export.
  */
 export async function fetchAllRows<Row>(
   fetchPage: (query: ListQuery) => Promise<ListPage<Row>>,

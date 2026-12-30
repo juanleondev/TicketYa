@@ -1,9 +1,9 @@
 const pad = (value: number) => String(value).padStart(2, "0");
 
-/** Whether it is a day of the calendar, written `YYYY-MM-DD`. */
+/** Whether it is a day of the calendar, written `YYYY-MM-DD`, between 1900 and 2100. */
 export function isIsoDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return false;
+  if (!match || value < "1900" || value > "2100-12-31") return false;
   const date = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }

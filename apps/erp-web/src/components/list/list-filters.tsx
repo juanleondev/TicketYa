@@ -13,7 +13,7 @@ const onEnter = (run: () => void) => (event: KeyboardEvent) => {
 
 // The fields own their text: `value` is only where they start. See `resetKey` in `useListState`.
 
-/** Searches a moment after the last key, or at once with Enter. */
+/** Searches a moment after the last key, or at once with Enter and on leaving the field. */
 export function SearchFilter({
   label,
   value,
@@ -49,6 +49,7 @@ export function SearchFilter({
         className="pl-8"
         value={text}
         onChange={(event) => setText(event.target.value)}
+        onBlur={search}
         onKeyDown={onEnter(search)}
       />
     </div>
@@ -107,7 +108,8 @@ export function DateFilter({
   };
   const apply = () => {
     setTouched(true);
-    if (valid) send(draft);
+    // Not a date: it stops filtering, rather than going on with a day that is not on the screen.
+    send(valid ? draft : "");
   };
   const failed = touched && !valid;
   return (
