@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { createProvider } from "../../src/einvoicing/create";
@@ -32,7 +33,8 @@ function sunat(...replies: Reply[]) {
     return new Response(reply.body ?? "<html>Error</html>", { status: reply.status });
   };
   const endpoints = { bill: "https://bill.test/", consult: "https://consult.test/" };
-  return { calls, provider: new SunatProvider(account, endpoints, { fetch: fetch as typeof globalThis.fetch }) };
+  const transport = { fetch: fetch as typeof globalThis.fetch, busyDelaysMs: [1, 1] };
+  return { calls, provider: new SunatProvider(account, endpoints, transport) };
 }
 
 const bill = (content: string) => result("sendBill", `<applicationResponse>${content}</applicationResponse>`);
@@ -116,7 +118,6 @@ describe("sendBill", () => {
     ["code it does not know", fault("0999"), { kind: "unknown", issues: [{ code: "0999" }] }],
     ["fault without code", fault("x"), { kind: "unknown", issues: [{ code: "FAULT" }] }],
     ["HTTP 429", { status: 429 }, { kind: "not_reported", retryable: true }],
-    ["HTTP 401", { status: 401 }, { kind: "account_blocked" }],
     ["HTTP 401 in a fault without code", { status: 401, body: fault("x") }, { kind: "account_blocked" }],
     ["HTTP 503", { status: 503 }, { kind: "unknown", issues: [{ code: "HTTP_503" }] }],
     ["a redirect", { status: 302 }, { kind: "unknown", issues: [{ code: "UNREADABLE" }] }],
@@ -249,6 +250,13 @@ describe("voids", () => {
     ["voided boleta", ticket("99", noticeCdr("2987")), { kind: "already_registered", what: "document" }],
     ["certificate", ticket("99", noticeCdr("2325")), { kind: "not_reported", accountProblem: true }],
     ["an error as its state", ticket("0306"), { kind: "not_reported", retryable: false }],
+    ["SUNAT is not working", ticket("0304", "No existe el archivo de schema"), { kind: "unknown" }],
+    ["no permission", ticket("0154"), { kind: "account_blocked" }],
+    [
+      "errors, written as text",
+      ticket("99", "Error en el proceso"),
+      { kind: "unknown", issues: [{ code: "99", message: "Error en el proceso" }, { code: "UNREADABLE" }] },
+    ],
     ["errors, but a CDR that accepts", ticket("99", noticeCdr("0")), { kind: "unknown", receipt: {} }],
     ["errors without a CDR", ticket("99"), { kind: "unknown" }],
     ["unknown ticket", fault("0127"), { kind: "unknown" }],
@@ -258,6 +266,59 @@ describe("voids", () => {
     expect(await provider.getVoidStatus(ref, "123")).toMatchObject(expected);
     expect(calls[0]?.url).toBe("https://bill.test/");
     expect(calls[0]?.body).toContain("<ticket>123</ticket>");
+  });
+});
+
+describe("what SUNAT's test service really answered", () => {
+  /** Copied on 2026-12-30, with invented data. */
+  const real = (name: string) => readFileSync(new URL(`./answers/${name}`, import.meta.url), "utf8");
+  const busy = () => ({ status: 401, body: real("busy.txt") });
+
+  it("accepts, without the hash of the document in its CDR", async () => {
+    const outcome = await issue(real("accepted.xml"));
+    expect(outcome).toMatchObject({
+      kind: "accepted",
+      observations: [],
+      registered: { customerId: "20000000002" },
+      receipt: { fileName: `R-${RUC}-01-F001-1.zip` },
+    });
+    const zip = outcome.kind === "accepted" && outcome.receipt?.zip;
+    const cdrText = Object.values(unzipSync(zip || new Uint8Array())).map((bytes) => strFromU8(bytes));
+    expect(cdrText.join()).toContain("ha sido aceptada");
+    expect(cdrText.join()).not.toContain("DocumentHash");
+  });
+
+  it("accepts with observations", async () => {
+    expect(await issue(real("observed.xml"))).toMatchObject({ kind: "accepted", observations: [{ code: "4093" }] });
+  });
+
+  it("rejects with a fault, not with a CDR, and HTTP 200", async () => {
+    expect(await issue({ status: 200, body: real("rejected.xml") })).toMatchObject({
+      kind: "rejected",
+      issues: [{ code: "3280", message: expect.stringContaining("El importe total del comprobante no coincide") }],
+      receipt: null,
+    });
+  });
+
+  it("says that a notice was processed, or that its ticket does not exist", async () => {
+    expect(await sunat(real("void-accepted.xml")).provider.getVoidStatus(boletaRef, "1")).toMatchObject({
+      kind: "voided",
+      receipt: { fileName: expect.stringMatching(/^R-20000000001-RC-\d{8}-\d+\.zip$/) },
+    });
+    const unknown = await sunat(real("ticket-unknown.xml")).provider.getVoidStatus(boletaRef, "999");
+    expect(unknown).toEqual({ kind: "unknown", issues: [{ code: "0127", message: "El ticket no existe" }] });
+  });
+
+  it("tries again when the gateway is busy", async () => {
+    const { provider, calls } = sunat(busy(), busy(), real("accepted.xml"));
+    expect((await provider.issue(await provider.prepare(factura()))).kind).toBe("accepted");
+    expect(new Set(calls.map(({ body }) => body)).size).toBe(1);
+  });
+
+  it("takes it for a wrong login when it lasts", async () => {
+    const { provider, calls } = sunat(busy(), busy(), busy());
+    expect(await provider.issue(await provider.prepare(factura()))).toMatchObject({ kind: "account_blocked" });
+    expect(calls).toHaveLength(3);
   });
 });
 
