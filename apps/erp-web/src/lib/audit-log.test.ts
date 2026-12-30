@@ -35,6 +35,17 @@ test("lists only the fields that changed", () => {
   ]);
 });
 
+test("shows a credit note of a supplier in words", () => {
+  const note = { purchaseId: "1", purchase: "F001-12", lines: [{ productName: "Tubo", quantity: "2.5000" }] };
+  expect(describeAction("supplier_credit_note.voided", "supplier_credit_note")).toBe(
+    "Anuló · Nota de crédito de proveedor",
+  );
+  expect(changes(null, note)).toEqual([
+    { field: "Compra", before: "—", after: "F001-12" },
+    { field: "Productos", before: "—", after: "2.5 × Tubo" },
+  ]);
+});
+
 test("says what was deleted or is back, though the row stays the same", () => {
   const row = { id: "1", percentage: "10.50", validFrom: "2027-01-01" };
   const deleted = { ...row, deletedAt: "2026-12-30T05:00:00Z" };
