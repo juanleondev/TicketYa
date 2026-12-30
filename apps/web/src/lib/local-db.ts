@@ -95,6 +95,13 @@ export interface MetaValues {
    * already counted in its `openLoans`; later ones are not yet.
    */
   bootstrapAt: string;
+  /**
+   * An admin deactivated this register: it sends what it has but must not sell.
+   * Kept here so a reload without connection, a failed sync or a token replaced
+   * meanwhile does not bring the sale screen back; only a bootstrap or a new
+   * activation clears it.
+   */
+  deactivated: true;
   /** Ticket logo cached for offline printing. */
   logo: { version: string; dataUrl: string };
   /** ISO time of the last successful sync. */

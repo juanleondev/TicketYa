@@ -1,7 +1,6 @@
 import { type Database, schema } from "@ticketya/db";
 import {
   type AdminSettings,
-  type AdminStore,
   newId,
   type OnboardingInput,
   type OnboardingResponse,
@@ -10,7 +9,7 @@ import {
   type TicketSettings,
   type UpdateSettingsInput,
 } from "@ticketya/shared";
-import { and, eq, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { fail } from "../lib/errors";
 
 const { connector, paymentMethod, register, store, tenantSettings } = schema;
@@ -79,7 +78,8 @@ export async function onboardTenant(
         address: input.address ?? null,
         phone: input.phone ?? null,
       }),
-      db.insert(store).values({ id: storeId, tenantId, name: "Tienda principal", address: input.address ?? null }),
+      // No address of its own: tickets print the business one, so editing it in Ajustes is enough.
+      db.insert(store).values({ id: storeId, tenantId, name: "Tienda principal" }),
       db.insert(register).values({ id: registerId, tenantId, storeId, name: "Caja 1", series: "NV01" }),
       ...DEFAULT_PAYMENT_METHODS.map((method, sortOrder) =>
         db.insert(paymentMethod).values({ id: newId(), tenantId, sortOrder, ...method }),
@@ -123,12 +123,4 @@ export async function setLogoKey(db: Database, tenantId: string, key: string | n
     .returning();
   if (!row) fail(404, "El negocio aún no está configurado.");
   return row;
-}
-
-export async function listStores(db: Database, tenantId: string): Promise<AdminStore[]> {
-  return db
-    .select({ id: store.id, name: store.name, address: store.address })
-    .from(store)
-    .where(and(eq(store.tenantId, tenantId), isNull(store.deletedAt)))
-    .orderBy(store.name);
 }
