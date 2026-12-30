@@ -185,16 +185,14 @@ describe("what the copy has in another way", () => {
     const { newSale, statusOf, load, deliver, tenantId } = await setUp();
     const own = and(eq(documentSeries.tenantId, tenantId), eq(documentSeries.series, "B009"));
     const [old] = await db.select().from(documentSeries).where(eq(documentSeries.tenantId, tenantId));
-    await db
-      .insert(documentSeries)
-      .values({
-        tenantId,
-        branchId: old?.branchId ?? "",
-        type: "boleta",
-        series: "B009",
-        nextNumber: 50,
-        active: false,
-      });
+    await db.insert(documentSeries).values({
+      tenantId,
+      branchId: old?.branchId ?? "",
+      type: "boleta",
+      series: "B009",
+      nextNumber: 50,
+      active: false,
+    });
     const message = newSale();
     await load(statusOf(message, { series: "B009" }));
     await deliver(message);
