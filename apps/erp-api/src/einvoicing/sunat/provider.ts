@@ -1,0 +1,147 @@
+import {
+  type DocumentRef,
+  type EInvoicingProvider,
+  InvalidRequestError,
+  type Payload,
+  parseRequest,
+  type SendOutcome,
+  type StatusOutcome,
+  type VoidOutcome,
+} from "../provider";
+import { type IssueRequestInput, issueRequestSchema, type VoidRequestInput, voidRequestSchema } from "../request";
+import { readCdr, zipPayload } from "./cdr";
+import type { SigningCertificate } from "./certificate";
+import { cdrOutcome, lookupFailure, sendFailure, UNREADABLE, voidCdrOutcome, voidFailure } from "./outcomes";
+import { textOf } from "./read-xml";
+import { sign } from "./sign";
+import { type Answer, callSunat, type SolLogin, type Transport, toBase64 } from "./soap";
+import { buildDocument, buildVoid, TYPE_CODES } from "./ubl";
+
+export type SunatAccount = { login: SolLogin; certificate: SigningCertificate };
+
+/** `consult` looks documents up. SUNAT's test service has none. */
+export type SunatEndpoints = { bill: string; consult: string | null };
+
+const TIMEOUT_MS = 30_000;
+const NO_LOOKUP = { code: "NO_LOOKUP", message: "SUNAT no permite consultar este comprobante" };
+
+/** Sends the documents of one company straight to SUNAT. Get it from `createProvider`. */
+export class SunatProvider implements EInvoicingProvider {
+  readonly boletaChannel = "individual";
+  private readonly transport: Transport;
+
+  constructor(
+    private readonly account: SunatAccount,
+    private readonly endpoints: SunatEndpoints,
+    transport: Partial<Transport> = {},
+  ) {
+    // Called on its own, as Workers ask.
+    this.transport = { fetch: (input, init) => fetch(input, init), timeoutMs: TIMEOUT_MS, ...transport };
+  }
+
+  async prepare(input: IssueRequestInput): Promise<Payload> {
+    const request = parseRequest(issueRequestSchema, input);
+    this.checkIssuer(request.issuer.ruc);
+    return sign(buildDocument(request), this.account.certificate);
+  }
+
+  async prepareVoid(input: VoidRequestInput): Promise<Payload> {
+    const request = parseRequest(voidRequestSchema, input);
+    this.checkIssuer(request.issuer.ruc);
+    return sign(buildVoid(request), this.account.certificate);
+  }
+
+  async issue(payload: Payload): Promise<SendOutcome> {
+    const answer = await this.send("sendBill", payload);
+    if (answer.kind !== "result") return sendFailure(answer);
+    const cdr = readCdr(textOf(answer.xml, "applicationResponse"), payload.fileName);
+    return cdr ? cdrOutcome(cdr, payload) : { kind: "unknown", issues: [UNREADABLE] };
+  }
+
+  async getStatus(ref: DocumentRef): Promise<StatusOutcome> {
+    const answer = await this.consult("getStatus", ref);
+    if (!answer) return { kind: "unknown", issues: [NO_LOOKUP] };
+    if (answer.kind !== "result") return lookupFailure(answer);
+    const { code, issue } = statusOf(answer.xml);
+    if (code === 3) return { kind: "voided" };
+    if (code === 11) return { kind: "not_found" };
+    if (code !== 1 && code !== 2) return { kind: "unknown", issues: [issue] };
+
+    // The state alone does not say whose document it is: the CDR may bring its hash.
+    const receipt = await this.consult("getStatusCdr", ref);
+    const cdr = receipt?.kind === "result" ? readCdr(textOf(receipt.xml, "content"), fileNameOf(ref)) : null;
+    const kind = code === 1 ? "accepted" : "rejected";
+    if (cdr) {
+      const outcome = cdrOutcome(cdr);
+      return outcome.kind === kind ? outcome : { kind: "unknown", issues: [issue, cdr.issue] };
+    }
+    if (kind === "rejected") return { kind, issues: [issue], receipt: null };
+    const registered = { total: null, customerId: null, issueDate: null, hash: null };
+    return { kind, registered, observations: [], receipt: null };
+  }
+
+  async void(payload: Payload): Promise<VoidOutcome> {
+    const answer = await this.send("sendSummary", payload);
+    if (answer.kind !== "result") return voidFailure(answer);
+    const ticket = textOf(answer.xml, "ticket");
+    return ticket ? { kind: "processing", ticket } : { kind: "unknown", issues: [UNREADABLE] };
+  }
+
+  async getVoidStatus(ref: DocumentRef, ticket?: string): Promise<VoidOutcome> {
+    if (ticket) return this.readTicket(ticket);
+    const answer = await this.consult("getStatus", ref);
+    if (!answer) return { kind: "unknown", issues: [NO_LOOKUP] };
+    if (answer.kind !== "result") return lookupFailure(answer);
+    const { code, issue } = statusOf(answer.xml);
+    if (code === 3) return { kind: "voided", receipt: null };
+    return code === 1 ? { kind: "not_found" } : { kind: "unknown", issues: [issue] };
+  }
+
+  /** What happened to a notice: 0 it was processed, 98 it is waiting, 99 it has errors. */
+  private async readTicket(ticket: string): Promise<VoidOutcome> {
+    const answer = await this.call(this.endpoints.bill, "getStatus", { ticket });
+    if (answer.kind !== "result") return lookupFailure(answer);
+    const { code, issue } = statusOf(answer.xml);
+    if (code === 98) return { kind: "processing", ticket };
+    // Without its CDR we ask again: it is the proof, and it must be kept.
+    const cdr = readCdr(textOf(answer.xml, "content"));
+    return cdr ? voidCdrOutcome(cdr) : { kind: "unknown", issues: [issue, UNREADABLE] };
+  }
+
+  private send(method: "sendBill" | "sendSummary", payload: Payload): Promise<Answer> {
+    this.checkIssuer(payload.fileName.slice(0, 11));
+    const contentFile = toBase64(zipPayload(payload));
+    return this.call(this.endpoints.bill, method, { fileName: `${payload.fileName}.zip`, contentFile });
+  }
+
+  /** Null when SUNAT has no way to look that document up. */
+  private async consult(method: "getStatus" | "getStatusCdr", ref: DocumentRef): Promise<Answer | null> {
+    this.checkIssuer(ref.issuerRuc);
+    if (!this.endpoints.consult || !ref.series.startsWith("F")) return null;
+    return this.call(this.endpoints.consult, method, {
+      rucComprobante: ref.issuerRuc,
+      tipoComprobante: TYPE_CODES[ref.type],
+      serieComprobante: ref.series,
+      numeroComprobante: String(ref.number),
+    });
+  }
+
+  private call(url: string, method: string, parameters: Record<string, string>): Promise<Answer> {
+    return callSunat(url, method, parameters, this.account.login, this.transport);
+  }
+
+  /** One company's document must never go out with another one's certificate and login. */
+  private checkIssuer(ruc: string): void {
+    if (ruc === this.account.login.ruc) return;
+    throw new InvalidRequestError([{ path: "issuer.ruc", message: "Is not the company of this account" }]);
+  }
+}
+
+const fileNameOf = (ref: DocumentRef) => `${ref.issuerRuc}-${TYPE_CODES[ref.type]}-${ref.series}-${ref.number}`;
+
+/** `code` is -1 when there is none. */
+function statusOf(xml: string) {
+  const code = textOf(xml, "statusCode") ?? "";
+  const message = textOf(xml, "statusMessage") ?? "";
+  return { code: /^\d{1,4}$/.test(code) ? Number(code) : -1, issue: { code: code || UNREADABLE.code, message } };
+}

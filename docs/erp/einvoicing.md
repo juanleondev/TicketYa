@@ -33,6 +33,11 @@ independent tools, which does not mean that SUNAT accepts them.
 - Notices for documents in dollars, and notices numbered from 50001.
 - The minimum of 3 characters for the customer's name.
 - How it answers a file it already has, for facturas and for boletas.
+- What each error code means for us (`sunat/outcomes.ts`). It comes from SUNAT's list, not from real answers.
+- That a CDR brings the hash of the document (`DocumentHash`). If it brings another value there, a document of ours
+  found by a lookup would look like someone else's.
+- The codes of the lookup service. The test service does not have it, so only production can prove them.
+- That the test service answers HTTP 401 to calls less than a second apart [unconfirmed]. We read a 401 as a wrong login.
 
 ## 1. How documents reach SUNAT
 
@@ -77,11 +82,24 @@ This is **our reading**. D3 proves it against the beta service.
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | CDR with code 0, or 4000 and above                         | `accepted`, with its observations (R5)                                                     |
 | CDR with code 2000-3999                                    | `rejected`, the number is used up (R3). In a daily summary, `not_reported` for its boletas |
-| Fault 0100-1999 about the document                         | `not_reported` (R4), except the "already registered" codes: `already_registered`           |
+| Fault about the document or its file, up to 1999           | `not_reported` (R4), except the "already registered" codes: `already_registered`           |
+| Fault 2000-3999                                            | `rejected`, without a CDR, except the "already registered" codes                           |
 | Fault about the user, password, permissions or certificate | `account_blocked`                                                                          |
-| Fault that says the service is unavailable                 | `not_reported`, retryable                                                                  |
+| Fault that says the service is unavailable, or HTTP 429    | `not_reported`, retryable                                                                  |
 | Ticket in process (98)                                     | `processing`                                                                               |
+| Ticket finished, but its CDR is missing or unreadable      | `unknown`: ask for the ticket again, because the CDR must be kept (R21)                    |
 | Timeout, cut connection, HTTP 5xx or an unreadable answer  | `unknown`: ask `getStatusCdr` before any resend, except for boletas (section 4)            |
+| A lookup that fails, whatever the code                     | `unknown` or `account_blocked`, never `not_found` nor `not_reported`                       |
+
+**Who we send to** depends on the Worker (`einvoicing/create.ts`): a fake in development and previews, SUNAT's test service
+in staging, and the real one only in production with the secret `ERP_SUNAT_PRODUCTION`. The README of the API explains it.
+
+**What the caller must check before sending**, because neither the adapter nor the fake can know it:
+
+- **Void notice (D4):** every document has the issue date that the notice says (`documentsDate`, R12), and none is in another
+  open notice.
+- **Credit note (D2, D4):** its factura is `accepted` (R14). SUNAT rejects the note otherwise, and its number is used up.
+- **Certificate:** it is valid today and carries the company's RUC. `readCertificate` gives both.
 
 - **Boletas go one by one** (`boletaChannel: "individual"`), so their deadline is 5 days (R2). The daily summary is
   only for voiding them, or as a last resort on days 6 and 7 (not built).
