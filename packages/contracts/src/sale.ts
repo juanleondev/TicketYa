@@ -125,6 +125,11 @@ export const saleVoidedV1Schema = z.object({
   /** The sale's own store, so a void that arrives first can be shown in its branch. */
   store: namedRefSchema,
   reason: z.string().min(1).max(500),
+  /**
+   * False when the sale was never sent because it is from before the ERP: the
+   * ERP then voids the document it issued for it, without waiting for the sale.
+   */
+  saleWasSent: z.boolean(),
   voidedBy: namedRefSchema.nullable(),
   voidedAt: timestampSchema,
 });

@@ -233,6 +233,7 @@ export const samples = {
       number: 123,
       store: { id: CENTRO.storeId, name: "Tienda Centro" },
       reason: "El cliente devolvió la compra",
+      saleWasSent: true,
       voidedBy: { id: "admin-1", name: "Administradora de prueba" },
       voidedAt: "2026-12-03T16:00:00.000Z",
     },
