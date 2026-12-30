@@ -13,6 +13,7 @@ import { igvRateRoutes } from "./routes/igv-rates";
 import { meRoutes } from "./routes/me";
 import { partyRoutes } from "./routes/parties";
 import { brandRoutes, productFamilyRoutes, productGroupRoutes, unitRoutes } from "./routes/product-catalogs";
+import { productRoutes } from "./routes/products";
 import { warehouseRoutes } from "./routes/warehouses";
 import type { AppEnv } from "./types";
 
@@ -34,6 +35,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/parties", partyRoutes)
   .route("/v1/product-families", productFamilyRoutes)
   .route("/v1/product-groups", productGroupRoutes)
+  .route("/v1/products", productRoutes)
   .route("/v1/units", unitRoutes)
   .route("/v1/warehouses", warehouseRoutes);
 

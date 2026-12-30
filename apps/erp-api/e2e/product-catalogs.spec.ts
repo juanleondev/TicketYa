@@ -225,7 +225,7 @@ test.describe("families and groups", () => {
     const group = await add(owner, LISTS[1], { familyId: family.id, name: "PVC" });
     expect(await errorOf(await owner.delete(`${FAMILY}/${family.id}`))).toEqual([
       409,
-      "No puedes eliminar la familia porque tiene grupos.",
+      "No puedes eliminar la familia porque tiene grupos o productos.",
     ]);
     expect((await owner.delete(`${GROUP}/${group.id}`)).status()).toBe(200);
     expect((await owner.delete(`${FAMILY}/${family.id}`)).status()).toBe(200);

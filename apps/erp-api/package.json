@@ -22,6 +22,7 @@
   "dependencies": {
     "@hono/zod-validator": "^0.9.1",
     "@ticketya/erp-db": "workspace:*",
+    "@ticketya/search": "workspace:*",
     "@ticketya/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
