@@ -5,6 +5,8 @@ const NO_SOFT_DELETE: Record<string, string> = {
   idempotency_key: "written and completed inside one transaction, then never touched",
   sales_document: "never deleted: it is voided or credited, and a trigger freezes it",
   stock_balance: "the sum of its movements, which are a ledger",
+  stock_count: "it is cancelled, never deleted: it may have moved stock",
+  stock_count_line: "part of its count, and cleared by setting its quantity to null",
   stock_transfer: "it is cancelled, never deleted: it moved stock",
   stock_transfer_line: "part of its transfer, which is never deleted",
 };

@@ -12,6 +12,8 @@ export * from "./product";
 export * from "./product-catalogs";
 export * from "./sales-document";
 export * from "./stock";
+export * from "./stock-adjustment";
+export * from "./stock-count";
 export * from "./stock-transfer";
 export * from "./sunat-account";
 export * from "./user-access";

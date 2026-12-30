@@ -32,6 +32,10 @@ const onConflict = conflicts({
 /** How people see the internal code. */
 export const paddedCode = (code: number) => String(code).padStart(6, "0");
 
+/** For the audit log, short: people search in it and export it to Excel, and a document can have 500 lines. */
+export const describeLine = ({ code, quantity }: { code: number; quantity: string }) =>
+  `${paddedCode(code)}: ${decimal(quantity).toFixed()}`;
+
 /** A code without separators or accents. Not `normalizeText`, which rewrites fractions and units. */
 const joinCode = (code: string) =>
   code

@@ -87,6 +87,13 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/stock`                 | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                |
 | GET    | `/api/v1/stock/:id`             | all        | The same of one product, by its id, also if it was deleted.                                                                      |
 | GET    | `/api/v1/stock/movements`       | all        | Newest first. `productId`, `branchId`, `warehouseId`, `from`, `to`. Only of the branches they read.                              |
+| GET    | `/api/v1/stock-adjustments`     | all        | Only of the branches they read. Filter `branchId`. Also `/:id`, with its lines.                                                  |
+| POST   | `/api/v1/stock-adjustments`     | warehouse  | Needs `Idempotency-Key`, a `reason` and signed quantities. Never changed: correct it with the opposite one.                      |
+| GET    | `/api/v1/stock-counts`          | all        | Only of the branches they read. Filters `branchId` and `status`. `/:id` says how many are pending and differ.                    |
+| GET    | `/api/v1/stock-counts/:id/lines` | all        | The products, with what was counted and expected. Filters `q` and `state`.                                                       |
+| POST   | `/api/v1/stock-counts`          | warehouse  | Starts one, of a warehouse or of a `familyId` in it. Needs `Idempotency-Key`.                                                    |
+| PUT    | `/api/v1/stock-counts/:id/lines` | warehouse  | What was counted, 500 products at most each time. `quantity: null` clears it. Moves no stock.                                    |
+| POST   | `…/:id/apply`, `…/:id/cancel`   | warehouse  | Puts the differences in the stock, or gives up with a `reason`. 409 once it is closed.                                           |
 | GET    | `/api/v1/stock-transfers`       | branches   | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.                     |
 | GET    | `/api/v1/stock-transfers/:id`   | branches   | With its lines: what was sent and what arrived.                                                                                  |
 | POST   | `/api/v1/stock-transfers`       | warehouse  | Sends. Needs `Idempotency-Key` and to work in the branch it leaves. Answers `shortages` too.                                     |
@@ -279,6 +286,16 @@ in transit is the sum of the lines of those transfers. Receiving puts in the sec
 transfer alone never changes the total of the company, transit included, and what was lost stays in sight. Whoever
 sends works in the first branch and whoever receives in the second: neither needs access to the other. A warehouse
 with a transfer on the road, from it or to it, cannot be deactivated.
+
+**Adjustments** (`src/services/stock-adjustments.ts`) are a ledger: one moves the stock when it is created and is
+never changed.
+
+**Counts** (`src/services/stock-counts.ts`) stop nobody from selling. Each product is compared with the stock at the
+moment it was counted (`countedAt`): the balance of now without what moved after that. So a sale
+during the count, before or after reaching the product, is not a difference. Only the differences enter the stock
+(`count`), when the count is applied; what nobody counted stays as it is. The same goods cannot be in two open counts
+of a warehouse. **Sync the registers before applying**: a sale made offline before counting that arrives after the
+count was applied takes its goods out twice, because the count had already missed them.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.

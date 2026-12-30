@@ -14,6 +14,8 @@ export const ENTITIES: Record<string, string> = {
   party: "Cliente o proveedor",
   party_address: "Dirección de entrega",
   product: "Producto",
+  stock_adjustment: "Ajuste de stock",
+  stock_count: "Conteo",
   stock_transfer: "Traslado",
   product_family: "Familia",
   product_group: "Grupo",
@@ -32,6 +34,9 @@ const VERBS: Record<string, string> = {
   sent: "Envió",
   received: "Recibió",
   cancelled: "Anuló",
+  started: "Empezó",
+  counted: "Contó",
+  applied: "Aplicó",
   reloaded: "Volvió a cargar",
 };
 
@@ -128,6 +133,16 @@ const FIELDS: Record<string, string> = {
   cancelledBy: "Anuló",
   cancelReason: "Motivo de la anulación",
   lines: "Productos",
+  warehouseId: "Almacén",
+  branchId: "Sucursal",
+  reason: "Motivo",
+  createdBy: "Registró",
+  startedAt: "Empezado",
+  startedBy: "Empezó",
+  appliedAt: "Aplicado",
+  appliedBy: "Aplicó",
+  counted: "Productos contados",
+  different: "Con diferencias",
 };
 
 /** `allBranches` says the same as `branches`. */
@@ -155,7 +170,7 @@ function text(field: string, value: unknown, branchNames: BranchNames): string {
   if (field === "roles" && Array.isArray(value)) return describeRoles(value) || "—";
   if (field === "branches" && value === "all") return "Todas";
   if (field === "branches" && Array.isArray(value)) return value.map((id) => branchNames[id] ?? id).join(", ") || "—";
-  if (/BranchId$/.test(field) && typeof value === "string") return branchNames[value] ?? value;
+  if (/^branchId$|BranchId$/.test(field) && typeof value === "string") return branchNames[value] ?? value;
   if (field === "lines" && Array.isArray(value) && value.every((item) => typeof item === "string"))
     return value.join(", ") || "—";
   if (value === null || value === undefined || value === "") return "—";
