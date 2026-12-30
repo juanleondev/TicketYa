@@ -194,6 +194,35 @@ the whole business: they pass `systemBranches()`.
 - The cost only goes to `COST_ROLES`. A new answer with products must build them with `getProduct` or
   `listProducts`, or leave the cost out.
 
+### Stock
+
+`src/services/stock.ts` is the only code that writes `stock_movement` (a ledger) and `stock_balance`
+(their sum, saved with them); a test checks it. For purchases, sales, transfers, adjustments and counts:
+
+```ts
+const { shortages } = await moveStock(w, { type: "sales_document", id }, [
+  { line: "1", productId, warehouseId, reason: "sale", quantity: "2" },
+]);
+await reverseStock(w, { type: "sales_document", id }); // when it is voided
+```
+
+- **Order of the locks**, the same everywhere so that nobody blocks anybody: the document being changed,
+  its customer or supplier, products (`holdProducts`), warehouses with their branch, balances, and last the
+  number (`takeNumber`). `moveStock` and `reverseStock` take products, warehouses and balances in that order.
+  Call one of them, once, with all the lines. A purchase holds its products with
+  `lock: "no key update"` before, because it also changes their cost.
+- **The quantity is positive** and the reason says if it goes in or out. Only `adjustment` and `count` may
+  be negative.
+- **A line moves stock once**: the second time answers 409, and so does undoing a document twice. A
+  partial return is not a reversal but a document of its own, with `sale_return` or `purchase_return` and the
+  cost of the original movement. The database does not know how much was already returned: its area checks it.
+- **Below zero** is allowed with a warning (`shortages`) unless the company turned `allowNegativeStock`
+  off: then it answers 409. Counts, reversals and `alreadyHappened` (register sales) are never refused.
+- A sale takes stock from the default warehouse of its own branch, never from another branch.
+- A movement keeps a copy of the unit and the cost. The cost only goes to `COST_ROLES`.
+- A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/schema/stock.ts`); it needs
+  no migration.
+
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
 

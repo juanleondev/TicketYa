@@ -5,7 +5,14 @@ const PATH = "/api/v1/company";
 
 test("the owner creates, reads and updates the company", async ({ newClient }) => {
   const { owner, company } = await createCompany(newClient);
-  expect(company).toEqual({ id: expect.any(String), ...COMPANY, address: null, ubigeo: null, logoId: null });
+  expect(company).toEqual({
+    id: expect.any(String),
+    ...COMPANY,
+    address: null,
+    ubigeo: null,
+    allowNegativeStock: true,
+    logoId: null,
+  });
   expect(await (await owner.get(PATH)).json()).toEqual({ company });
 
   const updated = await owner.patch(PATH, { data: { legalName: "  Ferretería Nueva S.A.C.  " } });
@@ -14,6 +21,10 @@ test("the owner creates, reads and updates the company", async ({ newClient }) =
 
   const place = { address: "Av. Grau 123", ubigeo: "150101" };
   expect((await (await owner.patch(PATH, { data: place })).json()).company).toMatchObject(place);
+  // Selling without stock is allowed until the owner says otherwise.
+  const strict = await owner.patch(PATH, { data: { allowNegativeStock: false } });
+  expect((await strict.json()).company).toMatchObject({ allowNegativeStock: false });
+  expect((await owner.patch(PATH, { data: { allowNegativeStock: null } })).status()).toBe(400);
   const cleared = await owner.patch(PATH, { data: { address: null } });
   expect((await cleared.json()).company).toMatchObject({ address: null, ubigeo: "150101" });
 });

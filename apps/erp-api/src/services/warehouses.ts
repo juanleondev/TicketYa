@@ -1,12 +1,12 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import type { BranchListQuery } from "../schemas/fields";
 import type { CreateWarehouseRequest, UpdateWarehouseRequest, WarehouseResponse } from "../schemas/warehouses";
 
-const { branch, warehouse } = schema;
+const { branch, stockBalance, warehouse } = schema;
 type Warehouse = typeof warehouse.$inferSelect;
 
 export const WAREHOUSE_NOT_FOUND = "Almacén no encontrado.";
@@ -18,7 +18,19 @@ const onConflict = conflicts({ warehouse_name_idx: "Esta sucursal ya tiene un al
  * warehouse of a branch that is being deactivated. See `branchBlockers`.
  */
 export type WarehouseBlocker = (tx: Transaction, tenantId: string, warehouseId: string) => Promise<string | null>;
-export const warehouseBlockers: WarehouseBlocker[] = [];
+export const warehouseBlockers: WarehouseBlocker[] = [
+  async (tx, tenantId, id) => {
+    const [found] = await tx
+      .select({ name: warehouse.name })
+      .from(stockBalance)
+      .innerJoin(warehouse, and(eq(warehouse.tenantId, tenantId), eq(warehouse.id, stockBalance.warehouseId)))
+      .where(and(eq(stockBalance.tenantId, tenantId), eq(warehouse.id, id), ne(stockBalance.quantity, "0")))
+      .limit(1);
+    return found
+      ? `El almacén "${found.name}" todavía tiene stock. Trasládalo o ajústalo a cero antes de desactivarlo.`
+      : null;
+  },
+];
 
 export async function assertWarehouseCanClose(tx: Transaction, tenantId: string, id: string) {
   for (const blocker of warehouseBlockers) {

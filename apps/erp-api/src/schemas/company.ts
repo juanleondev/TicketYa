@@ -8,9 +8,15 @@ const companyFields = z.object({
   /** Fiscal address. */
   address: optionalText(300),
   ubigeo: ubigeoSchema.nullable(),
+  /** Sell without stock, with a warning, or refuse it. */
+  allowNegativeStock: z.boolean(),
 });
 
-export const createCompanyRequestSchema = companyFields.partial({ address: true, ubigeo: true });
+export const createCompanyRequestSchema = companyFields.partial({
+  address: true,
+  ubigeo: true,
+  allowNegativeStock: true,
+});
 export type CreateCompanyRequest = z.infer<typeof createCompanyRequestSchema>;
 
 export const updateCompanyRequestSchema = changesOf(companyFields);
