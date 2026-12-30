@@ -80,8 +80,13 @@ jobs:
           if-no-files-found: ignore
 
   erp-web-e2e:
-    name: ERP screens
+    name: ERP screens (${{ matrix.project }})
     runs-on: ubuntu-latest
+    # Both together no longer fit in the time limit.
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [desktop, tablet]
     timeout-minutes: 20
     services: *postgres
     steps:
@@ -98,14 +103,14 @@ jobs:
         run: |
           affected=$(.github/scripts/affected.sh "$BASE_SHA" erp-web web api .github/workflows/checks.yml)
           echo "erp=$affected" >>"$GITHUB_OUTPUT"
-      - name: Screens on desktop and tablet, with the real API
+      - name: Screens, with the real API
         if: steps.changes.outputs.erp == 'true'
         run: |
           pnpm --filter @ticketya/erp-web exec playwright install --with-deps --only-shell chromium
-          pnpm --filter @ticketya/erp-web run test:e2e
+          pnpm --filter @ticketya/erp-web run test:e2e --project=${{ matrix.project }}
       - uses: actions/upload-artifact@v6
         if: failure() && steps.changes.outputs.erp == 'true'
         with:
-          name: erp-web-e2e-report
+          name: erp-web-e2e-report-${{ matrix.project }}
           path: apps/erp-web/playwright-report
           if-no-files-found: ignore
