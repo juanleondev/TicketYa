@@ -1,11 +1,32 @@
-import { isoDateTimeSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
+import { isoDateTimeSchema, limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
 
-export const auditLogQuerySchema = pageQuerySchema.extend({
+// Postgres and our time helpers fail with the first and last years of the calendar.
+const daySchema = limaDateSchema.refine((day) => day >= "1900" && day <= "2100-12-31");
+
+/** Fields that say nothing to the user: the screen does not show them, nor does `q` look in them. */
+export const AUDIT_HIDDEN_FIELDS = ["id", "tenantId", "createdAt", "updatedAt", "deletedAt", "deletedBy", "searchText"];
+
+const filtersSchema = pageQuerySchema.extend({
   entity: z.string().min(1).optional(),
   entityId: z.string().min(1).optional(),
+  /** Lima days, both included. */
+  from: daySchema.optional(),
+  to: daySchema.optional(),
 });
-export type AuditLogQuery = z.infer<typeof auditLogQuerySchema>;
+const inOrder = ({ from, to }: { from?: string; to?: string }) => !from || !to || from <= to;
+
+export const auditLogQuerySchema = filtersSchema.refine(inOrder, { path: ["to"] });
+
+/** Sent in the body, never in the URL: Cloudflare logs URLs, and names and documents are personal data. */
+export const searchAuditLogRequestSchema = filtersSchema
+  .extend({
+    /** Text in the values before or after the change. */
+    q: z.string().trim().min(1).max(100).optional(),
+  })
+  .refine(inOrder, { path: ["to"] });
+/** Both ways of asking: only a search has `q`. */
+export type AuditLogQuery = z.infer<typeof searchAuditLogRequestSchema>;
 
 export const auditLogResponseSchema = pageInfoSchema.extend({
   entries: z.array(

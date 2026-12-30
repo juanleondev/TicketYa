@@ -1,7 +1,4 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import type { APIRequestContext, APIResponse, FullConfig } from "@playwright/test";
 import { test as base, COMPANY, expect } from "./helpers";
 
@@ -42,22 +39,23 @@ export async function signIn(person: Person): Promise<void> {
   expect(location(done).href).toBe(`${ERP_APP}/`);
 }
 
-/** TicketYa has no endpoint for these, on purpose: they are done in its database. */
+/** `database_id` of the local D1 in apps/api/wrangler.jsonc. */
+const TICKETYA_DB = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * TicketYa has no endpoint for these, on purpose: they are done in its database, through the local
+ * explorer of its own `wrangler dev`. Any other process that writes to the file, as
+ * `wrangler d1 execute` does, makes the running Worker fail with SQLITE_BUSY from time to time.
+ */
 export async function ticketyaSql(config: FullConfig, sql: string): Promise<void> {
-  const args = ["exec", "wrangler", "d1", "execute", "DB", "--local", "--persist-to", config.metadata.ticketyaState];
-  const cwd = fileURLToPath(new URL("../../api", import.meta.url));
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await promisify(execFile)("pnpm", [...args, "--command", sql], {
-        cwd,
-        env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
-      });
-      return;
-    } catch (error) {
-      // The running Worker or another test was writing: nothing was done.
-      if (attempt === 5 || !String(error).includes("SQLITE_BUSY")) throw error;
-    }
-  }
+  const url = `${config.metadata.ticketyaUrl}/cdn-cgi/local/explorer/api/d1/database/${TICKETYA_DB}/raw`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sql }),
+  });
+  const text = await response.text();
+  if (!response.ok || JSON.parse(text).success !== true) throw new Error(`${response.status}: ${text}`);
 }
 
 interface Fixtures {

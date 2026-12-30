@@ -40,7 +40,6 @@ export default defineConfig({
   metadata: {
     productionUrl: `http://127.0.0.1:${PRODUCTION_PORT}`,
     ticketyaUrl: `http://127.0.0.1:${TICKETYA_PORT}`,
-    ticketyaState: `${ticketyaDirectory}/${TICKETYA_STATE}`,
   },
   webServer: [
     {

@@ -241,7 +241,7 @@ logged and never fail the sync.
 ## Excel export
 
 `POST /api/v1/admin/exports` builds an `.xlsx` synchronously in the API Worker
-(`apps/api/src/lib/xlsx.ts`, a minimal writer on top of fflate), with the
+(`packages/shared/src/xlsx.ts`, a minimal writer on top of fflate), with the
 sheets **Notas** (sale notes), **Ítems**, **Pagos** (payments) and **Movimientos**
 (cash movements), plus **Resumen** (totals per store) for businesses with
 several stores, with Spanish headers and Lima dates. The file is stored in R2 under

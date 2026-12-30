@@ -72,7 +72,8 @@ answer is 409 and nothing is read or saved.
 | PATCH  | `/api/v1/parties/:id`           | all        | Partial; the document changes with `document`. `isSupplier: true` makes a customer a supplier too.             |
 | DELETE | `/api/v1/parties/:id`           | accountant | Soft delete. 409 once it has operations.                                                                       |
 | POST   | `/api/v1/parties/:id/addresses` | all        | Needs `Idempotency-Key`. `PATCH` and `DELETE` on `/:addressId`.                                                |
-| GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity` and `entityId`; `page` and `pageSize`.                                          |
+| GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.           |
+| POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                            |
 | GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles here. `isTenantOwner` ones cannot be changed.             |
 | PUT    | `/api/v1/users/:userId/roles`   | owner      | Replaces the roles; an empty list takes the access away. 404 before the company exists.                        |
 
