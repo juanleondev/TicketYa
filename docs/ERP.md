@@ -116,7 +116,8 @@ Rules:
 | Receipt of a message                            | Both ways      | Straight to the queue                                                                                                                      |
 
 - Every message has an id, a type, a version, the tenant and a time. A message
-  built from an outbox row uses the row's id, so sending it again keeps the id.
+  built from an outbox row uses the row's id, so sending it again keeps the id
+  and the time, which is when it happened, never when it is sent.
 - Build messages with `createMessage` and read them with `parseMessage`, both from
   `@ticketya/contracts`. An unknown type or version means that the sender was deployed
   first: keep the message and try again, do not discard it. Tests of both products use
@@ -127,11 +128,12 @@ Rules:
 - **One live document at most per sale note.** A new one may only replace one that SUNAT
   rejected, that missed its deadline, or that was voided or fully credited only to correct it while
   the sale stands; that void or credit note reverses neither stock nor debt. It takes over the old
-  one's debt and payments and does not move stock again. Which cases allow it is decided in
+  one's debt and payments and does not move stock again; if quantities or amounts differ, only
+  the difference moves. Which cases allow it is decided in
   `docs/erp/einvoicing.md`.
 - **Each effect of a sale is recorded once.** Goods move with the first of the sale, the guide
-  or the document. Debt and payments come from the sale or, without one, from the document;
-  never from a guide.
+  or the document. Debt and payments come from the sale note or, for a document that has none,
+  from the document; never from a guide. A document that names a sale note waits for it.
 - A void or a link that arrives before its sale is kept and applied when the sale arrives.
 - **Older news never replaces newer.** Two different messages about the same thing can
   arrive in the wrong order: a document accepted, then pending; a free-text item linked to
@@ -207,26 +209,23 @@ These rules apply to every ERP pull request.
 - Foreign keys are `on delete restrict`, never `cascade`.
 - Unique keys of entities that can be soft-deleted are partial
   (`where deleted_at is null`), with two exceptions that are unique forever: series
-  and numbers of the documents **we** issue, which are never reused, and keys a foreign key points to, such as
-  `(tenant_id, id)`, because Postgres does not accept a partial index there.
+  and numbers of the documents **we** issue, which are never reused, and keys a foreign key
+  points to, such as `(tenant_id, id)`, because Postgres does not accept a partial index there.
 - Voiding adds a reversing record. It never changes or removes the original.
 - Migrations never drop a column or table that holds data.
 - Tests create their own database and drop it, instead of deleting rows.
 - TicketYa code touched for the ERP does not add hard deletes of business data.
 - Our own daily backup, with a restore test, does not depend on the Neon plan.
-- **Restoring a backup is more than loading it.** The backup task (A8) writes and tests the
-  steps, in this order and with the ERP closed to users and messages until the third is done:
-  The same steps apply when Neon's own history is used to go back in time.
-  1. Raise series, status revisions and catalog versions above the highest value known to the
-     PSE or TicketYa, leaving a gap for numbers typed in the ERP that neither knows.
-  2. Bring back from the PSE, and from TicketYa's copies, the documents issued since the
-     backup: facturas, boletas, credit notes, voids and guides, by series and number. The sale
-     note id attaches the register's ones to their sale, so that none gets a second document.
-  3. Tell users from what time their own work has to be entered again, with the list of
-     recovered documents, which must not be issued again.
-  4. TicketYa sends again every row that was not confirmed before the backup was taken,
-     except those the rules above leave out: sales from before the ERP was enabled and their
-     rows.
+- **Restoring a backup is more than loading it**, also when Neon's own history is used to go
+  back in time. The backup task (A8) designs and tests the procedure, which must guarantee:
+  - Users get in only when it is finished.
+  - No document number is used twice, and no sale gets a second document, debt or stock
+    movement.
+  - Every sale, void and link the ERP had confirmed since the backup **started** is received
+    again.
+  - Every document issued since then that the PSE or TicketYa knows is back, with its effects.
+  - Status revisions and catalog versions never go back, or TicketYa would ignore the news.
+  - Users know from what time to enter their own work again, and which documents not to.
 - **Known limit for the owner to accept:** a daily backup can lose up to a day of what is
   typed only in the ERP, such as purchases, payments and counts. Neon's own history (6 hours
   on Free) is tried first. Losing less needs more frequent copies or a paid plan.
