@@ -126,6 +126,10 @@ it("chooseDocument gives back what was typed for each document", () => {
   const back = chooseDocument({ ...factura, customer: company }, "none", ana);
   expect(back.customer).toEqual(fixed.customer);
   expect(chooseDocument(back, "factura", ana).customer).toEqual(company);
+  // A company typed later replaces the one set aside.
+  const other = customer("ruc", "20131312955", "Otra Prueba");
+  const kept = chooseDocument({ ...back, document: "boleta", customer: other }, "factura", ana);
+  expect(chooseDocument(kept, "boleta", ana).customer).toEqual(other);
 });
 
 it("hasFreeLine finds a line that ends at zero", () => {

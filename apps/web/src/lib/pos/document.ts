@@ -62,7 +62,11 @@ export function chooseDocument(
   const fromFactura = document !== "factura" && request.document === "factura" && aside !== null;
   if (toFactura || fromFactura)
     return { document, customer: customerFor(document, aside ?? cartCustomer), aside: current };
-  return { document, customer: customerFor(document, current ?? cartCustomer), aside };
+  return {
+    document,
+    customer: customerFor(document, current ?? cartCustomer),
+    aside: document === "factura" ? null : aside,
+  };
 }
 
 export interface DocumentCheck {

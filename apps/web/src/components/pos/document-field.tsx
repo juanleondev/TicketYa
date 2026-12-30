@@ -43,7 +43,14 @@ export function DocumentField({
   const nameError = showErrors ? check?.name : null;
 
   return (
-    <fieldset ref={ref} className="grid gap-3 rounded-lg border p-3">
+    <fieldset
+      ref={ref}
+      className="grid gap-3 rounded-lg border p-3"
+      // The payment comes after these fields: Enter here (typed, or sent by a barcode scanner) must not charge.
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault();
+      }}
+    >
       <legend className="px-1 font-medium text-sm">¿Qué documento pide el cliente?</legend>
       <div className="grid grid-cols-3 gap-2">
         {DOCUMENT_CHOICES.map((choice) => (
@@ -57,10 +64,6 @@ export function DocumentField({
               className="sr-only"
               value={choice.value}
               checked={document === choice.value}
-              // The dialog opens with the focus here: a barcode scanner ends with Enter, and must not charge.
-              onKeyDown={(event) => {
-                if (event.key === "Enter") event.preventDefault();
-              }}
               onChange={() => onChange(chooseDocument(request, choice.value, customer))}
             />
             {choice.label}
@@ -70,7 +73,9 @@ export function DocumentField({
       {document !== "none" && (
         <>
           {needsCustomer(document, total) ? null : (
-            <p className="text-muted-foreground text-sm">Los datos del cliente son opcionales hasta S/ 700.</p>
+            <p className="text-muted-foreground text-sm">
+              Los datos del cliente son opcionales hasta S/ 700. Para que salga su nombre, ingresa también su documento.
+            </p>
           )}
           <CustomerFields
             idPrefix="document-customer"

@@ -58,6 +58,10 @@ test("a seller asks for a boleta or a factura, also offline, and the admin sees 
   await expect(payment.getByLabel("Número")).toBeFocused();
   await payment.getByLabel("Número").fill("45678912");
   await payment.getByLabel("Nombre o razón social").fill("Ana Ruiz");
+  // Enter must not charge: the payment has not been looked at yet.
+  await payment.getByLabel("Nombre o razón social").press("Enter");
+  await expect(payment.getByRole("button", { name: "Emitir nota de venta" })).toBeEnabled();
+  await expect(page.getByText("Nota NV01-00000002 emitida")).toHaveCount(0);
   await issue();
   await expect(page.getByText("Nota NV01-00000002 emitida")).toBeVisible();
 
