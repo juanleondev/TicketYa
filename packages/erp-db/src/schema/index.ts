@@ -6,3 +6,4 @@ export * from "./company-logo";
 export * from "./document-series";
 export * from "./idempotency";
 export * from "./igv-rate";
+export * from "./party";
