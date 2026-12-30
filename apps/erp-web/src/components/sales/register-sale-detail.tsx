@@ -230,8 +230,10 @@ function WhatIsLeft({ sale }: { sale: RegisterSale }) {
         {sale.status === "void_pending" ? (
           <>
             <p>
-              Su comprobante sigue siendo válido, así que su mercadería todavía no vuelve al stock. Vuelve sola cuando
-              SUNAT acepte su nota de crédito.
+              {sale.document?.status === "accepted"
+                ? "Su comprobante sigue siendo válido en SUNAT, así que su mercadería todavía no vuelve al stock."
+                : "Su comprobante todavía no termina en SUNAT, así que su mercadería no vuelve al stock."}{" "}
+              Vuelve sola cuando termine la anulación.
             </p>
             {sale.documentProblem ? (
               <p className="font-medium">{sale.documentProblem.message}</p>

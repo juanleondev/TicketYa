@@ -105,8 +105,10 @@ export function toSaleDocument(status: DocumentStatusV1 | undefined): SaleDocume
   const { type, series, number, state, reason } = status.document;
   return {
     ...{ type, series, number, state },
-    reason: reason ?? status.void?.reason ?? null,
+    // The one of a pending void apart: the document may have its own, which is not to be solved any more.
+    reason: reason ?? (status.void?.state === "rejected" ? status.void.reason : null),
     void: status.void?.state ?? null,
+    voidReason: status.void?.state === "pending" ? status.void.reason : null,
     creditNotes: status.creditNotes.flatMap((note) =>
       note.state !== "rejected" && note.series !== null && note.number !== null
         ? [{ series: note.series, number: note.number, amount: note.amount, state: note.state }]

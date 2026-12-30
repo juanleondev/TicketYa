@@ -60,6 +60,8 @@ export const saleDocumentSchema = z.object({
   reason: z.string().nullable(),
   /** Where the void of its sale is. Null: the ERP knows of none. */
   void: z.enum(["pending", "accepted", "rejected"]).nullable(),
+  /** What a pending void needs from someone in the ERP, in Spanish. Null while it goes on by itself. */
+  voidReason: z.string().nullable(),
   /** Credit notes that SUNAT did not reject. */
   creditNotes: z.array(
     z.object({
