@@ -2,11 +2,13 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
 /** An answer we wrote ourselves; Hono throws `HTTPException`s of its own, in English. */
-class ApiError extends HTTPException {}
+class ApiError extends HTTPException {
+  details?: object;
+}
 
-/** Throws a JSON `{ error }` response; messages users may see are in Spanish. */
-export function fail(status: 400 | 401 | 403 | 404 | 409 | 412 | 422 | 503, message: string): never {
-  throw new ApiError(status, { message });
+/** Throws a JSON `{ error }` response; messages users may see are in Spanish. `details` go beside it, for the screen. */
+export function fail(status: 400 | 401 | 403 | 404 | 409 | 412 | 422 | 503, message: string, details?: object): never {
+  throw Object.assign(new ApiError(status, { message }), { details });
 }
 
 interface PostgresError extends Error {
@@ -53,7 +55,7 @@ export function describeError(error: unknown): string {
 }
 
 export function handleError(error: Error, c: Context): Response {
-  if (error instanceof ApiError) return c.json({ error: error.message }, error.status);
+  if (error instanceof ApiError) return c.json({ ...error.details, error: error.message }, error.status);
   if (error instanceof HTTPException) return c.json({ error: "Datos inválidos." }, error.status);
   const postgres = postgresError(error);
   // The first write of a tenant without a company: every table references it.

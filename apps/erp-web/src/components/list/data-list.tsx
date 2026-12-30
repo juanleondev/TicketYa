@@ -26,6 +26,8 @@ interface DataListProps<Row> {
   search?: string;
   /** Lists of options, by the name of their filter in the API. */
   selects?: Readonly<Record<string, SelectFilterProps>>;
+  /** Filters that need more than a list of options, by their name in the API. `value` is empty without one. */
+  fields?: Readonly<Record<string, (value: string, onChange: (value: string) => void) => ReactNode>>;
   /** Adds the days "Desde" and "Hasta", which arrive as `from` and `to`. */
   dates?: boolean;
   /** The columns of the Excel, when they depend on the filters. Called once the rows have arrived. */
@@ -53,12 +55,13 @@ function DataListContent<Row>({
   rowKey,
   search,
   selects = {},
+  fields = {},
   dates = false,
   excelColumns = () => columns,
   exportName,
   empty,
 }: DataListProps<Row>) {
-  const names = [...Object.keys(selects), ...(dates ? ["from", "to"] : [])];
+  const names = [...Object.keys(selects), ...Object.keys(fields), ...(dates ? ["from", "to"] : [])];
   const source = JSON.stringify(queryKey);
   const { filters, latestFilters, resetKey, page, setPage, setFilter, setSearch, clearFilters } = useListState(
     names,
@@ -92,6 +95,9 @@ function DataListContent<Row>({
               value={filters[name] ?? ""}
               onChange={(value) => setFilter(name, value)}
             />
+          ))}
+          {Object.entries(fields).map(([name, field]) => (
+            <Fragment key={name}>{field(filters[name] ?? "", (value) => setFilter(name, value))}</Fragment>
           ))}
           {dates ? (
             <>
@@ -140,6 +146,14 @@ function DataListContent<Row>({
     const first = (list.data.page - 1) * PAGE_SIZE + 1;
     return (
       <>
+        {list.data.summary ? (
+          <div
+            className={cn("transition-opacity", list.isPlaceholderData && "opacity-60")}
+            aria-busy={list.isPlaceholderData}
+          >
+            {list.data.summary}
+          </div>
+        ) : null}
         <div
           className={cn(
             "overflow-hidden rounded-xl border bg-card shadow-sm transition-opacity",

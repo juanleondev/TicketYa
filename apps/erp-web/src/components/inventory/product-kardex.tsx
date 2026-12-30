@@ -117,20 +117,21 @@ function CurrentStock({ stock, places }: { stock: ProductStock; places: readonly
   );
 }
 
-/** The documents with a screen. */
-const SOURCE_PATHS: Partial<Record<Movement["source"]["type"], string>> = {
+const SCREENS: Partial<Record<string, string>> = {
   transfer: "/inventory/transfers",
   adjustment: ADJUSTMENTS_PATH,
   stock_count: COUNTS_PATH,
+  sales_document: "/sales",
 };
 
+/** Links the document once it has a screen. */
 function SourceDocument({ source }: Pick<Movement, "source">) {
   const className = "block text-muted-foreground tabular-nums";
   const name = describeSource(source);
-  const path = SOURCE_PATHS[source.type];
-  if (!path) return <span className={className}>{name}</span>;
+  const screen = SCREENS[source.type];
+  if (!screen) return <span className={className}>{name}</span>;
   return (
-    <Link href={`${path}/${source.id}`} className={cn(className, "underline-offset-4 hover:underline")}>
+    <Link href={`${screen}/${source.id}`} className={cn(className, "text-primary underline-offset-4 hover:underline")}>
       {name}
     </Link>
   );
