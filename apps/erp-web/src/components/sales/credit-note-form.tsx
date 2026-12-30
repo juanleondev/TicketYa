@@ -38,6 +38,7 @@ import {
 import { documentNumber } from "@/lib/document-status";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
 import { useSaveKey } from "@/lib/save-key";
+import { cn } from "@/lib/utils";
 import { canCredit, refreshCredited } from "./credit-notes";
 
 const HINTS: Record<CreditNoteReason, string> = {
@@ -502,7 +503,7 @@ function Unconfirmed({
         </Button>
         <Link
           href={`/sales/${documentId}`}
-          className={buttonVariants({ variant: "outline", size: "lg", className: "h-11" })}
+          className={cn(buttonVariants({ variant: "outline", size: "lg", className: "h-11" }))}
         >
           Ver el comprobante
         </Link>

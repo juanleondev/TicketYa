@@ -23,6 +23,7 @@ import { DOC_TYPES } from "@/lib/parties";
 import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
+import { cn } from "@/lib/utils";
 import { CreditNotes, canCredit, isCreditable, isSale, useAnswered } from "./credit-notes";
 import { FirstDelivery } from "./deliveries";
 import { DocumentSending } from "./document-sending";
@@ -90,7 +91,7 @@ function Detail({ document }: { document: SalesDocument }) {
             {isCreditable(document) && canCredit(session.roles) ? (
               <Link
                 href={`/sales/${document.id}/credit-note`}
-                className={buttonVariants({ variant: "outline", size: "lg", className: "h-11 lg:h-9" })}
+                className={cn(buttonVariants({ variant: "outline", size: "lg", className: "h-11 lg:h-9" }))}
               >
                 Nota de crédito
               </Link>
