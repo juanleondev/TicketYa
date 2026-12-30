@@ -19,6 +19,7 @@ export const ENTITIES: Record<string, string> = {
   brand: "Marca",
   sales_document: "Comprobante de venta",
   sunat_account: "Conexión con SUNAT",
+  sunat_pause: "Pausa del envío a SUNAT",
   unit: "Unidad",
   user_access: "Acceso de usuario",
 };
@@ -30,6 +31,9 @@ const VERBS: Record<string, string> = {
   restored: "Recuperó",
   loaded: "Cargó",
   reloaded: "Volvió a cargar",
+  sent: "Envió a SUNAT",
+  retried: "Reintentó el envío",
+  resumed: "Reanudó",
 };
 
 const FIELDS: Record<string, string> = {
@@ -115,6 +119,9 @@ const FIELDS: Record<string, string> = {
   namesRuc: "El certificado dice el RUC",
   newCertificate: "Subió un certificado",
   newPassword: "Escribió la contraseña SOL",
+  issues: "Respuesta de SUNAT",
+  resumedAt: "Reanudado",
+  resumedBy: "Reanudado por",
 };
 
 /** `allBranches` says the same as `branches`. */

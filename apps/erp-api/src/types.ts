@@ -1,6 +1,7 @@
 import type { ErpService } from "@ticketya/contracts";
 import type { Database } from "@ticketya/erp-db";
 import type { BranchAccess } from "./lib/branch-access";
+import type { SendJob } from "./lib/send-queue";
 import type { Session } from "./lib/session";
 
 /**
@@ -11,6 +12,8 @@ export interface Bindings {
   /** Postgres on Neon through Hyperdrive, with query caching disabled. */
   ERP_DB: { connectionString: string };
   ERP_ENV: string;
+  /** Queue of documents to send to SUNAT. Use it through `lib/send-queue.ts`. */
+  ERP_SENDS: { sendBatch(messages: { body: SendJob; delaySeconds?: number }[]): Promise<unknown> };
   /** `ErpService` of the TicketYa API. Use it through `lib/ticketya.ts`. */
   TICKETYA: ErpService;
   /** Secret shared with the TicketYa API. */

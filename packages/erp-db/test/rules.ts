@@ -5,6 +5,8 @@ const NO_SOFT_DELETE: Record<string, string> = {
   idempotency_key: "written and completed inside one transaction, then never touched",
   sales_document: "never deleted: it is voided or credited, and a trigger freezes it",
   stock_balance: "the sum of its movements, which are a ledger",
+  sunat_fake: "what the fake SUNAT of development, tests and previews remembers",
+  sunat_pause: "it ends when someone resumes the sending, and the row stays",
 };
 
 /** Unique indexes of soft-deletable tables that also count deleted rows, because the value is never reused. */
