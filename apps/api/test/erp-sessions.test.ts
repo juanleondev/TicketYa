@@ -93,6 +93,36 @@ describe("GET /v1/erp/authorize", () => {
     expect((await authorize(onboarded.client)).status).toBe(302);
   });
 
+  it("enters the business that has the ERP when the active one does not", async () => {
+    const { tenantId } = await createErpOwner();
+    const person = await addMember(tenantId, "member");
+    const own = await person.client.json<{ id: string }>("/auth/organization/create", {
+      method: "POST",
+      json: { name: "Own", slug: crypto.randomUUID() },
+    });
+    await person.client.json("/v1/admin/onboarding", { method: "POST", json: { businessName: "Own" } }, 201);
+    const entered = async () => (await erp.getIdentity(SECRET, await signIn(person.client)))?.tenantId;
+    expect(await entered()).toBe(tenantId);
+    // With the ERP in both, the active one.
+    await setErp(own.id, new Date());
+    expect(await entered()).toBe(own.id);
+  });
+
+  it("never extends the session, because it cannot send the new cookie", async () => {
+    const { client, userId } = await createErpOwner();
+    // Better Auth renews a session one day after the last time.
+    const expiresAt = new Date(Date.now() + 2 * 24 * 60 * 60_000);
+    const ofUser = eq(schema.session.userId, userId);
+    await db.update(schema.session).set({ expiresAt }).where(ofUser);
+    const current = async () => (await db.select().from(schema.session).where(ofUser))[0]?.expiresAt;
+    expect((await authorize(client)).status).toBe(302);
+    await client.json("/v1/admin/me");
+    expect(await current()).toEqual(expiresAt);
+    const renewed = await client.fetch("/auth/get-session");
+    expect(renewed.headers.getSetCookie().join()).toContain("session_token");
+    expect((await current())?.getTime()).toBeGreaterThan(expiresAt.getTime());
+  });
+
   it("answers 403 to someone who left the business", async () => {
     const { tenantId } = await createErpOwner();
     const person = await addMember(tenantId, "member");

@@ -250,8 +250,8 @@ How it works (C), built in task A6:
 1. `erp-web` has no session and sends the browser to `erp-api`'s `/api/auth/login`, which sets a
    short-lived cookie with a random `state` and redirects to TicketYa's
    `/api/v1/erp/authorize?state=…`.
-2. TicketYa sends the browser to `/login?next=…` if needed, checks that the user belongs to the
-   active business and that the business has the ERP (403 otherwise), stores the SHA-256 of a
+2. TicketYa sends the browser to `/login?next=…` if needed, picks a business of the user that
+   has the ERP, the active one if possible (403 without any), stores the SHA-256 of a
    random code (one use, 60 seconds, tied to the user, the tenant and the TicketYa session) and
    redirects to the ERP's `/api/auth/callback`.
    **The callback URL comes from configuration (`ERP_APP_URL`), never from the request.**
@@ -267,7 +267,8 @@ How it works (C), built in task A6:
    cache the answer, for 60 seconds at most.
 6. Signing out of either product ends both sessions: if the ERP only dropped its cookie, the next
    person on that computer would be signed back in at step 1. The ERP session has no life of its
-   own: it works while the TicketYa session it came from does.
+   own: it works while the TicketYa session it came from does. Only TicketYa's pages extend that one, so
+   someone who works only in the ERP signs in again every 7 days.
 
 **Who may enter.** Three things are checked:
 

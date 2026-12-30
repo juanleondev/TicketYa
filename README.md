@@ -322,7 +322,7 @@ npx wrangler d1 execute DB --remote --env staging \
 ```
 
 Use `--local` instead of `--remote --env staging` in development, and `NULL` to turn it off, which
-also ends its ERP sessions. No data is deleted.
+closes the ERP to everyone in the business until it is turned on again. No data is deleted.
 
 `ERP_SERVICE_SECRET` lets the ERP API ask this one about users and sessions. Generate one value per
 environment (`openssl rand -base64 32`) and set it in both `apps/api` and `apps/erp-api` with

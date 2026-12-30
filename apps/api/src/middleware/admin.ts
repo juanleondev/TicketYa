@@ -2,7 +2,7 @@ import { schema } from "@ticketya/db";
 import { and, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import { createAuth } from "../lib/auth";
+import { getSession } from "../lib/auth";
 import { fail } from "../lib/errors";
 import type { AppEnv } from "../types";
 
@@ -14,7 +14,7 @@ const ADMIN_ROLES = new Set(["owner", "admin"]);
  * `role` and `tenantId`.
  */
 export async function authenticateAdmin(c: Context<AppEnv>): Promise<void> {
-  const result = await createAuth(c.env).api.getSession({ headers: c.req.raw.headers });
+  const result = await getSession(c);
   if (!result) fail(401, "Inicia sesión para continuar.");
   const tenantId = result.session.activeOrganizationId;
   if (!tenantId) fail(403, "Crea o selecciona un negocio para continuar.");

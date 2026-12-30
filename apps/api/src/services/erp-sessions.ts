@@ -13,19 +13,23 @@ const CODE_TTL_MS = 60_000;
 /** Better Auth stores several roles comma-separated. */
 const isOwner = (role: string) => role.split(",").some((name) => name.trim() === "owner");
 
-/** Starts a sign-in to the ERP and returns its one-time code. 403 unless the user may enter it. */
+/**
+ * Starts a sign-in to the ERP and returns its one-time code. It enters the active business or, when
+ * that one does not have the ERP, the oldest of the user's that does: no screen changes the active
+ * one. 403 without any.
+ */
 export async function createErpCode(
   db: Database,
-  { id: sessionId, userId, tenantId }: { id: string; userId: string; tenantId: string | null },
+  { id: sessionId, userId, activeTenantId }: { id: string; userId: string; activeTenantId: string | null },
 ): Promise<string> {
-  if (!tenantId) fail(403, "Crea o selecciona un negocio para continuar.");
-  const [access] = await db
-    .select({ erpEnabledAt: tenantSettings.erpEnabledAt })
+  const tenants = await db
+    .select({ id: member.organizationId })
     .from(member)
-    .leftJoin(tenantSettings, eq(tenantSettings.tenantId, member.organizationId))
-    .where(and(eq(member.organizationId, tenantId), eq(member.userId, userId)));
-  if (!access) fail(403, "Ya no perteneces a este negocio.");
-  if (!access.erpEnabledAt) fail(403, "Tu negocio no tiene el ERP activado.");
+    .innerJoin(tenantSettings, eq(tenantSettings.tenantId, member.organizationId))
+    .where(and(eq(member.userId, userId), isNotNull(tenantSettings.erpEnabledAt)))
+    .orderBy(asc(member.createdAt), asc(member.id));
+  const tenantId = (tenants.find(({ id }) => id === activeTenantId) ?? tenants[0])?.id;
+  if (!tenantId) fail(403, "Tu negocio no tiene el ERP activado.");
 
   const code = randomToken();
   await db.insert(erpSession).values({
