@@ -166,6 +166,20 @@ test("the customer gets a link to their boleta from the history", async ({ page 
   await expect(dialog).toContainText("cuenta como entregada");
   expect(sellers).toEqual([]);
 
+  // While the note is being sent it can be closed, and then no link is asked for.
+  await page.unroute("**/api/v1/pos/sale-notes");
+  await page.route("**/api/v1/pos/sale-notes", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.abort();
+  });
+  await create.click();
+  await expect(dialog.getByRole("button", { name: "Creando…" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cerrar" }).first().click();
+  await expect(dialog).toBeHidden();
+  await page.waitForTimeout(4000);
+  expect(sellers).toEqual([]);
+  await send.click();
+
   // Sent first. Its row leaves the list of pending ones, but not the dialog.
   await page.unroute("**/api/v1/pos/sale-notes");
   await create.click();
@@ -180,6 +194,20 @@ test("the customer gets a link to their boleta from the history", async ({ page 
   expect(new Set(sellers).size).toBe(1);
   await dialog.getByRole("button", { name: "Cerrar" }).first().click();
   await expect(dialog).toBeHidden();
+
+  // They have it: Vender does not offer to print it any more.
+  const nav = page.getByRole("navigation", { name: "Caja" });
+  await nav.getByRole("link", { name: "Vender" }).click();
+  await expect(page.getByRole("searchbox", { name: "Buscar producto" })).toBeVisible();
+  await expect(page.getByRole("region", { name: /^Comprobante de la nota/ })).toHaveCount(0);
+  await nav.getByRole("link", { name: "Historial" }).click();
+
+  // The details keep their room beside the buttons, on a tablet held upright too.
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 768, height: 1024 });
+  const details = page.getByRole("main").getByRole("listitem").locator("> div").first();
+  expect((await details.boundingBox())?.width).toBeGreaterThanOrEqual(256);
+  if (size) await page.setViewportSize(size);
 
   await page.getByLabel("Estado").selectOption("Todas");
   connected = false;

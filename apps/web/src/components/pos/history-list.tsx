@@ -190,7 +190,7 @@ function HistoryRow({
   const notice = entry?.document && documentNotice({ ...entry.document, void: voidOf(entry) });
 
   return (
-    <li className="grid gap-2 rounded-xl border bg-card p-4 sm:grid-cols-[1fr_auto] sm:items-center">
+    <li className="grid gap-2 rounded-xl border bg-card p-4 sm:grid-cols-[minmax(16rem,1fr)_auto] sm:items-center">
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono font-semibold">{formatSaleNoteNumber(note.series, note.number)}</span>
