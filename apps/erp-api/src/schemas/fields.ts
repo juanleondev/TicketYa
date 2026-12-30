@@ -36,3 +36,9 @@ export type BranchListQuery = z.infer<typeof branchListQuerySchema>;
 export function changesOf<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {
   return schema.partial().refine((changes) => Object.values(changes).some((value) => value !== undefined));
 }
+
+/**
+ * Goods that came in or went out at a moment nobody wrote down: the products whose last count at about that time already
+ * included it, `[]` for none. Needed only when someone counted them, and without it the answer is 409.
+ */
+export const countedProductIdsSchema = z.array(z.uuid().toLowerCase()).max(500).optional();
