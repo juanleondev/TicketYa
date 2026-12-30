@@ -23,6 +23,22 @@ Sources were read through a tool that extracts text from the page or PDF, using 
 retrieved on 27-29 December 2026 unless noted. The accountant should check the articles in
 section 2 against the originals before launch.
 
+## Not proven
+
+Check these first against SUNAT's beta service. Our tests validate the XML and its signature with
+independent tools, which does not mean that SUNAT accepts them.
+
+- That it accepts the XML and the signature (RSA-SHA1, as in its manual) of each type of document.
+- A boleta without a customer: type `0` and number `-`; in the notice that voids it, type `-` too.
+- Notices for documents in dollars, and notices numbered from 50001.
+- The minimum of 3 characters for the customer's name.
+- How it answers a file it already has, for facturas and for boletas.
+- What each error code means for us (`sunat/outcomes.ts`). It comes from SUNAT's list, not from real answers.
+- That a CDR brings the hash of the document (`DocumentHash`). If it brings another value there, a document of ours
+  found by a lookup would look like someone else's.
+- The codes of the lookup service. The test service does not have it, so only production can prove them.
+- That the test service answers HTTP 401 to calls less than a second apart [unconfirmed]. We read a 401 as a wrong login.
+
 ## 1. How documents reach SUNAT
 
 **Decided by the owner on 2026-12-29: we send straight to SUNAT, without a paid provider**, as
@@ -62,15 +78,36 @@ document or per month.
 
 This is **our reading**. D3 proves it against the beta service.
 
-| SUNAT answers                                              | Our outcome                                                                                |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| CDR with code 0, or 4000 and above                         | `accepted`, with its observations (R5)                                                     |
-| CDR with code 2000-3999                                    | `rejected`, the number is used up (R3). In a daily summary, `not_reported` for its boletas |
-| Fault 0100-1999 about the document                         | `not_reported` (R4), except the "already registered" codes: `already_registered`           |
-| Fault about the user, password, permissions or certificate | `account_blocked`                                                                          |
-| Fault that says the service is unavailable                 | `not_reported`, retryable                                                                  |
-| Ticket in process (98)                                     | `processing`                                                                               |
-| Timeout, cut connection, HTTP 5xx or an unreadable answer  | `unknown`: ask `getStatusCdr` before any resend, except for boletas (section 4)            |
+| SUNAT answers                                              | Our outcome                                                                                              |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| CDR with code 0, or 4000 and above                         | `accepted`, with its observations (R5)                                                                   |
+| CDR with code 2000-3999                                    | `rejected`, the number is used up (R3), except the "already registered" codes. In a void, `not_reported` |
+| Fault about the document or its file, up to 1999           | `not_reported` (R4), except the "already registered" codes: `already_registered`                         |
+| Fault 2000-3999                                            | `rejected`, without a CDR, except the "already registered" codes                                         |
+| Fault about the user, password, permissions or certificate | `account_blocked`                                                                                        |
+| Fault that says the service is unavailable, or HTTP 429    | `not_reported`, retryable                                                                                |
+| Ticket in process (98)                                     | `processing`                                                                                             |
+| Ticket finished, but its CDR is missing or unreadable      | `unknown`: ask for the ticket again, because the CDR must be kept (R21)                                  |
+| Timeout, cut connection, HTTP 5xx or an unreadable answer  | `unknown`: ask `getStatusCdr` before any resend, except for boletas (section 4)                          |
+| A lookup that fails, whatever the code                     | `unknown` or `account_blocked`, never `not_found` nor `not_reported`                                     |
+
+**Who we send to** depends on the Worker (`einvoicing/create.ts`): a fake in development and previews, SUNAT's test service
+in staging, and the real one only in production with the secret `ERP_SUNAT_PRODUCTION`. The README of the API explains it.
+
+When the CDR blames the company or its certificate (2010-2012, 2104, 2107, 2325-2328), that document is `rejected` with
+`accountProblem`: the caller must pause the company, or every queued document would lose its number too. Any outcome may bring a
+`receipt`: keep it.
+
+**After changing the certificate**, the files already signed still carry the old one. Before resuming, `prepare` the `pending`
+documents again with their same number, and keep both files. Look up the `unknown` ones first. A boleta in `unknown` cannot be
+looked up, so a person decides, because SUNAT could reject the old file although it had accepted it before.
+
+**What the caller must check before sending**, because neither the adapter nor the fake can know it:
+
+- **Void notice (D4):** every document has the issue date that the notice says (`documentsDate`, R12), and none is in another
+  open notice.
+- **Credit note (D2, D4):** its factura is `accepted` (R14). SUNAT rejects the note otherwise, and its number is used up.
+- **Certificate:** it is valid today and carries the company's RUC. `readCertificate` gives both.
 
 - **Boletas go one by one** (`boletaChannel: "individual"`), so their deadline is 5 days (R2). The daily summary is
   only for voiding them, or as a last resort on days 6 and 7 (not built).
@@ -290,17 +327,17 @@ alert: a person says whether the sale stands and needs a new document. Reversals
    from current data. Only a correction from `needs_fix` makes a new payload, and both are kept.
 4. Call with a time limit (start with 30 seconds). Then act. The first row that matches wins:
 
-| Result                                                                                                  | Outcome                                                                                                                                                                                                                                                |
-| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Accepted, with or without observations (4000 and above)                                                 | `accepted`. Check `registered`, then store the files in R2, as for `rejected` and voids. If a download fails, retry only the download.                                                                                                                 |
-| Timeout, cut connection, 5xx or unreadable answer                                                       | `unknown`                                                                                                                                                                                                                                              |
-| "Already registered": 0402, 1032, 1033, 1084, 2109, 2223, 2282, 2403, 2987. For voids: 2106, 2323, 2324 | `already_registered`. **Not a failure**: ask. If the lookup only repeats the same code: `conflict`, or for a void, a person marks it `done` after checking.                                                                                            |
-| Already being processed: 0140                                                                           | `processing`                                                                                                                                                                                                                                           |
-| 401, 403, unpaid account, SUNAT user or profile (0101-0106, 0111-0113), PSE not authorized (0154)       | `account_blocked`: pause **all** sending for the tenant and alert once. A person resumes it after fixing the cause.                                                                                                                                    |
-| 429, or a failure on SUNAT's side: 0100, 0109, 0110, 0130-0138, 0200, 0303, 0304                        | `not_reported`, retryable                                                                                                                                                                                                                              |
-| Invalid data or file: the provider's validation, 0151-0161, 0300-0302, 0305, 0306, 1000-1999            | `not_reported`, not retryable. Alert.                                                                                                                                                                                                                  |
-| 2000-3999                                                                                               | `rejected`. Alert: a person fixes the data and issues a new document. **For a void or a summary**: `not_reported`, not retryable, because the notice can be corrected and sent again; `refused` only if SUNAT says that the document cannot be voided. |
-| Anything else                                                                                           | `unknown`, and alert. Never guess "rejected".                                                                                                                                                                                                          |
+| Result                                                                                                                                                                           | Outcome                                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Accepted, with or without observations (4000 and above)                                                                                                                          | `accepted`. Check `registered`, then store the files in R2, as for `rejected` and voids. If a download fails, retry only the download.                                                                                                                 |
+| Timeout, cut connection, 5xx or unreadable answer                                                                                                                                | `unknown`                                                                                                                                                                                                                                              |
+| "Already registered": 0402, 1032, 1033, 1084, 2109, 2223, 2282, 2403, 2657, 2987. For voids: 2106, 2323, 2324                                                                    | `already_registered`. **Not a failure**: ask. If the lookup only repeats the same code: `conflict`, or for a void, a person marks it `done` after checking.                                                                                            |
+| Already being processed: 0140                                                                                                                                                    | `processing`                                                                                                                                                                                                                                           |
+| 401, 403, unpaid account, SUNAT user or profile (0101-0106, 0111-0113), PSE not authorized (0154), the company or its certificate, as a fault (2010-2012, 2104, 2107, 2325-2328) | `account_blocked`: pause **all** sending for the tenant and alert once. A person resumes it after fixing the cause.                                                                                                                                    |
+| 429, or a failure on SUNAT's side: 0100, 0109, 0110, 0130-0135, 0138, 0200, 0201, 0250, 0251, 0303, 0304                                                                         | `not_reported`, retryable                                                                                                                                                                                                                              |
+| Invalid data or file: the provider's validation, 0151-0161, 0202-0204, 0252, 0300-0302, 0305, 0306, 0403, 0404, 1000-1999                                                        | `not_reported`, not retryable. Alert.                                                                                                                                                                                                                  |
+| 2000-3999                                                                                                                                                                        | `rejected`. Alert: a person fixes the data and issues a new document. **For a void or a summary**: `not_reported`, not retryable, because the notice can be corrected and sent again; `refused` only if SUNAT says that the document cannot be voided. |
+| Anything else                                                                                                                                                                    | `unknown`, and alert. Never guess "rejected".                                                                                                                                                                                                          |
 
 Code texts come from the lists of [Nubefact][nube-codes] and [APISUNAT][api-codes], third-party copies of SUNAT's that we
 could not read to the end. **D3 must take the list from SUNAT's [validation file][val]** and look for any other code that

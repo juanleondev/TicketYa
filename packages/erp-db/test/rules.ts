@@ -6,7 +6,7 @@ const NO_SOFT_DELETE: Record<string, string> = {
 };
 
 /** Unique indexes of soft-deletable tables that also count deleted rows, because the value is never reused. */
-const NEVER_REUSED = new Set(["company_tenant_key", "document_series_series_idx"]);
+const NEVER_REUSED = new Set(["company_tenant_key", "document_series_series_idx", "product_code_idx"]);
 
 /** Rules every table must follow (see the README). Read from the database, so new tables are covered. */
 export async function findViolations(client: Client): Promise<string[]> {

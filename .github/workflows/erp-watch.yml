@@ -1,0 +1,58 @@
+name: ERP watch
+
+# Every morning, before the stores open: is there a backup from last night, and is Neon near a limit
+# that would stop the database? It asks the bucket and Neon's API, never the database.
+on:
+  schedule:
+    - cron: "0 12 * * *" # 7 a.m. in Lima
+  workflow_dispatch:
+
+concurrency:
+  group: erp-watch
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    name: Check the backup and the Neon plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: erp-backup
+      deployment: false
+    env:
+      ERP_BACKUP_DATABASE_URL: ${{ secrets.ERP_BACKUP_DATABASE_URL }}
+      BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+      BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+      BACKUP_BUCKET: ${{ vars.BACKUP_BUCKET }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      # R2 does not support every checksum the AWS CLI adds by default.
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+      ERP_BACKUPS_EXPECTED: ${{ vars.ERP_BACKUPS_EXPECTED }}
+      GH_TOKEN: ${{ github.token }}
+      NEON_LIMIT_CU_HOURS: ${{ vars.NEON_LIMIT_CU_HOURS }}
+      NEON_LIMIT_STORAGE_GB: ${{ vars.NEON_LIMIT_STORAGE_GB }}
+      NEON_LIMIT_TRANSFER_GB: ${{ vars.NEON_LIMIT_TRANSFER_GB }}
+      ALERT: The ERP database needs attention
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          ready=$(.github/scripts/erp-backup-configured.sh)
+          if [ "$ready" = false ]; then exit 0; fi
+          problems=$(.github/scripts/erp-watch.sh)
+          if [ -n "$problems" ]; then
+            echo "$problems"
+            .github/scripts/erp-alert.sh raise "$ALERT" "$problems"
+          else
+            .github/scripts/erp-alert.sh clear "$ALERT"
+          fi
+      - if: failure() || cancelled()
+        run: .github/scripts/erp-alert.sh raise "$ALERT" "The daily check could not finish."

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
+import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
 import {
   createSeriesRequestSchema,
@@ -13,9 +14,10 @@ import { createSeries, deleteSeries, listSeries, updateSeries } from "../service
 import type { AppEnv } from "../types";
 
 export const documentSeriesRoutes = new Hono<AppEnv>()
+  .use(requireBranch)
   .get("/", validate("query", branchListQuerySchema), async (c) => {
     const body: SeriesListResponse = {
-      series: await listSeries(c.get("db"), c.get("tenantId"), c.req.valid("query")),
+      series: await listSeries(c.get("db"), c.get("tenantId"), c.get("branches"), c.req.valid("query")),
     };
     return c.json(body);
   })

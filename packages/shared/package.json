@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./ubigeo": "./src/ubigeo.ts",
     "./xlsx": "./src/xlsx.ts"
   },
   "scripts": {

@@ -1,7 +1,7 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
+import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
-import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import {
   type CreateSeriesRequest,
@@ -36,7 +36,7 @@ function toResponse({ id, branchId, type, series, nextNumber, lastNumber, active
   return { id, branchId, type, series, nextNumber, lastNumber, active };
 }
 
-export async function listSeries(db: Database, tenantId: string, query: BranchListQuery) {
+export async function listSeries(db: Database, tenantId: string, branches: BranchAccess, query: BranchListQuery) {
   const onlyActive = query.includeInactive === "false";
   const rows = await db
     .select({ series: documentSeries })
@@ -46,7 +46,7 @@ export async function listSeries(db: Database, tenantId: string, query: BranchLi
       and(
         eq(documentSeries.tenantId, tenantId),
         isNull(documentSeries.deletedAt),
-        query.branchId ? eq(documentSeries.branchId, query.branchId) : undefined,
+        branches.where(documentSeries.branchId, query.branchId),
         onlyActive ? and(eq(documentSeries.active, true), eq(branch.active, true)) : undefined,
       ),
     )
@@ -60,11 +60,16 @@ export async function listSeries(db: Database, tenantId: string, query: BranchLi
  * the number last, after locking stock and balances. Issue with the `ruc` it returns: one read
  * earlier may have changed.
  */
-export async function takeNumber(tx: Transaction, tenantId: string, branchId: string, type: DocumentType) {
+export async function takeNumber(
+  hold: Pick<Write, "tx" | "tenantId" | "branches">,
+  branchId: string,
+  type: DocumentType,
+) {
+  const { tx, tenantId } = hold;
   // Held so that neither the RUC changes nor the branch closes under a document being issued.
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId)).for("share");
   if (!issuer) fail(409, "Primero registra los datos de tu empresa.");
-  const { name } = await holdActiveBranch(tx, tenantId, branchId);
+  const { name } = await holdActiveBranch(hold, branchId);
   const [row] = await tx
     .select()
     .from(documentSeries)
@@ -125,8 +130,9 @@ export async function addDefaultSeries({ tx, tenantId, audit }: Write, branchId:
   // None left: the user creates them by hand.
 }
 
-export async function createSeries({ tx, tenantId, audit }: Write, input: CreateSeriesRequest) {
-  await holdActiveBranch(tx, tenantId, input.branchId);
+export async function createSeries(w: Write, input: CreateSeriesRequest) {
+  const { tx, tenantId, audit } = w;
+  await holdActiveBranch(w, input.branchId);
   // A deleted series never gave a number, so it can come back, in any branch. Otherwise deleting
   // F001 by mistake would lose it forever.
   const [deleted] = await tx
@@ -157,8 +163,9 @@ export async function createSeries({ tx, tenantId, audit }: Write, input: Create
   return toResponse(row);
 }
 
-export async function updateSeries({ tx, tenantId, audit }: Write, id: string, input: UpdateSeriesRequest) {
-  const before = await lockRow(tx, documentSeries, tenantId, id, NOT_FOUND);
+export async function updateSeries(w: Write, id: string, input: UpdateSeriesRequest) {
+  const { tx, audit } = w;
+  const before = await lockBranchRow(w, documentSeries, id, NOT_FOUND);
   if (before.lastNumber !== null && input.nextNumber !== undefined && input.nextNumber < before.nextNumber) {
     fail(409, `La serie ${before.series} ya tiene comprobantes: su número no puede bajar de ${before.nextNumber}.`);
   }
@@ -173,8 +180,9 @@ export async function updateSeries({ tx, tenantId, audit }: Write, id: string, i
   return toResponse(after);
 }
 
-export async function deleteSeries({ tx, tenantId, userId, audit }: Write, id: string) {
-  const before = await lockRow(tx, documentSeries, tenantId, id, NOT_FOUND);
+export async function deleteSeries(w: Write, id: string) {
+  const { tx, userId, audit } = w;
+  const before = await lockBranchRow(w, documentSeries, id, NOT_FOUND);
   if (before.lastNumber !== null) {
     fail(409, `La serie ${before.series} ya tiene comprobantes: desactívala en vez de eliminarla.`);
   }

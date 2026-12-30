@@ -22,7 +22,7 @@ skip all that in development, send the session in a header, as URI-encoded JSON:
 
 ```sh
 SESSION=$(node -p 'encodeURIComponent(JSON.stringify({
-  tenantId: "demo-ferreteria", user: { id: "u1", name: "Ana" }, roles: ["owner"] }))')
+  tenantId: "demo-ferreteria", user: { id: "u1", name: "Ana" }, roles: ["owner"], branches: "all" }))')
 curl localhost:8788/api/v1/company -H "x-erp-dev-session: $SESSION"
 ```
 
@@ -41,7 +41,7 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/auth/login`               | —          | The browser navigates here to sign in; it ends at `/`.                                                         |
 | GET    | `/api/auth/callback`            | —          | Where TicketYa sends the browser back. 400 when the sign-in expired or was started in another browser.         |
 | POST   | `/api/auth/sign-out`            | —          | Ends the TicketYa session too. Can be repeated.                                                                |
-| GET    | `/api/v1/me`                    | all        | The session: tenant, user and roles.                                                                           |
+| GET    | `/api/v1/me`                    | all        | The session: tenant, user, roles and branches (`"all"` or their ids).                                          |
 | GET    | `/api/v1/company`               | all        | 404 before it is created.                                                                                      |
 | POST   | `/api/v1/company`               | owner      | 201, or 409 when it exists. Also creates its first branch, warehouse, series, IGV rate and units.              |
 | PATCH  | `/api/v1/company`               | owner      | Partial. 409 to a new RUC once a document was issued.                                                          |
@@ -54,7 +54,7 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/warehouses`            | all        | Filter `branchId`; `includeInactive` as above.                                                                 |
 | POST   | `/api/v1/warehouses`            | owner      | The branch never changes afterwards.                                                                           |
 | PATCH  | `/api/v1/warehouses/:id`        | owner      | `isDefault: true` replaces the default of the branch, which cannot be deactivated.                             |
-| GET    | `/api/v1/document-series`       | all        | Filters as in warehouses.                                                                                      |
+| GET    | `/api/v1/document-series`       | all        | Filters as in warehouses. Only of the branches they read.                                                      |
 | POST   | `/api/v1/document-series`       | owner      | One active series per branch and type. Unique in the company.                                                  |
 | PATCH  | `/api/v1/document-series/:id`   | owner      | `nextNumber` and `active`. Once used, the number only goes up.                                                 |
 | DELETE | `/api/v1/document-series/:id`   | owner      | Soft delete, only while unused. Creating it again restores it.                                                 |
@@ -73,16 +73,20 @@ answer is 409 and nothing is read or saved.
 | DELETE | `/api/v1/parties/:id`           | accountant | Soft delete. 409 once it has operations.                                                                       |
 | POST   | `/api/v1/parties/:id/addresses` | all        | Needs `Idempotency-Key`. `PATCH` and `DELETE` on `/:addressId`.                                                |
 | GET    | `/api/v1/product-families`      | all        | Also `/product-groups` (filter `familyId`), `/brands` and `/units`. Not paged.                                 |
-| POST   | the same four                   | warehouse  | And accountant, as below. A group needs `familyId`; a unit, `sunatCode` (`SUNAT_UNITS`).                       |
+| POST   | the same four                   | warehouse  | A group needs `familyId`; a unit, `sunatCode` (`SUNAT_UNITS`).                                                 |
 | PATCH  | the same, `/:id`                | warehouse  | Partial. A group never changes its family.                                                                     |
 | DELETE | the same, `/:id`                | warehouse  | Soft delete. 409 while something uses it.                                                                      |
+| GET    | `/api/v1/products`              | all        | `q`, `familyId`, `groupId`, `brandId`, `supplierId`, `includeInactive`, `page`, `pageSize`; also `/:id`.       |
+| POST   | `/api/v1/products`              | warehouse  | Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.                                    |
+| PATCH  | `/api/v1/products/:id`          | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                              |
+| DELETE | `/api/v1/products/:id`          | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                         |
 | GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.           |
 | POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                            |
-| GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles here. `isTenantOwner` ones cannot be changed.             |
-| PUT    | `/api/v1/users/:userId/roles`   | owner      | Replaces the roles; an empty list takes the access away. 404 before the company exists.                        |
+| GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.     |
+| PUT    | `/api/v1/users/:userId/roles`   | owner      | Replaces roles and, if sent, `branches` (ids or `"all"`). No roles: no access. 404 before the company exists.  |
 
-Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role
-or no role at all, 404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data, 503 TicketYa does not answer.
+Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role,
+no role at all or a branch that is not theirs, 404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data, 503 TicketYa does not answer.
 
 ## Add an area
 
@@ -95,7 +99,8 @@ One file of each kind per area, so branches rarely touch the same lines:
    deleted rows.
 4. `src/routes/<area>.ts`, plus its import and its `.route()` line in `src/app.ts`. Everything
    under `/v1` already needs a session; add `requireRole("sales")` where only some roles may enter
-   (the owner always may). The accountant only reads and exports: never add it to a write.
+   (the owner always may). The accountant only reads and exports: never add it to a write. The only
+   exceptions are exchange rates, credit terms and the deletion of customers and suppliers.
 5. `e2e/<area>.spec.ts`: success, invalid data, no session, wrong role, other tenant, not found,
    conflict, repeated request and, where it matters, concurrency.
 
@@ -109,10 +114,11 @@ Every write goes through `write` (`src/lib/write.ts`):
 .post("/", requireRole("warehouse"), validate("json", schema), async (c) => {
   const body = await write(
     c,
-    async ({ tx, tenantId, audit }) => {
-      const before = await lockRow(tx, stock, tenantId, id);
-      // change it with `tx`
-      await audit({ action: "stock.adjusted", entity: "stock", entityId: id, before, after });
+    async (w) => {
+      // Of a branch; `lockRow(tx, table, tenantId, id)` for what the company shares.
+      const before = await lockBranchRow(w, stock, id);
+      // change it with `w.tx`
+      await w.audit({ action: "stock.adjusted", entity: "stock", entityId: id, before, after });
       return { stock: after };
     },
     { requireKey: true },
@@ -124,8 +130,8 @@ Every write goes through `write` (`src/lib/write.ts`):
 - It is **one transaction**: everything is saved, or nothing. It starts again after a deadlock, so
   only touch the database inside. Send messages after it returns. Call `write` once per request: a
   second call would find the key of the first one and do nothing.
-- **Lock before you change.** Read stock, balances and numbers with `lockRow` or `lockRows`, never
-  with a plain `select`.
+- **Lock before you change.** Read stock, balances and numbers with `lockRow`, `lockRows` or
+  `lockBranchRow`, never with a plain `select`.
 - **It fails without an audit row.**
 - **Before a soft delete**, call `isReferenced` (`src/lib/references.ts`) if the row must stay while
   others use it: foreign keys do not see soft deletes. Whoever adds a reference reads the parent
@@ -136,22 +142,73 @@ Every write goes through `write` (`src/lib/write.ts`):
   request returns the first answer, with `Idempotency-Replayed: true`, and changes nothing. Use
   `requireKey` when a retry would duplicate something.
 
+### Access per branch
+
+The role says what someone does; the branch, where. Whatever is kept per branch must check it:
+
+1. Add `.use(requireBranch)` (`src/middleware/branch.ts`) first in the area's routes. It answers 403 to
+   someone with a role and no branch.
+2. **Read** with `c.get("branches").where(table.branchId, query.branchId)` in the `where` of every
+   query. Without a branch in the query, it gives all the ones they read, so the total of "all branches"
+   is the sum of each one. A row of another branch is not found.
+3. **Create** with `holdActiveBranch(w, branchId)`, `holdActiveWarehouse(w, id)` or `takeNumber(w, …)`,
+   and **change** a row with `lockBranchRow(w, table, id)`. They check that the user writes there.
+
+Forgetting it does not go unnoticed. `test/branch-access.test.ts` fails if an area neither has
+`requireBranch` nor is listed as shared by the company, or if a service uses a table with a branch
+without checking it. While running, a request that never checked one answers 500 and saves nothing.
+None of them can tell a query that forgot the condition when another one of the same request had it, so
+test every endpoint with `newBranchClient` (`e2e/helpers.ts`).
+
+| Role                 | Reads              | Writes             |
+| -------------------- | ------------------ | ------------------ |
+| `owner`              | every branch       | every branch       |
+| `sales`, `warehouse` | the branches given | the branches given |
+| `accountant`         | every branch       | none               |
+| both kinds           | every branch       | the branches given |
+
+Nothing is cached: taking a branch away counts from the next request. Queues and scheduled jobs act for
+the whole business: they pass `systemBranches()`.
+
 ### Branches
 
 - What must stop a branch from being deactivated (pending documents) adds a check to
   `branchBlockers`; what is kept per warehouse (stock), to `warehouseBlockers`. Whatever creates
   that data calls `holdActiveBranch` or `holdActiveWarehouse` first, so nobody can deactivate them
-  meanwhile.
+  meanwhile. Both take the `w` of the write.
 - The address of a branch is its own: the first one starts with the company's and does not follow it.
-- `takeNumber(tx, tenantId, branchId, type)` gives the next number of a document, inside the
+- `takeNumber(w, branchId, type)` gives the next number of a document, inside the
   transaction that saves it. Nothing else may write `lastNumber`. A database trigger refuses to
   lower the numbers of a used series, delete it or move it.
 - New series start at 1. A company that already issued `F001` in another system must use other
   series, or raise `nextNumber` once that system stops issuing with it. Otherwise it would repeat numbers that SUNAT already has.
 - `findIgvRate(tx, tenantId, day)` gives the rate of an issue date. Save a copy in the document.
 
+### Products
+
+- Whatever moves stock or prints a product calls `holdProducts(tx, tenantId, ids)`
+  (`src/services/products.ts`) first. It gives the products with their unit, in a fixed order, and nobody can
+  change or delete them until the transaction ends. Document lines keep a copy of what they print.
+- `recordLastCost(w, id, { pen, usd })` is the only way to change a cost, for purchases. Hold the products
+  with `lock: "no key update"` before it.
+- The cost only goes to `COST_ROLES`. A new answer with products must build them with `getProduct` or
+  `listProducts`, or leave the cost out.
+
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
+
+## Send to SUNAT
+
+`src/einvoicing` builds, signs and sends documents. `createProvider` chooses who is on the other side:
+
+| `ERP_ENV`                | Goes to                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------ |
+| `development`, `preview` | A fake that calls nobody. `[sunat:rejected]` in a line gets a rejection                    |
+| `staging`                | SUNAT's test service, always with its public test login. No tax value                      |
+| `production`             | The real SUNAT, only if the secret `ERP_SUNAT_PRODUCTION` is `on`; if not, nothing is sent |
+
+Set that secret by hand the day the first business goes live, and nowhere else. The rules and what is
+still not proven are in [`docs/erp/einvoicing.md`](../../docs/erp/einvoicing.md).
 
 ## Tests
 
@@ -163,8 +220,8 @@ pnpm --filter @ticketya/erp-api test:e2e              # endpoints, against `wran
 pnpm --filter @ticketya/erp-api test:e2e company      # one area
 ```
 
-The e2e suite starts the Worker on ports 8788 and 8798 (production configuration) and the TicketYa
-API on 8797; all must be free. Most specs use development sessions; for real ones, take `test` from
+The e2e suite starts the Worker on ports 8788 and 8798 (production configuration) the TicketYa
+API on 8797 and a Worker made for the tests (`e2e/sunat`) on 8796; all must be free. Most specs use development sessions; for real ones, take `test` from
 `e2e/ticketya.ts`, which creates accounts and businesses in TicketYa. Rows cannot be deleted, so every test uses its own tenant (`newTenantId()`).
 
 ## Scheduled work
