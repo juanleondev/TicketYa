@@ -36,6 +36,7 @@ const FIELDS: Record<string, string> = {
   tradeName: "Nombre comercial",
   address: "Dirección",
   ubigeo: "Ubigeo",
+  allowNegativeStock: "Vender sin stock",
   phone: "Teléfono",
   establishmentCode: "Código de establecimiento",
   active: "En uso",
