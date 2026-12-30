@@ -1,5 +1,6 @@
 import { schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, sum, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
+import { limaDayRange, toLimaDateString } from "@ticketya/shared";
 import { and, asc, eq, gt, inArray, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
@@ -46,6 +47,10 @@ export interface StockResult {
   movements: StockMovementRow[];
   shortages: StockShortage[];
 }
+
+/** `occurredAt` of a document typed later: the start of the Lima day it says, or now if it was today. */
+export const goodsMovedOn = (day: string) =>
+  day === toLimaDateString(new Date()) ? undefined : limaDayRange(day, day).start;
 
 const DIRECTION: Record<schema.StockReason, 1 | -1 | null> = {
   purchase: 1,

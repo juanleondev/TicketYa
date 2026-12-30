@@ -1,4 +1,5 @@
 import { ContractError, parseMessage } from "@ticketya/contracts";
+import { z } from "zod";
 import { openDb } from "../lib/db";
 import { describeError } from "../lib/errors";
 import { isSaleMessage, receiveSaleMessage } from "../services/register-sales";
@@ -6,6 +7,13 @@ import type { Bindings } from "../types";
 
 /** Each environment adds its own suffix. */
 export const isSalesQueue = (queue: string) => queue.startsWith("ticketya-sales");
+
+const envelopeSchema = z.object({ id: z.uuid(), tenantId: z.string() });
+/** For the log: which message, and of which business. */
+function idOf(body: unknown): string {
+  const envelope = envelopeSchema.safeParse(body);
+  return envelope.success ? `${envelope.data.id} (${envelope.data.tenantId})` : "without an id";
+}
 
 /** Between one try and the next. After the last one, TicketYa gets it back in its dead-letter queue. */
 const RETRY_SECONDS = 60;
@@ -28,8 +36,8 @@ export async function handleSales(batch: MessageBatch<unknown>, env: Bindings): 
         saved.set(sale.tenantId, { ids: [...ids, sale.id], messages: [...messages, message] });
       } catch (error) {
         // The message of a `ContractError` has no values, which could be personal data.
-        const known = error instanceof ContractError ? `${error.messageId} ${error.message}` : describeError(error);
-        console.error(`A sale of TicketYa could not be saved: ${known}`);
+        const reason = error instanceof ContractError ? error.message : describeError(error);
+        console.error(`The message ${idOf(message.body)} of TicketYa could not be saved: ${reason}`);
         message.retry({ delaySeconds: RETRY_SECONDS });
       }
     }

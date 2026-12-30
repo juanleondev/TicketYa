@@ -162,7 +162,7 @@ Rules:
   movement per line. Its document, if it asks for one, is issued with `movesStock: false`. So a wrong RUC or a closed
   series delays the document and never the stock, and voiding that document does not bring the goods back: voiding the
   sale does.
-- A sale whose store has no branch is kept as `waiting`. The scheduled run takes its stock once the store is linked.
+- A sale whose store has no branch is kept as `waiting`. Linking the store takes its stock, and the scheduled run looks for any left behind.
 - Queues accept at most 128 KB per message. A larger one, such as a sale with hundreds of
   items, goes straight to the ERP through the service binding. **Pending for E3**, which creates the
   binding: until then it stays in the outbox as `too_large`.
@@ -177,7 +177,8 @@ Rules:
   days needs a date per store first. A sale received later but issued earlier is shown for someone to
   decide, never skipped in silence: it may have been offline, or that clock may be wrong.
   While it waits for that decision, its voids and links wait with it. In `domain_event`,
-  `delivery_hold` is `skipped` for the first kind and `review` for the second.
+  `delivery_hold` is `skipped` for the first kind and `review` for the second. It becomes
+  `left_out` if they decide not to send it, which they can change.
   A branch is enabled **before** its opening count starts, so that no sale falls in between.
 - Voids and links of a sale left out for good are not sent, except the void of a sale the ERP
   issued a document for later: that void says so, and is applied to the document at once
@@ -191,16 +192,31 @@ Rules:
   someone to confirm. The method is designed with the counts (task C4).
 - A sale line carries the ERP's product id (`product.external_id` in TicketYa). A line of a
   product that came from another source goes to the ERP's review list.
-- The catalog cursor must be safe with concurrent writes: in Postgres a change with a lower
-  version can commit after a higher one was read, and would be skipped. Take the version
-  under a lock on the tenant's row, or an equivalent.
+- **The catalog cursor is safe with concurrent writes.** In Postgres a change with a lower version can
+  commit after a higher one was read, and would be skipped. Each row keeps the transaction that changed
+  it last (`changed_xid`, written by a trigger). While an older transaction is still open, the ERP also
+  answers where to start the next time (`resumeFrom`), so some products come twice and none is lost.
+- **How TicketYa gets the catalog** (`ErpCatalog` in `apps/erp-api`, `erp-provider.ts` in `apps/api`).
+  Every question wakes Neon, which must sleep while the store is closed, so TicketYa does not poll. After
+  a change of a product, family, brand or unit, the ERP tells TicketYa (`catalogChanged`), and the next
+  cron (every 10 minutes, from 6:00 to 23:00 in Lima) asks for what changed. At 23:30, when the backup
+  wakes Neon anyway, it copies everything: that repairs a notice that was lost. After a failure the next
+  sync is a full one. A change made outside the API, such as a script, arrives with the nightly copy or
+  with "Sincronizar ahora".
+- Costs never leave the ERP: they are not in the contract, and a change of cost is not even a change of
+  the catalog. A product without a price, inactive or deleted is sent as not for sale.
+- A business has **one** source of its catalog. Choosing the ERP in Catálogo pauses the previous source
+  only once the ERP has answered with everything, and its products are soft-deleted when that copy ends.
+  What a paused source still had in the queue is dropped. Sale notes keep their own text and
+  prices, and still point to the old products.
 - A sale made at the register already happened: the ERP always accepts it, even if the
   balance goes negative. Blocking for lack of stock applies only to documents typed in the
   ERP.
 - **No call between the two APIs may be reachable from the Internet**, in either direction,
   including the catalog and stock feed. Both have a `workers.dev` URL and both web apps
   forward `/api/*`, so what one product calls on the other is a method of a named
-  `WorkerEntrypoint`, used only through the binding, never a Hono route.
+  `WorkerEntrypoint`, used only through the binding, never a Hono route. Each API binds to the other, so
+  the first deploy of an environment takes an extra step: see "ERP deploys" in the README.
 - Sale prices sent to the register have at most 2 decimals. The ERP rejects more when the
   price is saved, because the register would charge the rounded one.
 - The amounts of a sale come from TicketYa in céntimos and are **not recomputed**
@@ -245,7 +261,7 @@ These rules apply to every ERP pull request.
   - Every sale, void and link the ERP had confirmed since the backup **started** is received
     again.
   - Every document issued since then that SUNAT or TicketYa knows is back, with its effects.
-  - Status revisions and catalog versions never go back, or TicketYa would ignore the news.
+  - Status revisions never go back, or TicketYa would ignore the news. The catalog is copied again.
   - Users know from what time to enter their own work again, and which documents not to.
 - **Known limit for the owner to accept:** a daily backup can lose up to a day of what is
   typed only in the ERP, such as purchases, payments and counts. Neon's own history (6 hours

@@ -212,8 +212,11 @@ async function voidSale(hold: Hold, data: SaleVoidedV1): Promise<void> {
   await hold.audit({ ...entry, before: sale, after });
 }
 
-/** Takes the stock of the sales whose store was linked to a branch since they came. One that fails stops no other. */
-export async function settleWaitingSales(db: Database): Promise<void> {
+/**
+ * Takes the stock of the sales whose store was linked to a branch since they came: of one business when it links a
+ * store, and of all in the scheduled run. One that fails stops no other.
+ */
+export async function settleWaitingSales(db: Database, tenantId?: string): Promise<void> {
   const ready = await db
     .select({ id: registerSale.id, tenantId: registerSale.tenantId })
     .from(registerSale)
@@ -225,15 +228,15 @@ export async function settleWaitingSales(db: Database): Promise<void> {
         isNull(branch.deletedAt),
       ),
     )
-    .where(eq(registerSale.status, "waiting"))
+    .where(and(eq(registerSale.status, "waiting"), tenantId ? eq(registerSale.tenantId, tenantId) : undefined))
     .orderBy(asc(registerSale.soldAt), asc(registerSale.id));
   let failed = 0;
-  for (const { tenantId, id } of ready) {
+  for (const sale of ready) {
     try {
-      await asSystem(db, tenantId, (hold) => settle(hold, id));
+      await asSystem(db, sale.tenantId, (hold) => settle(hold, sale.id));
     } catch (error) {
       failed++;
-      console.error(`Register sale ${id} could not take its stock: ${describeError(error)}`);
+      console.error(`Register sale ${sale.id} could not take its stock: ${describeError(error)}`);
     }
   }
   if (failed > 0) throw new Error(`${failed} register sales could not take their stock`);

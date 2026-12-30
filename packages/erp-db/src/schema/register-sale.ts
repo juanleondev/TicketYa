@@ -125,7 +125,7 @@ export const registerSaleItem = pgTable(
     /** `sale_note_item.id` in TicketYa. It is also the `source_line` of its stock movement. */
     itemId: uuid("item_id").notNull(),
     position: integer("position").notNull(),
-    /** Null when the line moves no stock, and `problem` says why. */
+    /** Null when it is not a product of the ERP: it moves no stock, and `problem` says why. A service has one and moves none. */
     productId: uuid("product_id"),
     /**
      * - `free_text`: typed by the seller.

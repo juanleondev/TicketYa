@@ -28,7 +28,7 @@ async function setUp(config: FullConfig, business: Business) {
   const headers = { Authorization: `Bearer ${(await activated.json()).deviceToken}` };
   const pos = await (await owner.pos.get("/api/v1/pos/bootstrap", { headers })).json();
 
-  // The catalog of the ERP does not reach TicketYa yet (task E1), so its copy is written by hand.
+  // The copy that TicketYa's catalog source makes, written by hand: ticketya-catalog.spec.ts tests the real one.
   const [unit] = (await read("/api/v1/units")).units;
   const { product } = await post("/api/v1/products", { name: "Taladro percutor", unitId: unit.id });
   const [connector, copy] = [randomUUID(), randomUUID()];
@@ -103,10 +103,9 @@ test("a sale takes its stock once and its void gives it back, and TicketYa stops
   await expect.poll(unconfirmed, soon).toBe(0);
 });
 
-test("a sale of a store without a branch is kept, and takes its stock after linking it", async ({
-  newBusiness,
-  request,
-}, { config }) => {
+test("a sale of a store without a branch is kept, and takes its stock after linking it", async ({ newBusiness }, {
+  config,
+}) => {
   const { sell, movements, unconfirmed, actions, link } = await setUp(config, await newBusiness());
   await sell(3);
   await expect.poll(unconfirmed, soon).toBe(0);
@@ -114,8 +113,6 @@ test("a sale of a store without a branch is kept, and takes its stock after link
   expect(await movements()).toEqual([]);
 
   await link();
-  // The scheduled run, which never happens by itself in development.
-  await request.get("/cdn-cgi/local/scheduled");
   await expect.poll(movements, soon).toEqual(["sale -3.0000 = -3.0000"]);
   expect(await actions()).toEqual(["register_sale.settled", "register_sale.received"]);
 });

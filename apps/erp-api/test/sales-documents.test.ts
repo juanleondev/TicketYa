@@ -1,7 +1,9 @@
 import { schema } from "@ticketya/erp-db";
+import { toLimaDateString } from "@ticketya/shared";
 import { and, asc, eq, getTableColumns, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { FakeProvider } from "../src/einvoicing/fake";
+import { systemBranches } from "../src/lib/branch-access";
 import type { Write } from "../src/lib/write";
 import type { IssueSalesDocumentRequest } from "../src/schemas/sales-documents";
 import { createBranch, updateBranch } from "../src/services/branches";
@@ -9,10 +11,26 @@ import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty, deleteParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
 import { createProduct, deleteProduct, updateProduct } from "../src/services/products";
-import { type IssueOptions, issueSalesDocument, toIssueRequest } from "../src/services/sales-documents";
+import {
+  type IssueOptions,
+  issueSalesDocument,
+  readSalesDocument,
+  toIssueRequest,
+} from "../src/services/sales-documents";
 import { createTenant, useDb, writeAs } from "./helpers";
 
-const { auditLog, documentSeries, salesDocument, salesDocumentLine, stockBalance, stockMovement } = schema;
+const {
+  auditLog,
+  documentSeries,
+  party,
+  receivable,
+  receivableInstalment,
+  receivablePayment,
+  salesDocument,
+  salesDocumentLine,
+  stockBalance,
+  stockMovement,
+} = schema;
 const db = useDb();
 
 async function setUp() {
@@ -26,7 +44,14 @@ async function setUp() {
     (await as((w) => createProduct(w, ["owner"], { name, unitId: unit.id, ...more }))).id;
   const [nail, seed] = [await add("Clavo"), await add("Semilla", { igvType: "exempt" })];
   const customer = await as((w) =>
-    createParty(w, ["owner"], { docType: "ruc", docNumber: "20999999027", name: "Cliente S.A.", isCustomer: true }),
+    createParty(w, ["owner"], {
+      docType: "ruc",
+      docNumber: "20999999027",
+      name: "Cliente S.A.",
+      isCustomer: true,
+      paymentTermDays: 30,
+      creditLimit: "1000",
+    }),
   );
   const input = (more: Partial<IssueSalesDocumentRequest> = {}): IssueSalesDocumentRequest => ({
     branchId: main,
@@ -34,20 +59,12 @@ async function setUp() {
     customerId: null,
     currency: "PEN",
     lines: [{ productId: nail, quantity: "2", unitPrice: "1.5" }],
+    payment: { condition: "cash", payments: [{ method: "cash" }] },
     ...more,
   });
   const issue = (more: Partial<IssueSalesDocumentRequest> = {}, options?: IssueOptions) =>
     as((w) => issueSalesDocument(w, input(more), options));
-  const saved = async (id: string) => {
-    const [document] = await db.select().from(salesDocument).where(eq(salesDocument.id, id));
-    const lines = await db
-      .select()
-      .from(salesDocumentLine)
-      .where(eq(salesDocumentLine.documentId, id))
-      .orderBy(asc(salesDocumentLine.position));
-    if (!document) throw new Error("no document");
-    return { document, lines };
-  };
+  const saved = (id: string) => readSalesDocument(db, tenantId, systemBranches(), id);
   const numbers = async (branchId: string) =>
     (
       await db
@@ -58,6 +75,7 @@ async function setUp() {
     ).map((row) => row.number);
   return { tenantId, as, main, north, nail, seed, customer, issue, saved, numbers };
 }
+const inDays = (days: number) => toLimaDateString(Date.now() + days * 86_400_000);
 const upTo = (n: number) => Array.from({ length: n }, (_, index) => index + 1);
 
 describe("numbering", () => {
@@ -84,6 +102,7 @@ describe("numbering", () => {
         customerId: null,
         currency: "PEN",
         lines: [{ description: "Algo", quantity: "1", unitPrice: "1" }],
+        payment: { condition: "cash", payments: [{ method: "cash" }] },
       });
       throw new Error("late failure");
     });
@@ -121,6 +140,19 @@ describe("what is saved", () => {
     const cases: Partial<IssueSalesDocumentRequest>[] = [
       {},
       { type: "factura", customerId: customer.id },
+      { type: "factura", customerId: customer.id, payment: { condition: "credit" } },
+      {
+        type: "factura",
+        customerId: customer.id,
+        payment: {
+          condition: "credit",
+          instalments: [
+            { amount: "1", dueDate: inDays(7) },
+            { amount: "2.00", dueDate: inDays(30) },
+          ],
+        },
+      },
+      { customerId: customer.id, payment: { condition: "credit", days: 7 } },
       { customerId: customer.id, lines: [free("Servicio de corte", "1", "900")] },
       { lines: [{ productId: seed, quantity: "3.5", unitPrice: "2.3333333" }] },
       {
@@ -137,7 +169,7 @@ describe("what is saved", () => {
     for (const more of cases) {
       const { document } = await issue(more);
       const rows = await saved(document.id);
-      const request = toIssueRequest(rows.document, rows.lines);
+      const request = toIssueRequest(rows);
       expect((await sunat.prepare(request)).fileName).toContain(`${document.series}-${document.number}`);
       expect(request.totals.total).toBe(document.total);
       expect((await sunat.issue(await sunat.prepare(request))).kind).toBe("accepted");
@@ -148,7 +180,7 @@ describe("what is saved", () => {
     const { issue, saved } = await setUp();
     const rows = await saved((await issue()).document.id);
     const issuedAt = new Date("2027-01-01T04:59:58.000Z");
-    const request = toIssueRequest({ ...rows.document, issuedAt, issueDate: "2026-12-31" }, rows.lines);
+    const request = toIssueRequest({ ...rows, document: { ...rows.document, issuedAt, issueDate: "2026-12-31" } });
     expect(request).toMatchObject({ issueDate: "2026-12-31", issueTime: "23:59:58" });
   });
 
@@ -239,4 +271,61 @@ it("a branch with documents that SUNAT did not accept stays open", async () => {
   await close();
   const audits = and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_document.created"));
   expect(await db.$count(auditLog, audits)).toBe(1);
+});
+
+describe("credit", () => {
+  const onCredit = { payment: { condition: "credit" as const } };
+  const owed = (total: string) => [{ description: "Servicio", quantity: "1", unitPrice: total }];
+
+  it("sales at once in two branches never pass the limit together", async () => {
+    const { main, north, customer, issue } = await setUp();
+    const sell = (branchId: string) => issue({ branchId, customerId: customer.id, lines: owed("300"), ...onCredit });
+    const results = await Promise.allSettled(upTo(8).map((n) => sell(n % 2 ? main : north)));
+    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(3);
+    const mine = eq(receivable.customerId, customer.id);
+    expect((await db.select().from(receivable).where(mine)).map(({ amount }) => amount)).toEqual(
+      Array(3).fill("300.00"),
+    );
+    // What is paid makes room for more.
+    await db.update(receivable).set({ paid: "200" }).where(mine);
+    await issue({ customerId: customer.id, lines: owed("700"), ...onCredit });
+    await expect(issue({ customerId: customer.id, lines: owed("0.10"), ...onCredit })).rejects.toMatchObject({
+      status: 409,
+      message: 'Con esta venta "Cliente S.A." debería S/ 1000.10 y su límite de crédito es S/ 1000.00.',
+    });
+  });
+
+  it("a sale already made passes the limit and the days", async () => {
+    const { tenantId, customer, issue } = await setUp();
+    const soldAt = new Date("2026-01-02T15:00:00.000Z");
+    const { document } = await issue(
+      { customerId: customer.id, lines: owed("5000"), payment: { condition: "credit", days: 60 } },
+      { soldAt },
+    );
+    expect(document.payment).toMatchObject({ balance: "5000.00", dueDate: inDays(60) });
+
+    // Not even without credit any more, or with what is already due.
+    await db.update(party).set({ paymentTermDays: 0, creditLimit: "0" }).where(eq(party.tenantId, tenantId));
+    const factura = { type: "factura" as const, customerId: customer.id, lines: owed("30") };
+    const now = (await issue({ ...factura, ...onCredit }, { soldAt })).document.payment;
+    expect(now.instalments).toEqual([{ amount: "30.00", dueDate: inDays(1) }]);
+    const instalments = [
+      { amount: "10", dueDate: "2026-01-09" },
+      { amount: "20", dueDate: inDays(5) },
+    ];
+    const old = await issue({ ...factura, payment: { condition: "credit", instalments } }, { soldAt });
+    expect(old.document.payment.instalments.map(({ dueDate }) => dueDate)).toEqual([inDays(1), inDays(5)]);
+  });
+
+  it("a debt cannot be deleted, nor its instalments or payments edited", async () => {
+    const { tenantId, customer, issue } = await setUp();
+    await issue({ customerId: customer.id, ...onCredit });
+    await issue();
+    for (const table of [receivable, receivableInstalment, receivablePayment]) {
+      await expect(db.delete(table).where(eq(table.tenantId, tenantId))).rejects.toThrow();
+      if (table !== receivable) {
+        await expect(db.update(table).set({ amount: "1" }).where(eq(table.tenantId, tenantId))).rejects.toThrow();
+      }
+    }
+  });
 });

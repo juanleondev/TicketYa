@@ -1,0 +1,534 @@
+import { createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";
+import { env, exports } from "cloudflare:workers";
+import type { CatalogChangesRequest, CatalogProduct, ErpService } from "@ticketya/contracts";
+import { createDb, schema } from "@ticketya/db";
+import type {
+  AdminConnector,
+  ConnectErpResponse,
+  ConnectorsResponse,
+  SaleNoteInput,
+  SyncRunsResponse,
+} from "@ticketya/shared";
+import { and, desc, eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
+import { pullProducts } from "../src/services/catalog";
+import { getConnector, parseConfig, runScheduledSyncs } from "../src/services/connectors";
+import { dueErpSync } from "../src/services/erp-schedule";
+import { pushSaleNotes } from "../src/services/sale-notes";
+import type { IngestMessage } from "../src/types";
+import { createFakeQueue } from "./fakes";
+import { activateDevice, createOnboardedOwner, deviceFetch } from "./helpers";
+
+const db = createDb(env.DB);
+const MINUTE = 60_000;
+/** Noon in Lima, tomorrow: always after the syncs that the test itself did. */
+const NOON = new Date();
+NOON.setUTCDate(NOON.getUTCDate() + 1);
+NOON.setUTCHours(17, 0, 0, 0);
+
+/** In-memory ERP. Its cursor is the position of the last change. */
+let catalog: Array<CatalogProduct & { change: number }>;
+let asked: CatalogChangesRequest[];
+let answer: "ok" | "down" | "other" | "loop";
+let pageSize: number;
+let resumeFrom: string | undefined;
+
+function put(id: string, values: Partial<CatalogProduct> = {}) {
+  const before = catalog.find((item) => item.id === id);
+  const change = Math.max(0, ...catalog.map((item) => item.change)) + 1;
+  catalog = catalog.filter((item) => item.id !== id);
+  catalog.push({
+    id,
+    sku: null,
+    barcode: null,
+    alias: null,
+    name: "Producto",
+    description: null,
+    brand: null,
+    category: null,
+    unit: "Unidad",
+    salePrice: 1000,
+    salePriceUsd: null,
+    active: true,
+    stock: [],
+    updatedAt: new Date().toISOString(),
+    ...before,
+    ...values,
+    change,
+  });
+}
+
+const erp = {
+  async changes(secret: string, request: CatalogChangesRequest) {
+    if (secret !== "erp-service-secret") throw new Error("Wrong ERP_SERVICE_SECRET");
+    asked.push(request);
+    if (answer === "down") throw new Error("Network connection lost.");
+    if (answer === "other") return { hello: "world" };
+    const pending = catalog.filter((item) => item.change > Number(request.cursor ?? 0));
+    const products = pending.slice(0, pageSize);
+    return {
+      id: crypto.randomUUID(),
+      type: "catalog.changes",
+      version: 1,
+      tenantId: request.tenantId,
+      occurredAt: new Date().toISOString(),
+      data: {
+        // A cost that the ERP sent by mistake must not go further.
+        products: products.map(({ change: _, ...item }) => ({ ...item, cost: 777 })),
+        cursor: answer === "loop" ? "0" : String(products.at(-1)?.change ?? request.cursor ?? "0"),
+        hasMore: answer === "loop" || pending.length > pageSize,
+        ...(resumeFrom && { resumeFrom }),
+      },
+    };
+  },
+};
+
+const [HAMMER, SAW, DRILL] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()] as [
+  string,
+  string,
+  string,
+];
+
+beforeEach(() => {
+  catalog = [];
+  asked = [];
+  answer = "ok";
+  pageSize = 500;
+  resumeFrom = undefined;
+  put(HAMMER, { name: "Martillo", sku: "MAR-1", salePrice: 2500 });
+  put(SAW, { name: "Sierra", salePrice: 3990 });
+  put(DRILL, { name: "Taladro sin precio", salePrice: 0, active: false });
+  const fake = createFakeQueue();
+  sent = fake.sent;
+  Object.assign(env, { ERP_CATALOG: erp, INGEST_QUEUE: fake.queue });
+});
+afterEach(() => vi.restoreAllMocks());
+
+/** Messages that the API sent to the ingest queue and nobody processed yet. */
+let sent: IngestMessage[];
+
+async function deliver() {
+  const batch = createMessageBatch<IngestMessage>(
+    "ticketya-ingest-dev",
+    sent.splice(0).map((body) => ({ id: crypto.randomUUID(), timestamp: new Date(), attempts: 1, body })),
+  );
+  const ctx = createExecutionContext();
+  await worker.queue(batch, env);
+  await getQueueResult(batch, ctx);
+}
+
+const enable = (tenantId: string) =>
+  env.DB.prepare("UPDATE tenant_settings SET erp_enabled_at = 1 WHERE tenant_id = ?").bind(tenantId).run();
+
+/** Owner of a business with the ERP, whose sample catalog was already copied. */
+async function setup() {
+  const owner = await createOnboardedOwner();
+  const { client, tenantId, onboarding } = owner;
+  await enable(tenantId);
+  await deliver();
+
+  const connect = () => client.fetch("/v1/admin/connectors/erp", { method: "PUT" });
+  const connected = async (): Promise<AdminConnector> => {
+    const { connector } = await client.json<ConnectErpResponse>("/v1/admin/connectors/erp", { method: "PUT" });
+    await deliver();
+    asked = [];
+    return connector;
+  };
+  const connectors = () => client.json<ConnectorsResponse>("/v1/admin/connectors");
+  const erpConnector = () => getConnector(db, tenantId, `erp_${tenantId}`);
+  const state = async () => parseConfig(await erpConnector())?.erp ?? {};
+  const runs = async () =>
+    db.query.syncRun.findMany({
+      where: and(eq(schema.syncRun.tenantId, tenantId), eq(schema.syncRun.connectorId, `erp_${tenantId}`)),
+      orderBy: [desc(schema.syncRun.startedAt), desc(schema.syncRun.id)],
+    });
+  /** What a register has after downloading everything. */
+  const copy = async () => {
+    const { products } = await pullProducts(db, tenantId, { cursor: 0, limit: 1000 });
+    return new Map(products.filter((item) => !item.deleted).map((item) => [item.externalId, item]));
+  };
+  const told = () => (exports as unknown as { ErpService: ErpService }).ErpService.catalogChanged(SECRET, tenantId);
+  /** What the cron does for this business at that time. */
+  const cron = async (now: number) => {
+    asked = [];
+    // The other businesses of the tests are not due.
+    await env.DB.prepare("UPDATE connector SET last_sync_at = ? WHERE tenant_id <> ?").bind(now, tenantId).run();
+    await runScheduledSyncs(env, now);
+    await deliver();
+    return asked.map((request) => request.cursor);
+  };
+  /** As if the last full copy had been at that time. */
+  const copiedAt = (time: number) =>
+    env.DB.prepare(
+      "UPDATE connector SET config = json_set(config, '$.erp.fullAt', ?, '$.erp.startedAt', ?) WHERE id = ?",
+    )
+      .bind(time, time, `erp_${tenantId}`)
+      .run();
+  return {
+    ...owner,
+    onboarding,
+    connect,
+    connected,
+    connectors,
+    erpConnector,
+    state,
+    runs,
+    copy,
+    told,
+    cron,
+    copiedAt,
+  };
+}
+
+const SECRET = "erp-service-secret";
+
+describe("using the catalog of the ERP", () => {
+  it("replaces the previous source, only with products for sale and never with a cost", async () => {
+    const { client, onboarding, connect, connectors, copy } = await setup();
+    expect((await connectors()).erpAvailable).toBe(true);
+    expect((await copy()).size).toBe(300);
+
+    pageSize = 2;
+    const response = await connect();
+    expect(response.status).toBe(200);
+    const { connector } = (await response.json()) as ConnectErpResponse;
+    expect(connector).toMatchObject({ name: "ERP", provider: "erp", status: "active", live: null });
+    expect(asked.map((request) => request.cursor)).toEqual([null, "2"]);
+    await deliver();
+
+    const products = await copy();
+    expect([...products.keys()].sort()).toEqual([HAMMER, SAW, DRILL].sort());
+    expect(products.get(HAMMER)).toMatchObject({ name: "Martillo", sku: "MAR-1", price: 2500, active: true });
+    expect(products.get(DRILL)).toMatchObject({ active: false });
+    expect(JSON.stringify([...products])).not.toContain("777");
+
+    const { connectors: list } = await connectors();
+    expect(list.find(({ id }) => id === onboarding.connectorId)?.status).toBe("paused");
+    expect(list.find(({ id }) => id === connector.id)?.lastRun).toMatchObject({ status: "succeeded", received: 3 });
+    // The screen that searches products says the same.
+    const { products: found } = await client.json<{ products: Array<{ externalId: string }> }>(
+      "/v1/admin/products?q=martillo",
+    );
+    expect(found.map(({ externalId }) => externalId)).toEqual([HAMMER]);
+  });
+
+  it("can be repeated, and is never created twice", async () => {
+    const { connect, connected, connectors, copy } = await setup();
+    const { id } = await connected();
+    put(HAMMER, { salePrice: 2600 });
+    expect((await connect()).status).toBe(200);
+    await deliver();
+    expect((await connectors()).connectors.filter(({ provider }) => provider === "erp").map((c) => c.id)).toEqual([id]);
+    expect((await copy()).get(HAMMER)?.price).toBe(2600);
+  });
+
+  it("keeps the previous source when the ERP fails or has nothing to sell", async () => {
+    const { onboarding, connect, connectors, copy, runs } = await setup();
+    const before = await copy();
+    const noAnswer = "El ERP no respondió. Inténtalo de nuevo en un momento.";
+    const nothing = "El ERP no tiene productos con precio para vender. Regístralos primero.";
+    for (const [kind, message] of [
+      ["down", noAnswer],
+      ["other", noAnswer],
+      ["loop", noAnswer],
+      ["ok", nothing],
+    ] as const) {
+      answer = kind;
+      if (kind === "ok") catalog = catalog.filter((item) => item.id === DRILL);
+      const response = await connect();
+      expect([kind, response.status, await response.text()]).toEqual([kind, 422, expect.stringContaining(message)]);
+      expect((await runs())[0]).toMatchObject({ status: "failed", error: message });
+      await deliver();
+    }
+    expect(await copy()).toEqual(before);
+    const list = (await connectors()).connectors;
+    expect(list.find(({ id }) => id === onboarding.connectorId)?.status).toBe("active");
+    expect(list.find(({ provider }) => provider === "erp")?.status).toBe("paused");
+  });
+
+  it("answers 409 without the ERP, without its Worker and while another sync runs", async () => {
+    const { tenantId, connect, connectors } = await setup();
+    await env.DB.prepare("UPDATE tenant_settings SET erp_enabled_at = null WHERE tenant_id = ?").bind(tenantId).run();
+    expect((await connectors()).erpAvailable).toBe(false);
+    expect((await connect()).status).toBe(409);
+    await enable(tenantId);
+    Object.assign(env, { ERP_CATALOG: undefined });
+    expect((await connectors()).erpAvailable).toBe(false);
+    expect((await connect()).status).toBe(409);
+    Object.assign(env, { ERP_CATALOG: erp });
+
+    expect(asked).toEqual([]);
+
+    expect((await connect()).status).toBe(200);
+    const busy = await connect();
+    expect([busy.status, await busy.text()]).toEqual([409, expect.stringContaining("Ya hay una sincronización")]);
+    await deliver();
+    expect((await connect()).status).toBe(200);
+  });
+
+  it("drops what the previous source still had in the queue, also when it syncs during the switch", async () => {
+    const { client, onboarding, connect, copy } = await setup();
+    const sync = () => client.fetch(`/v1/admin/connectors/${onboarding.connectorId}/sync`, { method: "POST" });
+    const changes = erp.changes.bind(erp);
+    const spy = vi.spyOn(erp, "changes").mockImplementation(async (secret, request) => {
+      expect((await sync()).status).toBe(202);
+      return changes(secret, request);
+    });
+    expect((await connect()).status).toBe(200);
+    spy.mockRestore();
+    await deliver();
+    expect([...(await copy()).keys()].sort()).toEqual([HAMMER, SAW, DRILL].sort());
+    const { runs } = await client.json<SyncRunsResponse>(`/v1/admin/connectors/${onboarding.connectorId}/runs`);
+    expect(runs[0]).toMatchObject({ status: "failed", error: "El conector se pausó antes de terminar." });
+    expect((await sync()).status).toBe(409);
+  });
+
+  it("always leaves something to sell, and never both catalogs, when the copy is cut", async () => {
+    const { connect, copy, connectors, cron } = await setup();
+    const before = await copy();
+    const { send } = env.INGEST_QUEUE;
+    env.INGEST_QUEUE.send = async () => {
+      throw new Error("Queue is down");
+    };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await connect()).status).toBe(500);
+    env.INGEST_QUEUE.send = send;
+    expect(await copy()).toEqual(before);
+    // The next cron finishes the switch.
+    expect((await connectors()).connectors.find(({ provider }) => provider === "erp")?.status).toBe("active");
+    expect(await cron(NOON.getTime())).toEqual([null]);
+    expect((await copy()).size).toBe(3);
+  });
+
+  it("answers 401 without a session, and other businesses do not notice", async () => {
+    const [one, two] = [await setup(), await setup()];
+    const anonymous = await exports.default.fetch("https://app.test/api/v1/admin/connectors/erp", {
+      method: "PUT",
+      headers: { origin: "http://localhost:3000" },
+    });
+    expect(anonymous.status).toBe(401);
+    await one.connected();
+    expect((await two.connectors()).connectors.map(({ provider }) => provider)).toEqual(["mock"]);
+    expect((await two.copy()).size).toBe(300);
+    const foreign = await two.client.fetch(`/v1/admin/connectors/erp_${one.tenantId}/sync`, { method: "POST" });
+    expect(foreign.status).toBe(404);
+  });
+
+  it("does not accept a second source next to it", async () => {
+    const { client, connected } = await setup();
+    await connected();
+    const response = await client.fetch("/v1/admin/connectors", {
+      method: "POST",
+      json: { type: "sqlserver_agent", name: "Agente" },
+    });
+    expect([response.status, await response.text()]).toEqual([409, expect.stringContaining("viene del ERP")]);
+  });
+
+  it("gives way to Susii when the owner connects it, and can come back", async () => {
+    const { client, tenantId, connect, connected, connectors, copy } = await setup();
+    await connected();
+    const row = { id: 1, code: "A", alias: null, name: "Plumilla", selling_price: "10.50", is_active: true };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ skipped_count: false, page_size: 100, count: 1, results: [row] }),
+    );
+    const susii = { businessId: "1", token: "t", priceField: "selling_price", stockField: null, timeoutMs: 500 };
+    const save = () => client.fetch("/v1/admin/connectors/susii", { method: "PUT", json: susii });
+    const active = async () =>
+      (await connectors()).connectors.filter(({ status }) => status === "active").map(({ provider }) => provider);
+
+    // What the ERP still had in the queue does not come back, and its products stay until Susii's arrive.
+    expect((await connect()).status).toBe(200);
+    expect((await save()).status).toBe(200);
+    expect((await copy()).size).toBe(3);
+    await deliver();
+    expect(await active()).toEqual(["susii"]);
+    expect([...(await copy()).keys()]).toEqual(["1"]);
+
+    expect((await connect()).status).toBe(200);
+    await deliver();
+    expect(await active()).toEqual(["erp"]);
+    expect((await copy()).size).toBe(3);
+    expect((await save()).status).toBe(200);
+    await deliver();
+    expect(await active()).toEqual(["susii"]);
+    expect([...(await copy()).keys()]).toEqual(["1"]);
+    expect((await getConnector(db, tenantId, `erp_${tenantId}`)).status).toBe("paused");
+  });
+
+  it("keeps the sale notes of the previous catalog as they were", async () => {
+    const { client, tenantId, userId, onboarding, connected, copy } = await setup();
+    const token = await activateDevice(client, onboarding.registerId);
+    const [old] = (await copy()).values();
+    if (!old) throw new Error("no product");
+    const { results } = await env.DB.prepare("SELECT id FROM payment_method WHERE tenant_id = ? AND kind = 'cash'")
+      .bind(tenantId)
+      .all<{ id: string }>();
+    const note: SaleNoteInput = {
+      id: crypto.randomUUID(),
+      storeId: onboarding.storeId,
+      registerId: onboarding.registerId,
+      series: "NV01",
+      number: 1,
+      sellerId: userId,
+      items: [
+        {
+          id: crypto.randomUUID(),
+          productId: old.id,
+          description: old.name,
+          quantity: 1,
+          unitPrice: old.price,
+          discount: 0,
+        },
+      ],
+      payments: [{ id: crypto.randomUUID(), paymentMethodId: results[0]?.id ?? "", amount: old.price }],
+      discount: 0,
+      issuedAt: new Date().toISOString(),
+    };
+    expect(await pushSaleNotes(db, tenantId, [note])).toMatchObject({ accepted: [note.id] });
+    const read = () => client.json(`/v1/admin/sale-notes/${note.id}`);
+    const before = await read();
+    await connected();
+    expect(await read()).toEqual(before);
+    // The register keeps selling without asking the ERP for anything.
+    answer = "down";
+    const next = { ...note, id: crypto.randomUUID(), number: 2 };
+    next.items = note.items.map((item) => ({ ...item, id: crypto.randomUUID() }));
+    next.payments = note.payments.map((payment) => ({ ...payment, id: crypto.randomUUID() }));
+    expect(await pushSaleNotes(db, tenantId, [next])).toMatchObject({ accepted: [next.id] });
+    const pull = await deviceFetch(token, "/v1/pos/catalog?cursor=0&limit=1000");
+    expect(pull.status).toBe(200);
+    expect(await pull.text()).toContain("Martillo");
+  });
+});
+
+describe("changes of the ERP", () => {
+  it("reach the registers with the next cron, and only the changes", async () => {
+    const { connected, told, cron, copy, copiedAt, runs, erpConnector } = await setup();
+    await connected();
+    await copiedAt(NOON.getTime() - MINUTE);
+    expect(await cron(NOON.getTime())).toEqual([]);
+
+    const cursor = (await pullProducts(db, (await erpConnector()).tenantId, { cursor: 0, limit: 1000 })).cursor;
+    put(SAW, { salePrice: 4200 });
+    vi.spyOn(Date, "now").mockReturnValue(NOON.getTime());
+    await told();
+    vi.restoreAllMocks();
+    expect(await cron(NOON.getTime())).toEqual(["3"]);
+    expect((await copy()).get(SAW)?.price).toBe(4200);
+    expect((await copy()).size).toBe(3);
+    expect((await runs())[0]).toMatchObject({ mode: "incremental", status: "succeeded", received: 1, upserted: 1 });
+    // A register downloads that product and nothing else.
+    const { products } = await pullProducts(db, (await erpConnector()).tenantId, { cursor, limit: 1000 });
+    expect(products.map(({ externalId }) => externalId)).toEqual([SAW]);
+    // The sync counts as one: the screen shows its time.
+    expect((await erpConnector()).lastSyncAt?.getTime()).toBeGreaterThan(Date.now() - MINUTE);
+  });
+
+  it("start again where the ERP says, when something was still open", async () => {
+    const { connected, state } = await setup();
+    resumeFrom = "1";
+    await connected();
+    expect((await state()).cursor).toBe("1");
+  });
+
+  it("are not lost when the notice arrives during a sync", async () => {
+    const { connected, connect, told, state } = await setup();
+    await connected();
+    const changes = erp.changes.bind(erp);
+    const spy = vi.spyOn(erp, "changes").mockImplementation(async (secret, request) => {
+      const page = await changes(secret, request);
+      await told();
+      return page;
+    });
+    expect((await connect()).status).toBe(200);
+    spy.mockRestore();
+    const { startedAt, changedAt, cursor } = await state();
+    expect(cursor).toBe("3");
+    expect(changedAt).toBeGreaterThanOrEqual(startedAt ?? Number.POSITIVE_INFINITY);
+  });
+
+  it("wait for a full copy after a failure, and the registers keep theirs", async () => {
+    const { connected, cron, copy, copiedAt, told, runs } = await setup();
+    await connected();
+    const before = await copy();
+    await copiedAt(1);
+    await told();
+    answer = "down";
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await cron(NOON.getTime())).toEqual([null]);
+    expect((await runs())[0]).toMatchObject({ status: "failed" });
+    expect(await copy()).toEqual(before);
+    answer = "ok";
+    put(HAMMER, { name: "Martillo nuevo" });
+    expect(await cron(NOON.getTime())).toEqual([null]);
+    expect((await copy()).get(HAMMER)?.name).toBe("Martillo nuevo");
+  });
+
+  it("the full copy removes what the ERP does not have any more", async () => {
+    const { connected, copy, copiedAt, cron } = await setup();
+    await connected();
+    catalog = catalog.filter((item) => item.id !== SAW);
+    await copiedAt(1);
+    await cron(NOON.getTime());
+    expect([...(await copy()).keys()].sort()).toEqual([HAMMER, DRILL].sort());
+  });
+
+  it("a notice needs the secret", async () => {
+    const { tenantId, connected, state } = await setup();
+    await connected();
+    const service = (exports as unknown as { ErpService: ErpService }).ErpService;
+    let message = "";
+    // `expect().rejects` leaves the rejection of the other Worker unhandled.
+    try {
+      await service.catalogChanged("wrong", tenantId);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toBe("Wrong ERP_SERVICE_SECRET");
+    expect((await state()).changedAt).toBeUndefined();
+  });
+
+  it("a notice changes nothing in a business with another source", async () => {
+    const { tenantId, onboarding, told } = await setup();
+    const before = await getConnector(db, tenantId, onboarding.connectorId);
+    await told();
+    expect(await getConnector(db, tenantId, onboarding.connectorId)).toEqual(before);
+  });
+});
+
+describe("when the cron asks the ERP", () => {
+  const lima = (day: number, hour: number, minute = 0) => Date.UTC(2027, 0, day, hour + 5, minute);
+  const ok = { status: "succeeded" } as const;
+  const due = (erpState: object, now: number, last: { status: "succeeded" | "failed" | "running" } | undefined = ok) =>
+    dueErpSync({ erp: erpState }, last, now);
+  const copied = { cursor: "9", fullAt: lima(1, 23, 31), startedAt: lima(1, 23, 31) };
+
+  it("only by day and only after a change", () => {
+    expect(due(copied, lima(2, 12))).toBeNull();
+    const changed = { ...copied, changedAt: lima(2, 3) };
+    expect(due(changed, lima(2, 5, 59))).toBeNull();
+    expect(due(changed, lima(2, 6))).toBe("incremental");
+    expect(due(changed, lima(2, 22, 59))).toBe("incremental");
+    expect(due(changed, lima(2, 23))).toBeNull();
+    expect(due({ ...changed, startedAt: lima(2, 6) }, lima(2, 6, 10))).toBeNull();
+  });
+
+  it("copies everything once a night, at the time of the backup", () => {
+    expect(due(copied, lima(2, 23, 29))).toBeNull();
+    expect(due(copied, lima(2, 23, 30))).toBe("full");
+    expect(due({ ...copied, fullAt: lima(2, 23, 30), startedAt: lima(2, 23, 30) }, lima(2, 23, 40))).toBeNull();
+    // It is tried for an hour, and again when the store opens.
+    expect(due(copied, lima(3, 0, 20), { status: "failed" })).toBe("full");
+    expect(due(copied, lima(3, 0, 30), { status: "failed" })).toBeNull();
+    expect(due(copied, lima(3, 6))).toBe("full");
+  });
+
+  it("copies everything when it cannot be sure", () => {
+    expect(due({}, lima(2, 12))).toBe("full");
+    expect(due(copied, lima(2, 12), { status: "failed" })).toBe("full");
+    // One that never finished: `hasRunningSync` stops waiting for it.
+    expect(due(copied, lima(2, 12), { status: "running" })).toBe("full");
+    expect(dueErpSync({}, undefined, lima(2, 12))).toBe("full");
+  });
+});

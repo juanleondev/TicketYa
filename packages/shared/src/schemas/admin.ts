@@ -265,7 +265,7 @@ export type PaymentMethodResponse = z.infer<typeof paymentMethodResponseSchema>;
 // ---------------------------------------------------------------------------
 // Connectors and catalog sync
 
-export const restApiProviderSchema = z.enum(["mock", "susii"]);
+export const restApiProviderSchema = z.enum(["mock", "susii", "erp"]);
 export type RestApiProvider = z.infer<typeof restApiProviderSchema>;
 
 export const syncRunSchema = z.object({
@@ -308,7 +308,11 @@ export const adminConnectorSchema = z.object({
 });
 export type AdminConnector = z.infer<typeof adminConnectorSchema>;
 
-export const connectorsResponseSchema = z.object({ connectors: z.array(adminConnectorSchema) });
+export const connectorsResponseSchema = z.object({
+  connectors: z.array(adminConnectorSchema),
+  /** Whether the business has the ERP, so its catalog can be the source. */
+  erpAvailable: z.boolean(),
+});
 export type ConnectorsResponse = z.infer<typeof connectorsResponseSchema>;
 
 export const createConnectorRequestSchema = z.discriminatedUnion("type", [
@@ -373,6 +377,10 @@ export type SaveSusiiConnectorRequest = z.infer<typeof saveSusiiConnectorRequest
 
 export const saveSusiiConnectorResponseSchema = z.object({ connector: adminConnectorSchema });
 export type SaveSusiiConnectorResponse = z.infer<typeof saveSusiiConnectorResponseSchema>;
+
+/** `PUT /admin/connectors/erp`: the ERP becomes the only source of the catalog. */
+export const connectErpResponseSchema = z.object({ connector: adminConnectorSchema });
+export type ConnectErpResponse = z.infer<typeof connectErpResponseSchema>;
 
 export const createConnectorResponseSchema = z.object({
   connector: adminConnectorSchema,
@@ -588,6 +596,79 @@ export type ReconcileItemRequest = z.infer<typeof reconcileItemRequestSchema>;
 
 export const reconcileItemResponseSchema = z.object({ item: unlistedItemSchema });
 export type ReconcileItemResponse = z.infer<typeof reconcileItemResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Sales delivered to the ERP
+
+/**
+ * `pending`: on their way, or failing. `review`: sold before the ERP was enabled and received later,
+ * someone has to decide. `skipped`: they will not be sent, by decision or because their sale was not.
+ */
+export const erpDeliveryViewSchema = z.enum(["pending", "review", "skipped"]);
+export type ErpDeliveryView = z.infer<typeof erpDeliveryViewSchema>;
+
+export const erpDeliveriesQuerySchema = pageQuerySchema.extend({ view: erpDeliveryViewSchema.default("pending") });
+export type ErpDeliveriesQuery = z.infer<typeof erpDeliveriesQuerySchema>;
+
+export const erpDeliveryErrorSchema = z.enum(["queue_failed", "invalid", "too_large", "dead_letter"]);
+export type ErpDeliveryError = z.infer<typeof erpDeliveryErrorSchema>;
+
+export const erpDeliverySchema = z.object({
+  id: z.string(),
+  kind: z.enum(["sale", "void"]),
+  saleNoteId: z.string(),
+  series: z.string(),
+  number: z.number().int(),
+  /** Ends in " (desactivada)" if the store is. */
+  storeName: z.string(),
+  total: centsSchema,
+  saleNoteStatus: saleNoteStatusSchema,
+  issuedAt: isoDateTimeSchema,
+  receivedAt: isoDateTimeSchema,
+  /** When the sale or the void was recorded. */
+  createdAt: isoDateTimeSchema,
+  attempts: z.number().int().nonnegative(),
+  /** Last time it was queued. Without an error, only the ERP's confirmation is missing. */
+  publishedAt: isoDateTimeSchema.nullable(),
+  /** Null while it is held. */
+  nextAttemptAt: isoDateTimeSchema.nullable(),
+  error: erpDeliveryErrorSchema.nullable(),
+  /** Whether an admin can still send it: it is in review, or was skipped by decision. */
+  canSend: z.boolean(),
+});
+export type ErpDelivery = z.infer<typeof erpDeliverySchema>;
+
+/** Oldest first, except `skipped`, newest first. */
+export const erpDeliveriesResponseSchema = pageInfoSchema.extend({ deliveries: z.array(erpDeliverySchema) });
+export type ErpDeliveriesResponse = z.infer<typeof erpDeliveriesResponseSchema>;
+
+export const erpDeliverySummarySchema = z.object({
+  /** False for a business without the ERP: everything else is 0. */
+  enabled: z.boolean(),
+  pending: z.number().int().nonnegative(),
+  review: z.number().int().nonnegative(),
+  /** Those in review, failing, or not confirmed by the ERP after almost a day of attempts. */
+  attention: z.number().int().nonnegative(),
+});
+export type ErpDeliverySummary = z.infer<typeof erpDeliverySummarySchema>;
+
+const erpDeliveryIdsSchema = z.array(z.string().min(1)).min(1).max(50);
+
+export const resendErpDeliveriesRequestSchema = z.object({ ids: erpDeliveryIdsSchema });
+export type ResendErpDeliveriesRequest = z.infer<typeof resendErpDeliveriesRequestSchema>;
+
+/**
+ * `send: false` leaves them out; it can be changed later. Sending cannot be undone. `from` is the view
+ * the person decided on, so that an old list does not undo what someone else decided after it was loaded.
+ */
+export const decideErpDeliveriesRequestSchema = z
+  .object({ ids: erpDeliveryIdsSchema, send: z.boolean(), from: z.enum(["review", "skipped"]) })
+  .refine(({ send, from }) => send || from === "review", { path: ["from"], message: "Ya están sin enviar." });
+export type DecideErpDeliveriesRequest = z.infer<typeof decideErpDeliveriesRequestSchema>;
+
+/** How many changed. Those someone else changed first are left out. */
+export const erpDeliveriesChangedResponseSchema = z.object({ changed: z.number().int().positive() });
+export type ErpDeliveriesChangedResponse = z.infer<typeof erpDeliveriesChangedResponseSchema>;
 
 // ---------------------------------------------------------------------------
 // Excel exports

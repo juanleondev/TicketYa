@@ -4,12 +4,12 @@ import { type Message, parseMessage } from "@ticketya/contracts";
 import { createDb } from "@ticketya/db";
 import { newId, type SaleNoteInput } from "@ticketya/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ERP_PROVIDER } from "../src/connectors";
 import worker from "../src/index";
 import { confirmDelivery, deliverSales } from "../src/services/erp-delivery";
-import { ERP_PROVIDER } from "../src/services/erp-messages";
 import { pushSaleNotes, voidSaleNote } from "../src/services/sale-notes";
 import { createFakeQueue } from "./fakes";
-import { activateDevice, createOnboardedOwner, deviceFetch } from "./helpers";
+import { activateDevice, countReads, createOnboardedOwner, deviceFetch } from "./helpers";
 import { seedRegister, seedTenant } from "./seed";
 
 const db = createDb(env.DB);
@@ -272,34 +272,12 @@ describe("delivery", () => {
     for (let n = 0; n < 40; n++) await sell();
     await deliver();
     for (let n = 0; n < 5; n++) await sell();
-    let read = 0;
-    const counting = new Proxy(env.DB, {
-      get(target, key) {
-        const value = Reflect.get(target, key);
-        if (key !== "prepare") return typeof value === "function" ? value.bind(target) : value;
-        return (query: string) => (query.startsWith("select") ? count(target.prepare(query)) : target.prepare(query));
-      },
-    });
-    const count = (statement: D1PreparedStatement): D1PreparedStatement =>
-      new Proxy(statement, {
-        get(target, key) {
-          if (key === "bind") return (...values: unknown[]) => count(target.bind(...values));
-          if (key === "raw") {
-            return async () => {
-              const { meta } = await target.all();
-              read += meta.rows_read;
-              return target.raw();
-            };
-          }
-          const value = Reflect.get(target, key);
-          return typeof value === "function" ? value.bind(target) : value;
-        },
-      });
+    const { DB: counting, reads } = countReads(env.DB);
     const { queue, sent } = createFakeQueue<Message>();
     await deliverSales({ DB: counting, SALES_QUEUE: queue }, createDb(counting), tenantId);
     expect(sent).toHaveLength(5);
-    expect(read).toBeGreaterThan(0);
-    expect(read).toBeLessThan(90);
+    expect(reads()).toBeGreaterThan(0);
+    expect(reads()).toBeLessThan(90);
   });
 
   it("sends the others when one sale cannot be built", async () => {
@@ -378,6 +356,23 @@ describe("delivery", () => {
     await passTime();
     await deliver();
     expect(sent).toHaveLength(7);
+  });
+
+  it("sends again what the ERP confirmed after the copy it was restored from", async () => {
+    const { tenantId, sell, deliver, sent, events } = await setup();
+    const [kept, lost] = [await sell(), await sell()];
+    await deliver();
+    const [before, after] = [(await events(kept))[0], (await events(lost))[0]];
+    await confirmDelivery(db, tenantId, [before.id, after.id]);
+    await env.DB.prepare("UPDATE domain_event SET confirmed_at = unixepoch('2026-12-29 04:29:59') * 1000 WHERE id = ?")
+      .bind(before.id)
+      .run();
+    // The command of docs/erp/backups.md, with the time of the copy in UTC.
+    await env.DB.prepare(
+      "UPDATE domain_event SET confirmed_at = NULL, next_delivery_at = 1, delivery_attempts = 0 WHERE confirmed_at >= unixepoch('2026-12-29 04:30:00') * 1000",
+    ).run();
+    await deliver();
+    expect(sent.slice(2).map((message) => message.id)).toEqual([after.id]);
   });
 });
 

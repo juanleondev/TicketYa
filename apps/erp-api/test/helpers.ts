@@ -23,6 +23,7 @@ export const env: Bindings = {
     getIdentity: async () => null,
     signOut: async () => {},
     listMembers: async () => [],
+    catalogChanged: async () => {},
     listStores: async () => [],
     confirmMessages: async () => {},
   },
@@ -49,7 +50,7 @@ export async function createTenant(db: Database) {
 /** Calls a service like `write` does, without a request. */
 export function writeAs<T>(db: Database, tenantId: string, run: (w: Write) => Promise<T>) {
   return inTransaction(db, (tx) => {
-    const audit = (entry: AuditEntry) => recordAudit(tx, { tenantId, userId: "u" }, entry);
+    const audit = (...entries: AuditEntry[]) => recordAudit(tx, { tenantId, userId: "u" }, ...entries);
     return run({ tx, tenantId, userId: "u", branches: systemBranches(), audit });
   });
 }

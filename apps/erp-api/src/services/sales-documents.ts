@@ -1,25 +1,51 @@
-import { newId, schema } from "@ticketya/erp-db";
+import { type Database, newId, schema } from "@ticketya/erp-db";
 import { decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { isValidRuc, toLimaDateString } from "@ticketya/shared";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lt, lte, type SQL, sql } from "drizzle-orm";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/request";
+import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import { splitIgv, withoutIgv } from "../lib/igv";
 import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
-import type { IssueSalesDocumentRequest, IssueSalesDocumentResponse, SalesDocument } from "../schemas/sales-documents";
+import type {
+  IssueSalesDocumentRequest,
+  IssueSalesDocumentResponse,
+  SalesDocument,
+  SalesDocumentListQuery,
+  SalesDocumentSummary,
+  SalesDocumentsResponse,
+} from "../schemas/sales-documents";
 import { holdActiveBranch } from "./branches";
 import { takeNumber } from "./document-series";
 import { rateForOperation } from "./exchange-rates";
 import { findIgvRate } from "./igv-rates";
 import { holdProducts } from "./products";
+import { agreeCredit, createReceivable, type InstalmentRow, type PaymentRow, type ReceivableRow } from "./receivables";
 import { moveStock } from "./stock";
 
-const { company, party, salesDocument, salesDocumentLine, warehouse } = schema;
+const {
+  company,
+  party,
+  receivable,
+  receivableInstalment,
+  receivablePayment,
+  salesDocument,
+  salesDocumentLine,
+  warehouse,
+} = schema;
 export type SalesDocumentRow = typeof salesDocument.$inferSelect;
 export type SalesDocumentLineRow = typeof salesDocumentLine.$inferSelect;
+/** Everything saved of a document, its rows in order. */
+export interface SavedDocument {
+  document: SalesDocumentRow;
+  lines: SalesDocumentLineRow[];
+  receivable: ReceivableRow;
+  instalments: InstalmentRow[];
+  payments: PaymentRow[];
+}
 type LineAmounts = Pick<SalesDocumentLineRow, "igvType" | "value" | "igv" | "total">;
 
 /** Above it, SUNAT wants to know who bought (R8 of docs/erp/einvoicing.md). */
@@ -103,6 +129,12 @@ export async function issueSalesDocument(
     fail(409, `Una boleta de más de S/ ${ANONYMOUS_LIMIT} necesita los datos del cliente.`);
   }
 
+  const exchangeRate = rate?.rate.sell ?? null;
+  const agreed =
+    input.payment.condition === "credit"
+      ? await agreeCredit(w, customer, { issueDate, total: totals.total, exchangeRate }, input.payment, late)
+      : [];
+
   const id = newId();
   const toMove = copies.flatMap(({ productId, unitSunatCode, quantity }, index) =>
     movesStock && productId && !isServiceUnit(unitSunatCode) ? [{ productId, quantity, line: String(index + 1) }] : [],
@@ -150,9 +182,10 @@ export async function issueSalesDocument(
       customerName: customer?.name,
       customerAddress: customer?.address,
       currency,
-      exchangeRate: rate?.rate.sell,
+      exchangeRate,
       igvPercentage: igvRate.percentage,
       ...totals,
+      paymentCondition: input.payment.condition,
       movesStock,
     })
     .returning();
@@ -171,9 +204,10 @@ export async function issueSalesDocument(
     .returning();
   lines.sort((a, b) => a.position - b.position);
 
-  assertSunatTakesIt(document, lines);
+  const saved = { document, lines, ...(await createReceivable(w, document, input.payment, agreed)) };
+  assertSunatTakesIt(saved);
   await w.audit({ action: "sales_document.created", entity: "sales_document", entityId: id, after: document });
-  return { document: toResponse(document, lines), shortages, notice: rate?.notice ?? null };
+  return { document: toResponse(saved), shortages, notice: rate?.notice ?? null };
 }
 
 /** Locks the customer, whose debt may change. `late`: also one that was deleted, or stopped being one, since the sale. */
@@ -241,9 +275,9 @@ function totalsOf(lines: LineAmounts[]) {
 }
 
 /** Once it has a number it must be possible to send it, so what SUNAT would refuse stops here. */
-function assertSunatTakesIt(document: SalesDocumentRow, lines: SalesDocumentLineRow[]) {
+function assertSunatTakesIt(saved: SavedDocument) {
   try {
-    parseRequest(issueRequestSchema, toIssueRequest(document, lines));
+    parseRequest(issueRequestSchema, toIssueRequest(saved));
   } catch (error) {
     if (!(error instanceof InvalidRequestError)) throw error;
     const [path = ""] = error.issues.map((issue) => issue.path);
@@ -258,9 +292,13 @@ function assertSunatTakesIt(document: SalesDocumentRow, lines: SalesDocumentLine
 
 /**
  * What the sending needs, only from what was saved: never from the products, customers or company of
- * today. `lines` go in the order of their position.
+ * today. `readSalesDocument` gives the rows.
  */
-export function toIssueRequest(document: SalesDocumentRow, lines: SalesDocumentLineRow[]): IssueRequestInput {
+export function toIssueRequest({
+  document,
+  lines,
+  instalments,
+}: Pick<SavedDocument, "document" | "lines" | "instalments">): IssueRequestInput {
   const { customerDocType, customerDocNumber, customerName } = document;
   // Lima is always UTC-5: see `toLimaDateString`.
   const issueTime = new Date(document.issuedAt.getTime() - 5 * 3_600_000).toISOString().slice(11, 19);
@@ -312,12 +350,19 @@ export function toIssueRequest(document: SalesDocumentRow, lines: SalesDocumentL
     },
     guides: [],
   };
-  return document.type === "factura"
-    ? { type: "factura", ...common, payment: { kind: "cash" }, detraction: null }
-    : { type: "boleta", ...common };
+  if (document.type === "boleta") return { type: "boleta", ...common };
+  const payment =
+    document.paymentCondition === "credit"
+      ? { kind: "credit" as const, instalments: instalments.map(({ amount, dueDate }) => ({ amount, dueDate })) }
+      : { kind: "cash" as const };
+  return { type: "factura", ...common, payment, detraction: null };
 }
 
-function toResponse(row: SalesDocumentRow, lines: SalesDocumentLineRow[]): SalesDocument {
+const balanceOf = ({ amount, paid }: Pick<ReceivableRow, "amount" | "paid">) =>
+  toAmount(decimal(amount).minus(decimal(paid)));
+
+/** What the list and the document share. */
+function toSummary(row: SalesDocumentRow, debt: ReceivableRow, needsReview: boolean): SalesDocumentSummary {
   const { id, branchId, type, series, number, status, issueDate, currency, exchangeRate, igvPercentage } = row;
   const { taxed, exempt, unaffected, igv, total } = row;
   const { customerId, customerDocType, customerDocNumber, customerName } = row;
@@ -331,13 +376,6 @@ function toResponse(row: SalesDocumentRow, lines: SalesDocumentLineRow[]): Sales
     issuedAt: row.issuedAt.toISOString(),
     issueDate,
     soldAt: row.soldAt.toISOString(),
-    issuer: {
-      ruc: row.issuerRuc,
-      name: row.issuerName,
-      address: row.issuerAddress,
-      ubigeo: row.issuerUbigeo,
-      establishmentCode: row.establishmentCode,
-    },
     customer:
       customerId && customerDocType && customerDocNumber && customerName
         ? {
@@ -356,7 +394,118 @@ function toResponse(row: SalesDocumentRow, lines: SalesDocumentLineRow[]): Sales
     unaffected,
     igv,
     total,
-    needsReview: lines.some((line) => line.productId === null),
+    needsReview,
+    payment: { condition: row.paymentCondition, paid: debt.paid, balance: balanceOf(debt), dueDate: debt.dueDate },
+  };
+}
+
+function toResponse({ document, lines, receivable: debt, instalments, payments }: SavedDocument): SalesDocument {
+  const needsReview = lines.some((line) => line.productId === null);
+  const summary = toSummary(document, debt, needsReview);
+  return {
+    ...summary,
+    issuer: {
+      ruc: document.issuerRuc,
+      name: document.issuerName,
+      address: document.issuerAddress,
+      ubigeo: document.issuerUbigeo,
+      establishmentCode: document.establishmentCode,
+    },
     lines: lines.map(({ id: _i, tenantId: _t, documentId: _d, createdAt: _c, updatedAt: _u, ...line }) => line),
+    payment: {
+      ...summary.payment,
+      instalments: instalments.map(({ amount, dueDate }) => ({ amount, dueDate })),
+      payments: payments.map(({ method, amount, reference, paidAt }) => ({
+        method,
+        amount,
+        reference,
+        paidAt: paidAt.toISOString(),
+      })),
+    },
+  };
+}
+
+/** All the rows of a document, or 404. Queues pass `systemBranches()`. */
+export async function readSalesDocument(
+  db: Pick<Database, "select">,
+  tenantId: string,
+  branches: BranchAccess,
+  id: string,
+): Promise<SavedDocument> {
+  const [found] = await db
+    .select({ document: salesDocument, receivable })
+    .from(salesDocument)
+    .innerJoin(
+      receivable,
+      and(eq(receivable.tenantId, salesDocument.tenantId), eq(receivable.documentId, salesDocument.id)),
+    )
+    .where(and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, id), branches.where(salesDocument.branchId)));
+  if (!found) fail(404, "Comprobante no encontrado.");
+  const receivableId = found.receivable.id;
+  // One after the other: inside a transaction there is only one connection.
+  const lines = await db
+    .select()
+    .from(salesDocumentLine)
+    .where(and(eq(salesDocumentLine.tenantId, tenantId), eq(salesDocumentLine.documentId, id)))
+    .orderBy(asc(salesDocumentLine.position));
+  const instalments = await db
+    .select()
+    .from(receivableInstalment)
+    .where(and(eq(receivableInstalment.tenantId, tenantId), eq(receivableInstalment.receivableId, receivableId)))
+    .orderBy(asc(receivableInstalment.position));
+  const payments = await db
+    .select()
+    .from(receivablePayment)
+    .where(and(eq(receivablePayment.tenantId, tenantId), eq(receivablePayment.receivableId, receivableId)))
+    .orderBy(asc(receivablePayment.id));
+  return { ...found, lines, instalments, payments };
+}
+
+export const getSalesDocument = async (...args: Parameters<typeof readSalesDocument>) =>
+  toResponse(await readSalesDocument(...args));
+
+/** The newest first. */
+export async function listSalesDocuments(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  { page, pageSize, ...query }: SalesDocumentListQuery,
+): Promise<SalesDocumentsResponse> {
+  const [series, number] = query.number?.split("-") ?? [];
+  const freeText = sql<boolean>`exists (select 1 from ${salesDocumentLine}
+    where ${salesDocumentLine.tenantId} = ${salesDocument.tenantId}
+      and ${salesDocumentLine.documentId} = ${salesDocument.id} and ${salesDocumentLine.productId} is null)`;
+  const is = (value: "true" | "false" | undefined, condition: SQL) =>
+    value && (value === "true" ? condition : sql`not (${condition})`);
+  const where = and(
+    eq(salesDocument.tenantId, tenantId),
+    branches.where(salesDocument.branchId, query.branchId),
+    query.type ? eq(salesDocument.type, query.type) : undefined,
+    query.status ? eq(salesDocument.status, query.status) : undefined,
+    query.customerId ? eq(salesDocument.customerId, query.customerId) : undefined,
+    series ? eq(salesDocument.series, series) : undefined,
+    number ? eq(salesDocument.number, Number(number)) : undefined,
+    query.from ? gte(salesDocument.issueDate, query.from) : undefined,
+    query.to ? lte(salesDocument.issueDate, query.to) : undefined,
+    is(query.unpaid, lt(receivable.paid, receivable.amount)),
+    is(query.needsReview, freeText),
+  );
+  const ofDocument = and(eq(receivable.tenantId, salesDocument.tenantId), eq(receivable.documentId, salesDocument.id));
+  const [[count], rows] = await Promise.all([
+    db.select({ total: sql<number>`count(*)::int` }).from(salesDocument).innerJoin(receivable, ofDocument).where(where),
+    db
+      .select({ document: salesDocument, receivable, needsReview: freeText })
+      .from(salesDocument)
+      .innerJoin(receivable, ofDocument)
+      .where(where)
+      .orderBy(desc(salesDocument.issuedAt), desc(salesDocument.id))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize),
+  ]);
+  return {
+    page,
+    pageSize,
+    total: count?.total ?? 0,
+    documents: rows.map((row) => toSummary(row.document, row.receivable, row.needsReview)),
   };
 }

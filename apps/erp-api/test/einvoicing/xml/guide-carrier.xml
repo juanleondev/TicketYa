@@ -1,0 +1,115 @@
+<DespatchAdvice xmlns="urn:oasis:names:specification:ubl:schema:xsd:DespatchAdvice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:ext="urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2">
+<ext:UBLExtensions>
+<ext:UBLExtension>
+<ext:ExtensionContent>
+</ext:ExtensionContent>
+</ext:UBLExtension>
+</ext:UBLExtensions>
+<cbc:UBLVersionID>2.1</cbc:UBLVersionID>
+<cbc:CustomizationID>2.0</cbc:CustomizationID>
+<cbc:ID>T001-1</cbc:ID>
+<cbc:IssueDate>2026-12-30</cbc:IssueDate>
+<cbc:IssueTime>10:15:00</cbc:IssueTime>
+<cbc:DespatchAdviceTypeCode>09</cbc:DespatchAdviceTypeCode>
+<cbc:Note>Entregar en la puerta 2</cbc:Note>
+<cac:AdditionalDocumentReference>
+<cbc:ID>F001-1</cbc:ID>
+<cbc:DocumentTypeCode>01</cbc:DocumentTypeCode>
+<cbc:DocumentType>Factura</cbc:DocumentType>
+<cac:IssuerParty>
+<cac:PartyIdentification>
+<cbc:ID schemeID="6">20000000001</cbc:ID>
+</cac:PartyIdentification>
+</cac:IssuerParty>
+</cac:AdditionalDocumentReference>
+<cac:Signature>
+<cbc:ID>SignatureERP</cbc:ID>
+<cac:SignatoryParty>
+<cac:PartyIdentification>
+<cbc:ID>20000000001</cbc:ID>
+</cac:PartyIdentification>
+<cac:PartyName>
+<cbc:Name>EMPRESA DE PRUEBA S.A.C.</cbc:Name>
+</cac:PartyName>
+</cac:SignatoryParty>
+<cac:DigitalSignatureAttachment>
+<cac:ExternalReference>
+<cbc:URI>#SignatureERP</cbc:URI>
+</cac:ExternalReference>
+</cac:DigitalSignatureAttachment>
+</cac:Signature>
+<cac:DespatchSupplierParty>
+<cac:Party>
+<cac:PartyIdentification>
+<cbc:ID schemeID="6">20000000001</cbc:ID>
+</cac:PartyIdentification>
+<cac:PartyLegalEntity>
+<cbc:RegistrationName>EMPRESA DE PRUEBA S.A.C.</cbc:RegistrationName>
+</cac:PartyLegalEntity>
+</cac:Party>
+</cac:DespatchSupplierParty>
+<cac:DeliveryCustomerParty>
+<cac:Party>
+<cac:PartyIdentification>
+<cbc:ID schemeID="6">20000000002</cbc:ID>
+</cac:PartyIdentification>
+<cac:PartyLegalEntity>
+<cbc:RegistrationName>CLIENTE DE PRUEBA S.R.L.</cbc:RegistrationName>
+</cac:PartyLegalEntity>
+</cac:Party>
+</cac:DeliveryCustomerParty>
+<cac:Shipment>
+<cbc:ID>SUNAT_Envio</cbc:ID>
+<cbc:HandlingCode>01</cbc:HandlingCode>
+<cbc:HandlingInstructions>VENTA</cbc:HandlingInstructions>
+<cbc:GrossWeightMeasure unitCode="KGM">12.5</cbc:GrossWeightMeasure>
+<cbc:TotalTransportHandlingUnitQuantity>2</cbc:TotalTransportHandlingUnitQuantity>
+<cac:ShipmentStage>
+<cbc:TransportModeCode>01</cbc:TransportModeCode>
+<cac:CarrierParty>
+<cac:PartyIdentification>
+<cbc:ID schemeID="6">20000000003</cbc:ID>
+</cac:PartyIdentification>
+<cac:PartyLegalEntity>
+<cbc:RegistrationName>TRANSPORTES DE PRUEBA S.A.</cbc:RegistrationName>
+<cbc:CompanyID>151234CNG</cbc:CompanyID>
+</cac:PartyLegalEntity>
+</cac:CarrierParty>
+<cac:LoadingTransportEvent>
+<cbc:OccurrenceDate>2026-12-31</cbc:OccurrenceDate>
+</cac:LoadingTransportEvent>
+</cac:ShipmentStage>
+<cac:Delivery>
+<cac:DeliveryAddress>
+<cbc:ID>150122</cbc:ID>
+<cac:AddressLine>
+<cbc:Line>CALLE DEL CLIENTE 456</cbc:Line>
+</cac:AddressLine>
+</cac:DeliveryAddress>
+<cac:Despatch>
+<cac:DespatchAddress>
+<cbc:ID>150101</cbc:ID>
+<cac:AddressLine>
+<cbc:Line>AV. DE PRUEBA 123</cbc:Line>
+</cac:AddressLine>
+</cac:DespatchAddress>
+</cac:Despatch>
+</cac:Delivery>
+</cac:Shipment>
+<cac:DespatchLine>
+<cbc:ID>1</cbc:ID>
+<cbc:DeliveredQuantity unitCode="NIU">2</cbc:DeliveredQuantity>
+<cac:OrderLineReference>
+<cbc:LineID>1</cbc:LineID>
+</cac:OrderLineReference>
+<cac:Item>
+<cbc:Description>Taladro</cbc:Description>
+<cac:SellersItemIdentification>
+<cbc:ID>TAL-1</cbc:ID>
+</cac:SellersItemIdentification>
+<cac:CommodityClassification>
+<cbc:ItemClassificationCode>27112700</cbc:ItemClassificationCode>
+</cac:CommodityClassification>
+</cac:Item>
+</cac:DespatchLine>
+</DespatchAdvice>

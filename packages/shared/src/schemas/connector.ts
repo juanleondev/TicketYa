@@ -64,5 +64,17 @@ export const restApiConnectorConfigSchema = z.looseObject({
       usdRate: usdRateSchema.nullish(),
     })
     .optional(),
+  /** What the last syncs of the `erp` provider left for the next one. Times in milliseconds. */
+  erp: z
+    .object({
+      /** Where the next incremental sync starts, as the ERP gave it. */
+      cursor: z.string().nullish(),
+      /** Start of the last full copy, and of the last sync of any kind. */
+      fullAt: z.number().nullish(),
+      startedAt: z.number().nullish(),
+      /** When the ERP last said that its catalog changed. */
+      changedAt: z.number().nullish(),
+    })
+    .optional(),
 });
 export type RestApiConnectorConfig = z.infer<typeof restApiConnectorConfigSchema>;
