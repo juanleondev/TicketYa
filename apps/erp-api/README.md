@@ -103,6 +103,13 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/stock`                                   | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                        |
 | GET    | `/api/v1/stock/:id`                               | all        | The same of one product, by its id, also if it was deleted.                                                                              |
 | GET    | `/api/v1/stock/movements`                         | all        | Newest first. `productId`, `branchId`, `warehouseId`, `from`, `to`. Only of the branches they read.                                      |
+| GET    | `/api/v1/stock-adjustments`                       | all        | Only of the branches they read. Filter `branchId`. Also `/:id`, with its lines.                                                          |
+| POST   | `/api/v1/stock-adjustments`                       | warehouse  | Needs `Idempotency-Key`, a `reason` and signed quantities. Never changed: correct it with the opposite one.                              |
+| GET    | `/api/v1/stock-counts`                            | all        | Only of the branches they read. Filters `branchId` and `status`. `/:id` says how many are pending and differ.                            |
+| GET    | `/api/v1/stock-counts/:id/lines`                  | all        | The products, with what was counted and expected. Filters `q` and `state`.                                                               |
+| POST   | `/api/v1/stock-counts`                            | warehouse  | Starts one, of a warehouse or of a `familyId` in it. Needs `Idempotency-Key`.                                                            |
+| PUT    | `/api/v1/stock-counts/:id/lines`                  | warehouse  | Needs `Idempotency-Key`. What was counted, 500 products at most each time. `quantity: null` clears it. Moves no stock.                   |
+| POST   | `…/:id/apply`, `…/:id/cancel`                     | warehouse  | Puts the differences in the stock, or gives up with a `reason`. 409 once it is closed.                                                   |
 | GET    | `/api/v1/stock-transfers`                         | branches   | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.                             |
 | GET    | `/api/v1/stock-transfers/:id`                     | branches   | With its lines: what was sent and what arrived.                                                                                          |
 | POST   | `/api/v1/stock-transfers`                         | warehouse  | Sends. Needs `Idempotency-Key` and to work in the branch it leaves. Answers `shortages` too.                                             |
@@ -337,6 +344,29 @@ in transit is the sum of the lines of those transfers. Receiving puts in the sec
 transfer alone never changes the total of the company, transit included, and what was lost stays in sight. Whoever
 sends works in the first branch and whoever receives in the second: neither needs access to the other. A warehouse
 with a transfer on the road, from it or to it, cannot be deactivated.
+
+**Adjustments** (`src/services/stock-adjustments.ts`) are a ledger: one moves the stock when it is created and is
+never changed.
+
+**Counts** (`src/services/stock-counts.ts`) stop nobody from selling. Each product is compared with the stock at the
+moment it was counted (`countedAt`): the balance of now without the goods that moved after that. So a sale
+during the count, before or after reaching the product, is not a difference. Only the differences enter the stock
+(`count`), when the count is applied; what nobody counted stays as it is.
+
+- **A difference is corrected once.** The same goods cannot be in two open counts of a warehouse, what another count
+  corrected is not taken for goods that moved, and a counted product cannot be adjusted until its count is closed.
+- **An applied count includes what moved before it, whenever it arrives.** A sale made offline before counting is
+  recorded as always, with its `sale` movement, and next to it `moveStock` writes the opposite one with the reason
+  `count`: the count had taken those goods for a difference. The balance does not change, and both stay in the history.
+- **`occurredAt` decides that, so pass one only when it is sure.** The clock of a register may be on the wrong side of a
+  count made at about that time: whoever receives its sales asks someone first.
+- **What says a day without its hour asks**, only when someone counted one of its products at about that time: a
+  purchase and a return to the supplier, on their day; a transfer that is received or cancelled, since it was sent.
+  `movedBetween` answers 409 until `countedProductIds` says which products the last count already included.
+- A void says whether goods come back: with `neverMoved`, as a purchase, who counted after it had already seen
+  the shelf without it.
+- What someone typed late is refused if that product was counted later in another applied count, or if something without
+  an exact hour was registered after `countedAt`.
 
 ### Register sales
 

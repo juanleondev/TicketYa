@@ -315,9 +315,10 @@ export async function checkStock(db: Database): Promise<void> {
     )
     select tenant_id, product_id, warehouse_id
     from moved full join stock_balance b using (tenant_id, product_id, warehouse_id)
-    where moved.quantity is distinct from b.quantity
-      or moved.last is distinct from b.last_sequence
-      or moved.movements is distinct from b.last_sequence
+    -- What was counted and never moved has a balance of zero.
+    where coalesce(moved.quantity, 0) is distinct from b.quantity
+      or coalesce(moved.last, 0) is distinct from b.last_sequence
+      or coalesce(moved.movements, 0) is distinct from b.last_sequence
     order by 1, 2, 3`);
   if (rows.length === 0) return;
   for (const row of rows.slice(0, 100)) {

@@ -1,6 +1,6 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, toAmount } from "@ticketya/erp-db/decimal";
-import { toLimaDateString } from "@ticketya/shared";
+import { limaDayRange, toLimaDateString } from "@ticketya/shared";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { lockBranchRow } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
@@ -16,7 +16,7 @@ import {
 } from "../schemas/purchases";
 import { creditPayable, uncreditPayable } from "./payables";
 import { holdProducts } from "./products";
-import { goodsMovedOn, moveStock, reverseStock, type StockShortage } from "./stock";
+import { goodsMovedOn, movedBetween, moveStock, reverseStock, type StockShortage } from "./stock";
 
 const { purchase, purchaseLine, supplierCreditNote, supplierCreditNoteLine } = schema;
 
@@ -172,9 +172,21 @@ export async function registerSupplierCreditNote(
   // Goods that came and left on the day the purchase was typed: they did not leave before it.
   const leftOn = goodsMovedOn(returnedDate);
   const isSameDay = registeredAt && toLimaDateString(registeredAt) === returnedDate;
+  const { start, end: until } = limaDayRange(returnedDate, returnedDate);
+  const occurredAt = await movedBetween(
+    w,
+    {
+      warehouseId: bought.warehouseId,
+      productIds: [...products.keys()],
+      since: isSameDay ? registeredAt : start,
+      until,
+    },
+    input.countedProductIds,
+    leftOn && isSameDay ? registeredAt : leftOn,
+  );
   const { shortages } = await moveStock(
     w,
-    { type: "supplier_credit_note", id: note.id, occurredAt: leftOn && isSameDay ? registeredAt : leftOn },
+    { type: "supplier_credit_note", id: note.id, occurredAt },
     returning
       .filter(({ line }) => !isServiceUnit(products.get(line.productId)?.unit.sunatCode ?? ""))
       .map(({ line, quantity }) => ({
@@ -225,7 +237,9 @@ export async function voidSupplierCreditNote(
     .where(isIt)
     .returning();
   await uncreditPayable(w, purchaseId, noteId);
-  const { shortages } = await reverseStock(w, { type: "supplier_credit_note", id: noteId });
+  const { shortages } = await reverseStock(w, { type: "supplier_credit_note", id: noteId }, undefined, {
+    neverMoved: true,
+  });
   await audit({
     action: "supplier_credit_note.voided",
     entity: "supplier_credit_note",

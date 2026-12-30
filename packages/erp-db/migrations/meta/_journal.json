@@ -162,6 +162,20 @@
       "when": 1798622688889,
       "tag": "20261230092448_register_sales",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798623427032,
+      "tag": "20261230093707_stock_adjustments",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798623599203,
+      "tag": "20261230093959_stock_counts",
+      "breakpoints": true
     }
   ]
 }
