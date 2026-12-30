@@ -353,6 +353,7 @@ describe("a blocked account", () => {
 
   it("an answer about an account that was already replaced stops nothing", async () => {
     const { tenantId, as, sunat, issue, follow } = await setUp();
+    await saveAccount(as);
     const id = await issue();
     const issueFile = sunat.issue.bind(sunat);
     sunat.issue = async (payload) => {
@@ -401,6 +402,38 @@ describe("a business that cannot send", () => {
     expect([status, attempts]).toEqual(["pending", []]);
     const overdue = await findOverdue(db, new Date(Date.parse(nextTryAt ?? "") + 3 * MINUTE), 100_000);
     expect(overdue).toContainEqual({ tenantId, documentId });
+  });
+});
+
+describe("what is left behind", () => {
+  it("one whose worker died in a business that cannot send can be tried again", async () => {
+    const { tenantId, as, issue, sendingOf } = await setUp();
+    const documentId = await issue();
+    const sendNextAt = new Date(Date.now() - MINUTE);
+    await db.update(salesDocument).set({ status: "sending", sendNextAt }).where(eq(salesDocument.id, documentId));
+    await dispatchDocument(db, { ...env, ERP_ENV: "production" }, { tenantId, documentId });
+    expect((await sendingOf(documentId)).status).toBe("unknown");
+    expect(await as(wakeDocuments)).toEqual([{ tenantId, documentId }]);
+  });
+
+  it("a message of a document that does not exist is dropped", async () => {
+    const { dispatch } = await setUp();
+    expect(await dispatch(randomUUID())).toBeNull();
+  });
+
+  it("the history has every change of state", async () => {
+    const { tenantId, sunat, issue, follow } = await setUp();
+    sunat.next("timeout_after_accepting");
+    await follow(await issue(), 2);
+    const entries = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_document.sent")))
+      .orderBy(asc(auditLog.id));
+    expect(entries.map(({ before, after }) => [before, after])).toMatchObject([
+      [{ status: "pending" }, { status: "unknown" }],
+      [{ status: "unknown" }, { status: "accepted" }],
+    ]);
   });
 });
 

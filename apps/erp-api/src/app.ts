@@ -14,8 +14,10 @@ import { healthRoutes } from "./routes/health";
 import { igvRateRoutes } from "./routes/igv-rates";
 import { meRoutes } from "./routes/me";
 import { partyRoutes } from "./routes/parties";
+import { payableRoutes } from "./routes/payables";
 import { brandRoutes, productFamilyRoutes, productGroupRoutes, unitRoutes } from "./routes/product-catalogs";
 import { productRoutes } from "./routes/products";
+import { purchaseRoutes } from "./routes/purchases";
 import { salesDocumentRoutes } from "./routes/sales-documents";
 import { stockRoutes } from "./routes/stock";
 import { stockTransferRoutes } from "./routes/stock-transfers";
@@ -44,9 +46,11 @@ const app = new Hono<AppEnv>()
   .route("/v1/igv-rates", igvRateRoutes)
   .route("/v1/me", meRoutes)
   .route("/v1/parties", partyRoutes)
+  .route("/v1/payables", payableRoutes)
   .route("/v1/product-families", productFamilyRoutes)
   .route("/v1/product-groups", productGroupRoutes)
   .route("/v1/products", productRoutes)
+  .route("/v1/purchases", purchaseRoutes)
   .route("/v1/sales-documents", salesDocumentRoutes)
   .route("/v1/stock", stockRoutes)
   .route("/v1/stock-transfers", stockTransferRoutes)

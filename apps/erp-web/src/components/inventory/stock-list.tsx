@@ -2,31 +2,21 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProductStock } from "@ticketya/erp-api/schemas/stock";
+import Link from "next/link";
 import { useCallback, useMemo } from "react";
-import { EmptyState, ErrorState } from "@/components/common";
+import { ErrorState } from "@/components/common";
 import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { parseResponse } from "@/lib/api";
-import { NO_BRANCH } from "@/lib/branches";
 import type { Column, ListFilters, ListQuery } from "@/lib/list";
-import { formatQuantity, isNegative, namePlaces, type Place, placeColumns, quantitiesByPlace } from "@/lib/stock";
-import { cn } from "@/lib/utils";
-import { placesQuery } from "./places";
+import { namePlaces, type Place, placeColumns, quantitiesByPlace, statusOf } from "@/lib/stock";
+import { useBranchNotice } from "./branch-notice";
+import { placesQuery, refreshPlaces } from "./places";
+import { Quantity } from "./quantity";
 
 const LEVELS = { positive: "Con stock", zero: "Sin stock", negative: "En negativo" } as const;
-
-function Quantity({ value, className }: { value: string; className?: string }) {
-  return (
-    <span className={cn("tabular-nums", isNegative(value) && "font-medium text-destructive", className)}>
-      {formatQuantity(value)}
-    </span>
-  );
-}
-
-const statusOf = ({ product }: ProductStock) =>
-  product.deletedAt ? "Eliminado" : product.active ? "Activo" : "Inactivo";
 
 const columnsOf = (places: readonly Place[]): Column<ProductStock>[] => [
   {
@@ -34,8 +24,13 @@ const columnsOf = (places: readonly Place[]): Column<ProductStock>[] => [
     cell: (row) => (
       <>
         <span className="flex items-center gap-2">
-          <span className="line-clamp-3 whitespace-normal font-medium">{row.product.name}</span>
-          {statusOf(row) === "Activo" ? null : <Badge variant="outline">{statusOf(row)}</Badge>}
+          <Link
+            href={`/inventory/stock/${row.product.id}`}
+            className="line-clamp-3 whitespace-normal font-medium text-primary underline-offset-4 hover:underline"
+          >
+            {row.product.name}
+          </Link>
+          {statusOf(row.product) === "Activo" ? null : <Badge variant="outline">{statusOf(row.product)}</Badge>}
         </span>
         <span className="block truncate text-muted-foreground tabular-nums">
           {[row.product.code, row.product.sku].filter(Boolean).join(" · ")}
@@ -48,7 +43,7 @@ const columnsOf = (places: readonly Place[]): Column<ProductStock>[] => [
   },
   { header: "Código", excel: ({ product }) => product.code, width: 12 },
   { header: "SKU", excel: ({ product }) => product.sku, width: 16 },
-  { header: "Estado", excel: statusOf, width: 12 },
+  { header: "Estado", excel: ({ product }) => statusOf(product), width: 12 },
   {
     header: "Por almacén",
     cell: (row) => (
@@ -83,7 +78,8 @@ const byId = (rows: readonly { id: string; name: string }[]) =>
 
 /** What there is of each product in the branch, or in all of them. */
 export function StockList() {
-  const { api, company, branches, branch, branchFilter } = useWorkspace();
+  const { api, branch, branchFilter } = useWorkspace();
+  const notice = useBranchNotice();
   const branchId = branchFilter?.branchId;
   const queryClient = useQueryClient();
   const places = useQuery(placesQuery(api));
@@ -110,12 +106,13 @@ export function StockList() {
       const { stock, total } = await parseResponse(
         api.stock.$get({ query: { ...query, ...place, level: level as keyof typeof LEVELS | undefined } }),
       );
-      // A warehouse opened with this screen on: without its name, the total would not add up.
-      const known = queryClient.getQueryData(placesQuery(api).queryKey)?.warehouses ?? [];
-      const isNew = (id: string) => !known.some((warehouse) => warehouse.id === id);
-      if (stock.some((row) => row.warehouses.some((at) => Number(at.quantity) !== 0 && isNew(at.warehouseId)))) {
-        await queryClient.fetchQuery({ ...placesQuery(api), staleTime: 0 });
-      }
+      // Those with nothing left may be of a deleted warehouse, which is not in the list any more.
+      const used = stock.flatMap((row) => row.warehouses.filter(({ quantity }) => Number(quantity) !== 0));
+      await refreshPlaces(
+        queryClient,
+        api,
+        used.map(({ warehouseId }) => warehouseId),
+      );
       return { rows: stock, total };
     },
     [api, branchFilter, chosenPlace, queryClient],
@@ -131,21 +128,7 @@ export function StockList() {
     },
     [api, branchId, chosenPlace, named, queryClient],
   );
-  if (!company) {
-    return (
-      <EmptyState
-        title="Todavía no hay stock"
-        description="Primero registra los datos de tu empresa en Configuración."
-      />
-    );
-  }
-  if (!branchFilter) {
-    return branches.length === 0 ? (
-      <EmptyState title="No hay sucursales para ver" description={NO_BRANCH} />
-    ) : (
-      <EmptyState title="Elige una sucursal" description="Aquí verás lo que hay en sus almacenes." />
-    );
-  }
+  if (notice) return notice;
   const failed = [places, catalogs].filter((query) => query.isError && query.data === undefined);
   if (failed[0]) {
     return <ErrorState error={failed[0].error} onRetry={() => failed.map((query) => query.refetch())} />;

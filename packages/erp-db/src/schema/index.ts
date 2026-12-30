@@ -18,4 +18,5 @@ export * from "./stock";
 export * from "./stock-transfer";
 export * from "./sunat-account";
 export * from "./sunat-sending";
+export * from "./supplier-credit-note";
 export * from "./user-access";
