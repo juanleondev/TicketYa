@@ -6,7 +6,11 @@ import { formatLimaDateTime } from "@ticketya/shared";
 import { useWorkspace } from "@/components/shell/workspace";
 import { type Api, parseResponse } from "@/lib/api";
 
-const METHODS: Record<Delivery["method"], string> = { a4: "impreso en A4", "80mm": "impreso en 80 mm" };
+const METHODS: Record<Delivery["method"], string> = {
+  a4: "impreso en A4",
+  "80mm": "impreso en 80 mm",
+  link: "con un enlace",
+};
 
 export const deliveriesQuery = (api: Api, id: string) =>
   queryOptions({

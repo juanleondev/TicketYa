@@ -1,15 +1,18 @@
 import { Hono } from "hono";
 import { download } from "../lib/download";
+import { isOurToken, newToken } from "../lib/secrets";
 import { trySendSoon } from "../lib/send-queue";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
+import type { ToSendResponse } from "../schemas/despatch-guides";
 import {
   addDeliveryRequestSchema,
   type DeliveriesResponse,
   type DeliveryResponse,
 } from "../schemas/document-deliveries";
+import type { DocumentLinkResponse } from "../schemas/document-links";
 import { idParamSchema } from "../schemas/fields";
 import {
   type CreditableResponse,
@@ -30,7 +33,9 @@ import {
 import { closeDocument } from "../services/close-document";
 import { closeVoid } from "../services/close-void";
 import { getCreditable, issueCreditNote } from "../services/credit-notes";
+import { getToSend } from "../services/despatch-guides";
 import { addDelivery, listDeliveries } from "../services/document-deliveries";
+import { createLink, findLink, LINK_TOKEN, turnOffLink } from "../services/document-links";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
 import { requestVoid } from "../services/sales-voids";
 import {
@@ -78,6 +83,11 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
   .get("/:id/creditable", requireRole("owner"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const body: CreditableResponse = await getCreditable(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    return c.json(body);
+  })
+  .get("/:id/to-send", requireRole("sales", "warehouse"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const body: ToSendResponse = await getToSend(c.get("db"), c.get("tenantId"), c.get("branches"), id);
     return c.json(body);
   })
   .post(
@@ -151,6 +161,26 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
       return c.json(body, 201);
     },
   )
+  .get("/:id/link", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    const link = await findLink(c.get("db"), c.get("tenantId"), c.get("branches"), c.req.valid("param").id);
+    // After a change of the key it no longer opens.
+    const body: DocumentLinkResponse = {
+      link: link && (await isOurToken(c.env, LINK_TOKEN, link.token)) ? link : null,
+    };
+    return c.json(body);
+  })
+  .post("/:id/link", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    const token = await newToken(c.env, LINK_TOKEN);
+    const isOurs = (old: string) => isOurToken(c.env, LINK_TOKEN, old);
+    const link = await write(c, (w) => createLink(w, c.req.valid("param").id, token, isOurs));
+    const body: DocumentLinkResponse = { link };
+    return c.json(body, 201);
+  })
+  .delete("/:id/link", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    await write(c, (w) => turnOffLink(w, c.req.valid("param").id));
+    const body: DocumentLinkResponse = { link: null };
+    return c.json(body);
+  })
   .get("/:id/sending", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);

@@ -22,13 +22,17 @@ export function AttentionBanner() {
   }, [pathname, queryClient]);
 
   const paused = data?.sending === "paused";
-  if (!data || pathname === ATTENTION_PATH || (data.total === 0 && data.voidTotal === 0 && !paused)) return null;
-  const { counts, total, voidTotal } = data;
+  if (!data || pathname === ATTENTION_PATH) return null;
+  const { counts, total, voidTotal, guides } = data;
+  const guidesPaused = guides.sending === "paused";
+  if (total === 0 && voidTotal === 0 && guides.total === 0 && !paused && !guidesPaused) return null;
   const message = [
     paused ? "El envío a SUNAT está en pausa." : null,
-    data.sending === "not_ready" ? "La conexión con SUNAT no está lista." : null,
+    data.sending === "not_ready" && total + voidTotal > 0 ? "La conexión con SUNAT no está lista." : null,
     total > 0 ? `Comprobantes que SUNAT no ha aceptado: ${describeCounts(counts)}.` : null,
     voidTotal > 0 ? `Anulaciones que SUNAT no confirmó: ${voidTotal}.` : null,
+    guidesPaused ? "El envío de guías a SUNAT está en pausa." : null,
+    guides.total > 0 ? `Guías que SUNAT no ha aceptado: ${guides.total}.` : null,
   ]
     .filter(Boolean)
     .join(" ");

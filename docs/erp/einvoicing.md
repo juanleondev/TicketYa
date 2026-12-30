@@ -258,11 +258,12 @@ What this asks of the code:
 > reason in `sunat_alert` (`services/sunat-alerts.ts`), after each answer and in every scheduled run. Nobody is told outside
 > the ERP yet: that is what a provider of emails would read.
 > The same screen has the voids that failed, need a fix or have waited for a day (`voids`). They are not in `sunat_alert` yet.
+> Nor are the guides that SUNAT did not accept, or has not accepted 5 minutes after they were issued (`guides`). One that is over stays until its owner closes it.
 > Voids of facturas and boletas are built (`voiding.ts`), and accepted by the test service when sent by the adapter alone.
 > Closing by hand is built too, for a document (`services/close-document.ts`): it gives back the goods and the debt, and then the
-> sale can be issued again; and for a void (`services/close-void.ts`).
-> Still a design: closing a guide by hand and the alerts of guides, the document that replaces another without moving stock again (below), and checking
-> a closed one again during the 7 days after.
+> sale can be issued again; for a void (`services/close-void.ts`); and for a guide (`services/close-guide.ts`).
+> Still a design: the contingency guide, the document that replaces another without moving stock again
+> (below), and checking a closed one again during the 7 days after.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs,
@@ -301,6 +302,9 @@ A number belongs to one document forever. When a daily summary is rejected, its 
 | `accepted`                                                 | **SUNAT** accepted it                            | `voided`                                                                                                                     |
 | `rejected`, `expired`, `cancelled`, `superseded`, `voided` | Final. The number is never used again            | None, except `expired` or `cancelled` found accepted later, and `rejected` closed by a person as `cancelled` or `superseded` |
 
+- A guide that is `rejected` or `expired` is closed by a person as `cancelled` or `superseded`, which gives its goods
+  back. After its last day, one that SUNAT may have is closed as `expired`, `cancelled` or `superseded`, a day after the
+  last send that got a ticket.
 - `not_reported` leads to `pending` if retryable, to `needs_fix` if not. `account_blocked` leads to `pending` with the
   tenant paused. A lease that runs out leads to `unknown`.
 - **`expired` and `cancelled` need proof that nobody will send it later**: `getStatus` must have answered
@@ -340,7 +344,8 @@ and only then becomes `voided`.
   unresolved or accepted, no void. Before issuing a credit note, check **under a lock** that it plus
   the document's other credit notes, accepted or unresolved, do not exceed the document, by line and in total. Otherwise
   SUNAT could reverse the same sale twice.
-- For a guide, a user with permission voids it in SUNAT's portal and records it here as `done`.
+- A guide is voided in SUNAT's portal, by a user with permission. The owner records it here (`services/close-guide.ts`) and
+  the guide becomes `voided`, unless a standing factura or boleta invoices it.
 
 If a lookup finds `voided` a document that we did not void (somebody used SUNAT's portal), create its void as `done` and
 alert: a person says whether the sale stands and needs a new document. Reversals follow from that void as usual.
@@ -442,7 +447,8 @@ A void follows the same steps with `getVoidStatus`. SUNAT answers voids and summ
   with a problem of the account pauses them too, and after resuming the file is sent again.
 - Guides pause and resume apart from the other documents.
 - **SUNAT's answer moves no stock.** The goods of a guide that was refused stay out until a person says what became of
-  them. That action is not built yet, nor the void of a guide, its alerts and the contingency guide.
+  them. The owner does it when closing the guide (`services/close-guide.ts`). The
+  contingency guide is not built yet.
 
 ### Void or credit note? (D4, E6)
 
@@ -461,7 +467,8 @@ Has SUNAT accepted it?
 ```
 
 Printing it, or sending its link or PDF, counts as giving it. `document_delivery` keeps when that happened. The registers
-of TicketYa print through `ErpCatalog.printDocument`, which saves it once per document. At a register
+of TicketYa print through `ErpCatalog.printDocument`, which saves it once per document. `document_link` keeps the link: a
+page without an account, `/d/<token>`, that works until someone turns it off (R22). At a register
 it is nearly always given, so **"void the sale" in E6 normally means a credit note**.
 
 ## 5. What each document needs
@@ -518,6 +525,8 @@ tolerance accepts the derived values with real price combinations.
    credit it" right?
 5. 10th or 15th business day for a correcting credit note?
 6. Do any sales carry detraction, retention or perception?
+7. Is a secret link enough "identification" to download a document (R22)? Today whoever has the link sees it: it
+   cannot be guessed and can be turned off, but nothing else is asked.
 
 **Only the real SUNAT can answer**, because its test service forgets every document
 

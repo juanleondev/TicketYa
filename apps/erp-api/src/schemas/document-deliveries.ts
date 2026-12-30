@@ -3,9 +3,11 @@ import { z } from "zod";
 import { INVALID_STATUSES, type SalesDocument } from "./sales-documents";
 
 /** The paper it was printed on. */
-export const DELIVERY_METHODS = ["a4", "80mm"] as const;
+export const PAPERS = ["a4", "80mm"] as const;
+/** `link`: its link to download it was made, see `document-links.ts`. */
+export const DELIVERY_METHODS = [...PAPERS, "link"] as const;
 
-export const addDeliveryRequestSchema = z.strictObject({ method: z.enum(DELIVERY_METHODS) });
+export const addDeliveryRequestSchema = z.strictObject({ method: z.enum(PAPERS) });
 export type AddDeliveryRequest = z.infer<typeof addDeliveryRequestSchema>;
 
 export const deliverySchema = z.object({

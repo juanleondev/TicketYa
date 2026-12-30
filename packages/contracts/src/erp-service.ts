@@ -23,6 +23,9 @@ export type ErpMember = z.infer<typeof erpMemberSchema>;
 export const erpStoreSchema = z.object({ id: idSchema, name: z.string(), active: z.boolean() });
 export type ErpStore = z.infer<typeof erpStoreSchema>;
 
+/** Statuses in one call of `saveDocumentStatuses`. */
+export const MAX_STATUSES = 50;
+
 /**
  * What the ERP API calls on the TicketYa API: the `ErpService` entrypoint, reachable only through
  * the service binding. `secret` is `ERP_SERVICE_SECRET`, the same in both Workers: any other Worker
@@ -47,4 +50,9 @@ export interface ErpService {
   confirmMessages(secret: string, tenantId: string, messageIds: string[]): Promise<void>;
   /** The whole message of a `message.large`, to check with `parseMessage`. Null when the tenant has none with that id. */
   readMessage(secret: string, tenantId: string, messageId: string): Promise<unknown>;
+  /**
+   * `document.status` messages of the tenant, up to `MAX_STATUSES`. Answers the ids of those that TicketYa has saved, or
+   * that were older than what it had: that is their receipt. The ERP sends the others again.
+   */
+  saveDocumentStatuses(secret: string, tenantId: string, messages: unknown[]): Promise<string[]>;
 }

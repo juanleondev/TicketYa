@@ -5,6 +5,7 @@ import { sha256Hex, timingSafeEqualHex } from "../lib/hash";
 import { noteErpChange } from "../services/erp-catalog";
 import { confirmDelivery, readDelivery } from "../services/erp-delivery";
 import { endErpSession, findErpIdentity, listErpMembers, redeemErpCode } from "../services/erp-sessions";
+import { saveDocumentStatuses } from "../services/sale-documents";
 import { listStores } from "../services/stores";
 import type { Bindings } from "../types";
 
@@ -44,6 +45,10 @@ export class ErpService extends WorkerEntrypoint<Bindings> implements ErpService
 
   async readMessage(secret: string, tenantId: string, messageId: string) {
     return readDelivery(await this.#db(secret), tenantId, messageId);
+  }
+
+  async saveDocumentStatuses(secret: string, tenantId: string, messages: unknown[]) {
+    return saveDocumentStatuses(await this.#db(secret), tenantId, messages);
   }
 
   /** The database, only for a caller with the shared secret. */

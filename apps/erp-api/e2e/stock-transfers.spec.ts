@@ -474,6 +474,14 @@ test.describe("with a despatch guide", () => {
       "SUNAT puede tener la guía T001-1 de este traslado. Anúlala primero.",
     ]);
     expect(await stock.balance(nail.id, from.id)).toBe("95.0000");
+
+    // Once voided in SUNAT's portal. The goods are of the transfer, which gives them back when it is cancelled.
+    const voided = { as: "voided", reason: "El camión no llegó a salir", checkedInSunat: true };
+    const closed = await owner.post(`/api/v1/despatch-guides/${transfer.guide.id}/close`, { data: voided });
+    expect(closed.status(), await closed.text()).toBe(200);
+    expect(await stock.balance(nail.id, from.id)).toBe("95.0000");
+    expect((await cancel(owner, transfer.id)).status()).toBe(200);
+    expect(await stock.balance(nail.id, from.id)).toBe("100.0000");
   });
 
   test("cancelling the transfer cancels the guide that SUNAT does not have", async ({ newClient }) => {

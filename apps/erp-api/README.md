@@ -50,6 +50,7 @@ for this machine.
 | Method | Path                                              | Roles      | Notes                                                                                                                                    |
 | ------ | ------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/health`                                     | —          | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails).                           |
+| GET    | `/api/public-documents/:token`                    | —          | A document for whoever has its link. Also `/xml` and `/logo`. 404 when turned off, 409 when not valid, 429 after 60 a minute.            |
 | GET    | `/api/auth/login`                                 | —          | The browser navigates here to sign in; it ends at `/?signed-in=1`.                                                                       |
 | GET    | `/api/auth/callback`                              | —          | Where TicketYa sends the browser back. To `/login?error=` `expired` or `unavailable` when it fails.                                      |
 | GET    | `/api/auth/ticketya`                              | —          | To the admin panel of TicketYa.                                                                                                          |
@@ -121,6 +122,7 @@ for this machine.
 | GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments, payments and the guides it invoices.                                                                   |
 | POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta, also of the lines of a guide. Needs `Idempotency-Key`. Warns in `shortages`, `notice`.                     |
 | GET    | the same, `/:id/creditable`                       | owner      | What a new credit note of it could take of each line, and the stock where the goods would come back.                                     |
+| GET    | the same, `/:id/to-send`                          | sales      | What is left to send of each product of a factura or boleta, for a new guide. Also for the warehouse.                                    |
 | POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
 | POST   | the same, `/:id/void`                             | owner      | `{ reason, notDelivered, goodsLeft }`. Asks SUNAT to void it, within 7 days. Needs `Idempotency-Key`.                                    |
 | GET    | the same, `/:id/void/sending`                     | sales      | How its last void goes with SUNAT. Also for the accountant.                                                                              |
@@ -131,6 +133,7 @@ for this machine.
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
 | GET    | `…/:id/sending`                                   | all        | As that of a sales document: where it is with SUNAT. Its `/xml` and `/cdr` download. The goods leave only once it is `accepted`.         |
 | POST   | `…/:id/sending/retry`                             | sales      | Tries it now, also after fixing what SUNAT did not take. 409 while paused or once settled. Also for the warehouse.                       |
+| POST   | `…/:id/close`                                     | owner      | `{ as, reason, checkedInSunat, goods, returnedAt }`: voided in SUNAT, or what the sending cannot settle. The goods come back, once.      |
 | GET    | `/api/v1/carriers`                                | sales      | Also `/drivers` and `/vehicles`: saved to fill in guides. Not paged. Also for the warehouse, like the rest.                              |
 | POST   | the same three                                    | sales      | With the fields of a guide. 409 if it repeats the RUC, the identity document or the plate.                                               |
 | PATCH  | the same, `/:id`                                  | sales      | Partial. The `idType` and `idNumber` of a driver change together. `DELETE` is a soft delete, always allowed.                             |
@@ -162,12 +165,15 @@ for this machine.
 | POST   | `…/:id/cancel`                                    | warehouse  | Of the branch it left, with a `reason`: the goods go back. 409 if it is not on the road.                                                 |
 | GET    | `/api/v1/sales-documents/:id/deliveries`          | all        | Each time it was printed for the customer, oldest first. One that was given is credited, not voided.                                     |
 | POST   | `/api/v1/sales-documents/:id/deliveries`          | sales      | `{ method }`: `a4` or `80mm`. Before printing it. Needs `Idempotency-Key`. The accountant too. 409 when it is not valid any more.        |
+| GET    | `/api/v1/sales-documents/:id/link`                | sales      | The link its customer can open, or null. The accountant too, like the next two.                                                          |
+| POST   | `/api/v1/sales-documents/:id/link`                | sales      | Makes it: the page is `/d/<token>` of the web app. Counts as a delivery, with its rules. 409 if it has one.                              |
+| DELETE | `/api/v1/sales-documents/:id/link`                | sales      | Turns it off for good: the next one has another token.                                                                                   |
 | GET    | `/api/v1/sales-documents/:id/sending`             | sales      | Where it is with SUNAT: attempts, answers, last day and which files there are. The accountant too, like the next two.                    |
 | GET    | `/api/v1/sales-documents/:id/sending/xml`         | sales      | The signed file that SUNAT has, or else the last one sent. 404 before the first.                                                         |
 | GET    | `/api/v1/sales-documents/:id/sending/cdr`         | sales      | The answer with which SUNAT accepted or rejected it, the zip as it came. 404 without.                                                    |
 | POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
 | POST   | `/api/v1/sales-documents/:id/close`               | owner      | `{ as, reason, checkedInSunat, goods, returnedAt }`: settles what the sending cannot. Goods and debt come back.                          |
-| GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, the voids it did not take, and whether any is being sent.                     |
+| GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, the voids and guides it did not take, and whether any is being sent.          |
 | GET    | `/api/v1/sunat-attention/days`                    | all        | Issued against accepted, by day. `branchId`, `from`, `to`; `page` and `pageSize`.                                                        |
 | GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
 | POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
@@ -195,7 +201,7 @@ One file of each kind per area, so branches rarely touch the same lines:
    under `/v1` already needs a session; add `requireRole("sales")` where only some roles may enter
    (the owner always may). The accountant only reads and exports: never add it to a write. The only
    exceptions are exchange rates, credit terms, the deletion of customers and suppliers, and saving that a
-   sales document was printed, in every branch.
+   sales document was printed or making and turning off its link, in every branch.
 5. `e2e/<area>.spec.ts`: success, invalid data, no session, wrong role, other tenant, not found,
    conflict, repeated request and, where it matters, concurrency.
 
@@ -269,10 +275,10 @@ test every endpoint with `newBranchClient` (`e2e/helpers.ts`).
 | `accountant`         | every branch       | none (1)           |
 | both kinds           | every branch       | the branches given |
 
-(1) Except that a sales document was printed: whoever may read it may give it to the customer.
+(1) Except that a sales document was printed, and its link: whoever may read it may give it to the customer.
 
 Nothing is cached: taking a branch away counts from the next request. Queues and scheduled jobs act for
-the whole business: they pass `systemBranches()`.
+the whole business: they pass `systemBranches()`. So does the page of a link, for its only document.
 
 ### Branches
 
@@ -420,6 +426,10 @@ The queue sends it, but only to the fake: the real SUNAT is still switched off.
 - **Between branches the guide belongs to a transfer** (`saveTransferGuide`), which moves the stock. Its recipient is the
   company itself, and it has at most one guide that stands. Cancelling the transfer cancels a guide that nobody sent;
   if SUNAT may have it, it must be voided there first.
+- **A person settles what SUNAT does not** (`src/services/close-guide.ts`): a guide voided in SUNAT's portal, one that cannot
+  be sent, one in conflict, or one that ended `rejected` or `expired` and still has its goods out. The goods that the guide
+  took come back once, or never left; those of a transfer are of the transfer. The next guide takes them out again. One that
+  a standing factura or boleta invoices cannot be voided.
 - Saved carriers, drivers and vehicles (`src/services/transport.ts`) only fill in the form. The guide copies what is typed
   and does not point to them, so changing or deleting one changes no guide.
 - Weight and packages are always asked for: there is no default.
@@ -515,6 +525,10 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
 - Documents have no discounts yet, so each line carries the price that was really paid. If the total is not exactly that of
   the sale, or a line ends at S/ 0.00, nothing is issued.
 
+- **TicketYa is told the number and the state of the document** by `src/services/register-sale-reports.ts`. Whoever changes a
+  register sale or its document does nothing for it: triggers mark the sale in `register_sale_report`, and `write`, the queues
+  and the scheduled run call `reportSales` after the commit. See "Message flow" in [docs/ERP.md](../../docs/ERP.md).
+
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
 
@@ -586,7 +600,8 @@ environment and set it by hand:
 openssl rand -base64 32 | npx wrangler secret put ERP_SECRETS_KEY --env <env>
 ```
 
-**Keep a copy somewhere safe**: if it is lost or changed, every business must save its certificate, SOL login and credentials of guides again (`problem: "unreadable"`). Without it, saving
+**Keep a copy somewhere safe**: if it is lost or changed, every business must save its certificate, SOL login and credentials of guides again (`problem: "unreadable"`),
+and the links that customers already have stop working: a document then shows none, and needs a new one. Without it, saving
 answers 503. `pnpm dev`, the tests and the previews pass their own.
 
 ## Tests

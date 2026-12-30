@@ -70,6 +70,8 @@ const VERBS: Record<string, string> = {
   settled: "Descontó el stock",
   closed: "Cerró",
   delivered: "Imprimió",
+  link_made: "Creó el enlace para el cliente",
+  link_turned_off: "Desactivó el enlace para el cliente",
   invoiced: "Emitió el comprobante",
   item_linked: "Concilió un ítem",
   held: "No pudo emitir el comprobante",

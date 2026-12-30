@@ -285,8 +285,22 @@
     {
       "idx": 40,
       "version": "7",
-      "when": 1798640189366,
-      "tag": "20261230141629_supplier_refunds",
+      "when": 1798640600698,
+      "tag": "20261230142320_register_sale_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798642173540,
+      "tag": "20261230144933_document_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798643602654,
+      "tag": "20261230151322_supplier_refunds",
       "breakpoints": true
     }
   ]
