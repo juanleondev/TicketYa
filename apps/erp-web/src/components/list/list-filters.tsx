@@ -76,6 +76,10 @@ export function SelectFilter({
             {text}
           </NativeSelectOption>
         ))}
+        {/* It was deleted, or the options did not load: it still filters. */}
+        {value && !Object.hasOwn(options, value) ? (
+          <NativeSelectOption value={value}>No disponible</NativeSelectOption>
+        ) : null}
       </NativeSelect>
     </div>
   );

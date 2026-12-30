@@ -265,12 +265,22 @@ test("the supplier saved is always the one on the screen", async ({ page, tenant
   await picker.press("End");
   await picker.pressSequentially(" nadie");
   await expect(page.getByText("No hay proveedores con ese nombre o documento.")).toBeVisible();
-  // Nothing to choose, so Enter does nothing, and leaving puts the name back.
+  // Nothing to choose, so Enter does nothing. Once left, the form is not saved until one is chosen.
   await picker.press("Enter");
   await expect(page.getByText("No hay proveedores con ese nombre o documento.")).toBeVisible();
   await page.getByLabel("Descripción").click();
+  await expect(alert(page, "Elige el proveedor de la lista.")).toBeVisible();
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(picker).toBeFocused();
+  // Escape goes back to the chosen one, and never takes it away.
+  await picker.press("Escape");
   await expect(picker).toHaveValue("Importadora Prueba S.A.");
-  await picker.fill("pintu");
+  await picker.press("Escape");
+  await expect(picker).toHaveValue("Importadora Prueba S.A.");
+  await page.getByLabel("Descripción").click();
+  // One click is enough to type over it.
+  await picker.click();
+  await picker.pressSequentially("pintu");
   await page.getByRole("option", { name: "Pinturas Prueba E.I.R.L." }).click();
   await expect(picker).toHaveValue("Pinturas Prueba E.I.R.L.");
   // Emptying it with the keyboard leaves the product without any.
@@ -281,6 +291,37 @@ test("the supplier saved is always the one on the screen", async ({ page, tenant
   await page.getByRole("button", { name: "Guardar cambios" }).click();
   await expect(title(page, bearing.name)).toBeVisible();
   expect(await read(tenant, bearing.id)).toMatchObject({ supplier: null });
+});
+
+test("a supplier highlighted in the list is taken when saving with the keyboard", async ({ page, tenant }) => {
+  const { bearing, add } = await setUp(tenant);
+  await page.goto(`${PATH}/${bearing.id}/edit`);
+  const picker = page.getByRole("combobox", { name: "Proveedor habitual" });
+  await picker.fill("pintu");
+  await expect(page.getByText("No hay proveedores con ese nombre o documento.")).toBeVisible();
+  // Registered meanwhile, it is found at once.
+  await add("parties", {
+    docType: "ruc",
+    docNumber: "20999999035",
+    name: "Pinturas Prueba E.I.R.L.",
+    isSupplier: true,
+  });
+  // With the list open, the rest of the page is hidden from screen readers.
+  await page.getByRole("button", { name: "Quitar el proveedor", includeHidden: true }).click();
+  await expect(picker).toHaveValue("");
+  await expect(page.getByRole("option", { name: "Importadora Prueba S.A." })).toBeVisible();
+  await picker.fill("pintu");
+  await expect(page.getByRole("option", { name: "Pinturas Prueba E.I.R.L." })).toBeVisible();
+  await picker.press("ControlOrMeta+Enter");
+  await expect(title(page, bearing.name)).toBeVisible();
+  expect(await read(tenant, bearing.id)).toMatchObject({ supplier: { name: "Pinturas Prueba E.I.R.L." } });
+});
+
+test("a filter whose options did not load still says that it filters", async ({ page, tenant }) => {
+  const { bearings } = await setUp(tenant);
+  await page.route("**/api/v1/product-families", (route) => route.abort());
+  await page.goto(`${PATH}?familyId=${bearings.id}`);
+  await expect(page.getByLabel("Familia").locator("option:checked")).toHaveText("No disponible");
 });
 
 test("a brand deleted with the form open is not taken away from the product", async ({ page, tenant }) => {
