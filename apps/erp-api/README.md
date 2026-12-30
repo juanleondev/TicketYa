@@ -38,9 +38,10 @@ answer is 409 and nothing is read or saved.
 | Method | Path                                        | Roles      | Notes                                                                                                                            |
 | ------ | ------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/health`                               | —          | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails).                   |
-| GET    | `/api/auth/login`                           | —          | The browser navigates here to sign in; it ends at `/`.                                                                           |
-| GET    | `/api/auth/callback`                        | —          | Where TicketYa sends the browser back. 400 when the sign-in expired or was started in another browser.                           |
-| POST   | `/api/auth/sign-out`                        | —          | Ends the TicketYa session too. Can be repeated.                                                                                  |
+| GET    | `/api/auth/login`                           | —          | The browser navigates here to sign in; it ends at `/?signed-in=1`.                                                               |
+| GET    | `/api/auth/callback`                        | —          | Where TicketYa sends the browser back. To `/login?error=` `expired` or `unavailable` when it fails.                              |
+| GET    | `/api/auth/ticketya`                        | —          | To the admin panel of TicketYa.                                                                                                  |
+| POST   | `/api/auth/sign-out`                        | —          | Ends the TicketYa session too. Can be repeated. The browser then posts a form to `next`.                                         |
 | GET    | `/api/v1/me`                                | all        | The session: tenant, user, roles and branches (`"all"` or their ids).                                                            |
 | GET    | `/api/v1/company`                           | all        | 404 before it is created.                                                                                                        |
 | POST   | `/api/v1/company`                           | owner      | 201, or 409 when it exists. Also creates its first branch, warehouse, series, IGV rate and units.                                |

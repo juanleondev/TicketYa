@@ -26,10 +26,13 @@ test("says when the company is not registered", async ({ page, tenant }) => {
   await expect(page.getByRole("banner")).toContainText("Todavía no registras los datos de tu empresa.");
 });
 
-test("a bad session is refused, not replaced by the demo one", async ({ page, context, baseURL }) => {
+test("a bad session goes to sign in, but not in circles", async ({ page, context, baseURL }) => {
   await context.addCookies([{ name: "erp-dev-session", value: "broken", url: baseURL }]);
   await page.goto("/sales");
-  await expect(page.getByRole("alert").filter({ hasText: "Inicia sesión para continuar." })).toBeVisible();
+  await expect(page).toHaveURL(/^http:\/\/localhost:3000\/login\?next=/);
+  // Back from a sign-in that worked, and still without a session.
+  await page.goto("/?signed-in=1");
+  await expect(page.getByRole("heading", { name: "No pudimos abrir tu sesión" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Menú principal" })).toHaveCount(0);
 });
 
