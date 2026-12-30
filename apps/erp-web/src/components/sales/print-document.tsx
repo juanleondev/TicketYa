@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { apiErrorMessage, parseResponse } from "@/lib/api";
 import { documentNumber } from "@/lib/document-status";
 import { fileName, isPrintable } from "@/lib/printed-document";
+import { hasOpenVoid } from "@/lib/sales-void";
 import { deliveriesQuery } from "./deliveries";
 import { PrintedDocument } from "./printed-document";
 import { readsSending, useSending } from "./use-sending";
@@ -61,7 +62,9 @@ export function PrintDocument({ document }: { document: SalesDocument }) {
       No se imprimió. {apiErrorMessage(deliver.error)}
     </p>
   ) : null;
-  if (!readsSending(session.roles) || !isPrintable(document.status, sending.data?.lastDay)) return problem;
+  // What may be voided is not given to anyone: the API refuses it.
+  if (!readsSending(session.roles) || hasOpenVoid(document) || !isPrintable(document.status, sending.data?.lastDay))
+    return problem;
   // Without the digest of its signature, the paper would lack what SUNAT requires.
   const hash = sending.data?.hash;
   if (!hash) {

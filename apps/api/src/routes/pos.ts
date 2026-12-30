@@ -17,6 +17,7 @@ import {
   posCatalogQuerySchema,
   posLiveProductsRequestSchema,
   posLiveSearchQuerySchema,
+  posPrintDocumentRequestSchema,
   posSaleNotesRequestSchema,
   posSearchQuerySchema,
   posVoucherInboxQuerySchema,
@@ -38,6 +39,7 @@ import { getLiveSearchSettings, liveProducts, liveSearch } from "../services/liv
 import { listPaymentMethods } from "../services/payment-methods";
 import { listSynonyms } from "../services/products";
 import { saveLastSync } from "../services/registers";
+import { type PosPrintDocumentResponse, printSaleDocument } from "../services/sale-document-print";
 import { pushSaleNotes } from "../services/sale-notes";
 import { semanticSearch } from "../services/semantic";
 import { listPosSellers } from "../services/team";
@@ -102,6 +104,16 @@ export const posRoutes = new Hono<AppEnv>()
     );
     // After the answer: the register never waits for the ERP.
     if (body.accepted.length > 0) c.executionCtx.waitUntil(deliverSales(c.env, c.get("db"), c.get("tenantId")));
+    return c.json(body);
+  })
+  // To the ERP and back: the paper has what only the ERP knows. Nothing else of a sale waits for it.
+  .post("/sale-notes/:id/document/print", validate("json", posPrintDocumentRequestSchema), async (c) => {
+    const body: PosPrintDocumentResponse = await printSaleDocument(c.env, c.get("db"), {
+      tenantId: c.get("tenantId"),
+      registerId: c.get("registerId"),
+      saleNoteId: c.req.param("id"),
+      sellerId: c.req.valid("json").sellerId,
+    });
     return c.json(body);
   })
   .post("/cash-movements", validate("json", posCashMovementsRequestSchema), async (c) => {

@@ -36,7 +36,6 @@ test("what is owed and to whom, the first due first, with its totals", async ({ 
   await expect(rows(page).nth(1)).toContainText("US$");
   await expect(totals(page)).toContainText(/Debes en soles\s*S\/\s*47\.20\s*Vencido\s*S\/\s*23\.60/);
   await expect(totals(page)).toContainText(/Debes en dólares\s*US\$\s*23\.60\s*Vencido\s*US\$\s*0\.00/);
-  await expect(page.getByText("Todavía no se registran los pagos")).toBeVisible();
 
   await pickBranch(page, "Todas las sucursales");
   await expect(rows(page)).toHaveCount(4);

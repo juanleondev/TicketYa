@@ -468,7 +468,8 @@ Has SUNAT accepted it?
       └─ later ─────────────────────► give it to the customer, then credit note (R14)
 ```
 
-Printing it, or sending its link or PDF, counts as giving it. `document_delivery` keeps when that happened. At a register
+Printing it, or sending its link or PDF, counts as giving it. `document_delivery` keeps when that happened. The registers
+of TicketYa print through `ErpCatalog.printDocument`, which saves it once per document. At a register
 it is nearly always given, so **"void the sale" in E6 normally means a credit note**.
 
 ## 5. What each document needs
