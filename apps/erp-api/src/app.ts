@@ -5,6 +5,7 @@ import { withDb } from "./middleware/db";
 import { requireSession } from "./middleware/session";
 import { auditLogRoutes } from "./routes/audit-log";
 import { companyRoutes } from "./routes/company";
+import { exchangeRateRoutes } from "./routes/exchange-rates";
 import { healthRoutes } from "./routes/health";
 import { meRoutes } from "./routes/me";
 import { partyRoutes } from "./routes/parties";
@@ -19,6 +20,7 @@ const app = new Hono<AppEnv>()
   .use("/v1/*", requireSession)
   .route("/v1/audit-log", auditLogRoutes)
   .route("/v1/company", companyRoutes)
+  .route("/v1/exchange-rates", exchangeRateRoutes)
   .route("/v1/me", meRoutes)
   .route("/v1/parties", partyRoutes);
 

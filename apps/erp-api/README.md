@@ -36,6 +36,10 @@ Staging and production never accept it: it needs `ERP_ENV` "development" and a v
 | POST   | `/api/v1/company`               | owner      | 201, or 409 when it exists.                                                                                    |
 | PATCH  | `/api/v1/company`               | owner      | Partial.                                                                                                       |
 | GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity` and `entityId`; `page` and `pageSize`.                                          |
+| GET    | `/api/v1/exchange-rates`        | all        | Newest first. `from`, `to`, `page`, `pageSize`.                                                                |
+| GET    | `/api/v1/exchange-rates/:date`  | all        | The rate for a day, or the last one with a `notice`. See [exchange-rate.md](../../docs/erp/exchange-rate.md).  |
+| PUT    | `/api/v1/exchange-rates/:date`  | accountant | Types or corrects a rate.                                                                                      |
+| DELETE | `/api/v1/exchange-rates/:date`  | accountant | Soft delete.                                                                                                   |
 | POST   | `/api/v1/parties/search`        | all        | Customers and suppliers. Words `q`, `role`, `page`, `pageSize`, in the body.                                   |
 | POST   | `/api/v1/parties/lookup`        | all        | Data behind a RUC or DNI: `registered`, `found`, `not_found` or `unavailable`.                                 |
 | POST   | `/api/v1/parties`               | all        | 409 when the document exists. Credit (`paymentTermDays`, `creditLimit`): owner and accountant.                 |
@@ -114,6 +118,11 @@ pnpm --filter @ticketya/erp-api test:e2e company      # one area
 
 The e2e suite starts the Worker on ports 8788 and 8798 (production configuration), which must be
 free. Rows cannot be deleted, so every test uses its own tenant (`newTenantId()`).
+
+## Scheduled work
+
+`scheduled` in `src/index.ts` loads the exchange rate. `wrangler dev` does not run it by itself:
+`curl localhost:8788/cdn-cgi/local/scheduled`.
 
 ## Staging and production
 
