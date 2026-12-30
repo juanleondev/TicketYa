@@ -1,5 +1,5 @@
 import { schema } from "@ticketya/erp-db";
-import { and, eq, inArray, isNotNull, ne, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Write } from "../lib/write";
 import { isServiceUnit } from "../schemas/product-catalogs";
@@ -105,10 +105,10 @@ async function findByCode({ tx, tenantId }: Write, warehouseId: string, { rows, 
   };
 }
 
-/** What other open counts of the warehouse already have. */
-async function countedElsewhere({ tx, tenantId }: Write, id: string, warehouseId: string): Promise<Set<string>> {
+/** What the open counts of the warehouse already have, with the count that has it. */
+async function alreadyCounted({ tx, tenantId }: Write, warehouseId: string): Promise<Map<string, string>> {
   const rows = await tx
-    .select({ productId: stockCountLine.productId })
+    .select({ productId: stockCountLine.productId, countId: stockCountLine.countId })
     .from(stockCountLine)
     .where(
       and(
@@ -116,10 +116,9 @@ async function countedElsewhere({ tx, tenantId }: Write, id: string, warehouseId
         eq(stockCountLine.warehouseId, warehouseId),
         eq(stockCountLine.open, true),
         isNotNull(stockCountLine.countedQuantity),
-        ne(stockCountLine.countId, id),
       ),
     );
-  return new Set(rows.map((row) => row.productId));
+  return new Map(rows.map((row) => [row.productId, row.countId]));
 }
 
 /** Saves all the rows, or throws `RowProblems` with the ones to fix. */
@@ -128,14 +127,16 @@ export async function importCount(w: Write, id: string, input: ImportCountReques
   // The same for every part, or a sale made meanwhile would look like a difference.
   const countedAt = input.countedAt ?? new Date().toISOString();
   const productsOf = await findByCode(w, warehouseId, input);
-  const elsewhere = await countedElsewhere(w, id, warehouseId);
+  const counted = await alreadyCounted(w, warehouseId);
   const quantities = new Map<string, string>();
   const problemOf = ([found, another]: Candidate[]): Problems[number]["problem"] | null => {
     if (!found) return "unknown";
     if (another) return "ambiguous";
     if (quantities.has(found.id)) return "repeated";
     if (found.isService) return "service";
-    return elsewhere.has(found.id) ? "in_another_count" : null;
+    const countId = counted.get(found.id);
+    if (countId && countId !== id) return "in_another_count";
+    return countId && !input.replace ? "already_counted" : null;
   };
   const problems: Problems = [];
   for (const [row, { code, quantity }] of input.rows.entries()) {

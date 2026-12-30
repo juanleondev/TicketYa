@@ -51,6 +51,8 @@ export const importCountRequestSchema = z.strictObject({
   /** Which one it is, if they are all of the same kind: a plain number may be the code of several products. */
   codeType: z.enum(["any", "internal", "commercial", "barcode", "previous"]).default("any"),
   countedAt: isoDateTimeSchema.optional(),
+  /** Whether it takes the place of what this count already had. If not, those rows are problems. */
+  replace: z.boolean().default(false),
 });
 export type ImportCountRequest = z.infer<typeof importCountRequestSchema>;
 
@@ -128,8 +130,8 @@ export const importCountResponseSchema = z.object({
       /** Position in the request, from 0. */
       row: z.number().int(),
       code: z.string(),
-      /** `ambiguous`: it is the code of several products. `repeated`: another row before it is of the same product. */
-      problem: z.enum(["unknown", "ambiguous", "repeated", "service", "in_another_count"]),
+      /** `ambiguous`: it is the code of several products. `repeated`: another row before it is of the same product. `already_counted`: only without `replace`. */
+      problem: z.enum(["unknown", "ambiguous", "repeated", "service", "in_another_count", "already_counted"]),
     }),
   ),
 });

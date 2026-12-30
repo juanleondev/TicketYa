@@ -519,8 +519,9 @@ test("imports the rows of an Excel file, all or none", async ({ newClient }) => 
   const elbow = await stock.add("Codo", { sku: "COD-1", barcode: "7750000000017", previousCode: "A-77" });
   const tricky = await stock.add("Cinta", { sku: String(Number(pipe.code)) });
   const { id } = await started(stock);
-  const send = (client: APIRequestContext, rows: object[], key?: string) =>
-    post(client, `stock-counts/${id}/import`, { rows }, key);
+  const send = (client: APIRequestContext, rows: object[], key?: string, more: object = {}) =>
+    post(client, `stock-counts/${id}/import`, { rows, ...more }, key);
+  const again = async (row: object) => (await send(owner, [row], undefined, { replace: true })).json();
   const wrong = await send(owner, [
     { code: nail.code, quantity: "90" },
     { code: "no-existe", quantity: "1" },
@@ -550,8 +551,14 @@ test("imports the rows of an Excel file, all or none", async ({ newClient }) => 
     const response = await send(owner, rows, key);
     expect(await response.json()).toEqual({ saved: 3, problems: [] });
   }
-  expect((await (await send(owner, [{ code: "7750000000017", quantity: "5" }])).json()).saved).toBe(1);
-  expect((await (await send(owner, [{ code: "a-77", quantity: "6" }])).json()).saved).toBe(1);
+  // What someone already counted is only replaced on purpose.
+  const barcode = { code: "7750000000017", quantity: "5" };
+  expect(await (await send(owner, [barcode])).json()).toEqual({
+    saved: 0,
+    problems: [{ row: 0, code: barcode.code, problem: "already_counted" }],
+  });
+  expect((await again(barcode)).saved).toBe(1);
+  expect((await again({ code: "a-77", quantity: "6" })).saved).toBe(1);
   expect((await apply(owner, id)).status()).toBe(200);
   const left = [nail, elbow, pipe].map((product) => stock.balance(product.id, from.id));
   expect(await Promise.all(left)).toEqual(["90.0000", "6.0000", "10.5000"]);
@@ -608,7 +615,7 @@ test("an imported code is never saved on another product", async ({ newClient })
   const zero = { warehouseId: from.id, reason: "Se vendió", lines: [{ productId: old.id, quantity: "-5" }] };
   expect((await post(owner, "stock-adjustments", zero)).status()).toBe(201);
   // As Excel may have it: with a space that does not break and one nobody sees.
-  expect(await send(["\u00a0lla-1\u200b"])).toEqual({ saved: 1, problems: [] });
+  expect(await send(["\u00a0lla-1\u200b"], { replace: true })).toEqual({ saved: 1, problems: [] });
 });
 
 test("imports more rows than fit in one part, all of the same moment", async ({ newClient }) => {
