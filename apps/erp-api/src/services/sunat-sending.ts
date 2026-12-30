@@ -32,6 +32,7 @@ import {
   salesDocuments,
 } from "./sendable";
 import { openSunatAccount } from "./sunat-account";
+import { recordAlerts } from "./sunat-alerts";
 
 const { company, salesDocument, sunatAccount, sunatAnswer, sunatAttempt, sunatFake, sunatFile, sunatPause } = schema;
 type Reader = Pick<Database, "select">;
@@ -316,6 +317,7 @@ function settle<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
       sendNextAt: retryAt ?? (isWaiting(status) ? now : null),
       sendTries: retryAt ? row.sendTries + 1 : 0,
     });
+    if (status !== "accepted") await recordAlerts(tx, now, { tenantId, documentId: on.facts.documentId });
     return { retryAt };
   });
 }
@@ -435,6 +437,7 @@ const isPaused = async (db: Reader, tenantId: string) => (await currentPause(db,
 /** Whether anything leaves for SUNAT now. */
 export async function sendingState(db: Database, env: Bindings, tenantId: string) {
   if (await isPaused(db, tenantId)) return "paused";
+  // Opening the account takes about 1 ms, and tells when its secrets no longer open.
   const provider = createProvider(env, await openSunatAccount(db, env, tenantId), fakeStore(db, tenantId));
   return provider ? "on" : "not_ready";
 }

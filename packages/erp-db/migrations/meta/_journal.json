@@ -190,6 +190,13 @@
       "when": 1798625505498,
       "tag": "20261230101145_sunat_guide_account",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1798625800996,
+      "tag": "20261230101640_sunat_alerts",
+      "breakpoints": true
     }
   ]
 }
