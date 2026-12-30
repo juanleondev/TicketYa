@@ -48,6 +48,8 @@ const FIELDS: Record<string, string> = {
   sell: "Venta",
   docType: "Tipo de documento",
   docNumber: "Número de documento",
+  taxStatus: "Estado en SUNAT",
+  taxCondition: "Condición en SUNAT",
   contactName: "Contacto",
   contactPhone: "Teléfono del contacto",
   contactEmail: "Correo del contacto",
