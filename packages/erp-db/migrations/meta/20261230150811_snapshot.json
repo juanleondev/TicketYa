@@ -1,6 +1,6 @@
 {
-  "id": "32a0f875-64f0-4f37-9976-eca52a4f86eb",
-  "prevId": "b525be62-56f2-4316-981a-219e239d275e",
+  "id": "c069cbde-6d3a-4bd7-8f4f-c56ce5bf840d",
+  "prevId": "7c97b746-f85b-4fc1-8054-ba112be55e3f",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -6539,6 +6539,160 @@
           "value": "\"register_sale_link\".\"source\" = 'erp' or (\"register_sale_link\".\"source\" in ('none', 'other') and \"register_sale_link\".\"product_id\" is null)"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.register_sale_report": {
+      "name": "register_sale_report",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "register_sale_id": {
+          "name": "register_sale_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmed_revision": {
+          "name": "confirmed_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "next_try_at": {
+          "name": "next_try_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "tries": {
+          "name": "tries",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "register_sale_report_sale_idx": {
+          "name": "register_sale_report_sale_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "register_sale_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "register_sale_report_due_idx": {
+          "name": "register_sale_report_due_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "next_try_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"register_sale_report\".\"confirmed_revision\" < \"register_sale_report\".\"revision\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "register_sale_report_tenant_id_company_tenant_id_fk": {
+          "name": "register_sale_report_tenant_id_company_tenant_id_fk",
+          "tableFrom": "register_sale_report",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "register_sale_report_sale_fk": {
+          "name": "register_sale_report_sale_fk",
+          "tableFrom": "register_sale_report",
+          "tableTo": "register_sale",
+          "columnsFrom": [
+            "tenant_id",
+            "register_sale_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "register_sale_report_tenant_id_key": {
+          "name": "register_sale_report_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.ticketya_message": {

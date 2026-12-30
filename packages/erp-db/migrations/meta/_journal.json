@@ -285,8 +285,15 @@
     {
       "idx": 40,
       "version": "7",
-      "when": 1798640363182,
-      "tag": "20261230141923_register_sale_documents_had",
+      "when": 1798640600698,
+      "tag": "20261230142320_register_sale_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798643291309,
+      "tag": "20261230150811_register_sale_documents_had",
       "breakpoints": true
     }
   ]

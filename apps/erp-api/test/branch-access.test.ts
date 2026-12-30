@@ -52,6 +52,7 @@ const SHARED_BY_THE_COMPANY: Record<string, string> = {
 
 /** Services that use tables with a branch without checking it. */
 const UNCHECKED_SERVICES: Record<string, string> = {
+  "register-sale-reports.ts": "the system tells TicketYa, no user asks",
   "audit-log.ts": "owners only, who see every branch; only reads the names of branches and warehouses",
   "branches.ts": "the branches themselves, and what checks them",
   "catalog-feed.ts": "asked by TicketYa, not by a user, and only for what everyone may read: the stock",

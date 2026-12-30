@@ -2,9 +2,10 @@ import { Hono } from "hono";
 import { download } from "../lib/download";
 import { trySendSoon } from "../lib/send-queue";
 import { validate } from "../lib/validator";
-import { write } from "../lib/write";
+import { announceSales, write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
+import type { ToSendResponse } from "../schemas/despatch-guides";
 import {
   addDeliveryRequestSchema,
   type DeliveriesResponse,
@@ -30,6 +31,7 @@ import {
 import { closeDocument } from "../services/close-document";
 import { closeVoid } from "../services/close-void";
 import { getCreditable, issueCreditNote } from "../services/credit-notes";
+import { getToSend } from "../services/despatch-guides";
 import { addDelivery, listDeliveries } from "../services/document-deliveries";
 import { tryFollow } from "../services/register-sale-follow";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
@@ -81,6 +83,11 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     const body: CreditableResponse = await getCreditable(c.get("db"), c.get("tenantId"), c.get("branches"), id);
     return c.json(body);
   })
+  .get("/:id/to-send", requireRole("sales", "warehouse"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const body: ToSendResponse = await getToSend(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    return c.json(body);
+  })
   .post(
     "/:id/credit-notes",
     requireRole("owner"),
@@ -129,6 +136,7 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
       const { id } = c.req.valid("param");
       await write(c, (w) => closeVoid(w, id, c.req.valid("json")));
       await tryFollow(c.get("db"), c.env, c.get("tenantId"));
+      announceSales(c);
       const sending = await getVoidSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
       const body: DocumentSendingResponse = { sending };
       return c.json(body);
@@ -185,6 +193,7 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
       const { id } = c.req.valid("param");
       await write(c, (w) => closeDocument(w, id, c.req.valid("json")));
       await tryFollow(c.get("db"), c.env, c.get("tenantId"));
+      announceSales(c);
       const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
       const body: DocumentSendingResponse = { sending };
       return c.json(body);

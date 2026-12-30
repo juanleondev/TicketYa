@@ -1,6 +1,6 @@
 "use client";
 
-import type { AttentionDocument } from "@ticketya/erp-api/schemas/sunat-attention";
+import type { AttentionDocument, SunatAttentionResponse } from "@ticketya/erp-api/schemas/sunat-attention";
 import { toLimaExcelSerial } from "@ticketya/shared";
 import { TriangleAlertIcon } from "lucide-react";
 import Link from "next/link";
@@ -18,6 +18,7 @@ import { parseResponse } from "@/lib/api";
 import { branchColumn } from "@/lib/branches";
 import { closingsOf, isConflict } from "@/lib/close-document";
 import { formatDate } from "@/lib/dates";
+import { canIssueGuides } from "@/lib/despatch-guides";
 import type { Column, ListQuery } from "@/lib/list";
 import {
   canRetry,
@@ -28,8 +29,10 @@ import {
   TYPES,
 } from "@/lib/sunat-attention";
 import { explainRefusal } from "@/lib/sunat-errors";
+import { AttentionGuides } from "./attention-guides";
 import { AttentionVoids } from "./attention-voids";
 import { CloseDocumentDialog } from "./close-document";
+import { IssueAgain } from "./issue-again";
 import { RetrySending } from "./retry-sending";
 import { SendingPause } from "./sending-pause";
 import { useAttention } from "./use-attention";
@@ -171,17 +174,20 @@ function Explained({ document }: { document: AttentionDocument }) {
   );
 }
 
+/** What needs attention, of any kind. */
+const countAll = ({ total, voidTotal, guides }: SunatAttentionResponse) => total + voidTotal + guides.total;
+
 export function AttentionList() {
   const { api, session, company, branches, allBranches, readOnly } = useWorkspace();
   // With one branch left, those of the closed ones too: nothing else would show them.
   const { branchFilter } = useDebtPlace();
-  const { issued, seen, startAnother } = useIssuing();
+  const { addClosed } = useIssuing();
   const isOwner = session.roles.includes("owner");
   const branchId = branchFilter?.branchId;
   const here = useAttention(branchId).data;
   const everywhere = useAttention().data;
   const sending = here?.sending ?? "on";
-  const elsewhere = here && everywhere ? everywhere.total + everywhere.voidTotal - here.total - here.voidTotal : 0;
+  const elsewhere = here && everywhere ? countAll(everywhere) - countAll(here) : 0;
   const mayRetry = readOnly === null && (isOwner || session.roles.includes("sales"));
   const nameOf = useCallback(
     (id: string) => branches.find((branch) => branch.id === id)?.name ?? CLOSED_BRANCH,
@@ -190,7 +196,6 @@ export function AttentionList() {
   // The owner writes in every branch, also in the closed ones, and here nothing depends on the one chosen.
   const mayClose = isOwner && (allBranches || readOnly === null);
   const [closing, setClosing] = useState<Row | null>(null);
-  const [issueAgain, setIssueAgain] = useState<string[]>([]);
   const columns = useMemo(
     () => columnsOf(sending, { mayRetry, onCloseDocument: mayClose ? setClosing : null }, allBranches),
     [sending, mayRetry, mayClose, allBranches],
@@ -207,12 +212,28 @@ export function AttentionList() {
   if (!branchFilter) return <EmptyState title="Elige una sucursal" />;
   return (
     <>
-      {isOwner ? <SendingPause /> : sending === "paused" ? <PausedForOthers /> : null}
+      {isOwner ? <SendingPause /> : null}
+      {!isOwner && sending === "paused" ? (
+        <PausedForOthers title="El envío a SUNAT está en pausa" meanwhile="Puedes seguir vendiendo." />
+      ) : null}
+      {!isOwner && here?.guides.sending === "paused" ? (
+        <PausedForOthers
+          title="El envío de guías a SUNAT está en pausa"
+          meanwhile="Hasta entonces los productos no pueden salir con ellas."
+        />
+      ) : null}
       {sending === "not_ready" ? <NotReady isOwner={isOwner} /> : null}
       {elsewhere > 0 ? (
         <p className="mb-4 text-sm">
           Hay {elsewhere} más en otras sucursales. Elige otra arriba, en «Sucursal», para verlos.
         </p>
+      ) : null}
+      {here && here.guides.total > 0 ? (
+        <AttentionGuides
+          guides={here.guides}
+          mayRetry={readOnly === null && canIssueGuides(session.roles)}
+          branchName={allBranches ? nameOf : undefined}
+        />
       ) : null}
       {here && here.voidTotal > 0 ? (
         <AttentionVoids
@@ -223,19 +244,7 @@ export function AttentionList() {
           branchName={allBranches ? nameOf : undefined}
         />
       ) : null}
-      {issueAgain.length > 0 ? (
-        <Alert className="mb-6">
-          <AlertTitle>Cerraste {new Intl.ListFormat("es", { type: "conjunction" }).format(issueAgain)}</AlertTitle>
-          <AlertDescription>
-            Si la venta todavía no tiene otro comprobante,{" "}
-            {/* The last one that was issued may be the one just closed. */}
-            <Link href="/sales/new" onClick={() => (issued && seen ? startAnother() : undefined)}>
-              emítelo ahora
-            </Link>
-            , para que el stock y la deuda queden al día.
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      <IssueAgain />
       {closing ? (
         <CloseDocumentDialog
           document={closing}
@@ -243,7 +252,7 @@ export function AttentionList() {
           onClose={() => setClosing(null)}
           onClosed={(again) => {
             const name = allBranches ? `${formatNumber(closing)} (${closing.branchName})` : formatNumber(closing);
-            if (again) setIssueAgain((names) => [...names, name]);
+            if (again) addClosed({ id: closing.id, name });
           }}
         />
       ) : null}
@@ -256,7 +265,7 @@ export function AttentionList() {
         empty={{
           title:
             sending === "on"
-              ? here?.voidTotal === 0
+              ? here && countAll(here) === 0
                 ? "Todo está en orden"
                 : "Los comprobantes están en orden"
               : "Todavía no hay comprobantes demorados",
@@ -267,12 +276,12 @@ export function AttentionList() {
   );
 }
 
-function PausedForOthers() {
+function PausedForOthers({ title, meanwhile }: { title: string; meanwhile: string }) {
   return (
     <Alert variant="destructive" className="mb-6">
       <TriangleAlertIcon />
-      <AlertTitle>El envío a SUNAT está en pausa</AlertTitle>
-      <AlertDescription>Avisa al dueño del negocio para que lo reanude. Puedes seguir vendiendo.</AlertDescription>
+      <AlertTitle>{title}</AlertTitle>
+      <AlertDescription>Avisa al dueño del negocio para que lo reanude. {meanwhile}</AlertDescription>
     </Alert>
   );
 }

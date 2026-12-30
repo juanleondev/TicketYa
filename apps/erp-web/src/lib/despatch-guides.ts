@@ -1,8 +1,11 @@
+import { isServiceUnit } from "@ticketya/erp-api/schemas/product-catalogs";
+import type { SalesDocument } from "@ticketya/erp-api/schemas/sales-documents";
 import type { DriverResponse } from "@ticketya/erp-api/schemas/transport";
 import type { Role } from "@ticketya/erp-api/session";
 import { DOC_TYPES } from "./parties";
 
 export const GUIDES_PATH = "/despatch-guides";
+export const NEW_GUIDE_PATH = `${GUIDES_PATH}/new`;
 export const TRANSPORT_PATH = `${GUIDES_PATH}/transport`;
 
 /** As in the API: only they see the documents of the drivers. */
@@ -14,6 +17,10 @@ export const codePattern = (length: string, characters = "A-Za-z0-9") =>
 
 /** For what cannot be only zeros. */
 export const NOT_ZEROS = String.raw`(?![0\s\-]+$)`;
+
+/** Whether it sold something besides services. */
+export const hasGoods = ({ lines }: Pick<SalesDocument, "lines">) =>
+  lines.some(({ unitSunatCode }) => !isServiceUnit(unitSunatCode));
 
 type Driver = Omit<DriverResponse["driver"], "id">;
 export const driverName = ({ firstNames, lastNames }: Pick<Driver, "firstNames" | "lastNames">) =>

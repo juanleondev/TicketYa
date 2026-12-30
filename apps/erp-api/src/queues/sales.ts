@@ -5,6 +5,7 @@ import { describeError } from "../lib/errors";
 import { trySendSoon } from "../lib/send-queue";
 import { issueRequestedDocuments } from "../services/register-sale-documents";
 import { tryFollow } from "../services/register-sale-follow";
+import { reportSales } from "../services/register-sale-reports";
 import { isSaleMessage, receiveSaleMessage } from "../services/register-sales";
 import type { Bindings } from "../types";
 
@@ -64,6 +65,8 @@ export async function handleSales(batch: MessageBatch<unknown>, env: Bindings): 
     for (const [tenantId, { saleNoteIds }] of saved) {
       await trySendSoon(env, await issueRequestedDocuments(db, { tenantId, saleNoteIds }));
       await tryFollow(db, env, tenantId);
+      // Without waiting for SUNAT: the register wants the number.
+      await reportSales(db, env, tenantId);
     }
   } catch (error) {
     console.error(`Documents of register sales were left for the scheduled run: ${describeError(error)}`);

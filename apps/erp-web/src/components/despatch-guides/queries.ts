@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspace } from "@/components/shell/workspace";
 import { parseResponse } from "@/lib/api";
+import type { SavedTransport } from "@/lib/guide-form";
 
 /** The saved drivers, vehicles and carriers, to fill in the guides. */
 export function useTransport(enabled = true) {
@@ -22,3 +23,10 @@ export function useTransport(enabled = true) {
   });
   return { drivers, vehicles, carriers };
 }
+
+/** What was read of them, to check a form. */
+export const savedTransport = ({ drivers, vehicles, carriers }: ReturnType<typeof useTransport>): SavedTransport => ({
+  drivers: drivers.data ?? [],
+  vehicles: vehicles.data ?? [],
+  carriers: carriers.data ?? [],
+});

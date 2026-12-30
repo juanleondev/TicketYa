@@ -23,8 +23,10 @@ import { describeError, fail } from "../lib/errors";
 import type { SendJob } from "../lib/send-queue";
 import { inTransaction, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
+import type { SendingState } from "../schemas/sunat-attention";
 import type { DocumentSending, SunatSending } from "../schemas/sunat-sending";
 import type { Bindings } from "../types";
+import { GUIDE_NOT_FOUND } from "./despatch-guides";
 import { DESPATCH_GUIDE, despatchGuides } from "./guide-sending";
 import { readVoid, SALES_VOID, salesVoids } from "./sales-voids";
 import {
@@ -56,7 +58,6 @@ const {
 type Reader = Pick<Database, "select">;
 
 const NOT_FOUND = "Comprobante no encontrado.";
-const GUIDE_NOT_FOUND = "Guía no encontrada.";
 /** Longer than any call. Once it passes, whoever held the document is gone, and what it sent had time to arrive. */
 const LEASE_MS = IN_FLIGHT_MS;
 /** How often it looks again at a business that cannot send: no certificate, or production still off. */
@@ -84,8 +85,7 @@ export async function dispatchJob(
     const credentialsId = await currentGuideAccountId(db, tenantId);
     const guides = await openGuideCredentials(db, env, tenantId);
     const kind = despatchGuides(
-      (_, account, store) =>
-        guideProvider ?? createGuideProvider(env, account && guides && { ...account, guides }, store),
+      (_, account, store) => guideProvider ?? connectGuides(env, account, guides, store),
       credentialsId,
     );
     return dispatch(db, env, kind, { tenantId, id: job.guideId }, options);
@@ -495,12 +495,32 @@ async function currentPause(db: Reader, tenantId: string, kind: Paused) {
 const isPaused = async (db: Reader, tenantId: string, kind: Paused) =>
   (await currentPause(db, tenantId, kind)) !== undefined;
 
-/** Whether anything leaves for SUNAT now. */
-export async function sendingState(db: Database, env: Bindings, tenantId: string) {
+/** Whether any sales document or void leaves for SUNAT now. */
+export async function sendingState(db: Database, env: Bindings, tenantId: string): Promise<SendingState> {
   if (await isPaused(db, tenantId, SALES_DOCUMENT)) return "paused";
   // Opening the account takes about 1 ms, and tells when its secrets no longer open.
   const provider = createProvider(env, await openSunatAccount(db, env, tenantId), fakeStore(db, tenantId));
   return provider ? "on" : "not_ready";
+}
+
+/** The same for guides. */
+export async function guideSendingState(db: Database, env: Bindings, tenantId: string): Promise<SendingState> {
+  if (await isPaused(db, tenantId, DESPATCH_GUIDE)) return "paused";
+  const [account, guides] = await Promise.all([
+    openSunatAccount(db, env, tenantId),
+    openGuideCredentials(db, env, tenantId),
+  ]);
+  return connectGuides(env, account, guides, fakeStore(db, tenantId)) ? "on" : "not_ready";
+}
+
+/** Null when a guide cannot be sent: it needs the account of the documents and its own credentials. */
+function connectGuides(
+  env: Bindings,
+  account: Parameters<typeof createProvider>[1],
+  guides: Awaited<ReturnType<typeof openGuideCredentials>>,
+  store: FakeStore,
+) {
+  return createGuideProvider(env, account && guides && { ...account, guides }, store);
 }
 
 /** What lost its message, or waited for something. For the scheduled run. */

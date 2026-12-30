@@ -46,9 +46,9 @@ const isSpent = (past: PastAttempt[]) =>
 export const ticketOf = (past: PastAttempt[]) => (isSpent(past) ? undefined : lastSend(past)?.ticket);
 
 /** SUNAT answers a notice in minutes, but one with a ticket is for sure in its line. */
-const TICKET_MS = 24 * 60 * 60_000;
+export const TICKET_MS = 24 * 60 * 60_000;
 /** Less than the time between two tries, or nobody could ever close one that SUNAT does not answer. */
-const NO_ANSWER_MS = 30 * 60_000;
+export const NO_ANSWER_MS = 30 * 60_000;
 
 /**
  * Until when SUNAT may still void the document with what it has, whatever its portal shows now. Null when it has
