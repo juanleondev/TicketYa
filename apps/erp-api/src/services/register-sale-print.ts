@@ -19,10 +19,12 @@ const refused = (reason: string): PrintDocumentAnswer => ({ status: "refused", r
 /**
  * What a register prints for the customer. The first time it also saves that the customer got it, before the paper
  * comes out: from then on the document cannot be voided. Asking again gives the same paper and saves nothing more.
+ * A preview has the same rules, and never saves anything.
  */
 export const printRegisterDocument = (
   db: Database,
-  { tenantId, saleNoteId, userId, onlyCheck }: PrintDocumentRequest,
+  { tenantId, saleNoteId, userId, onlyCheck = false }: PrintDocumentRequest,
+  { preview = false } = {},
 ): Promise<PrintDocumentAnswer> =>
   asSystem(db, tenantId, async (hold) => {
     const [sale] = await hold.tx
@@ -43,14 +45,13 @@ export const printRegisterDocument = (
       if (!sale.documentProblem) return PENDING;
       return refused(`No se pudo emitir. ${sale.documentProblemDetail ?? "Alguien tiene que revisarlo en el ERP."}`);
     }
-    return printLocked(hold, sale.documentId, userId, onlyCheck);
+    return printLocked(hold, sale.documentId, { userId, onlyCheck, preview });
   });
 
 async function printLocked(
   hold: Hold,
   documentId: string,
-  userId: string,
-  onlyCheck = false,
+  { userId, onlyCheck, preview }: { userId: string; onlyCheck: boolean; preview: boolean },
 ): Promise<PrintDocumentAnswer> {
   const { tx, tenantId, branches } = hold;
   // Whoever voids it locks it too, and then looks for its deliveries.
@@ -84,8 +85,8 @@ async function printLocked(
     .where(and(eq(documentDelivery.tenantId, tenantId), eq(documentDelivery.documentId, documentId)))
     .limit(1);
   // The roll of a register, also when it is one of 58 mm.
-  if (!given) {
-    // By the seller, and not by the system.
+  if (!given && !preview) {
+    // By who gives it, and not by the system.
     const audit: Hold["audit"] = (...entries) => recordAudit(tx, { tenantId, userId }, ...entries);
     await saveDelivery({ tx, tenantId, userId, audit }, documentId, "80mm");
   }

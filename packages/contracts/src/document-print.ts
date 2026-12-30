@@ -1,4 +1,4 @@
-/** The boleta or factura of a register sale, to print it at the register. TicketYa asks for it when the seller prints. */
+/** The boleta or factura of a register sale, to print it. TicketYa asks for it from the register and from its panel. */
 import { z } from "zod";
 import { documentTypeSchema, idSchema, reasonSchema, timestampSchema } from "./fields";
 
@@ -62,7 +62,8 @@ export const printableDocumentSchema = z.object({
 export type PrintableDocument = z.infer<typeof printableDocumentSchema>;
 
 /**
- * - `ready`: from now on the ERP counts it as given to the customer, so its document can no longer be voided.
+ * - `ready`: from now on the ERP counts it as given to the customer, so its document can no longer be voided. Not when it
+ *   was only a preview.
  * - `available`: it can be printed. Only for `onlyCheck`.
  * - `pending`: it has no number or no signature yet. Ask again.
  * - `refused`: it must not be given. Asking again changes nothing until someone looks at it.

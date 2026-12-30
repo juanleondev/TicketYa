@@ -475,6 +475,11 @@ export const saleNotesQuerySchema = pageQuerySchema
   .refine(fromToRefinement.check, fromToRefinement.params);
 export type SaleNotesQuery = z.infer<typeof saleNotesQuerySchema>;
 
+export const adminPrintDocumentRequestSchema = z.object({
+  /** Only to look at it: the ERP does not count it as given to the customer. */
+  preview: z.boolean().default(false),
+});
+
 export const saleNoteSummarySchema = z.object({
   id: z.string(),
   series: z.string(),

@@ -12,4 +12,9 @@ export interface ErpCatalog {
   lookup(secret: string, request: CatalogLookupRequest): Promise<Message<"catalog.lookup">>;
   /** The boleta or factura of a register sale. When it is ready, the ERP saves that the customer got it. */
   printDocument(secret: string, request: PrintDocumentRequest): Promise<PrintDocumentAnswer>;
+  /**
+   * The same, only to look at it: it saves nothing. A method and not a field of the request, because an ERP that did not
+   * know the field would count the document as given.
+   */
+  previewDocument(secret: string, request: PrintDocumentRequest): Promise<PrintDocumentAnswer>;
 }

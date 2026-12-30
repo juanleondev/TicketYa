@@ -11,6 +11,13 @@ export function useSellers() {
   });
 }
 
+export function useSettings() {
+  return useQuery({
+    queryKey: ["admin", "settings"],
+    queryFn: () => parseResponse(adminApi.api.v1.admin.settings.$get()),
+  });
+}
+
 export function useRegisters() {
   return useQuery({
     queryKey: ["admin", "registers"],
