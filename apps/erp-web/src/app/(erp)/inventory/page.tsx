@@ -1,8 +1,6 @@
-import type { Metadata } from "next";
-import { ComingSoon } from "@/components/common";
-
-export const metadata: Metadata = { title: "Inventario" };
+import { redirect } from "next/navigation";
+import { PRODUCTS_PATH } from "@/lib/products";
 
 export default function InventoryPage() {
-  return <ComingSoon title="Inventario" description="Productos, precios y stock por almacén." />;
+  redirect(PRODUCTS_PATH);
 }

@@ -52,11 +52,14 @@ export interface SelectFilterProps {
   label: string;
   /** Label of each value. */
   options: Readonly<Record<string, string>>;
+  /** Label of not filtering, when "Todo" would not be true. */
+  all?: string;
 }
 
 export function SelectFilter({
   label,
   options,
+  all = "Todo",
   value,
   onChange,
 }: SelectFilterProps & { value: string; onChange: (value: string) => void }) {
@@ -67,7 +70,7 @@ export function SelectFilter({
         {label}
       </label>
       <NativeSelect id={id} value={value} onChange={(event) => onChange(event.target.value)}>
-        <NativeSelectOption value="">Todo</NativeSelectOption>
+        <NativeSelectOption value="">{all}</NativeSelectOption>
         {Object.entries(options).map(([option, text]) => (
           <NativeSelectOption key={option} value={option}>
             {text}

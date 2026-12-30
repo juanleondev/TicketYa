@@ -3,12 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 import type { PartyResponse } from "@ticketya/erp-api/schemas/parties";
 import { formatLimaDateTime } from "@ticketya/shared";
-import { ArrowLeftIcon, TriangleAlertIcon } from "lucide-react";
-import Link from "next/link";
-import type { ReactNode } from "react";
-import { EmptyState, ErrorState, PageHeader } from "@/components/common";
+import { BackLink, EmptyState, ErrorState, Item, ItemSection, Notice, PageHeader } from "@/components/common";
 import { useWorkspace } from "@/components/shell/workspace";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import {
@@ -36,12 +32,7 @@ export function PartyDetail({ kind, id }: { kind: PartyKind; id: string }) {
   });
   return (
     <>
-      <Link
-        href={path}
-        className="mb-3 inline-flex items-center gap-1 text-muted-foreground text-sm underline-offset-4 hover:text-foreground hover:underline"
-      >
-        <ArrowLeftIcon className="size-4" aria-hidden /> {plural}
-      </Link>
+      <BackLink href={path}>{plural}</BackLink>
       {content()}
     </>
   );
@@ -84,7 +75,7 @@ function PartyData({ party, kind }: { party: PartyWithAddresses; kind: PartyKind
           </Notice>
         ) : null}
         <div className="grid items-start gap-4 md:grid-cols-2">
-          <Section title="Datos">
+          <ItemSection title="Datos">
             <Item label="Documento">
               <span className="tabular-nums">{formatDocument(party)}</span>
             </Item>
@@ -99,24 +90,24 @@ function PartyData({ party, kind }: { party: PartyWithAddresses; kind: PartyKind
                 ) : null}
               </Item>
             ) : null}
-          </Section>
-          <Section title="Contacto">
+          </ItemSection>
+          <ItemSection title="Contacto">
             <Item label="Nombre">{party.contactName}</Item>
             <Item label="Teléfono">{party.contactPhone}</Item>
             <Item label="Correo">{party.contactEmail}</Item>
-          </Section>
+          </ItemSection>
           {party.isCustomer ? (
-            <Section title="Como cliente">
+            <ItemSection title="Como cliente">
               <Item label="Crédito">
                 <span className="tabular-nums">{formatCredit(party)}</span>
               </Item>
               <Item label="Vendedor">{party.sellerName}</Item>
-            </Section>
+            </ItemSection>
           ) : null}
           {party.isSupplier ? (
-            <Section title="Como proveedor">
+            <ItemSection title="Como proveedor">
               <Item label="Moneda en la que factura">{CURRENCIES[party.supplierCurrency]}</Item>
-            </Section>
+            </ItemSection>
           ) : null}
         </div>
         {party.isCustomer || party.addresses.length > 0 ? <Addresses addresses={party.addresses} /> : null}
@@ -145,33 +136,5 @@ function Addresses({ addresses }: Pick<PartyWithAddresses, "addresses">) {
         </ul>
       )}
     </section>
-  );
-}
-
-function Notice({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <Alert className="border-warning/40 bg-warning/10">
-      <TriangleAlertIcon className="text-warning!" />
-      <AlertTitle className="text-warning">{title}</AlertTitle>
-      <AlertDescription>{children}</AlertDescription>
-    </Alert>
-  );
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="rounded-xl border bg-card p-4 shadow-sm">
-      <h2 className="font-medium">{title}</h2>
-      <dl className="mt-3 grid gap-3 text-sm">{children}</dl>
-    </section>
-  );
-}
-
-function Item({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="wrap-anywhere">{children || "—"}</dd>
-    </div>
   );
 }
