@@ -134,7 +134,7 @@ for this machine.
 | GET    | `/api/v1/stock-counts`                            | all        | Only of the branches they read. Filters `branchId` and `status`. `/:id` says how many are pending and differ.                            |
 | GET    | `/api/v1/stock-counts/:id/lines`                  | all        | The products, with what was counted and expected. Filters `q` and `state`.                                                               |
 | POST   | `/api/v1/stock-counts`                            | warehouse  | Starts one, of a warehouse or of a `familyId` in it. Needs `Idempotency-Key`.                                                            |
-| PUT    | `/api/v1/stock-counts/:id/lines`                  | warehouse  | Needs `Idempotency-Key`. What was counted, 500 products at most each time. `quantity: null` clears it. Moves no stock.                   |
+| PUT    | `/api/v1/stock-counts/:id/lines`                  | warehouse  | Needs `Idempotency-Key`. 500 products at most. `quantity: null` clears it. 412 if it had something else than `replaces`.                 |
 | POST   | `/api/v1/stock-counts/:id/import`                 | warehouse  | Needs `Idempotency-Key`. Rows of `code` and `quantity`, 5,000 at most. All or none: `problems` says which rows.                          |
 | POST   | `…/:id/apply`, `…/:id/cancel`                     | warehouse  | Puts the differences in the stock, or gives up with a `reason`. 409 once it is closed.                                                   |
 | GET    | `/api/v1/stock-transfers`                         | branches   | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.                             |
@@ -161,7 +161,7 @@ for this machine.
 | PUT    | `/api/v1/users/:userId/roles`                     | owner      | Replaces roles and, if sent, `branches` (ids or `"all"`). No roles: no access. 404 before the company exists.                            |
 
 Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role,
-no role at all or a branch that is not theirs, 404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data, 503 TicketYa does not answer.
+no role at all or a branch that is not theirs, 404 not found in this tenant, 409 conflict or rows in use, 412 someone else changed it meanwhile, 422 idempotency key used with other data, 503 TicketYa does not answer.
 
 ## Add an area
 
