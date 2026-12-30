@@ -18,6 +18,7 @@ export function GuideLines({
   lines,
   errors,
   warehouseId,
+  ofDocument = false,
   onChange,
   onBusy,
 }: {
@@ -25,12 +26,15 @@ export function GuideLines({
   errors: Errors;
   /** Where they leave from. Null when they do not leave now, or it is not known. */
   warehouseId: string | null;
+  /** Those of a factura or a boleta: no other product fits. */
+  ofDocument?: boolean;
   onChange: (change: (lines: GuideLine[]) => GuideLine[]) => void;
   /** Whether a code is still being looked for: what is issued then would be without it. */
   onBusy: (busy: boolean) => void;
 }) {
   const id = useId();
   const search = useRef<HTMLInputElement>(null);
+  const free = useRef<HTMLButtonElement>(null);
   const [focusOn, setFocusOn] = useState<{ key: string; field: "quantity" | "description" } | null>(null);
   useEffect(() => {
     if (!focusOn) return;
@@ -83,11 +87,19 @@ export function GuideLines({
               "aria-invalid": error(field) ? true : undefined,
               "aria-describedby": error(field) ? `${inputId(field)}-error` : undefined,
             });
-            const name = line.found?.product.name;
+            const name = line.found?.product.name ?? line.sold?.description;
             return (
               <li key={line.key} className="flex flex-wrap items-start gap-x-4 gap-y-2 py-3 first:pt-0">
                 {line.found ? (
                   <Product found={line.found} quantity={line.quantity} warehouseId={warehouseId} />
+                ) : line.sold ? (
+                  <div className="min-w-48 flex-1">
+                    <p className="font-medium">{line.sold.description}</p>
+                    <p className="text-muted-foreground text-sm tabular-nums">
+                      {line.sold.code ? `${line.sold.code} · ` : ""}
+                      Por enviar: {formatQuantity(line.sold.quantity)} {line.sold.unitName}
+                    </p>
+                  </div>
                 ) : (
                   <div className="grid min-w-48 flex-1 gap-2 sm:grid-cols-[minmax(0,1fr)_12rem]">
                     <Field label="Descripción" htmlFor={inputId("description")} error={error("description")}>
@@ -140,7 +152,7 @@ export function GuideLines({
                   aria-label={`Quitar ${name ?? `línea ${index + 1}`}`}
                   onClick={() => {
                     onChange((current) => current.filter(({ key }) => key !== line.key));
-                    search.current?.focus();
+                    (search.current ?? free.current)?.focus();
                   }}
                 >
                   <Trash2Icon />
@@ -151,22 +163,38 @@ export function GuideLines({
         </ul>
       ) : null}
       {full ? <p className="text-sm text-warning">Una guía tiene como máximo {MAX_LINES} líneas.</p> : null}
-      <Field
-        label="Agregar producto"
-        htmlFor={`${id}-search`}
-        error={errors.lines}
-        hint="Con un lector de códigos, cada lectura suma 1."
+      {ofDocument ? (
+        errors.lines ? (
+          <p role="alert" className="text-destructive text-sm">
+            {errors.lines}
+          </p>
+        ) : null
+      ) : (
+        <Field
+          label="Agregar producto"
+          htmlFor={`${id}-search`}
+          error={errors.lines}
+          hint="Con un lector de códigos, cada lectura suma 1."
+        >
+          <ProductSearch
+            id={`${id}-search`}
+            ref={search}
+            onPick={add}
+            onBusy={onBusy}
+            aria-invalid={errors.lines ? true : undefined}
+            aria-describedby={errors.lines ? `${id}-search-error` : undefined}
+          />
+        </Field>
+      )}
+      <Button
+        ref={free}
+        variant="outline"
+        size="lg"
+        className="h-11 w-fit lg:h-9"
+        aria-invalid={ofDocument && errors.lines ? true : undefined}
+        disabled={full}
+        onClick={addFree}
       >
-        <ProductSearch
-          id={`${id}-search`}
-          ref={search}
-          onPick={add}
-          onBusy={onBusy}
-          aria-invalid={errors.lines ? true : undefined}
-          aria-describedby={errors.lines ? `${id}-search-error` : undefined}
-        />
-      </Field>
-      <Button variant="outline" size="lg" className="h-11 w-fit lg:h-9" disabled={full} onClick={addFree}>
         <PlusIcon /> Línea libre
       </Button>
     </div>

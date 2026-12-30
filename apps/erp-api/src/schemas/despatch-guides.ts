@@ -223,3 +223,17 @@ export const despatchGuideSummarySchema = despatchGuideSchema.pick({
 export type DespatchGuideSummary = z.infer<typeof despatchGuideSummarySchema>;
 export const despatchGuidesResponseSchema = pageInfoSchema.extend({ guides: z.array(despatchGuideSummarySchema) });
 export type DespatchGuidesResponse = z.infer<typeof despatchGuidesResponseSchema>;
+
+/** What is left to send of each product of a factura or a boleta, without its other guides and credit notes. */
+export const toSendResponseSchema = z.object({
+  lines: z.array(
+    z.object({
+      productId: z.uuid(),
+      code: z.string().nullable(),
+      description: z.string(),
+      unitName: z.string(),
+      quantity: z.string(),
+    }),
+  ),
+});
+export type ToSendResponse = z.infer<typeof toSendResponseSchema>;

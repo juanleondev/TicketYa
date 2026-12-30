@@ -8,6 +8,8 @@ import {
   emptyGuide,
   type GuideDraft,
   type GuideLine,
+  guideOf,
+  hasFreeGoods,
   originOf,
   placesOf,
   type SavedTransport,
@@ -175,4 +177,36 @@ it("sells only to customers, and sends anything else to anyone", () => {
   expect(
     check(guide({ recipient: supplier, reason: "other", reasonText: "Para reparar", leaves: "no" })).errors,
   ).toEqual({});
+});
+
+it("takes from a factura what is left to send of it, and no more", () => {
+  const nail = { productId: "p1", code: "CLA", description: "Clavo", unitName: "Unidad", quantity: "4.0000" };
+  const bolt = { ...nail, productId: "p2", quantity: "1.5000" };
+  // Whoever bought it receives it, customer or not today.
+  const buyer = { ...party("Av. Uno 1"), isCustomer: false };
+  const draft = { ...guideOf({ id: "d1" }, [nail, bolt], buyer, TODAY), carriage };
+  expect(check(draft).request).toMatchObject({
+    salesDocumentId: "d1",
+    reason: { kind: "sale", movesStock: false },
+    lines: [
+      { productId: "p1", quantity: "4" },
+      { productId: "p2", quantity: "1.5" },
+    ],
+  });
+  const asking = (quantity: string) =>
+    check({ ...draft, lines: draft.lines.map((line) => (line.key === "p2" ? { ...line, quantity } : line)) }).errors;
+  expect(asking("1")).toEqual({});
+  expect(asking("1.6")).toEqual({ "p2.quantity": "Quedan 1.5 por enviar." });
+  expect(Object.keys(asking("0"))).toEqual(["p2.quantity"]);
+});
+
+it("says when a sale has goods that are not in the catalog", () => {
+  const sale = (...lines: object[]) => ({ lines }) as unknown as Parameters<typeof hasFreeGoods>[0];
+  const [known, service, free] = [
+    { productId: "p1", unitSunatCode: "NIU" },
+    { productId: null, unitSunatCode: "ZZ" },
+    { productId: null, unitSunatCode: "NIU" },
+  ];
+  expect(hasFreeGoods(sale(known, service))).toBe(false);
+  expect(hasFreeGoods(sale(known, free))).toBe(true);
 });

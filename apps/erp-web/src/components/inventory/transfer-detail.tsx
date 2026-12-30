@@ -18,15 +18,16 @@ import { moveWithKeys } from "@/components/form/form-keys";
 import { useLeaveGuard } from "@/components/form/leave-guard";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { parseAmount } from "@/lib/amounts";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
+import { DOCUMENT_STATUSES, documentNumber } from "@/lib/document-status";
 import { text } from "@/lib/forms";
 import { useSaveKey } from "@/lib/save-key";
 import { formatQuantity, isNegative } from "@/lib/stock";
-import { canMoveStock, checkQuantity, describeEnd, differenceOf, type TransferLine } from "@/lib/transfers";
+import { canMoveStock, checkQuantity, describeEnd, differenceOf, lacksGuide, type TransferLine } from "@/lib/transfers";
 import { cn } from "@/lib/utils";
 import { BackLink } from "./back-link";
 import { CountedProductsDialog, countedProductsOf } from "./counted-products";
@@ -86,6 +87,14 @@ function TransferData({ transfer }: { transfer: Transfer }) {
         title={`Traslado N.º ${number}`}
         actions={
           <>
+            {waiting && leftHere && lacksGuide(transfer) ? (
+              <Link
+                href={`/inventory/transfers/${transfer.id}/guide`}
+                className={buttonVariants({ variant: "outline", size: "lg", className: "h-11 lg:h-9" })}
+              >
+                Emitir guía
+              </Link>
+            ) : null}
             {waiting && leftHere && !receiving ? (
               <Button variant="outline" size="lg" className="h-11 lg:h-9" onClick={() => setCancelling(true)}>
                 Anular
@@ -113,6 +122,12 @@ function TransferData({ transfer }: { transfer: Transfer }) {
             <span className="block text-muted-foreground tabular-nums">{formatLimaDateTime(transfer.receivedAt)}</span>
           ) : null}
         </Fact>
+        {transfer.guide ? (
+          <Fact label="Guía">
+            <span className="tabular-nums">{documentNumber(transfer.guide)}</span>
+            <span className="block text-muted-foreground">{DOCUMENT_STATUSES[transfer.guide.status]}</span>
+          </Fact>
+        ) : null}
         {transfer.note ? <Fact label="Nota">{transfer.note}</Fact> : null}
         {transfer.receivedNote ? <Fact label="Nota de quien recibió">{transfer.receivedNote}</Fact> : null}
         {transfer.cancelledAt ? (
