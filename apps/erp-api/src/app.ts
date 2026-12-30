@@ -21,6 +21,7 @@ import { brandRoutes, productFamilyRoutes, productGroupRoutes, unitRoutes } from
 import { productRoutes } from "./routes/products";
 import { purchaseRoutes } from "./routes/purchases";
 import { receivableRoutes } from "./routes/receivables";
+import { refundRoutes } from "./routes/refunds";
 import { registerSaleRoutes } from "./routes/register-sales";
 import { salesDocumentRoutes } from "./routes/sales-documents";
 import { stockRoutes } from "./routes/stock";
@@ -51,6 +52,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/brands", brandRoutes)
   .route("/v1/carriers", carrierRoutes)
   .route("/v1/collections", collectionRoutes)
+  .route("/v1/refunds", refundRoutes)
   .route("/v1/company", companyRoutes)
   .route("/v1/despatch-guides", despatchGuideRoutes)
   .route("/v1/document-series", documentSeriesRoutes)

@@ -13,6 +13,7 @@ export const ENTITIES: Record<string, string> = {
   company_logo: "Logo",
   branch: "Sucursal",
   collection: "Cobro",
+  customer_refund: "Devolución de dinero",
   warehouse: "Almacén",
   despatch_guide: "Guía de remisión",
   document_series: "Serie",

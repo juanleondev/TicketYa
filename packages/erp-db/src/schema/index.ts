@@ -4,6 +4,7 @@ export * from "./branch";
 export * from "./collection";
 export * from "./company";
 export * from "./company-logo";
+export * from "./customer-refund";
 export * from "./despatch-guide";
 export * from "./document-delivery";
 export * from "./document-series";

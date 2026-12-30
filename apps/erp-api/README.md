@@ -124,6 +124,10 @@ for this machine.
 | GET    | `/api/v1/collections`                             | sales      | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
 | POST   | `/api/v1/collections`                             | sales      | For one or several documents of a customer, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
 | POST   | `/api/v1/collections/:id/void`                    | owner      | `{ reason }`. The documents owe again. Nothing is erased.                                                                                |
+| GET    | `/api/v1/refunds/pending`                         | sales      | Money of customers still to give back, after a credit note or an undone sale. `branchId`, `customerId`. Also for the accountant.         |
+| GET    | `/api/v1/refunds`                                 | sales      | Money given back. `branchId`, `customerId`, `status`, `from`, `to`. Also `/:id`, and for the accountant.                                 |
+| POST   | `/api/v1/refunds`                                 | owner      | `{ creditId, amount, method }`, all or part. Needs `Idempotency-Key`. 409 for more than what is left.                                    |
+| POST   | `/api/v1/refunds/:id/void`                        | owner      | `{ reason }`. The money is owed to the customer again. Nothing is erased.                                                                |
 | GET    | `/api/v1/receivables/statement`                   | sales      | What a customer owed and what changed it, by currency. `customerId`, `branchId`, `from`, `to` (a year at most). Also for the accountant. |
 | GET    | `/api/v1/receivables/aging`                       | sales      | What each customer owes today by days overdue, by currency. `status`, `branchId`, `customerId`, `currency`. Also for the accountant.     |
 | GET    | `/api/v1/stock`                                   | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                        |
@@ -419,8 +423,8 @@ types, `affected_id`, a reason and an explanation, so it is numbered, frozen, re
   as `accepted`: the goods come back to the warehouse they left, at their cost, and the debt goes down. It does it
   once, however many times it is called: its row in `receivable_credit` says that it was done.
 - The statement of the customer (`receivable-reports.ts`) shows it as a `credit`, on the day SUNAT accepted it.
-- **What was already paid is not a debt**: it goes to `to_return`, money of the customer. Nothing records yet when it is
-  given back. A collection of a document with money to return cannot be voided.
+- **What was already paid is not a debt**: it goes to `to_return`, money of the customer. `customer_refund` says when it was
+  given back (`services/refunds.ts`), and `GET /refunds/pending` what is left. A collection of a document with money to return cannot be voided.
 - **A sale that was cancelled**, with a document that SUNAT never took or that was voided, goes through `undoSale`,
   once, with its own row in `receivable_credit`. Refuse it before if the sale has credit notes. A rejected document is
   not a cancelled sale: if the sale stands, another document replaces it and nothing comes back.
