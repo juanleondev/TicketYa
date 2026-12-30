@@ -157,16 +157,41 @@ point the ERP to it. The damaged one stays, to look for what the copy does not h
 The copy is a picture of the past, but SUNAT, TicketYa and the customers did not go back. What each
 part needs before the ERP opens again:
 
-| What must hold                                               | How                                                                                                                                                           | State                                  |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| No document number is used twice                             | Raise the next number of every series above the last one SUNAT, TicketYa or a printed document shows. When in doubt, skip numbers: a gap is legal             | By hand. Tool: with the documents (D2) |
-| Documents issued after the copy are back, with their stock   | Load them from SUNAT's answers and from TicketYa's copy of each status                                                                                        | Pending (D1, D6)                       |
-| Sales, voids and links confirmed after the copy arrive again | The command below: TicketYa forgets the receipts since the copy **started** and sends them again; the ERP ignores the ones it has                             | Done (E3)                              |
-| No sale gets a second document, debt or stock movement       | Recovered documents are loaded **before** the sales arrive                                                                                                    | Pending (D1, E2)                       |
-| Registers get the products as they are in the copy           | In TicketYa, Catálogo › ERP › Sincronizar ahora, in each business. It copies everything and does not depend on the old cursor. The nightly copy does the same | Done (E1)                              |
-| Status revisions do not go back                              | Nothing to do: each one is the time of the change, so what changes after loading is always higher than what TicketYa has                                      | Done (E5)                              |
+| What must hold                                               | How                                                                                                                                                           | State            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| No document number is used twice                             | [Raise the series](#raise-the-series), before anything else. It never gives a number back: a gap is legal                                                     | Done (D2)        |
+| Documents issued after the copy are back, with their stock   | Load them from SUNAT's answers and from TicketYa's copy of each status                                                                                        | Pending (D1, D6) |
+| Sales, voids and links confirmed after the copy arrive again | [Get the sales again](#get-the-sales-again): TicketYa forgets the receipts since the copy **started** and sends them again; the ERP ignores the ones it has   | Done (E3)        |
+| No sale gets a second document, debt or stock movement       | Recovered documents are loaded **before** the sales arrive                                                                                                    | Pending (D1, E2) |
+| Registers get the products as they are in the copy           | In TicketYa, Catálogo › ERP › Sincronizar ahora, in each business. It copies everything and does not depend on the old cursor. The nightly copy does the same | Done (E1)        |
+| Status revisions do not go back                              | Nothing to do: each one is the time of the change, so what changes after loading is always higher than what TicketYa has                                      | Done (E5)        |
 
-To get the sales again, with the UTC time at which the copy started, from `apps/api`:
+#### Raise the series
+
+First, what TicketYa knows, from `apps/api`. The file has data of customers: keep it in `~/erp-restore`, which is deleted at the end.
+
+```sh
+npx wrangler d1 execute DB --remote --env production --json \
+  --command "SELECT tenant_id, status FROM sale_document" > ~/erp-restore/sales.json
+```
+
+Then, from the repository, see what would change, and run it again with `--apply`:
+
+```sh
+export ERP_RESTORE_DATABASE_URL='<the new one, owner role>'
+export ERP_DAMAGED_DATABASE_URL='<the damaged one, owner role>'   # only if it can still be read
+pnpm --filter @ticketya/erp-api after-restore numbers --sales ~/erp-restore/sales.json
+```
+
+It moves each series past the largest number that TicketYa, its credit notes or the damaged database have, and skips 1,000 more in
+**every** series, guides too, for the documents typed in the ERP that nobody else saw. If more than that could have been issued since
+the copy, use `--skip`. Add with `--seen <tenant>/F001-250` what a printed document or SUNAT's portal shows. Each
+run with `--apply` skips again, which does no harm. If it names series created after the copy, create them again in the ERP, from the number it says,
+before anyone issues.
+
+#### Get the sales again
+
+With the UTC time at which the copy started, from `apps/api`:
 
 ```sh
 npx wrangler d1 execute DB --remote --env production --command "UPDATE domain_event SET confirmed_at = NULL, next_delivery_at = 1, delivery_attempts = 0 WHERE confirmed_at >= unixepoch('2026-12-29 04:30:00') * 1000"
