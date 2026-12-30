@@ -19,6 +19,7 @@ import { partyRoutes } from "./routes/parties";
 import { payableRoutes } from "./routes/payables";
 import { brandRoutes, productFamilyRoutes, productGroupRoutes, unitRoutes } from "./routes/product-catalogs";
 import { productRoutes } from "./routes/products";
+import { publicDocumentRoutes } from "./routes/public-documents";
 import { purchaseRoutes } from "./routes/purchases";
 import { receivableRoutes } from "./routes/receivables";
 import { registerSaleRoutes } from "./routes/register-sales";
@@ -45,6 +46,7 @@ const app = new Hono<AppEnv>()
   .use(requireSameOrigin)
   .route("/auth", authRoutes)
   .route("/health", healthRoutes)
+  .route("/public-documents", publicDocumentRoutes)
   .use("/v1/*", requireSession)
   .route("/v1/audit-log", auditLogRoutes)
   .route("/v1/branches", branchRoutes)

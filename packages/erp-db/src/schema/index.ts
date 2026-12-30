@@ -6,6 +6,7 @@ export * from "./company";
 export * from "./company-logo";
 export * from "./despatch-guide";
 export * from "./document-delivery";
+export * from "./document-link";
 export * from "./document-series";
 export * from "./exchange-rate";
 export * from "./idempotency";

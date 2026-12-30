@@ -1,0 +1,72 @@
+import { type Database, schema } from "@ticketya/erp-db";
+import { and, eq, isNull } from "drizzle-orm";
+import type { BranchAccess } from "../lib/branch-access";
+import { conflicts, fail } from "../lib/errors";
+import type { Write } from "../lib/write";
+import type { DocumentLink } from "../schemas/document-links";
+import { addDelivery } from "./document-deliveries";
+
+const { documentLink, salesDocument } = schema;
+
+const toResponse = ({ token, createdAt }: Pick<typeof documentLink.$inferSelect, "token" | "createdAt">) => ({
+  token,
+  at: createdAt.toISOString(),
+});
+
+const newToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+
+/** The one that works now, or null. */
+export async function findLink(
+  db: Pick<Database, "select">,
+  tenantId: string,
+  branches: BranchAccess,
+  documentId: string,
+): Promise<DocumentLink | null> {
+  const [row] = await db
+    .select({ link: documentLink })
+    .from(salesDocument)
+    .leftJoin(
+      documentLink,
+      and(
+        eq(documentLink.tenantId, salesDocument.tenantId),
+        eq(documentLink.documentId, salesDocument.id),
+        isNull(documentLink.deletedAt),
+      ),
+    )
+    .where(
+      and(
+        eq(salesDocument.tenantId, tenantId),
+        eq(salesDocument.id, documentId),
+        branches.where(salesDocument.branchId),
+      ),
+    );
+  if (!row) fail(404, "Comprobante no encontrado.");
+  return row.link && toResponse(row.link);
+}
+
+/** From here on the customer may have it, so it counts as given: it has the same rules, and is never voided. */
+export async function createLink(w: Write, documentId: string): Promise<DocumentLink> {
+  await addDelivery(w, documentId, { method: "link" });
+  const [row] = await w.tx
+    .insert(documentLink)
+    .values({ tenantId: w.tenantId, documentId, token: newToken() })
+    .returning()
+    .catch(conflicts({ document_link_current_idx: "Este comprobante ya tiene un enlace. Actualiza la página." }));
+  if (!row) throw new Error("The link was not inserted");
+  return toResponse(row);
+}
+
+/** For good: another link of the same document has another token. */
+export async function turnOffLink(w: Write, documentId: string): Promise<void> {
+  const { tx, tenantId, userId, branches, audit } = w;
+  await findLink(tx, tenantId, branches, documentId);
+  const [row] = await tx
+    .update(documentLink)
+    .set({ deletedAt: new Date(), deletedBy: userId })
+    .where(
+      and(eq(documentLink.tenantId, tenantId), eq(documentLink.documentId, documentId), isNull(documentLink.deletedAt)),
+    )
+    .returning({ id: documentLink.id });
+  if (!row) fail(409, "Este comprobante ya no tiene un enlace. Actualiza la página.");
+  await audit({ action: "sales_document.link_turned_off", entity: "sales_document", entityId: documentId });
+}

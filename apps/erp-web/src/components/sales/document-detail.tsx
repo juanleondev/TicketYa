@@ -23,6 +23,7 @@ import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
 import { FirstDelivery } from "./deliveries";
+import { DocumentLink } from "./document-link";
 import { DocumentSending } from "./document-sending";
 import { PrintDocument } from "./print-document";
 import { StatusBadge } from "./status-badge";
@@ -141,6 +142,7 @@ function Detail({ document }: { document: SalesDocument }) {
               <p className="mt-3 text-destructive text-sm">Este comprobante no tiene validez para SUNAT.</p>
             ) : null}
           </Section>
+          <DocumentLink document={document} />
           {credits ? (
             <Section title="Qué acredita">
               <dl className="grid gap-1.5 text-sm">

@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiErrorMessage, parseResponse } from "@/lib/api";
 import { type DocumentStatus, documentNumber } from "@/lib/document-status";
-import { saveFile } from "@/lib/files";
+import { saveResponse } from "@/lib/files";
 import { canRetry, describeAttempt, describeDeadline, describeIssues, describeSituation } from "@/lib/sunat-attention";
 import { readsSending, useSending } from "./use-sending";
 
@@ -122,8 +122,7 @@ function Download({ id, kind, label }: { id: string; kind: "xml" | "cdr"; label:
       const response = await api["sales-documents"][":id"].sending[kind].$get({ param: { id } });
       // Throws what the API says.
       if (!response.ok) await parseResponse(response);
-      const name = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
-      saveFile(name ?? `${id}.${kind === "xml" ? "xml" : "zip"}`, await response.blob());
+      await saveResponse(response, `${id}.${kind === "xml" ? "xml" : "zip"}`);
     },
   });
   return (

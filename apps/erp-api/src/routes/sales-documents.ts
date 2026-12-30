@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { download } from "../lib/download";
 import { trySendSoon } from "../lib/send-queue";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
@@ -9,6 +10,7 @@ import {
   type DeliveriesResponse,
   type DeliveryResponse,
 } from "../schemas/document-deliveries";
+import type { DocumentLinkResponse } from "../schemas/document-links";
 import { idParamSchema } from "../schemas/fields";
 import {
   issueCreditNoteRequestSchema,
@@ -21,16 +23,10 @@ import {
 import type { DocumentSendingResponse } from "../schemas/sunat-sending";
 import { issueCreditNote } from "../services/credit-notes";
 import { addDelivery, listDeliveries } from "../services/document-deliveries";
+import { createLink, findLink, turnOffLink } from "../services/document-links";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
 import { getDocumentSending, getReceipt, getSentFile, retryDocument } from "../services/sunat-sending";
 import type { AppEnv } from "../types";
-
-const download = (contentType: string, fileName: string) => ({
-  "Content-Type": contentType,
-  "Content-Disposition": `attachment; filename="${fileName}"`,
-  "Cache-Control": "private, no-store",
-  "X-Content-Type-Options": "nosniff",
-});
 
 export const salesDocumentRoutes = new Hono<AppEnv>()
   .use(requireBranch)
@@ -96,6 +92,20 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
       return c.json(body, 201);
     },
   )
+  .get("/:id/link", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    const link = await findLink(c.get("db"), c.get("tenantId"), c.get("branches"), c.req.valid("param").id);
+    const body: DocumentLinkResponse = { link };
+    return c.json(body);
+  })
+  .post("/:id/link", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    const body: DocumentLinkResponse = { link: await write(c, (w) => createLink(w, c.req.valid("param").id)) };
+    return c.json(body, 201);
+  })
+  .delete("/:id/link", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    await write(c, (w) => turnOffLink(w, c.req.valid("param").id));
+    const body: DocumentLinkResponse = { link: null };
+    return c.json(body);
+  })
   .get("/:id/sending", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);

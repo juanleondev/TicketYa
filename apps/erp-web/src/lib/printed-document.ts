@@ -1,8 +1,8 @@
-import type { SalesDocument } from "@ticketya/erp-api/schemas/sales-documents";
+import type { PrintableDocument } from "@ticketya/erp-api/schemas/document-links";
 import { toLimaDateString } from "@ticketya/shared";
 import { type DocumentStatus, documentNumber, isMoving } from "./document-status";
 
-type Type = SalesDocument["type"];
+type Type = PrintableDocument["type"];
 
 /** SUNAT's codes: catalog 01, and catalog 06 for who buys. The XML has the same ones. */
 const TYPE_CODES: Record<Type, string> = {
@@ -25,7 +25,7 @@ export const PRINTED_TYPES: Record<Type, string> = {
  * What SUNAT wants in the QR, in its order: 6.4 of annex VI of its resolution 114-2019. `hash` is the digest of the
  * signature.
  */
-export const qrText = (document: SalesDocument, hash: string) =>
+export const qrText = (document: PrintableDocument, hash: string) =>
   [
     document.issuer.ruc,
     TYPE_CODES[document.type],
@@ -41,7 +41,7 @@ export const qrText = (document: SalesDocument, hash: string) =>
   ].join("|");
 
 /** The name of its files for SUNAT, without extension. Browsers offer it when the paper is saved as a PDF. */
-export const fileName = (document: SalesDocument) =>
+export const fileName = (document: PrintableDocument) =>
   `${document.issuer.ruc}-${TYPE_CODES[document.type]}-${documentNumber(document)}`;
 
 /**

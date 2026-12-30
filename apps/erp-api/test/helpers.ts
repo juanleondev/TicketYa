@@ -16,6 +16,7 @@ export const env: Bindings = {
   TICKETYA_APP_URL: "http://localhost:3000",
   ERP_SERVICE_SECRET: "secret",
   ERP_SECRETS_KEY: "bG9jYWwta2V5LW9ubHktZm9yLWRldmVsb3BtZW50LTE=",
+  ERP_PUBLIC_LIMIT: { limit: async () => ({ success: true }) },
   ERP_SENDS: { sendBatch: async () => {} },
   // The e2e specs use the real one; tests that need an answer replace a method.
   TICKETYA: {

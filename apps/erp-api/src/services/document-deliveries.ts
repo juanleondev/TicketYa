@@ -5,7 +5,7 @@ import { lastDayOf } from "../einvoicing/sending";
 import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import type { Write } from "../lib/write";
-import { type AddDeliveryRequest, type Delivery, isDeliverable } from "../schemas/document-deliveries";
+import { type Delivery, isDeliverable } from "../schemas/document-deliveries";
 
 const { documentDelivery, salesDocument } = schema;
 const NOT_FOUND = "Comprobante no encontrado.";
@@ -17,6 +17,11 @@ const toResponse = ({ id, method, createdAt, deliveredBy }: typeof documentDeliv
   by: deliveredBy,
 });
 
+/** Whether the customer may have it now. Sent after its last day, SUNAT would no longer take it. */
+export const canBeGiven = (document: Pick<typeof salesDocument.$inferSelect, "status" | "type" | "issueDate">) =>
+  isDeliverable(document.status) &&
+  (document.status === "accepted" || lastDayOf(document) >= toLimaDateString(new Date()));
+
 /**
  * Saved before the paper comes out. Whoever may read the document may give it, also in a branch where they change
  * nothing. The document is locked: whoever voids it does the same, and then looks here.
@@ -24,7 +29,7 @@ const toResponse = ({ id, method, createdAt, deliveredBy }: typeof documentDeliv
 export async function addDelivery(
   { tx, tenantId, userId, branches, audit }: Write,
   documentId: string,
-  { method }: AddDeliveryRequest,
+  { method }: Pick<Delivery, "method">,
 ): Promise<Delivery> {
   const [document] = await tx
     .select({ status: salesDocument.status, type: salesDocument.type, issueDate: salesDocument.issueDate })
@@ -38,9 +43,7 @@ export async function addDelivery(
     )
     .for("no key update");
   if (!document) fail(404, NOT_FOUND);
-  // Sent now, it would no longer be valid.
-  const late = document.status !== "accepted" && lastDayOf(document) < toLimaDateString(new Date());
-  if (late || !isDeliverable(document.status)) {
+  if (!canBeGiven(document)) {
     fail(409, "Este comprobante ya no se puede entregar. Actualiza la página para ver qué pasó.");
   }
   const [row] = await tx
@@ -52,7 +55,7 @@ export async function addDelivery(
     action: "sales_document.delivered",
     entity: "sales_document",
     entityId: documentId,
-    after: { paper: method },
+    after: method === "link" ? { link: true } : { paper: method },
   });
   return toResponse(row);
 }
