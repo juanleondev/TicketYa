@@ -1,6 +1,7 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import type { Issue } from "../einvoicing/provider";
 import type { BranchAccess } from "../lib/branch-access";
 import {
   ATTENTION_REASONS,
@@ -9,8 +10,9 @@ import {
   type SunatAttentionQuery,
   type SunatAttentionResponse,
 } from "../schemas/sunat-attention";
+import { isPaused } from "./sunat-sending";
 
-const { salesDocument, UNRESOLVED_STATUSES } = schema;
+const { salesDocument, sunatAnswer, sunatAttempt, UNRESOLVED_STATUSES } = schema;
 
 /** Days after the issue date to send each type by itself: R1 and R2 in docs/erp/einvoicing.md. */
 const DAYS_TO_SEND = { factura: 3, boleta: 5 };
@@ -60,7 +62,7 @@ export async function listSunatAttention(
         currency: salesDocument.currency,
         total: salesDocument.total,
         issueDate: salesDocument.issueDate,
-        lastDay: lastDay.as("last_day"),
+        lastDay: sql<string>`${lastDay}::text`.as("last_day"),
         status: salesDocument.status,
         reason: reason.as("reason"),
       })
@@ -74,7 +76,8 @@ export async function listSunatAttention(
       ),
   );
   const urgency = sql`array_position(array[${sql.raw(ATTENTION_REASONS.map((name) => `'${name}'`).join(", "))}], ${watched.reason})`;
-  const [counted, rows] = await Promise.all([
+  const [paused, counted, rows] = await Promise.all([
+    isPaused(db, tenantId),
     db
       .with(watched)
       .select({ reason: watched.reason, documents: sql<number>`count(*)::int` })
@@ -95,11 +98,39 @@ export async function listSunatAttention(
     AttentionReason,
     number
   >;
+  const issues = await lastIssues(
+    db,
+    tenantId,
+    rows.map(({ id }) => id),
+  );
   return {
     page,
     pageSize,
     total: counted.reduce((total, { documents }) => total + documents, 0),
+    paused,
     counts,
-    documents: rows as AttentionDocument[],
+    documents: rows.map((row) => ({ ...row, issues: issues.get(row.id) ?? [] })) as AttentionDocument[],
   };
+}
+
+/** Of the last answer that has any: a lookup that finds another document under the number says nothing. */
+async function lastIssues(db: Database, tenantId: string, ids: string[]): Promise<Map<string, Issue[]>> {
+  if (ids.length === 0) return new Map();
+  const issues = sql<Issue[]>`${sunatAnswer.detail}->'issues'`;
+  const rows = await db
+    .selectDistinctOn([sunatAttempt.documentId], { documentId: sunatAttempt.documentId, issues })
+    .from(sunatAttempt)
+    .innerJoin(
+      sunatAnswer,
+      and(eq(sunatAnswer.tenantId, sunatAttempt.tenantId), eq(sunatAnswer.attemptId, sunatAttempt.id)),
+    )
+    .where(
+      and(
+        eq(sunatAttempt.tenantId, tenantId),
+        inArray(sunatAttempt.documentId, ids),
+        sql`jsonb_array_length(${issues}) > 0`,
+      ),
+    )
+    .orderBy(sunatAttempt.documentId, desc(sunatAttempt.id));
+  return new Map(rows.map((row) => [row.documentId, row.issues]));
 }

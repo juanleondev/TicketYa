@@ -1,5 +1,6 @@
 import { limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
+import { issueSchema } from "./sunat-sending";
 
 /** Most urgent first. */
 export const ATTENTION_REASONS = [
@@ -32,10 +33,14 @@ export const attentionDocumentSchema = z.object({
   /** The states are in docs/erp/einvoicing.md. */
   status: z.enum(["pending", "sending", "processing", "unknown", "needs_fix", "conflict", "rejected", "expired"]),
   reason: z.enum(ATTENTION_REASONS),
+  /** What SUNAT said the last time it gave a reason. */
+  issues: z.array(issueSchema),
 });
 export type AttentionDocument = z.infer<typeof attentionDocumentSchema>;
 
 export const sunatAttentionResponseSchema = pageInfoSchema.extend({
+  /** Nothing is sent until the owner resumes it. Why is in `/sunat-sending`, only for the owner. */
+  paused: z.boolean(),
   /** How many there are of each reason. */
   counts: z.record(z.enum(ATTENTION_REASONS), z.number().int()),
   documents: z.array(attentionDocumentSchema),

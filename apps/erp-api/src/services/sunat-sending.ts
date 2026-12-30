@@ -379,7 +379,7 @@ async function currentPause(db: Reader, tenantId: string) {
     .where(and(eq(sunatPause.tenantId, tenantId), isNull(sunatPause.resumedAt)));
   return row;
 }
-const isPaused = async (db: Reader, tenantId: string) => (await currentPause(db, tenantId)) !== undefined;
+export const isPaused = async (db: Reader, tenantId: string) => (await currentPause(db, tenantId)) !== undefined;
 
 /** Documents whose message got lost, or that waited for something. For the scheduled run. */
 export function findOverdue(db: Database, now = new Date(), limit = 1000): Promise<SendJob[]> {
