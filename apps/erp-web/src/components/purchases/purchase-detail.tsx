@@ -14,13 +14,16 @@ import { formatAmount, formatMoney } from "@/lib/amounts";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { CURRENCIES } from "@/lib/parties";
+import { METHODS } from "@/lib/payment";
 import { formatPurchase, formatTerm, IGV_LABELS } from "@/lib/purchases";
 import { formatQuantity } from "@/lib/stock";
 import { returnable } from "@/lib/supplier-credit-note";
+import { SUPPLIER_PAYMENTS_PATH } from "@/lib/supplier-payments";
 import { cn } from "@/lib/utils";
 import { ChangeButton, Shortages } from "./purchase-changes";
 import { canBuyIn, canSeePurchases, NoPurchases } from "./purchase-list";
 import { PurchaseStatus } from "./purchase-status";
+import { RegisterSupplierPayment } from "./register-supplier-payment";
 
 export function PurchaseDetail({ id }: { id: string }) {
   const { api, session } = useWorkspace();
@@ -75,16 +78,19 @@ function PurchaseData({ purchase }: { purchase: Purchase }) {
   const { supplier, currency, payable } = purchase;
   const canChange = canBuyIn(session, purchase.branchId) && !purchase.deletedAt;
   const hasNotes = purchase.creditNotes.some(({ voidedAt }) => !voidedAt);
+  const hasPayments = purchase.payments.some(({ voidedAt }) => !voidedAt);
+  const balance = Number(payable?.balance ?? 0);
   return (
     <>
       <PageHeader
         title={formatPurchase(purchase)}
         description={supplier?.name ?? "Sin proveedor"}
         actions={
-          !canChange || purchase.status === "void" ? null : (
+          !canChange ? null : (
+            // Also when it is void: a payment form that was open must say that it was not saved.
             <div className="flex flex-wrap gap-2">
-              {/* The API does not void it while it has credit notes: they say so below. */}
-              {hasNotes ? null : (
+              {/* The API does not void it while it has credit notes or payments: they say so below. */}
+              {purchase.status === "void" || hasNotes || hasPayments ? null : (
                 <ChangeButton purchase={purchase} label={purchase.status === "draft" ? "Eliminar" : "Anular"} />
               )}
               {purchase.status === "draft" ? (
@@ -94,13 +100,21 @@ function PurchaseData({ purchase }: { purchase: Purchase }) {
                 >
                   Continuar
                 </Link>
-              ) : returnable(purchase).length > 0 ? (
+              ) : purchase.status === "registered" && returnable(purchase).length > 0 ? (
                 <Link
                   href={`/purchases/${purchase.id}/credit-note`}
                   className={buttonVariants({ variant: "outline", size: "lg", className: "h-11 lg:h-9" })}
                 >
                   Registrar nota de crédito
                 </Link>
+              ) : null}
+              {supplier ? (
+                <RegisterSupplierPayment
+                  supplierId={supplier.id}
+                  purchaseId={purchase.id}
+                  filters={{ branchId: purchase.branchId, currency }}
+                  shown={purchase.status === "registered" && balance > 0}
+                />
               ) : null}
             </div>
           )
@@ -152,14 +166,17 @@ function PurchaseData({ purchase }: { purchase: Purchase }) {
             {payable && purchase.status === "registered" ? (
               <>
                 <Item label="Vence">{formatDate(payable.dueDate)}</Item>
-                <Item label="Por pagar">
-                  <span className="font-medium tabular-nums">{formatMoney(payable.balance, currency)}</span>
+                <Item label={balance < 0 ? "Tu proveedor te debe" : "Por pagar"}>
+                  <span className="font-medium tabular-nums">
+                    {formatMoney(payable.balance.replace("-", ""), currency)}
+                  </span>
                 </Item>
               </>
             ) : null}
           </ItemSection>
         </div>
         <Lines purchase={purchase} />
+        <Payments purchase={purchase} canChange={canChange} />
         <CreditNotes purchase={purchase} canChange={canChange} />
       </div>
     </>
@@ -254,6 +271,48 @@ function Lines({ purchase }: { purchase: Purchase }) {
           ) : null,
         )}
       </dl>
+    </section>
+  );
+}
+
+/** What was paid to the supplier, the void ones too. */
+function Payments({ purchase: { payments, currency }, canChange }: { purchase: Purchase; canChange: boolean }) {
+  if (payments.length === 0) return null;
+  return (
+    <section className="rounded-xl border bg-card p-4 shadow-sm" aria-labelledby="payments">
+      <h2 id="payments" className="font-medium">
+        Pagos
+      </h2>
+      {canChange && payments.some(({ voidedAt }) => !voidedAt) ? (
+        <p className="mt-1 text-muted-foreground text-sm">
+          Para anular la compra, primero el dueño debe anular sus pagos.
+        </p>
+      ) : null}
+      <ul className="mt-3 grid gap-3 text-sm">
+        {payments.map(({ id, method, reference, paidDate, amount, voidedAt, voidReason }) => (
+          <li key={id} className="flex flex-wrap items-start justify-between gap-x-4 border-t pt-3">
+            <div className="min-w-0">
+              <Link
+                href={`${SUPPLIER_PAYMENTS_PATH}/${id}`}
+                className="font-medium text-primary tabular-nums underline-offset-4 hover:underline"
+              >
+                {formatDate(paidDate)}
+              </Link>
+              <p className="wrap-anywhere text-muted-foreground">
+                {[METHODS[method], reference].filter(Boolean).join(" · ")}
+              </p>
+              {voidedAt ? (
+                <p className="wrap-anywhere text-muted-foreground">
+                  Anulado el {formatLimaDateTime(voidedAt)}: {voidReason}
+                </p>
+              ) : null}
+            </div>
+            <p className={cn("font-medium tabular-nums", voidedAt && "text-muted-foreground line-through")}>
+              {formatMoney(amount, currency)}
+            </p>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

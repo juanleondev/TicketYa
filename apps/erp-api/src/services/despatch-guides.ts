@@ -6,6 +6,7 @@ import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { type GuideRequestInput, guideRequestSchema } from "../einvoicing/guide";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type BranchAccess, lockBranchRow, systemBranches } from "../lib/branch-access";
+import { matchesDocument } from "../lib/document-search";
 import { fail } from "../lib/errors";
 import { inSnapshot, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
@@ -611,14 +612,23 @@ export async function listDespatchGuides(
     number ? eq(despatchGuide.number, Number(number)) : undefined,
     query.from ? gte(despatchGuide.issueDate, query.from) : undefined,
     query.to ? lte(despatchGuide.issueDate, query.to) : undefined,
+    matchesDocument(query.q, "T", {
+      series: despatchGuide.series,
+      number: despatchGuide.number,
+      name: despatchGuide.recipientName,
+      docNumber: despatchGuide.recipientDocNumber,
+      searchText: party.searchText,
+    }),
   );
+  const ofRecipient = and(eq(party.tenantId, despatchGuide.tenantId), eq(party.id, despatchGuide.recipientId));
   const [[count], rows] = await Promise.all([
-    db.select({ total: sql<number>`count(*)::int` }).from(despatchGuide).where(where),
+    db.select({ total: sql<number>`count(*)::int` }).from(despatchGuide).leftJoin(party, ofRecipient).where(where),
     db
       .select({ guide: despatchGuide, document: salesDocument, transfer: transferFields })
       .from(despatchGuide)
       .leftJoin(salesDocument, withDocument)
       .leftJoin(stockTransfer, withTransfer)
+      .leftJoin(party, ofRecipient)
       .where(where)
       .orderBy(desc(despatchGuide.issuedAt), desc(despatchGuide.id))
       .limit(pageSize)

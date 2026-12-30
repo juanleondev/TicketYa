@@ -125,6 +125,7 @@ for this machine.
 | POST   | the same, `/:id/void/sending/retry`               | owner      | Tries it, or asks for it, now.                                                                                                           |
 | POST   | the same, `/:id/void/close`                       | owner      | `{ as, reason, checkedInSunat }`. Ends by hand one that SUNAT does not answer: `done` or `late`.                                         |
 | GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `transferId`, `status`, `number`, `from`, `to`. Also `/:id`.                 |
+| POST   | `/api/v1/despatch-guides/search`                  | all        | The same with everything in the body, plus `q`: a number, or the name or document of the recipient.                                      |
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
 | GET    | `…/:id/sending`                                   | all        | As that of a sales document: where it is with SUNAT. Its `/xml` and `/cdr` download. The goods leave only once it is `accepted`.         |
 | POST   | `…/:id/sending/retry`                             | sales      | Tries it now, also after fixing what SUNAT did not take. 409 while paused or once settled. Also for the warehouse.                       |
