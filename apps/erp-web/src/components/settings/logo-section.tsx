@@ -55,6 +55,10 @@ export function LogoSection({ logoId, canEdit }: { logoId: string | null; canEdi
   });
   const remove = useMutation({
     mutationFn: () => parseResponse(api.company.logo.$delete()),
+    // Someone else may have removed it.
+    onError: () => {
+      refresh();
+    },
     onSuccess: async () => {
       await refresh();
       setRemoving(false);

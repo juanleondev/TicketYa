@@ -59,6 +59,8 @@ const FIELDS: Record<string, string> = {
   supplierCurrency: "Moneda",
   label: "Nombre",
   reference: "Referencia",
+  contentType: "Formato",
+  bytes: "Tamaño (bytes)",
   familyId: "Familia",
   sunatCode: "Código SUNAT",
 };

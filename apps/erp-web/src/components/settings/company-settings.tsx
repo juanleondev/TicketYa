@@ -5,6 +5,7 @@ import { type FormEvent, Fragment, useState } from "react";
 import { PageHeader } from "@/components/common";
 import { FormError, SaveButton, Section, TextField } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
+import { Button } from "@/components/ui/button";
 import { parseResponse } from "@/lib/api";
 import { changesFrom, optionalText, text } from "@/lib/forms";
 import { IgvSection } from "./igv-section";
@@ -17,8 +18,7 @@ export function CompanySettings() {
     <>
       <PageHeader title="Empresa" description="Sus datos, su logo y la tasa de IGV." />
       <div className="grid gap-6">
-        {/* `key`: once registered, the form starts again with what was saved. */}
-        <CompanyForm key={company?.id ?? "new"} canEdit={canEdit} />
+        <CompanyForm canEdit={canEdit} />
         {company ? (
           <>
             <LogoSection logoId={company.logoId} canEdit={canEdit} />
@@ -36,7 +36,11 @@ function CompanyForm({ canEdit }: { canEdit: boolean }) {
   // What the fields started with. The company of the workspace may be newer: another person's change.
   const [opened, setOpened] = useState(company);
   // Each save starts the fields again with what the server has, so that they always match `opened`.
-  const [saves, setSaves] = useState(0);
+  const [version, setVersion] = useState(0);
+  function startAgain(current: typeof company) {
+    setOpened(current);
+    setVersion((count) => count + 1);
+  }
   const save = useMutation({
     mutationFn: async (data: FormData) => {
       const values = {
@@ -47,16 +51,16 @@ function CompanyForm({ canEdit }: { canEdit: boolean }) {
       };
       if (!opened) return parseResponse(api.company.$post({ json: values }));
       const json = changesFrom(opened, values);
-      return json ? parseResponse(api.company.$patch({ json })) : null;
+      // Without changes it still reads what the server has, which may be newer than the fields.
+      return json ? parseResponse(api.company.$patch({ json })) : parseResponse(api.company.$get());
     },
     // The company may be registered already, by someone else.
-    onError: () => queryClient.invalidateQueries({ queryKey: ["company"] }),
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: ["company"] });
+    },
     // Everything: registering the company also creates its first branch.
     onSuccess: (saved) => {
-      if (saved) {
-        setOpened(saved.company);
-        setSaves((count) => count + 1);
-      }
+      startAgain(saved.company);
       return queryClient.invalidateQueries();
     },
   });
@@ -68,6 +72,10 @@ function CompanyForm({ canEdit }: { canEdit: boolean }) {
 
   // Nor while saving: it would be lost when the fields start again.
   const readOnly = !canEdit || save.isPending;
+  // Who only reads has nothing typed to protect.
+  const shown = canEdit ? opened : company;
+  // Someone else registered it with this form open.
+  const taken = canEdit && !opened && company && !save.isPending;
   if (!company && !canEdit) {
     return <p className="text-muted-foreground text-sm">Pide al dueño que registre los datos de la empresa.</p>;
   }
@@ -75,28 +83,28 @@ function CompanyForm({ canEdit }: { canEdit: boolean }) {
     <Section
       title="Datos de la empresa"
       description={
-        company
+        shown
           ? "Salen en todos tus comprobantes. Escríbelos igual que en tu ficha RUC."
           : "Escríbelos igual que en tu ficha RUC. Al registrarla creamos tu primera sucursal, con su almacén y sus series."
       }
     >
       <form className="grid gap-4 md:grid-cols-2" onSubmit={submit} onChange={() => save.reset()}>
-        <Fragment key={saves}>
+        <Fragment key={canEdit ? version : JSON.stringify(company)}>
           <TextField
             name="ruc"
             label="RUC"
-            defaultValue={opened?.ruc}
+            defaultValue={shown?.ruc}
             readOnly={readOnly}
             required
             inputMode="numeric"
-            maxLength={11}
-            pattern="\d{11}"
+            // No `maxLength`: it would cut a RUC pasted with a space in front.
+            pattern="\s*\d{11}\s*"
             title="El RUC tiene 11 dígitos."
           />
           <TextField
             name="legalName"
             label="Razón social"
-            defaultValue={opened?.legalName}
+            defaultValue={shown?.legalName}
             readOnly={readOnly}
             required
             maxLength={200}
@@ -104,17 +112,24 @@ function CompanyForm({ canEdit }: { canEdit: boolean }) {
           <TextField
             name="address"
             label="Dirección fiscal"
-            defaultValue={opened?.address ?? ""}
+            defaultValue={shown?.address ?? ""}
             readOnly={readOnly}
             maxLength={300}
           />
-          <UbigeoField defaultValue={opened?.ubigeo} readOnly={readOnly} />
+          <UbigeoField defaultValue={shown?.ubigeo} readOnly={readOnly} />
         </Fragment>
-        {canEdit ? (
+        {taken ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm md:col-span-2">
+            <p>Otra persona ya registró la empresa. Lo que escribiste aquí no se guardó.</p>
+            <Button type="button" variant="outline" size="lg" onClick={() => startAgain(company)}>
+              Ver los datos registrados
+            </Button>
+          </div>
+        ) : canEdit ? (
           <div className="grid gap-3 md:col-span-2">
             <FormError error={save.error} />
             <div className="flex items-center gap-3">
-              <SaveButton pending={save.isPending}>{company ? "Guardar cambios" : "Registrar empresa"}</SaveButton>
+              <SaveButton pending={save.isPending}>{opened ? "Guardar cambios" : "Registrar empresa"}</SaveButton>
               <p role="status" className="text-sm text-success">
                 {save.isSuccess ? "Datos guardados." : ""}
               </p>
@@ -135,8 +150,7 @@ export function UbigeoField({ defaultValue, readOnly }: { defaultValue?: string 
       defaultValue={defaultValue ?? ""}
       readOnly={readOnly}
       inputMode="numeric"
-      maxLength={6}
-      pattern="(0[1-9]|1\d|2[0-5])\d{4}"
+      pattern="\s*(0[1-9]|1\d|2[0-5])\d{4}\s*"
       title="El ubigeo tiene 6 dígitos y empieza con el código de tu departamento, de 01 a 25."
     />
   );

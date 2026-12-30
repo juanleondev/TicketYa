@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { encodeDevSession } from "../src/lib/dev-session";
-import { COMPANY, expect, test } from "./helpers";
+import { COMPANY, comeBack, expect, test } from "./helpers";
 
 const SECTIONS = ["Ventas", "Compras", "Inventario", "Guías", "Clientes", "Proveedores", "Configuración"];
 
@@ -60,12 +60,6 @@ test("says it when there is no internet, also on Reintentar", async ({ page, con
   await context.setOffline(false);
   await expect(page.getByRole("banner")).toContainText(COMPANY.legalName);
 });
-
-// Data is refreshed when the window gets the focus back, once it is 30 seconds old.
-async function comeBack(page: Page) {
-  await page.clock.fastForward(31_000);
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
-}
 
 test("says that the session ended, and keeps the screen", async ({ page, context, tenant, baseURL }) => {
   await tenant.write("POST", "/api/v1/company", COMPANY);

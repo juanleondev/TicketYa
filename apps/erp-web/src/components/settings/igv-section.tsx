@@ -43,7 +43,9 @@ export function IgvSection({ canEdit }: { canEdit: boolean }) {
       return parseResponse(api["igv-rates"].$post({ json: { percentage, validFrom } }));
     },
     // It may be refused for a rate that this screen does not show yet.
-    onError: refresh,
+    onError: () => {
+      refresh();
+    },
     onSuccess: async () => {
       await refresh();
       setAdding(false);
@@ -51,7 +53,9 @@ export function IgvSection({ canEdit }: { canEdit: boolean }) {
   });
   const remove = useMutation({
     mutationFn: (id: string) => parseResponse(api["igv-rates"][":id"].$delete({ param: { id } })),
-    onError: refresh,
+    onError: () => {
+      refresh();
+    },
     onSuccess: async () => {
       await refresh();
       setRemoving(null);

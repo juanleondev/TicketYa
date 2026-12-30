@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 import { DEV_SESSION_HEADER, type Role } from "@ticketya/erp-api/session";
 import { DEV_SESSION_COOKIE, encodeDevSession } from "../src/lib/dev-session";
 
@@ -42,5 +42,11 @@ export const test = base.extend<{ tenant: Tenant }>({
     await use(tenant);
   },
 });
+
+// Data is refreshed when the window gets the focus back, once it is 30 seconds old.
+export async function comeBack(page: Page) {
+  await page.clock.fastForward(31_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+}
 
 export { expect };

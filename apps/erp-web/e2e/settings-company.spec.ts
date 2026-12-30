@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { toLimaDateString } from "@ticketya/shared";
-import { COMPANY, expect, test } from "./helpers";
+import { COMPANY, comeBack, expect, test } from "./helpers";
 
 /** 1×1, transparent. */
 const PNG = Buffer.from(
@@ -64,11 +64,34 @@ test("a change that arrives while the form is open does not mix with it", async 
   const form = section(page, "Datos de la empresa");
   await expect(form.getByLabel("Dirección fiscal")).toHaveValue("");
   await tenant.write("PATCH", "/api/v1/company", { legalName: "Otro Nombre S.A.C.", address: "Jr. Lima 1" });
-  // Coming back to the tab asks again.
-  await page.clock.fastForward(31_000);
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+  await comeBack(page);
   await expect(page.getByRole("banner")).toContainText("Otro Nombre S.A.C.");
   await expect(form.getByLabel("Dirección fiscal")).toHaveValue("");
+});
+
+test("saving without changes shows what the server has", async ({ page, tenant }) => {
+  await tenant.write("POST", "/api/v1/company", COMPANY);
+  await page.goto("/settings/company");
+  const form = section(page, "Datos de la empresa");
+  await expect(form.getByLabel("Dirección fiscal")).toHaveValue("");
+  await tenant.write("PATCH", "/api/v1/company", { address: "Jr. Lima 1" });
+  await form.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(form.getByRole("status")).toHaveText("Datos guardados.");
+  await expect(form.getByLabel("Dirección fiscal")).toHaveValue("Jr. Lima 1");
+});
+
+test("says that someone else registered the company first", async ({ page, tenant }) => {
+  await page.goto("/settings/company");
+  const form = section(page, "Datos de la empresa");
+  await form.getByLabel("RUC").fill(" 20999999992 ");
+  await form.getByLabel("Razón social").fill("Otra S.A.C.");
+  await tenant.write("POST", "/api/v1/company", COMPANY);
+  await form.getByRole("button", { name: "Registrar empresa" }).click();
+  await expect(form.getByRole("alert")).toContainText("Otra persona ya registró la empresa.");
+  await expect(form.getByLabel("Razón social")).toHaveValue("Otra S.A.C.");
+  await form.getByRole("button", { name: "Ver los datos registrados" }).click();
+  await expect(form.getByLabel("Razón social")).toHaveValue(COMPANY.legalName);
+  await expect(form.getByRole("button", { name: "Guardar cambios" })).toBeEnabled();
 });
 
 test("nothing can be typed while it saves, so nothing is lost", async ({ page, tenant }) => {
@@ -101,7 +124,7 @@ test("says why it could not save, and keeps what was typed", async ({ page, tena
   await expect(form.getByRole("status")).toHaveText("Datos guardados.");
 });
 
-test("uploads, replaces and removes the logo", async ({ page, tenant }) => {
+test("uploads and removes the logo", async ({ page, tenant }) => {
   await tenant.write("POST", "/api/v1/company", COMPANY);
   await page.goto("/settings/company");
   const logo = section(page, "Logo");
@@ -167,4 +190,11 @@ test("other roles only read", async ({ page, tenant }) => {
   await expect(section(page, "Datos de la empresa").getByLabel("RUC")).toHaveAttribute("readonly");
   await expect(section(page, "IGV").getByRole("listitem")).toHaveCount(1);
   await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
+  // What the owner changes later also reaches them.
+  await page.clock.install();
+  await page.reload();
+  await expect(section(page, "Datos de la empresa").getByLabel("Razón social")).toHaveValue(COMPANY.legalName);
+  await tenant.write("PATCH", "/api/v1/company", { legalName: "Otro Nombre S.A.C." });
+  await comeBack(page);
+  await expect(section(page, "Datos de la empresa").getByLabel("Razón social")).toHaveValue("Otro Nombre S.A.C.");
 });
