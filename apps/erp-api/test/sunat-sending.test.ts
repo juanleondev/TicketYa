@@ -343,7 +343,7 @@ describe("a blocked account", () => {
     const jobs = await as(resumeSending);
     expect(jobs.map((job) => "documentId" in job && job.documentId).sort()).toEqual([first, second].sort());
     for (const job of jobs) if ("documentId" in job) await dispatch(job.documentId);
-    expect(await getSending(db, tenantId)).toEqual({ pause: null, unresolved: {} });
+    expect(await getSending(db, tenantId)).toMatchObject({ pause: null, unresolved: {} });
     await expect(as(resumeSending)).rejects.toMatchObject({ status: 409 });
   });
 

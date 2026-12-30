@@ -1,5 +1,5 @@
 {
-  "id": "329712af-d74c-4a52-a8b1-90e9ec447eef",
+  "id": "b525be62-56f2-4316-981a-219e239d275e",
   "prevId": "293bfa8b-1097-4bec-a905-0be0ee56c0f8",
   "version": "7",
   "dialect": "postgresql",
@@ -6394,160 +6394,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.register_sale_report": {
-      "name": "register_sale_report",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "register_sale_id": {
-          "name": "register_sale_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "revision": {
-          "name": "revision",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "confirmed_revision": {
-          "name": "confirmed_revision",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "next_try_at": {
-          "name": "next_try_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "tries": {
-          "name": "tries",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "register_sale_report_sale_idx": {
-          "name": "register_sale_report_sale_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "register_sale_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "register_sale_report_due_idx": {
-          "name": "register_sale_report_due_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "next_try_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"register_sale_report\".\"confirmed_revision\" < \"register_sale_report\".\"revision\"",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "register_sale_report_tenant_id_company_tenant_id_fk": {
-          "name": "register_sale_report_tenant_id_company_tenant_id_fk",
-          "tableFrom": "register_sale_report",
-          "tableTo": "company",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "register_sale_report_sale_fk": {
-          "name": "register_sale_report_sale_fk",
-          "tableFrom": "register_sale_report",
-          "tableTo": "register_sale",
-          "columnsFrom": [
-            "tenant_id",
-            "register_sale_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "register_sale_report_tenant_id_key": {
-          "name": "register_sale_report_tenant_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.ticketya_message": {
       "name": "ticketya_message",
       "schema": "",
@@ -10136,6 +9982,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "guide_id": {
+          "name": "guide_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "kind": {
           "name": "kind",
           "type": "text",
@@ -10218,6 +10070,34 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "sunat_attempt_guide_idx": {
+          "name": "sunat_attempt_guide_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "guide_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"sunat_attempt\".\"guide_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -10230,6 +10110,21 @@
           ],
           "columnsTo": [
             "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_attempt_guide_fk": {
+          "name": "sunat_attempt_guide_fk",
+          "tableFrom": "sunat_attempt",
+          "tableTo": "despatch_guide",
+          "columnsFrom": [
+            "tenant_id",
+            "guide_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
@@ -10295,7 +10190,7 @@
       "checkConstraints": {
         "sunat_attempt_owner_check": {
           "name": "sunat_attempt_owner_check",
-          "value": "num_nonnulls(\"sunat_attempt\".\"document_id\", \"sunat_attempt\".\"void_id\") = 1"
+          "value": "num_nonnulls(\"sunat_attempt\".\"document_id\", \"sunat_attempt\".\"void_id\", \"sunat_attempt\".\"guide_id\") = 1"
         },
         "sunat_attempt_kind_check": {
           "name": "sunat_attempt_kind_check",
@@ -10419,6 +10314,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "guide_id": {
+          "name": "guide_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "account_id": {
           "name": "account_id",
           "type": "uuid",
@@ -10513,6 +10414,34 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "sunat_file_guide_idx": {
+          "name": "sunat_file_guide_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "guide_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"sunat_file\".\"guide_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -10525,6 +10454,21 @@
           ],
           "columnsTo": [
             "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_file_guide_fk": {
+          "name": "sunat_file_guide_fk",
+          "tableFrom": "sunat_file",
+          "tableTo": "despatch_guide",
+          "columnsFrom": [
+            "tenant_id",
+            "guide_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
@@ -10590,7 +10534,7 @@
       "checkConstraints": {
         "sunat_file_owner_check": {
           "name": "sunat_file_owner_check",
-          "value": "num_nonnulls(\"sunat_file\".\"document_id\", \"sunat_file\".\"void_id\") = 1"
+          "value": "num_nonnulls(\"sunat_file\".\"document_id\", \"sunat_file\".\"void_id\", \"sunat_file\".\"guide_id\") = 1"
         }
       },
       "isRLSEnabled": false
@@ -10615,7 +10559,13 @@
           "name": "document_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "guide_id": {
+          "name": "guide_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         },
         "issues": {
           "name": "issues",
@@ -10662,7 +10612,23 @@
             }
           ],
           "isUnique": true,
-          "where": "\"sunat_pause\".\"resumed_at\" is null",
+          "where": "\"sunat_pause\".\"resumed_at\" is null and \"sunat_pause\".\"document_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "sunat_pause_current_guides_idx": {
+          "name": "sunat_pause_current_guides_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"sunat_pause\".\"resumed_at\" is null and \"sunat_pause\".\"guide_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -10678,6 +10644,21 @@
           ],
           "columnsTo": [
             "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_pause_guide_fk": {
+          "name": "sunat_pause_guide_fk",
+          "tableFrom": "sunat_pause",
+          "tableTo": "despatch_guide",
+          "columnsFrom": [
+            "tenant_id",
+            "guide_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
@@ -10702,6 +10683,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "sunat_pause_owner_check": {
+          "name": "sunat_pause_owner_check",
+          "value": "num_nonnulls(\"sunat_pause\".\"document_id\", \"sunat_pause\".\"guide_id\") = 1"
+        },
         "sunat_pause_resumed_check": {
           "name": "sunat_pause_resumed_check",
           "value": "(\"sunat_pause\".\"resumed_at\" is null) = (\"sunat_pause\".\"resumed_by\" is null)"
