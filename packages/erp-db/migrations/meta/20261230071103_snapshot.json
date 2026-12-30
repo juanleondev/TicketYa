@@ -1,5 +1,5 @@
 {
-  "id": "b8c687d4-e1ea-4f1a-9b76-42efec9375f1",
+  "id": "860567d0-6c16-4fa8-aa26-0b4582a3405a",
   "prevId": "2652b9f7-a1cf-4f8f-879a-364602830fd3",
   "version": "7",
   "dialect": "postgresql",
@@ -2475,492 +2475,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.receivable": {
-      "name": "receivable",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "branch_id": {
-          "name": "branch_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "document_id": {
-          "name": "document_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "customer_id": {
-          "name": "customer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "currency": {
-          "name": "currency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "exchange_rate": {
-          "name": "exchange_rate",
-          "type": "numeric(6, 3)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "amount": {
-          "name": "amount",
-          "type": "numeric(14, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "paid": {
-          "name": "paid",
-          "type": "numeric(14, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "due_date": {
-          "name": "due_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "receivable_document_idx": {
-          "name": "receivable_document_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "document_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "receivable_debt_idx": {
-          "name": "receivable_debt_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "customer_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"receivable\".\"paid\" < \"receivable\".\"amount\"",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "receivable_tenant_id_company_tenant_id_fk": {
-          "name": "receivable_tenant_id_company_tenant_id_fk",
-          "tableFrom": "receivable",
-          "tableTo": "company",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "receivable_branch_fk": {
-          "name": "receivable_branch_fk",
-          "tableFrom": "receivable",
-          "tableTo": "branch",
-          "columnsFrom": [
-            "tenant_id",
-            "branch_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "receivable_document_fk": {
-          "name": "receivable_document_fk",
-          "tableFrom": "receivable",
-          "tableTo": "sales_document",
-          "columnsFrom": [
-            "tenant_id",
-            "document_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "receivable_customer_fk": {
-          "name": "receivable_customer_fk",
-          "tableFrom": "receivable",
-          "tableTo": "party",
-          "columnsFrom": [
-            "tenant_id",
-            "customer_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "receivable_tenant_id_key": {
-          "name": "receivable_tenant_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "receivable_amount_check": {
-          "name": "receivable_amount_check",
-          "value": "\"receivable\".\"amount\" > 0 and \"receivable\".\"paid\" between 0 and \"receivable\".\"amount\""
-        },
-        "receivable_customer_check": {
-          "name": "receivable_customer_check",
-          "value": "\"receivable\".\"customer_id\" is not null or \"receivable\".\"paid\" = \"receivable\".\"amount\""
-        },
-        "receivable_currency_check": {
-          "name": "receivable_currency_check",
-          "value": "\"receivable\".\"currency\" in ('PEN', 'USD') and (\"receivable\".\"currency\" = 'PEN') = (\"receivable\".\"exchange_rate\" is null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.receivable_instalment": {
-      "name": "receivable_instalment",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "receivable_id": {
-          "name": "receivable_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount": {
-          "name": "amount",
-          "type": "numeric(14, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "due_date": {
-          "name": "due_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "receivable_instalment_position_idx": {
-          "name": "receivable_instalment_position_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "receivable_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "position",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "receivable_instalment_tenant_id_company_tenant_id_fk": {
-          "name": "receivable_instalment_tenant_id_company_tenant_id_fk",
-          "tableFrom": "receivable_instalment",
-          "tableTo": "company",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "receivable_instalment_receivable_fk": {
-          "name": "receivable_instalment_receivable_fk",
-          "tableFrom": "receivable_instalment",
-          "tableTo": "receivable",
-          "columnsFrom": [
-            "tenant_id",
-            "receivable_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "receivable_instalment_tenant_id_key": {
-          "name": "receivable_instalment_tenant_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "receivable_instalment_amount_check": {
-          "name": "receivable_instalment_amount_check",
-          "value": "\"receivable_instalment\".\"position\" > 0 and \"receivable_instalment\".\"amount\" > 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.receivable_payment": {
-      "name": "receivable_payment",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "receivable_id": {
-          "name": "receivable_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "method": {
-          "name": "method",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount": {
-          "name": "amount",
-          "type": "numeric(14, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reference": {
-          "name": "reference",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "paid_at": {
-          "name": "paid_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "receivable_payment_receivable_idx": {
-          "name": "receivable_payment_receivable_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "receivable_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "receivable_payment_tenant_id_company_tenant_id_fk": {
-          "name": "receivable_payment_tenant_id_company_tenant_id_fk",
-          "tableFrom": "receivable_payment",
-          "tableTo": "company",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "receivable_payment_receivable_fk": {
-          "name": "receivable_payment_receivable_fk",
-          "tableFrom": "receivable_payment",
-          "tableTo": "receivable",
-          "columnsFrom": [
-            "tenant_id",
-            "receivable_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "receivable_payment_tenant_id_key": {
-          "name": "receivable_payment_tenant_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "receivable_payment_check": {
-          "name": "receivable_payment_check",
-          "value": "\"receivable_payment\".\"amount\" > 0 and \"receivable_payment\".\"method\" in ('cash', 'wallet', 'card', 'transfer', 'other')"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.sales_document": {
       "name": "sales_document",
       "schema": "",
@@ -3139,13 +2653,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "payment_condition": {
-          "name": "payment_condition",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'cash'"
-        },
         "moves_stock": {
           "name": "moves_stock",
           "type": "boolean",
@@ -3198,33 +2705,6 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "sales_document_issued_idx": {
-          "name": "sales_document_issued_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "issued_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -3371,10 +2851,6 @@
         "sales_document_total_check": {
           "name": "sales_document_total_check",
           "value": "least(\"sales_document\".\"taxed\", \"sales_document\".\"exempt\", \"sales_document\".\"unaffected\", \"sales_document\".\"igv\") >= 0 and \"sales_document\".\"total\" > 0\n        and \"sales_document\".\"taxed\" + \"sales_document\".\"exempt\" + \"sales_document\".\"unaffected\" + \"sales_document\".\"igv\" = \"sales_document\".\"total\""
-        },
-        "sales_document_payment_check": {
-          "name": "sales_document_payment_check",
-          "value": "\"sales_document\".\"payment_condition\" = 'cash' or (\"sales_document\".\"payment_condition\" = 'credit' and \"sales_document\".\"customer_id\" is not null)"
         },
         "sales_document_status_check": {
           "name": "sales_document_status_check",
@@ -4086,6 +3562,138 @@
         "stock_movement_cost_check": {
           "name": "stock_movement_cost_check",
           "value": "\"stock_movement\".\"unit_cost\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sunat_account": {
+      "name": "sunat_account",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sol_user": {
+          "name": "sol_user",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "secrets": {
+          "name": "secrets",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ruc": {
+          "name": "ruc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "names_ruc": {
+          "name": "names_ruc",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "valid_from": {
+          "name": "valid_from",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "valid_to": {
+          "name": "valid_to",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "sunat_account_current_idx": {
+          "name": "sunat_account_current_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"sunat_account\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sunat_account_tenant_id_company_tenant_id_fk": {
+          "name": "sunat_account_tenant_id_company_tenant_id_fk",
+          "tableFrom": "sunat_account",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sunat_account_tenant_id_key": {
+          "name": "sunat_account_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "sunat_account_secrets_check": {
+          "name": "sunat_account_secrets_check",
+          "value": "octet_length(\"sunat_account\".\"secrets\") <= 65536"
         }
       },
       "isRLSEnabled": false

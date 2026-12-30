@@ -15,6 +15,8 @@ export interface Bindings {
   TICKETYA: ErpService;
   /** Secret shared with the TicketYa API. */
   ERP_SERVICE_SECRET?: string;
+  /** Secret: 32 bytes in base64 that encrypt the secrets of each business, see `lib/secrets.ts`. */
+  ERP_SECRETS_KEY?: string;
   /** Origin of the ERP web app: the only one that may write. */
   ERP_APP_URL: string;
   /** Origin of the TicketYa web app, where users sign in. */

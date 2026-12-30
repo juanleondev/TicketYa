@@ -96,8 +96,15 @@
     {
       "idx": 13,
       "version": "7",
-      "when": 1798614429993,
-      "tag": "20261230070709_receivables",
+      "when": 1798614663147,
+      "tag": "20261230071103_sunat_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798615491761,
+      "tag": "20261230072451_receivables",
       "breakpoints": true
     }
   ]

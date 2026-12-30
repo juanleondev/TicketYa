@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
 
@@ -13,6 +14,7 @@ const SUNAT_PORT = 8796;
 const TICKETYA_PORT = 8797;
 const TICKETYA_STATE = ".wrangler/e2e-erp";
 const SERVICE_SECRET = "e2e";
+const SECRETS_KEY = randomBytes(32).toString("base64");
 const ticketyaDirectory = fileURLToPath(new URL("../api", import.meta.url));
 
 const commonEnv = {
@@ -24,7 +26,7 @@ const commonEnv = {
 const server = (name: string, port: number, flags: string) => ({
   name,
   // Development sessions are switched on for both: production must ignore them anyway.
-  command: `pnpm exec wrangler dev --port ${port} --inspector-port ${port + 1000} --var ERP_DEV_SESSIONS:on --var ERP_SERVICE_SECRET:${SERVICE_SECRET} --persist-to .wrangler/e2e-${name} ${flags}`,
+  command: `pnpm exec wrangler dev --port ${port} --inspector-port ${port + 1000} --var ERP_DEV_SESSIONS:on --var ERP_SERVICE_SECRET:${SERVICE_SECRET} --var ERP_SECRETS_KEY:${SECRETS_KEY} --persist-to .wrangler/e2e-${name} ${flags}`,
   url: `http://127.0.0.1:${port}/api/health`,
   env: { CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_ERP_DB: databaseUrl, ...commonEnv },
   // Never a server that is already running: it would use another database.

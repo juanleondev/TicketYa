@@ -38,10 +38,22 @@ test("says what was deleted or is back, though the row stays the same", () => {
   ]);
 });
 
-test("names branches and states, and shows the ones it does not know as they come", () => {
+test("names roles and branches", () => {
+  const change = {
+    action: "user_access.updated",
+    before: { roles: ["sales"], branches: ["a", "x"], allBranches: false },
+    after: { roles: ["owner", "accountant"], branches: "all", allBranches: true },
+  };
+  expect(describeChanges(change, { a: "Centro" })).toEqual([
+    { field: "Roles", before: "Ventas", after: "Dueño, Contador" },
+    { field: "Sucursales", before: "Centro, x", after: "Todas" },
+  ]);
+});
+
+test("names the branch and the states of a sale, and shows the ones it does not know as they come", () => {
   const row = { branchId: "b1", type: "boleta", status: "pending", paymentCondition: "credit" };
   const after = { ...row, branchId: "b2", status: "new" };
-  expect(describeChanges({ action: "x.updated", before: row, after, branches: { b1: "Norte" } })).toEqual([
+  expect(describeChanges({ action: "x.updated", before: row, after }, { b1: "Norte" })).toEqual([
     { field: "Sucursal", before: "Norte", after: "b2" },
     { field: "Estado", before: "Por enviar a SUNAT", after: "new" },
   ]);
