@@ -340,6 +340,8 @@ async function assertNothingUnclear({ tx, tenantId }: Write, id: string, product
         or(
           inArray(stockMovement.sourceType, ["adjustment", "purchase", "supplier_credit_note"]),
           eq(stockMovement.reason, "transfer_in"),
+          // An undone sale.
+          and(eq(stockMovement.sourceType, "sales_document"), isNotNull(stockMovement.reversesId)),
           // A cancelled one.
           and(eq(stockMovement.reason, "transfer_out"), isNotNull(stockMovement.reversesId)),
         ),

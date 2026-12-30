@@ -119,7 +119,7 @@ answer is 409 and nothing is read or saved.
 | POST   | `…/:id/cancel`                                    | warehouse  | Of the branch it left, with a `reason`: the goods go back. 409 if it is not on the road.                                                 |
 | GET    | `/api/v1/sales-documents/:id/sending`             | sales      | Where it is with SUNAT: every attempt, what it answered and when it is tried again.                                                      |
 | POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
-| POST   | `/api/v1/sales-documents/:id/close`               | owner      | `{ as, reason, checkedInSunat, goodsNeverLeft }`: settles by hand what the sending cannot. Goods and debt come back.                     |
+| POST   | `/api/v1/sales-documents/:id/close`               | owner      | `{ as, reason, checkedInSunat, goods, returnedAt }`: settles what the sending cannot. Goods and debt come back.                          |
 | GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, how many of each reason, and whether any is being sent.                       |
 | GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
 | POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
@@ -365,7 +365,8 @@ types, `affected_id`, a reason and an explanation, so it is numbered, frozen, re
   once, with its own row in `receivable_credit`. Refuse it before if the sale has credit notes. `closeDocument` calls it.
 - **A document that SUNAT will never accept is closed by hand** (`src/services/close-document.ts`), also when the sale
   stands: its goods and its debt come back, and then the sale is issued again as a new one. The document that replaces
-  another without moving anything twice is not built. So what was paid for the first one stays as money to give back.
+  another without moving anything twice is not built. So what was paid for the first one stays as money to
+  give back, and until the second one exists the stock has goods that already left: issue it at once.
 - **It never credits more than the document has**, by line, counting its other notes that are accepted or not
   resolved yet. The document stays locked while it checks.
 - `CREDIT_NOTE_REASONS` has the codes that can be issued, what each one credits and if the goods may come back.

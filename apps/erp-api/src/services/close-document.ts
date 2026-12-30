@@ -20,13 +20,19 @@ import { attemptsOf, isWaiting, toPast, update } from "./sunat-sending";
 export async function closeDocument(
   w: Write,
   documentId: string,
-  { as, reason, checkedInSunat, goodsNeverLeft }: CloseDocumentRequest,
+  { as, reason, checkedInSunat, goods, returnedAt }: CloseDocumentRequest,
   now = new Date(),
 ): Promise<void> {
   if (reason.length < 10) fail(400, "Explica el motivo con al menos 10 letras.");
   const row = await lockBranchRow(w, schema.salesDocument, documentId, "Comprobante no encontrado.");
   if (!["needs_fix", "conflict", "rejected"].includes(row.status) && !isWaiting(row.status)) {
     fail(409, "Este comprobante ya no se puede cerrar.");
+  }
+  const undone = as !== "accepted" && row.affectedId === null;
+  if (undone && !goods) fail(400, "Indica si los productos llegaron a salir del almacén.");
+  const backAt = goods === "returned" && returnedAt ? new Date(returnedAt) : undefined;
+  if (backAt && (backAt < row.soldAt || backAt > now)) {
+    fail(400, "La hora en que volvieron los productos debe estar entre la venta y ahora.");
   }
   const target = { kind: SALES_DOCUMENT, tenantId: w.tenantId, id: documentId };
   const past = toPast(await attemptsOf(w.tx, target));
@@ -47,11 +53,17 @@ export async function closeDocument(
     entity: "sales_document",
     entityId: documentId,
     before: { status: row.status },
-    after: { document: `${row.series}-${row.number}`, status: as, reason, checkedInSunat, goodsNeverLeft },
+    after: {
+      document: `${row.series}-${row.number}`,
+      status: as,
+      reason,
+      checkedInSunat,
+      ...(undone && { goods, returnedAt }),
+    },
   });
-  // Neither does anything with the other kind of document.
-  if (as === "accepted") await applyCreditNote(w, row);
-  else await undoSale(w, row, { neverMoved: goodsNeverLeft });
+  if (undone) await undoSale(w, row, { neverMoved: goods === "never_left", backAt });
+  // It does nothing with a sale.
+  else if (as === "accepted") await applyCreditNote(w, row);
 }
 
 /** SUNAT already said the last word: the document has no validity. */
@@ -84,6 +96,10 @@ function assertCanStop(
 ) {
   if (as === "accepted") {
     fail(409, "Eso solo se puede con un comprobante en conflicto con SUNAT.");
+  }
+  // It could still be accepted, with the number the customer may already have.
+  if (as === "superseded" && row.status !== "needs_fix") {
+    fail(409, "Este comprobante todavía espera a SUNAT: no se puede reemplazar por uno nuevo.");
   }
   const lastDay = lastSendingDay(row);
   const shown = lastDay.split("-").reverse().join("/");

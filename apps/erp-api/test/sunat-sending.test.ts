@@ -507,7 +507,7 @@ describe("the owner closes one by hand", () => {
     const { as, now } = tenant;
     const close = (id: string, how: CloseDocumentRequest["as"], checkedInSunat = false) =>
       as((w) =>
-        closeDocument(w, id, { as: how, reason: "El cliente desistió", checkedInSunat, goodsNeverLeft: false }, now()),
+        closeDocument(w, id, { as: how, reason: "El cliente desistió", checkedInSunat, goods: "returned" }, now()),
       );
     const refused = (id: string, how: CloseDocumentRequest["as"], message: string, checkedInSunat = false) =>
       expect(close(id, how, checkedInSunat)).rejects.toMatchObject({
@@ -557,6 +557,7 @@ describe("the owner closes one by hand", () => {
     const id = await issue("boleta");
     expect((await follow(id)).status).toBe("unknown");
     await refused(id, "cancelled", "SUNAT puede tener este comprobante", true);
+    await refused(id, "superseded", "todavía espera a SUNAT", true);
     pass(6 * DAY);
     await refused(id, "cancelled", "portal de SUNAT");
     await refused(id, "expired", "portal de SUNAT");

@@ -145,14 +145,14 @@ test.describe("close by hand", () => {
     const { owner, issue } = await setUp(newClient);
     const id = await issue("invalid");
     await settled(owner, id, "needs_fix");
-    expect(await errorOf(await close(owner, id, { as: "expired", reason }))).toEqual([
+    expect(await errorOf(await close(owner, id, { as: "expired", reason, goods: "returned" }))).toEqual([
       409,
       expect.stringContaining("todavía se puede enviar"),
     ]);
-    const closed = await close(owner, id, { as: "cancelled", reason });
+    const closed = await close(owner, id, { as: "cancelled", reason, goods: "returned" });
     expect(closed.status(), await closed.text()).toBe(200);
     expect((await closed.json()).sending).toMatchObject({ status: "cancelled", nextTryAt: null });
-    expect((await close(owner, id, { as: "cancelled", reason })).status()).toBe(409);
+    expect((await close(owner, id, { as: "cancelled", reason, goods: "returned" })).status()).toBe(409);
     expect((await owner.post(`${PATH}/${id}/sending/retry`)).status()).toBe(409);
     // It is still there, with its number.
     expect((await (await owner.get(`${PATH}/${id}`)).json()).document).toMatchObject({
@@ -178,7 +178,7 @@ test.describe("close by hand", () => {
     await settled(owner, id, "rejected");
     expect(await stock()).toBe("-2.0000");
     expect((await close(owner, id, { as: "accepted", reason, checkedInSunat: true })).status()).toBe(409);
-    expect((await close(owner, id, { as: "superseded", reason })).status()).toBe(200);
+    expect((await close(owner, id, { as: "superseded", reason, goods: "returned" })).status()).toBe(200);
     expect(await stock()).toBe("0.0000");
     // It was paid: that is money of the customer now.
     expect((await (await owner.get(`${PATH}/${id}`)).json()).document.payment).toMatchObject({
@@ -195,7 +195,9 @@ test.describe("close by hand", () => {
     const { owner, issue } = await setUp(newClient);
     const [replaced, ours] = [await issue("conflict"), await issue("conflict")];
     for (const id of [replaced, ours]) await settled(owner, id, "conflict");
-    expect((await close(owner, replaced, { as: "superseded", reason, checkedInSunat: true })).status()).toBe(200);
+    expect(
+      (await close(owner, replaced, { as: "superseded", reason, goods: "returned", checkedInSunat: true })).status(),
+    ).toBe(200);
     expect((await close(owner, ours, { as: "accepted", reason })).status()).toBe(409);
     expect((await close(owner, ours, { as: "accepted", reason, checkedInSunat: true })).status()).toBe(200);
     expect((await sendingOf(owner, replaced)).status).toBe("superseded");
@@ -208,7 +210,9 @@ test.describe("close by hand", () => {
     await settled(owner, accepted, "accepted");
     await settled(owner, unknown, "unknown");
     for (const id of [accepted, unknown]) {
-      expect((await close(owner, id, { as: "cancelled", reason, checkedInSunat: true })).status()).toBe(409);
+      expect(
+        (await close(owner, id, { as: "cancelled", reason, goods: "returned", checkedInSunat: true })).status(),
+      ).toBe(409);
     }
   });
 
@@ -216,13 +220,18 @@ test.describe("close by hand", () => {
     const { tenantId, owner, issue } = await setUp(newClient);
     const id = await issue("invalid");
     await settled(owner, id, "needs_fix");
-    const data = { as: "cancelled", reason };
+    const data = { as: "cancelled", reason, goods: "returned" };
     for (const role of ["accountant", "sales", "warehouse"] as const) {
       expect((await close(await newClient(tenantId, role), id, data)).status()).toBe(403);
     }
     expect((await close(request, id, data)).status()).toBe(401);
     expect((await close((await setUp(newClient)).owner, id, data)).status()).toBe(404);
-    for (const wrong of [{ as: "cancelled" }, { as: "cancelled", reason: "no" }, { as: "voided", reason }]) {
+    for (const wrong of [
+      { as: "cancelled" },
+      { as: "cancelled", reason: "no", goods: "returned" },
+      { as: "cancelled", reason },
+      { as: "voided", reason },
+    ]) {
       expect((await close(owner, id, wrong)).status()).toBe(400);
     }
     expect((await sendingOf(owner, id)).status).toBe("needs_fix");

@@ -800,7 +800,7 @@ describe("credit notes", () => {
             as: how,
             reason: "El RUC estaba mal escrito",
             checkedInSunat: false,
-            goodsNeverLeft: false,
+            goods: "returned",
           }),
         );
       await expect(close("accepted")).rejects.toMatchObject({ status: 409 });
@@ -828,8 +828,38 @@ describe("credit notes", () => {
     await as((w) => applyCount(w, id));
     await status(document.id, "rejected");
     const how = { as: "cancelled", reason: "No se llegó a vender", checkedInSunat: false } as const;
-    await as((w) => closeDocument(w, document.id, { ...how, goodsNeverLeft: true }));
+    await as((w) => closeDocument(w, document.id, { ...how, goods: "never_left" }));
     expect(await stockOf(nail)).toEqual(["10.0000"]);
+  });
+
+  it("closed by hand when the goods came back before, and with a count typed late", async () => {
+    const { as, nail, main, issue, status, stockOf } = await withNotes();
+    const [first, second] = [(await issue()).document, (await issue()).document];
+    const warehouseId = await as((w) => defaultWarehouse(w, main));
+    const count = async () => (await as((w) => startCount(w, { warehouseId, familyId: null, note: null }))).id;
+    const close = (id: string, more: Partial<CloseDocumentRequest>) =>
+      as((w) =>
+        closeDocument(w, id, { as: "cancelled", reason: "No se llegó a vender", checkedInSunat: false, ...more }),
+      );
+    const id = await count();
+    const returnedAt = new Date().toISOString();
+    await as((w) => saveCountLines(w, id, { lines: [{ productId: nail, quantity: "10" }] }));
+    await as((w) => applyCount(w, id));
+    for (const { id } of [first, second]) await status(id, "rejected");
+    await expect(close(first.id, {})).rejects.toMatchObject({ status: 400 });
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+    for (const wrong of ["2020-01-01T00:00:00.000Z", tomorrow]) {
+      await expect(close(first.id, { goods: "returned", returnedAt: wrong })).rejects.toMatchObject({ status: 400 });
+    }
+    await close(first.id, { goods: "returned", returnedAt });
+    expect(await stockOf(nail)).toEqual(["10.0000"]);
+
+    const late = await count();
+    const countedAt = new Date().toISOString();
+    await close(second.id, { goods: "returned" });
+    expect(await stockOf(nail)).toEqual(["12.0000"]);
+    const lines = [{ productId: nail, quantity: "10", countedAt }];
+    await expect(as((w) => saveCountLines(w, late, { lines }))).rejects.toMatchObject({ status: 409 });
   });
 
   it("a credit note in conflict that a person confirms has its effect, and one closed has none", async () => {
@@ -837,7 +867,7 @@ describe("credit notes", () => {
     const document = await accepted();
     const close = async (id: string, how: CloseDocumentRequest["as"]) => {
       await status(id, "conflict");
-      const request = { as: how, reason: "Revisado en el portal", checkedInSunat: true, goodsNeverLeft: false };
+      const request = { as: how, reason: "Revisado en el portal", checkedInSunat: true };
       await as((w) => closeDocument(w, id, request));
     };
     await close((await credit(document.id, all)).id, "superseded");
