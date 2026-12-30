@@ -82,6 +82,7 @@ answer is 409 and nothing is read or saved.
 | DELETE | the same, `/:id`                                  | warehouse  | Soft delete. 409 while something uses it.                                                                                                |
 | GET    | `/api/v1/products`                                | all        | `q`, `familyId`, `groupId`, `brandId`, `supplierId`, `includeInactive`, `page`, `pageSize`; also `/:id`.                                 |
 | POST   | `/api/v1/products`                                | warehouse  | Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.                                                              |
+| POST   | `/api/v1/products/prices`                         | warehouse  | Up to 1000 at once, all or none. Needs `Idempotency-Key`. 409 when a `before` is not the current price.                                  |
 | PATCH  | `/api/v1/products/:id`                            | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                                                        |
 | DELETE | `/api/v1/products/:id`                            | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                                                   |
 | GET    | `/api/v1/purchases`                               | warehouse  | Drafts first. `branchId`, `supplierId`, `status`, `currency`, `number`, `from`, `to`. Also `/:id`, and for the accountant.               |
