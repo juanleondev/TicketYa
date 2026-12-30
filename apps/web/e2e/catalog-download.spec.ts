@@ -32,13 +32,14 @@ test("a catalog download that is cut keeps what arrived, and the next sync bring
   const syncNow = page.getByRole("button", { name: "Sincronizar ahora" });
 
   await serveCatalog(page, { cut: true });
-  await syncNow.click();
+  // With the keyboard: on a tablet the notices of the set-up can cover the button.
+  await syncNow.press("Enter");
   await expect.poll(count).toBe(before + PAGE_SIZE);
   await expect(page.getByTitle("Error interno").first()).toBeVisible();
 
   await serveCatalog(page, { cut: false });
   await expect(syncNow).toBeEnabled();
-  await syncNow.click();
+  await syncNow.press("Enter");
   await expect.poll(count).toBe(before + 4 * PAGE_SIZE);
   await page.getByRole("searchbox", { name: "Buscar producto" }).fill("GSK-");
   await expect(page.getByText(/^Gasket/).first()).toBeVisible();
