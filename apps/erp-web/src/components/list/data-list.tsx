@@ -146,6 +146,14 @@ function DataListContent<Row>({
     const first = (list.data.page - 1) * PAGE_SIZE + 1;
     return (
       <>
+        {list.data.summary ? (
+          <div
+            className={cn("transition-opacity", list.isPlaceholderData && "opacity-60")}
+            aria-busy={list.isPlaceholderData}
+          >
+            {list.data.summary}
+          </div>
+        ) : null}
         <div
           className={cn(
             "overflow-hidden rounded-xl border bg-card shadow-sm transition-opacity",

@@ -26,5 +26,8 @@ export type User = z.infer<typeof userSchema>;
 export const usersResponseSchema = z.object({ users: z.array(userSchema) });
 export type UsersResponse = z.infer<typeof usersResponseSchema>;
 
+export const userNamesResponseSchema = z.object({ users: z.array(userSchema.pick({ id: true, name: true })) });
+export type UserNamesResponse = z.infer<typeof userNamesResponseSchema>;
+
 export const userResponseSchema = z.object({ user: userSchema });
 export type UserResponse = z.infer<typeof userResponseSchema>;

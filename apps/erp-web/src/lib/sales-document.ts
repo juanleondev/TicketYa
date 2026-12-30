@@ -2,7 +2,11 @@ import { isTooSmall, lineTotal, priceLines, totalsOf } from "@ticketya/erp-api/d
 import type { Party } from "@ticketya/erp-api/schemas/parties";
 import { isServiceUnit, type SUNAT_UNITS } from "@ticketya/erp-api/schemas/product-catalogs";
 import { COST_ROLES, type Product } from "@ticketya/erp-api/schemas/products";
-import { ANONYMOUS_LIMIT, type IssueSalesDocumentRequest } from "@ticketya/erp-api/schemas/sales-documents";
+import {
+  ANONYMOUS_LIMIT,
+  type IssueSalesDocumentRequest,
+  type SalesDocument,
+} from "@ticketya/erp-api/schemas/sales-documents";
 import type { Role } from "@ticketya/erp-api/session";
 import { decimal, sum, toQuantity } from "@ticketya/erp-db/decimal";
 import { isValidRuc } from "@ticketya/shared";
@@ -20,6 +24,12 @@ export type DocumentType = IssueSalesDocumentRequest["type"];
 export type UnitCode = keyof typeof SUNAT_UNITS;
 
 export const DOCUMENT_TYPES: Record<DocumentType, string> = { factura: "Factura", boleta: "Boleta" };
+/** Also what credits them. */
+export const ALL_DOCUMENT_TYPES: Record<SalesDocument["type"], string> = {
+  ...DOCUMENT_TYPES,
+  factura_credit_note: "Nota de crédito de factura",
+  boleta_credit_note: "Nota de crédito de boleta",
+};
 
 export interface DraftLine {
   key: string;
