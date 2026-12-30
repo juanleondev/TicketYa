@@ -20,9 +20,13 @@ async function twoBranches() {
   return { tenantId, first: await add("A", "0000"), second: await add("B", "0001") };
 }
 
+const [ofBranches, ofWarehouses] = [[...branchBlockers], [...warehouseBlockers]];
+const restoreBlockers = () => {
+  branchBlockers.splice(0, branchBlockers.length, ...ofBranches);
+  warehouseBlockers.splice(0, warehouseBlockers.length, ...ofWarehouses);
+};
 afterEach(() => {
-  branchBlockers.length = 0;
-  warehouseBlockers.length = 0;
+  restoreBlockers();
 });
 
 describe("deactivating", () => {
@@ -48,7 +52,7 @@ describe("deactivating", () => {
     await expect(writeAs(db, tenantId, (w) => updateBranch(w, first.id, { active: false }))).rejects.toMatchObject(
       refused,
     );
-    warehouseBlockers.length = 0;
+    restoreBlockers();
     const hold = () => inTransaction(db, (tx) => holdActiveWarehouse({ tx, tenantId, branches: systemBranches() }, id));
     expect(await hold()).toMatchObject({ id });
     await writeAs(db, tenantId, (w) => updateWarehouse(w, id, { active: false }));

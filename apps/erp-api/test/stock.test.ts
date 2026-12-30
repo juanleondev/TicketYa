@@ -5,7 +5,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { BranchAccess } from "../src/lib/branch-access";
 import type { Write } from "../src/lib/write";
-import { createBranch } from "../src/services/branches";
+import { createBranch, updateBranch } from "../src/services/branches";
 import { units } from "../src/services/product-catalogs";
 import { createProduct, deleteProduct, recordLastCost, updateProduct } from "../src/services/products";
 import { moveStock, reverseStock, type StockLine, type StockSource } from "../src/services/stock";
@@ -169,7 +169,15 @@ describe("moveStock", () => {
       await expect(move(document(), [line(reason, quantity)])).rejects.toThrow(/quantity/);
     }
     await move(document("adjustment"), [line("adjustment", "-2")]);
-    await move(document("stock_count"), [line("count", "3")]);
+    const count = [line("count", "3"), line("count", "0", { line: "2" })];
+    expect((await move(document("stock_count"), count)).movements).toHaveLength(1);
+  });
+
+  it("accepts ids in upper case, and no user", async () => {
+    const { tenantId, a, main, line, document } = await setUp();
+    const upper = line("sale", "1", { productId: a.toUpperCase(), warehouseId: main.warehouseId.toUpperCase() });
+    const { movements } = await writeAs(db, tenantId, (w) => moveStock({ ...w, userId: null }, document(), [upper]));
+    expect(movements).toMatchObject([{ productId: a, userId: null }]);
   });
 
   it("needs write access to the branch, and a warehouse of the same business", async () => {
@@ -219,11 +227,41 @@ describe("selling without stock", () => {
     await verify();
   });
 
+  it("looks at what the whole document leaves, not at the order of its lines", async () => {
+    const { tenantId, line, document, move, buy, left } = await setUp();
+    await db.update(company).set({ allowNegativeStock: false }).where(eq(company.tenantId, tenantId));
+    await buy("1");
+    await move(document("adjustment"), [line("adjustment", "-3"), line("adjustment", "5", { line: "2" })]);
+    expect(await left()).toBe("3.0000");
+    await expect(move(document(), [line("sale", "2"), line("sale", "2", { line: "2" })])).rejects.toMatchObject({
+      message: 'No hay stock suficiente de "Clavo" en "Almacén principal": hay 3 y necesitas 4.',
+    });
+  });
+
   it("a register sale is recorded even if the product was deactivated since then", async () => {
     const { a, as, line, document, move } = await setUp();
     await as((w) => updateProduct(w, ["owner"], a, { active: false }));
     await expect(move(document(), [line("sale", "1")])).rejects.toMatchObject({ status: 409 });
     await move(document("sale_note"), [line("sale", "1")], { alreadyHappened: true });
+  });
+});
+
+describe("a deactivated product", () => {
+  it("is not sold or bought, but what is left of it can move", async () => {
+    const { a, as, north, line, document, move, buy, left } = await setUp();
+    await buy("9");
+    await as((w) => updateProduct(w, ["owner"], a, { active: false }));
+    const refused = { status: 409, message: 'El producto "Clavo" está desactivado.' };
+    await expect(move(document(), [line("sale", "1")])).rejects.toMatchObject(refused);
+    await expect(buy("1")).rejects.toMatchObject(refused);
+    await move(document("credit_note"), [line("sale_return", "1")]);
+    await move(document("transfer"), [
+      line("transfer_out", "4"),
+      line("transfer_in", "4", { warehouseId: north.warehouseId }),
+    ]);
+    await move(document("adjustment"), [line("adjustment", "-5")]);
+    await move(document("stock_count"), [line("count", "-1")]);
+    expect([await left(), await left(a, north.warehouseId)]).toEqual(["0.0000", "4.0000"]);
   });
 });
 
@@ -258,16 +296,27 @@ describe("reverseStock", () => {
     const sale = document();
     await move(sale, [line("sale", "3")]);
     const undo = () => as((w) => reverseStock(w, sale));
-    const results = await Promise.allSettled([undo(), undo(), undo()]);
-    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
-    await expect(undo()).rejects.toMatchObject({
-      status: 409,
-      message: "El stock de este documento ya se devolvió.",
-    });
+    const results = await Promise.all([undo(), undo(), undo()]);
+    expect(results.map(({ movements }) => movements.length).sort()).toEqual([0, 0, 1]);
     // Nor does the document move it again.
     await expect(move(sale, [line("sale", "3")])).rejects.toMatchObject({ status: 409 });
     expect(await left()).toBe("10.0000");
     expect(await as((w) => reverseStock(w, document()))).toEqual({ movements: [], shortages: [] });
+  });
+
+  it("some lines, and later the rest", async () => {
+    const { b, as, line, document, move, left, verify } = await setUp();
+    const sale = document();
+    await move(sale, [line("sale", "3"), line("sale", "4", { line: "2", productId: b })]);
+    await as((w) => reverseStock(w, sale, ["1"]));
+    expect([await left(), await left(b)]).toEqual(["0.0000", "-4.0000"]);
+    await expect(as((w) => reverseStock(w, sale, ["1"]))).rejects.toMatchObject({
+      status: 409,
+      message: "El stock de este documento ya se devolvió.",
+    });
+    expect((await as((w) => reverseStock(w, sale))).movements).toMatchObject([{ productId: b, balance: "0.0000" }]);
+    expect(await as((w) => reverseStock(w, sale))).toEqual({ movements: [], shortages: [] });
+    await verify();
   });
 
   it("says when a voided purchase was already sold", async () => {
@@ -277,6 +326,78 @@ describe("reverseStock", () => {
     await move(purchase, [line("purchase", "5")]);
     await move(document(), [line("sale", "4")]);
     expect((await as((w) => reverseStock(w, purchase))).shortages).toMatchObject([{ balance: "-4.0000" }]);
+  });
+});
+
+describe("a warehouse or a branch closed since then", () => {
+  const closings = ["warehouse", "branch"] as const;
+  async function withClosing(what: (typeof closings)[number]) {
+    const all = await setUp();
+    const { as, main, north, tenantId } = all;
+    const [extra] = await db.insert(warehouse).values({ tenantId, branchId: main.id, name: "Depósito" }).returning();
+    if (!extra) throw new Error("no warehouse");
+    const place = what === "warehouse" ? extra.id : north.warehouseId;
+    const close = () =>
+      as(async (w) => {
+        if (what === "warehouse") await updateWarehouse(w, extra.id, { active: false });
+        else await updateBranch(w, north.id, { active: false });
+      });
+    return { ...all, close, place, there: { warehouseId: place } };
+  }
+
+  it.each(closings)("%s: takes a late sale and a void, and nothing else", async (what) => {
+    const { tenantId, main, a, as, close, place, there, line, document, move, buy, left, verify } =
+      await withClosing(what);
+    const sale = document();
+    await buy("5", there);
+    await move(sale, [line("sale", "5", there)]);
+    await close();
+    await expect(move(document(), [line("sale", "1", there)])).rejects.toMatchObject({ status: 409 });
+    await move(document("sale_note"), [line("sale", "1", there)], { alreadyHappened: true });
+    expect(await left(a, place)).toBe("-1.0000");
+    await as((w) => reverseStock(w, sale));
+    expect(await left(a, place)).toBe("4.0000");
+    // To close its branch, someone has to open it and empty it.
+    if (what === "warehouse") {
+      await expect(as((w) => updateBranch(w, main.id, { active: false }))).rejects.toMatchObject({
+        message: 'El almacén "Depósito" está desactivado y todavía tiene stock. Reactívalo y déjalo en cero primero.',
+      });
+    }
+    // Nobody is told to ask for that stock.
+    await db.update(company).set({ allowNegativeStock: false }).where(eq(company.tenantId, tenantId));
+    await expect(move(document(), [line("sale", "1")])).rejects.toMatchObject({
+      message: expect.not.stringContaining("traslado"),
+    });
+    // Still only for who may write there.
+    const branches = new BranchAccess({ read: "all", write: [] });
+    const late = [line("sale", "1", there)];
+    await expect(
+      as((w) => moveStock({ ...w, branches }, document("sale_note"), late, { alreadyHappened: true })),
+    ).rejects.toMatchObject({ status: 403 });
+    await verify();
+  });
+
+  it.each(closings)("%s: also when it closes at the same time", async (what) => {
+    const { a, as, close, place, there, line, document, move, buy, left, verify } = await withClosing(what);
+    const [voided, purchase] = [document(), document("purchase")];
+    await buy("8", there);
+    await move(voided, [line("sale", "2", there)]);
+    await move(purchase, [line("purchase", "1", there)]);
+    // Nothing left, so it may close.
+    await move(document(), [line("sale", "7", there)]);
+    const late = () => move(document("sale_note"), [line("sale", "1", there)], { alreadyHappened: true });
+    const [closing, ...others] = await Promise.allSettled([
+      close(),
+      late(),
+      late(),
+      as((w) => reverseStock(w, voided)),
+      as((w) => reverseStock(w, purchase)),
+    ]);
+    expect(others.map(({ status }) => status)).toEqual(Array(4).fill("fulfilled"));
+    // Either it closed first, or it saw the stock and stayed open.
+    if (closing?.status === "rejected") expect(closing.reason).toMatchObject({ status: 409 });
+    expect(await left(a, place)).toBe("-1.0000");
+    await verify();
   });
 });
 

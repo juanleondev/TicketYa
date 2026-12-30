@@ -16,6 +16,7 @@ import {
 import { XLSX_CONTENT_TYPE } from "@ticketya/shared/xlsx";
 import { Hono } from "hono";
 import { validate } from "../../lib/validator";
+import { deliverSales } from "../../services/erp-delivery";
 import { createExport, getExportFile, listExports } from "../../services/exports";
 import { getSaleNoteDetail, listSaleNotes, voidSaleNote } from "../../services/sale-notes";
 import { listUnlistedItems, reconcileItem } from "../../services/unlisted-items";
@@ -41,6 +42,7 @@ export const adminSaleNoteRoutes = new Hono<AppEnv>()
       c.req.param("id"),
       c.req.valid("json").reason,
     );
+    c.executionCtx.waitUntil(deliverSales(c.env, c.get("db"), c.get("tenantId")));
     const body: SaleNoteDetailResponse = { saleNote };
     return c.json(body);
   });

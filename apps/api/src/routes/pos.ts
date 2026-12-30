@@ -32,6 +32,7 @@ import { pullProducts } from "../services/catalog";
 import { listPartners } from "../services/catalog-shares";
 import { getCompanionStatus, startPairing, unlinkCompanion } from "../services/companion";
 import { findElsewhere } from "../services/elsewhere";
+import { deliverSales } from "../services/erp-delivery";
 import { getLiveSearchSettings, liveProducts, liveSearch } from "../services/live-search";
 import { listPaymentMethods } from "../services/payment-methods";
 import { listSynonyms } from "../services/products";
@@ -94,6 +95,8 @@ export const posRoutes = new Hono<AppEnv>()
         storeId: c.get("storeId"),
       },
     );
+    // After the answer: the register never waits for the ERP.
+    if (body.accepted.length > 0) c.executionCtx.waitUntil(deliverSales(c.env, c.get("db"), c.get("tenantId")));
     return c.json(body);
   })
   .post("/cash-movements", validate("json", posCashMovementsRequestSchema), async (c) => {

@@ -1,18 +1,20 @@
 import { schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, sum, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import { holdActiveWarehouse } from "./branches";
 import { holdProducts } from "./products";
 
-const { company, stockBalance, stockMovement, warehouse } = schema;
+const { branch, company, stockBalance, stockMovement, warehouse } = schema;
 export type StockMovementRow = typeof stockMovement.$inferSelect;
-type Hold = Pick<Write, "tx" | "tenantId" | "userId" | "branches">;
+/** The `w` of a write. Queues have no user and pass `userId: null` and `systemBranches()`. */
+type Hold = Pick<Write, "tx" | "tenantId" | "branches"> & { userId: string | null };
 
 /** The document that moves stock. */
 export interface StockSource {
   type: schema.StockSourceType;
+  /** As its row has it, not as a request sent it. */
   id: string;
   /** When the goods moved, if it was not now. */
   occurredAt?: Date;
@@ -63,7 +65,7 @@ const onConflict = conflicts({
   stock_movement_reverses_idx: ALREADY_REVERSED,
 });
 
-/** Rows per query, far from the 65,535 parameters Postgres accepts: a count can have every product. */
+/** Rows per query, far from the 65,535 parameters Postgres accepts: a count can have thousands of lines. */
 const CHUNK = 1000;
 function* chunks<T>(rows: readonly T[]): Generator<T[]> {
   for (let i = 0; i < rows.length; i += CHUNK) yield rows.slice(i, i + CHUNK);
@@ -81,7 +83,11 @@ function signed({ reason, quantity }: Pick<StockLine, "reason" | "quantity">): D
 }
 
 /** Always in the same order, each one after its branch, like `updateBranch` and `updateWarehouse`. */
-async function holdWarehouses(hold: Hold, ids: readonly string[]): Promise<Map<string, string>> {
+async function holdWarehouses(
+  hold: Hold,
+  ids: readonly string[],
+  includeInactive: boolean,
+): Promise<Map<string, string>> {
   const { tx, tenantId } = hold;
   const wanted = [...new Set(ids)];
   const found = await tx
@@ -91,7 +97,7 @@ async function holdWarehouses(hold: Hold, ids: readonly string[]): Promise<Map<s
     .orderBy(asc(warehouse.branchId), asc(warehouse.id));
   if (found.length !== wanted.length) fail(404, "Almacén no encontrado.");
   const names = new Map<string, string>();
-  for (const { id } of found) names.set(id, (await holdActiveWarehouse(hold, id)).name);
+  for (const { id } of found) names.set(id, (await holdActiveWarehouse(hold, id, { includeInactive })).name);
   return names;
 }
 
@@ -136,24 +142,20 @@ async function save(
   source: StockSource,
   entries: Entry[],
   balances: Awaited<ReturnType<typeof lockBalances>>,
-  onShortage?: (entry: Entry, before: Decimal) => Promise<void>,
+  onShortage?: (entry: Entry, before: Decimal, wanted: Decimal) => Promise<void>,
 ): Promise<StockResult> {
-  const changed = new Map<string, { quantity: Decimal; sequence: number; wentOut: boolean; entry: Entry }>();
+  const changed = new Map<string, { before: Decimal; quantity: Decimal; sequence: number; entry: Entry }>();
   const values: (typeof stockMovement.$inferInsert)[] = [];
+  const occurredAt = source.occurredAt ?? new Date();
   for (const entry of entries) {
     const key = keyOf(entry);
     const saved = balances.get(key);
     if (!saved) throw new Error("A stock balance was not locked");
-    const current = changed.get(key) ?? {
-      quantity: decimal(saved.quantity),
-      sequence: saved.lastSequence,
-      wentOut: false,
-    };
+    const before = decimal(saved.quantity);
+    const current = changed.get(key) ?? { quantity: before, sequence: saved.lastSequence };
     const quantity = current.quantity.plus(entry.quantity);
-    const wentOut = entry.quantity.lt("0");
-    if (wentOut && quantity.lt("0")) await onShortage?.(entry, current.quantity);
     const sequence = current.sequence + 1;
-    changed.set(key, { quantity, sequence, wentOut: current.wentOut || wentOut, entry });
+    changed.set(key, { before, quantity, sequence, entry });
     values.push({
       ...entry,
       tenantId,
@@ -162,10 +164,13 @@ async function save(
       balance: toQuantity(quantity),
       sourceType: source.type,
       sourceId: source.id,
-      occurredAt: source.occurredAt ?? new Date(),
+      occurredAt,
       userId,
     });
   }
+  // What the whole document leaves, whatever the order of its lines.
+  const short = [...changed.values()].filter(({ before, quantity }) => quantity.lt("0") && quantity.lt(before));
+  for (const { entry, before, quantity } of short) await onShortage?.(entry, before, before.minus(quantity));
 
   const movements: StockMovementRow[] = [];
   for (const part of chunks(values)) {
@@ -187,26 +192,36 @@ async function save(
         set: { quantity: sql`excluded.quantity`, lastSequence: sql`excluded.last_sequence`, updatedAt: new Date() },
       });
   }
-  const shortages = [...changed.values()]
-    .filter(({ quantity, wentOut }) => wentOut && quantity.lt("0"))
-    .map(({ entry: { productId, warehouseId }, quantity }) => ({
-      productId,
-      warehouseId,
-      balance: toQuantity(quantity),
-    }));
+  const shortages = short.map(({ entry: { productId, warehouseId }, quantity }) => ({
+    productId,
+    warehouseId,
+    balance: toQuantity(quantity),
+  }));
   return { movements, shortages };
 }
 
 /** Without the zeros at the end: "3", "2.5". */
 const show = (value: Decimal) => value.toFixed();
 
-/** What the other warehouses of the company have, for the message to who cannot sell. */
+/** What the other warehouses have, also those of branches the seller cannot read: everyone may know where there is stock. */
 async function stockElsewhere({ tx, tenantId }: Hold, productId: string, warehouseId: string): Promise<Decimal> {
   const rows = await tx
-    .select({ id: stockBalance.warehouseId, quantity: stockBalance.quantity })
+    .select({ quantity: stockBalance.quantity })
     .from(stockBalance)
-    .where(and(eq(stockBalance.tenantId, tenantId), eq(stockBalance.productId, productId)));
-  return sum(rows.filter((row) => row.id !== warehouseId && !row.quantity.startsWith("-")).map((row) => row.quantity));
+    .innerJoin(warehouse, and(eq(warehouse.tenantId, tenantId), eq(warehouse.id, stockBalance.warehouseId)))
+    .innerJoin(branch, and(eq(branch.tenantId, tenantId), eq(branch.id, warehouse.branchId)))
+    .where(
+      and(
+        eq(stockBalance.tenantId, tenantId),
+        eq(stockBalance.productId, productId),
+        ne(stockBalance.warehouseId, warehouseId),
+        gt(stockBalance.quantity, "0"),
+        // Nothing leaves a closed one.
+        eq(warehouse.active, true),
+        eq(branch.active, true),
+      ),
+    );
+  return sum(rows.map((row) => row.quantity));
 }
 
 /**
@@ -217,27 +232,38 @@ async function stockElsewhere({ tx, tenantId }: Hold, productId: string, warehou
  *
  * Going below zero gives a warning in `shortages`, or a 409 if the company does not allow it. Pass
  * `alreadyHappened` for goods that left before the ERP knew, such as a sale of the register: those are
- * always recorded, whatever happened to the product since then.
+ * always recorded, even if the product, the warehouse or its branch was deactivated since then.
  */
 export async function moveStock(
   hold: Hold,
   source: StockSource,
-  lines: readonly StockLine[],
+  input: readonly StockLine[],
   { alreadyHappened = false }: { alreadyHappened?: boolean } = {},
 ): Promise<StockResult> {
-  if (lines.length === 0) return { movements: [], shortages: [] };
   const { tx, tenantId } = hold;
+  const lines = input
+    // Most lines of a count have no difference.
+    .filter(({ reason, quantity }) => reason !== "count" || !decimal(quantity).eq("0"))
+    // As Postgres gives them back.
+    .map((line) => ({
+      ...line,
+      productId: line.productId.toLowerCase(),
+      warehouseId: line.warehouseId.toLowerCase(),
+    }));
+  if (lines.length === 0) return { movements: [], shortages: [] };
   const products = await holdProducts(
     tx,
     tenantId,
     lines.map((line) => line.productId),
-    { includeInactive: alreadyHappened },
+    // Refused below, where it says why each one moves.
+    { includeInactive: true },
   );
   const warehouses = await holdWarehouses(
     hold,
     lines.map((line) => line.warehouseId),
+    alreadyHappened,
   );
-  const balances = await lockBalances(hold, [...lines]);
+  const balances = await lockBalances(hold, lines);
   const [settings] = await tx
     .select({ allowed: company.allowNegativeStock })
     .from(company)
@@ -246,6 +272,11 @@ export async function moveStock(
   const entries = lines.map(({ line, productId, warehouseId, reason, quantity, unitCost }): Entry => {
     const row = products.get(productId);
     if (!row) throw new Error("A product was not held");
+    // What is left of a deactivated one can still be returned, transferred, adjusted and counted.
+    if (!alreadyHappened && (reason === "sale" || reason === "purchase")) {
+      if (row.deletedAt) fail(404, "Producto no encontrado.");
+      if (!row.active) fail(409, `El producto "${row.name}" está desactivado.`);
+    }
     const cost = unitCost === undefined ? row.lastCostPen : unitCost;
     return {
       productId,
@@ -258,12 +289,11 @@ export async function moveStock(
       unitSunatCode: row.unit.sunatCode,
     };
   });
-  return save(hold, source, entries, balances, async ({ productId, warehouseId, reason, quantity }, before) => {
+  return save(hold, source, entries, balances, async ({ productId, warehouseId, reason }, before, wanted) => {
     // A count says what there is.
     if (settings?.allowed || alreadyHappened || reason === "count") return;
     const elsewhere = await stockElsewhere(hold, productId, warehouseId);
-    const wanted = show(quantity.times("-1"));
-    const message = `No hay stock suficiente de "${products.get(productId)?.name}" en "${warehouses.get(warehouseId)}": hay ${show(before)} y necesitas ${wanted}.`;
+    const message = `No hay stock suficiente de "${products.get(productId)?.name}" en "${warehouses.get(warehouseId)}": hay ${show(before)} y necesitas ${show(wanted)}.`;
     fail(
       409,
       elsewhere.gt("0") ? `${message} En otros almacenes hay ${show(elsewhere)}: puedes pedir un traslado.` : message,
@@ -272,12 +302,13 @@ export async function moveStock(
 }
 
 /**
- * Undoes everything a document moved, when it is voided: the opposite movements, in the same warehouses
- * and with the same cost. Both stay. Lock the document first. It answers 409 the second time, and does
- * nothing for a document that moved no stock. It may leave stock below zero, which it says in
+ * Undoes what a document moved, when it is voided, or only some of its `lines`: the opposite movements, in
+ * the same warehouses and with the same cost. Both stay. Lock the document first. What was already undone
+ * is left alone, so a second void moves nothing: it is the document that refuses it. For `lines` already
+ * undone it answers 409. It knows nothing of returns made with another document: see "Stock" in the README. It may leave stock below zero, which it says in
  * `shortages`: a voided purchase that was already sold.
  */
-export async function reverseStock(hold: Hold, source: StockSource): Promise<StockResult> {
+export async function reverseStock(hold: Hold, source: StockSource, lines?: readonly string[]): Promise<StockResult> {
   const { tx, tenantId } = hold;
   const originals = await tx
     .select()
@@ -288,6 +319,7 @@ export async function reverseStock(hold: Hold, source: StockSource): Promise<Sto
         eq(stockMovement.sourceType, source.type),
         eq(stockMovement.sourceId, source.id),
         isNull(stockMovement.reversesId),
+        lines && inArray(stockMovement.sourceLine, [...lines]),
       ),
     )
     .orderBy(asc(stockMovement.productId), asc(stockMovement.warehouseId), asc(stockMovement.sequence));
@@ -301,10 +333,23 @@ export async function reverseStock(hold: Hold, source: StockSource): Promise<Sto
   await holdWarehouses(
     hold,
     originals.map((row) => row.warehouseId),
+    true,
   );
   const balances = await lockBalances(hold, originals);
-  // `stock_movement_reverses_idx` refuses the second time.
-  const entries = originals.map(
+  // Read after the locks: another request may have undone them while this one waited.
+  const undone: { id: string | null }[] = [];
+  for (const part of chunks(originals.map((row) => row.id))) {
+    undone.push(
+      ...(await tx
+        .select({ id: stockMovement.reversesId })
+        .from(stockMovement)
+        .where(and(eq(stockMovement.tenantId, tenantId), inArray(stockMovement.reversesId, part)))),
+    );
+  }
+  const done = new Set(undone.map((row) => row.id));
+  const pending = originals.filter((row) => !done.has(row.id));
+  if (lines && pending.length === 0) fail(409, ALREADY_REVERSED);
+  const entries = pending.map(
     ({ id, productId, warehouseId, reason, sourceLine, quantity, unitCost, unitName, unitSunatCode }): Entry => ({
       productId,
       warehouseId,

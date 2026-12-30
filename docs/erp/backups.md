@@ -134,14 +134,23 @@ point the ERP to it. The damaged one stays, to look for what the copy does not h
 
    It prints **when the copy started**. Everything after that moment is missing; write it down.
 
-5. Do what [After loading](#after-loading) says.
-6. **Open the ERP again**: update the Hyperdrive configuration to the new database
-   (`npx wrangler hyperdrive update <id> --caching-disabled --connection-string=…`, role `erp_app`), change the secret `ERP_DATABASE_URL_PRODUCTION`
-   (the deploy migrates that database), run **Deploy ERP** for the
-   production release, and update `ERP_BACKUP_DATABASE_URL`.
-7. Tell the users the time of the copy: what they typed only in the ERP after it must be typed again,
-   except the documents recovered in step 5.
-8. Delete `~/erp-restore`.
+5. Apply the migrations that the copy lacks, from the code of the release in production:
+
+   ```sh
+   ERP_DATABASE_URL_PRODUCTION='<the new one, owner role>' pnpm --filter @ticketya/erp-db db:migrate:production
+   ```
+
+6. Do what [After loading](#after-loading) says.
+7. **Open the ERP again.** Change `ERP_DATABASE_URL_PRODUCTION` and `ERP_BACKUP_DATABASE_URL` in GitHub to
+   the new database. Then point the API to it, with the role `erp_app`; users get in with this step:
+
+   ```sh
+   npx wrangler hyperdrive update <id> --caching-disabled --connection-string='<the new one, role erp_app>'
+   ```
+
+8. Tell the users the time of the copy: what they typed only in the ERP after it must be typed again,
+   except the documents recovered in step 6.
+9. Delete `~/erp-restore`.
 
 ### After loading
 

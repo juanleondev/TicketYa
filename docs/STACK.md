@@ -146,7 +146,7 @@ Money is stored as **integer céntimos** (PEN).
 - `sale_note_payment` — `payment_method_id`, amount, optional reference (e.g. Yape operation number).
 - `export_batch` — filters, R2 key, row counts, requested by.
 - `cash_movement` — UUIDv7 id, `store_id`, `register_id`, `user_id` (seller), `direction` (`in` | `out`), `reason` (`loan`, `expense`, `withdrawal`, `other_out` / `float`, `loan_repayment`, `other_in`), `amount` (positive céntimos), `counterparty`, `note`, `related_movement_id` (a repayment's loan), `status` (`active` | `voided`), `occurred_at` (device time), `received_at` (server time), void audit columns. Never edited.
-- `domain_event` — outbox of business events (`sale_note.issued`, `sale_note.voided`, `cash_movement.recorded`, `cash_movement.voided`, …), for the TicketYa ERP ([ERP.md](ERP.md)) and future webhooks.
+- `domain_event` — outbox of business events (`sale_note.issued`, `sale_note.voided`, `cash_movement.recorded`, `cash_movement.voided`, …), for the TicketYa ERP ([ERP.md](ERP.md)) and future webhooks. Sales and voids of a business with the ERP are delivered through a queue; its delivery columns record each event's attempts, errors and receipt.
 - `audit_log` — who did what, from which device.
 
 ### Numbering offline
