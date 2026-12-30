@@ -11,6 +11,7 @@ import { createProduct, deleteProduct, recordLastCosts, updateProduct } from "..
 import { movedBetween, moveStock, reverseStock, type StockLine, type StockSource } from "../src/services/stock";
 import { applyCount, saveCountLines, startCount } from "../src/services/stock-counts";
 import { checkStock } from "../src/services/stock-reads";
+import { receiveTransfer, sendTransfer } from "../src/services/stock-transfers";
 import { updateWarehouse } from "../src/services/warehouses";
 import { createTenant, useDb, writeAs } from "./helpers";
 
@@ -497,6 +498,33 @@ describe("goods that were already counted", () => {
     await as((w) => saveCountLines(w, id, { lines: [{ productId: b, quantity: "0" }] }));
     expect(await as((w) => applyCount(w, id))).toMatchObject({ counted: 1, different: 0 });
     await checkStock(db);
+  });
+
+  it("waits for a count that is being saved before receiving a transfer, and asks about it", async () => {
+    const { as, main, north, a, buy, left } = await setUp();
+    await buy("10");
+    const { transfer } = await as((w) =>
+      sendTransfer(w, {
+        fromWarehouseId: main.warehouseId,
+        toWarehouseId: north.warehouseId,
+        lines: [{ productId: a, quantity: "10" }],
+      }),
+    );
+    const { id } = await as((w) => startCount(w, { warehouseId: north.warehouseId, familyId: null, note: null }));
+    const [saved, finish] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const saving = as(async (w) => {
+      await saveCountLines(w, id, { lines: [{ productId: a, quantity: "10" }] });
+      saved.resolve();
+      await finish.promise;
+    });
+    await saved.promise;
+    const lines = transfer.lines.map((line) => ({ id: line.id, receivedQuantity: "10" }));
+    const receiving = as((w) => receiveTransfer(w, transfer.id, { lines })).catch((error: unknown) => error);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    finish.resolve();
+    await saving;
+    expect(await receiving).toMatchObject({ status: 409, details: { countedProducts: [{ id: a }] } });
+    expect(Number((await left(a, north.warehouseId)) ?? 0)).toBe(0);
   });
 
   it("asks about a day without its hour, and dates each product with the answer", async () => {

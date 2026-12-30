@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { CountedProducts } from "@ticketya/erp-api/schemas/fields";
 import type { Product } from "@ticketya/erp-api/schemas/products";
 import { type Purchase, supplierNumberSchema, supplierSeriesSchema } from "@ticketya/erp-api/schemas/purchases";
 import { toLimaDateString } from "@ticketya/shared";
@@ -15,12 +16,15 @@ import { Field, FormError, SaveButton, Section } from "@/components/form/fields"
 import { moveWithKeys } from "@/components/form/form-keys";
 import { useLeaveGuard } from "@/components/form/leave-guard";
 import { SearchInput } from "@/components/form/search-input";
-import { asksAboutCounts, CountedDialog } from "@/components/inventory/counted-dialog";
+import {
+  CountedProductsDialog,
+  countedProductsOf,
+  useFocusAfterFailure,
+} from "@/components/inventory/counted-products";
 import { placesQuery } from "@/components/inventory/places";
 import { PartyDialog } from "@/components/parties/party-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoney } from "@/lib/amounts";
@@ -43,6 +47,7 @@ import {
 } from "@/lib/purchase-form";
 import { DOCUMENT_TYPES, formatPurchase, IGV_LABELS, isDocumentText } from "@/lib/purchases";
 import { useSaveKey } from "@/lib/save-key";
+import { CONTROL, DATE, Text, Total, TotalField } from "./controls";
 import { ProductDialog } from "./product-dialog";
 import { canBuy, canBuyIn } from "./purchase-list";
 import { type Supplier, SupplierInput } from "./supplier-input";
@@ -128,8 +133,6 @@ export function EditPurchase({ id }: { id: string }) {
 type Request = NonNullable<ReturnType<typeof checkPurchase>["request"]>;
 
 const WRONG = "[aria-invalid=true], input:invalid";
-const CONTROL = "h-11 lg:h-9";
-const DATE = "w-full [&_input]:h-11 lg:[&_input]:h-9";
 
 function PurchaseForm({
   draft: latest,
@@ -160,7 +163,7 @@ function PurchaseForm({
     pendingAt: number | null;
   } | null>(null);
   /** The counts of stock that the API asked about, with what was sent. */
-  const [asking, setAsking] = useState<{ request: Request; question: string } | null>(null);
+  const [asking, setAsking] = useState<{ request: Request; counted: CountedProducts } | null>(null);
 
   // A draft stays in its branch, whatever one is chosen above.
   const branchId = draft?.branchId ?? branch?.id;
@@ -290,7 +293,12 @@ function PurchaseForm({
         router.replace(`/purchases/${purchase.id}`);
       },
       onError: (error) => {
-        if (asksAboutCounts(error)) return setAsking({ request, question: apiErrorMessage(error) });
+        const counted = countedProductsOf(error);
+        if (counted) {
+          // The day they are asked about: answered after midnight, an empty one would be another, without that count.
+          const receivedDate = request.receivedDate ?? toLimaDateString(new Date());
+          return setAsking({ request: { ...request, receivedDate }, counted });
+        }
         // Without an answer the question stays open: sending the same again never registers it twice.
         if ((apiErrorStatus(error) ?? 500) < 500) setAsking(null);
       },
@@ -300,12 +308,12 @@ function PurchaseForm({
   useEffect(() => {
     if (attempt) form.current?.querySelector<HTMLElement>(WRONG)?.focus();
   }, [attempt]);
-  // Locking the fields takes the focus away.
-  useEffect(() => {
+  useFocusAfterFailure(save.error, {
+    form,
     // The same button: Enter must not register what was going to be a draft.
-    const button = attempt?.draft ? "[data-draft]" : "[type=submit]";
-    if (save.isError) form.current?.querySelector<HTMLElement>(button)?.focus();
-  }, [save.isError, attempt]);
+    button: attempt?.draft ? "[data-draft]" : "[type=submit]",
+    asking: asking !== null,
+  });
 
   const control = (name: string) => ({
     id: name,
@@ -561,13 +569,17 @@ function PurchaseForm({
         />
       ) : null}
       {asking ? (
-        <CountedDialog
-          question={asking.question}
-          products={values.lines.map(({ product }) => product)}
-          pending={save.isPending}
-          error={asksAboutCounts(save.error) ? null : save.error}
-          onClose={() => setAsking(null)}
-          onAnswer={(countedProductIds) => send({ ...asking.request, countedProductIds })}
+        <CountedProductsDialog
+          counted={asking.counted}
+          question="¿Ya habían llegado cuando los contaron?"
+          pending={saving}
+          error={countedProductsOf(save.error) ? null : save.error}
+          submitLabel="Registrar"
+          onClose={() => {
+            setAsking(null);
+            save.reset();
+          }}
+          onAnswer={(answer) => send({ ...asking.request, ...answer })}
         />
       ) : null}
       {dialog?.kind === "product" ? (
@@ -783,10 +795,6 @@ const NewButton = ({ label, onClick }: { label: string; onClick: () => void }) =
   </Button>
 );
 
-const Text = ({ onText, ...props }: { onText: (text: string) => void } & ComponentProps<"input">) => (
-  <Input autoComplete="off" className={CONTROL} {...props} onChange={(event) => onText(event.target.value)} />
-);
-
 const Select = ({
   options,
   ...props
@@ -799,32 +807,3 @@ const Select = ({
     ))}
   </NativeSelect>
 );
-
-const Total = ({ label, children }: { label: string; children: string }) => (
-  <div className="flex justify-between gap-4">
-    <span>{label}</span>
-    <span className="tabular-nums">{children}</span>
-  </div>
-);
-
-function TotalField({
-  label,
-  name,
-  hint,
-  error,
-  children,
-}: Pick<ComponentProps<typeof Field>, "label" | "hint" | "error" | "children"> & { name: string }) {
-  return (
-    <div className="grid grid-cols-[1fr_9rem] items-center gap-x-4 gap-y-1">
-      <label htmlFor={name}>{label}</label>
-      {children}
-      {error ? (
-        <p id={`${name}-error`} role="alert" className="col-span-2 text-destructive text-xs">
-          {error}
-        </p>
-      ) : hint ? (
-        <p className="col-span-2 text-muted-foreground text-xs">{hint}</p>
-      ) : null}
-    </div>
-  );
-}

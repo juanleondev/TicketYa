@@ -163,6 +163,10 @@ describe("SUNAT", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-17T12:00:00Z") });
     try {
       expect(await sunatRateSource(send)()).toEqual({ date: "2026-03-16", buy: "3.446", sell: "3.453" });
+      // As it came on 2026-12-30.
+      vi.setSystemTime(new Date("2026-12-30T12:00:00Z"));
+      send.mockResolvedValueOnce(new Response("30/12/2026|3.5|3.506|\n"));
+      expect(await sunatRateSource(send)()).toEqual({ date: "2026-12-30", buy: "3.5", sell: "3.506" });
       // A day in the future, and a file that nobody updates.
       for (const now of ["2026-03-15T12:00:00Z", "2026-03-24T12:00:00Z"]) {
         vi.setSystemTime(new Date(now));

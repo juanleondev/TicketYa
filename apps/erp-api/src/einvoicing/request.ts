@@ -266,6 +266,8 @@ export const voidRequestSchema = z
             series: seriesSchema,
             number: numberSchema,
             customer: customerSchema.nullable(),
+            /** As in the boleta, also when it has no IGV: SUNAT refuses the notice without it. */
+            igvPercentage: percentageSchema,
             totals: totalsSchema.refine(addsUp, { path: ["total"], error: "Is not the sum of the other totals" }),
           }),
         )
