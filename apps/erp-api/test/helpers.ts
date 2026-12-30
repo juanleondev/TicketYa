@@ -15,6 +15,7 @@ export const env: Bindings = {
   ERP_APP_URL: "http://localhost:3001",
   TICKETYA_APP_URL: "http://localhost:3000",
   ERP_SERVICE_SECRET: "secret",
+  ERP_SECRETS_KEY: "bG9jYWwta2V5LW9ubHktZm9yLWRldmVsb3BtZW50LTE=",
   // The e2e specs use the real one; tests that need an answer replace a method.
   TICKETYA: {
     redeemCode: async () => null,
