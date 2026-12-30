@@ -43,11 +43,11 @@ export async function signIn(person: Person): Promise<void> {
 const TICKETYA_DB = "00000000-0000-0000-0000-000000000000";
 
 /**
- * Returns the answer as text. TicketYa has no endpoint for these, on purpose: they are done in its database, through the local
+ * Returns the rows. TicketYa has no endpoint for these, on purpose: they are done in its database, through the local
  * explorer of its own `wrangler dev`. Any other process that writes to the file, as
  * `wrangler d1 execute` does, makes the running Worker fail with SQLITE_BUSY from time to time.
  */
-export async function ticketyaSql(config: FullConfig, sql: string): Promise<string> {
+export async function ticketyaSql(config: FullConfig, sql: string): Promise<unknown[][]> {
   const url = `${config.metadata.ticketyaUrl}/cdn-cgi/local/explorer/api/d1/database/${TICKETYA_DB}/raw`;
   const response = await fetch(url, {
     method: "POST",
@@ -56,7 +56,7 @@ export async function ticketyaSql(config: FullConfig, sql: string): Promise<stri
   });
   const text = await response.text();
   if (!response.ok || JSON.parse(text).success !== true) throw new Error(`${response.status}: ${text}`);
-  return text;
+  return JSON.parse(text).result?.[0]?.results?.rows ?? [];
 }
 
 interface Fixtures {

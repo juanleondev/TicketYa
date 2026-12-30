@@ -22,6 +22,7 @@ export const ENTITIES: Record<string, string> = {
   product_group: "Grupo",
   brand: "Marca",
   receivable: "Cuenta por cobrar",
+  register_sale: "Venta de caja",
   sales_document: "Comprobante de venta",
   sunat_account: "Conexión con SUNAT",
   sunat_pause: "Pausa del envío a SUNAT",
@@ -46,6 +47,7 @@ const VERBS: Record<string, string> = {
   "stock_transfer.sent": "Envió",
   retried: "Reintentó el envío",
   resumed: "Reanudó",
+  settled: "Descontó el stock",
 };
 
 const FIELDS: Record<string, string> = {
@@ -145,6 +147,10 @@ const FIELDS: Record<string, string> = {
   taxed: "Gravado",
   exempt: "Exonerado",
   unaffected: "Inafecto",
+  storeName: "Nombre de la tienda",
+  pricesIncludeIgv: "Precios con IGV",
+  requestedDocument: "Comprobante pedido",
+  waitingReason: "Motivo de la espera",
   movesStock: "Mueve stock",
   fromWarehouseId: "Almacén de salida",
   toWarehouseId: "Almacén de llegada",
@@ -214,7 +220,12 @@ const VALUES: Record<string, Record<string, string>> = {
     draft: "Borrador",
     registered: "Registrada",
     void: "Anulada",
+    waiting: "En espera",
+    to_invoice: "Sin comprobante",
+    awaiting_sale: "Anulada antes de llegar",
   },
+  waitingReason: { no_branch: "Su tienda no está enlazada a una sucursal" },
+  requestedDocument: { factura: "Factura", boleta: "Boleta" },
 };
 
 /**
