@@ -62,7 +62,7 @@ test("lists the guides of the branch, and finds them by number or recipient", as
   await page.goto("/despatch-guides");
   await expect(row(page, "T001-1")).toContainText("Constructora Peñón S.A.");
   await expect(row(page, "T001-1")).toContainText("Venta");
-  await expect(row(page, "T001-1")).toContainText("Por enviar a SUNAT");
+  await expect(row(page, "T001-1")).toContainText(/Por enviar a SUNAT|Aceptado/);
   await expect(row(page, "T001-2").getByRole("link", { name: "F001-1" })).toBeVisible();
   await expect(row(page, "T002-1")).toHaveCount(0);
   const search = page.getByRole("searchbox");
@@ -74,7 +74,7 @@ test("lists the guides of the branch, and finds them by number or recipient", as
   await search.fill("nadie");
   await expect(page.getByText("No hay resultados")).toBeVisible();
   await page.getByRole("button", { name: "Quitar filtros" }).click();
-  await page.getByLabel("SUNAT").selectOption("Aceptado");
+  await page.getByLabel("SUNAT").selectOption("Rechazado");
   await expect(page.getByText("No hay resultados")).toBeVisible();
   await page.getByRole("button", { name: "Quitar filtros" }).click();
 
@@ -89,6 +89,12 @@ test("lists the guides of the branch, and finds them by number or recipient", as
 test("a guide with what travels, how, and the stock that left with it", async ({ page, tenant }) => {
   const { issue } = await setUp(tenant);
   await issue({ note: "Tocar el timbre" });
+  // As before SUNAT answers, however fast the one of the tests does it.
+  await page.route(/\/despatch-guides\/[0-9a-f-]{36}$/, async (route) => {
+    const response = await route.fetch();
+    const { guide } = await response.json();
+    await route.fulfill({ response, json: { guide: { ...guide, status: "pending" } } });
+  });
   await page.goto("/despatch-guides");
   await page.getByRole("link", { name: "T001-1" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Guía T001-1" })).toBeVisible();
