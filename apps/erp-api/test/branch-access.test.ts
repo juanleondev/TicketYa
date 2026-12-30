@@ -59,6 +59,7 @@ const UNCHECKED_SERVICES: Record<string, string> = {
   "sendable.ts": "only for the queue, which acts for the whole business",
   "users.ts": "gives the access",
   "warehouses.ts": "shared by the company, see above",
+  "stock-count-import.ts": "`lockOpenCount` checks the branch of the count before anything is read",
 };
 
 describe("no endpoint can forget the branch", () => {
