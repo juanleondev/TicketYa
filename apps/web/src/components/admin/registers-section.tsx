@@ -21,8 +21,9 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
 import { saveDeviceRegistration, useDeviceRegistration } from "@/lib/device";
-import { localDb } from "@/lib/local-db";
+
 import { DOCUMENT_CHOICES, documentLabel } from "@/lib/pos/document";
+import { describeUnsent, getUnsent } from "@/lib/pos/unsent";
 import { EmptyState, ErrorState, Field, LoadingRows, PageHeader, Spinner } from "./common";
 import { useErpDeliverySummary, useRegisters, useStores } from "./queries";
 
@@ -324,23 +325,9 @@ function ToggleRegisterDialog({ register, onClose }: { register: AdminRegister; 
 function ActivateDialog({ register, onClose }: { register: AdminRegister | null; onClose: () => void }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  // Unsent notes and cash movements of another register stay on this browser until that register is activated here again.
-  const otherRegisterPending = useLiveQuery(async () => {
-    const ofOtherRegister = (record: { registerId: string }) => record.registerId !== register?.id;
-    const [notes, movements] = await Promise.all([
-      localDb.saleNotes.where("syncStatus").equals("pending").filter(ofOtherRegister).count(),
-      localDb.cashMovements.where("syncStatus").equals("pending").filter(ofOtherRegister).count(),
-    ]);
-    return { notes, movements };
-  }, [register?.id]) ?? { notes: 0, movements: 0 };
-  const countOf = (count: number, one: string, many: string) =>
-    count === 0 ? null : count === 1 ? `1 ${one}` : `${count} ${many}`;
-  const otherRegisterUnsent = [
-    countOf(otherRegisterPending.notes, "nota", "notas"),
-    countOf(otherRegisterPending.movements, "movimiento de caja", "movimientos de caja"),
-  ]
-    .filter(Boolean)
-    .join(" y ");
+  // What another register has not sent stays on this browser until that register is activated here again.
+  const otherRegister = useLiveQuery(() => getUnsent((record) => record.registerId !== register?.id), [register?.id]);
+  const otherRegisterUnsent = otherRegister ? describeUnsent(otherRegister) : "";
 
   const activate = useMutation({
     mutationFn: async (target: AdminRegister) => {
@@ -378,8 +365,8 @@ function ActivateDialog({ register, onClose }: { register: AdminRegister | null;
         </DialogHeader>
         {otherRegisterUnsent ? (
           <p role="alert" className="rounded-lg bg-warning/15 p-3 text-sm text-warning">
-            Este navegador tiene {otherRegisterUnsent} sin enviar de otra caja. No se perderán: se enviarán cuando
-            vuelvas a activar esa caja en este navegador.
+            Este navegador tiene {otherRegisterUnsent} sin enviar de otra caja. Siguen guardados aquí: se enviarán
+            cuando vuelvas a activar esa caja en este navegador.
           </p>
         ) : null}
         <DialogFooter>

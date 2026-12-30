@@ -21,12 +21,15 @@ import {
   useBootstrap,
   useDeactivated,
   useOnline,
+  useOwnRejectedCount,
   useSyncScheduler,
   useSyncState,
-  useUnsentCounts,
+  useUnsent,
 } from "@/lib/pos/hooks";
 import { runSync } from "@/lib/pos/sync-engine";
+import { unsentTotal } from "@/lib/pos/unsent";
 import { cn } from "@/lib/utils";
+import { OtherRegisterNotice } from "./other-register-notice";
 import { PosSessionProvider, usePosSession } from "./pos-context";
 import { PrintProvider } from "./print-provider";
 import { ServiceWorkerRegistration } from "./service-worker";
@@ -224,7 +227,9 @@ function PosContent({ deactivated, children }: { deactivated: boolean; children:
 
 function DeactivatedScreen() {
   const { running, unauthorized } = useSyncState();
-  const unsent = useUnsentCounts();
+  const unsent = useUnsent();
+  const pending = unsent && unsentTotal(unsent);
+  const rejected = useOwnRejectedCount();
 
   return (
     <CenteredScreen>
@@ -233,20 +238,19 @@ function DeactivatedScreen() {
       </span>
       <div className="max-w-md space-y-2">
         <h1 className="font-semibold text-2xl">Esta caja está desactivada</h1>
-        {unsent && unsent.pending > 0 ? (
+        {pending ? (
           <p>
-            Por enviar: {unsent.pending}. Están guardados aquí y se enviarán{" "}
+            Por enviar: {pending}. Están guardados aquí y se enviarán{" "}
             {unauthorized
               ? "cuando un administrador vuelva a activar la caja en este equipo."
               : "cuando haya conexión."}
           </p>
         ) : null}
-        {unsent && unsent.rejected > 0 ? (
-          <p className="text-destructive">Rechazados: {unsent.rejected}. Revísalos en Historial y en Caja.</p>
+        {rejected ? (
+          <p className="text-destructive">Rechazados: {rejected}. Revísalos en Historial y en Caja.</p>
         ) : null}
-        {unsent && unsent.pending + unsent.rejected === 0 ? (
-          <p>Todas sus ventas y movimientos ya se enviaron.</p>
-        ) : null}
+        {pending === 0 && rejected === 0 ? <p>Todas sus ventas y movimientos ya se enviaron.</p> : null}
+        <OtherRegisterNotice className="text-left" />
         <p className="text-muted-foreground">
           {unauthorized
             ? "La caja se activó en otro equipo. Para usarla aquí, un administrador debe activarla de nuevo en este."
