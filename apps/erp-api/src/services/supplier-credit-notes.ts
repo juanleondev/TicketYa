@@ -181,7 +181,7 @@ export async function registerSupplierCreditNote(
       since: isSameDay ? registeredAt : start,
       until,
     },
-    input.countedProductIds,
+    input,
     leftOn && isSameDay ? registeredAt : leftOn,
   );
   const { shortages } = await moveStock(

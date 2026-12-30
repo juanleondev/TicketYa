@@ -250,12 +250,18 @@ test("a transfer on the road while its goods are counted", async ({ newClient })
   // On the shelf before anyone received it here. Two were lost on the way.
   const { id, lines } = await send();
   const second = await count(to.id, "8");
-  const arrived = { lines: [{ id: lines[0]?.id, receivedQuantity: "8" }], note: "Faltan 2" };
+  const arrived: Record<string, unknown> = { lines: [{ id: lines[0]?.id, receivedQuantity: "8" }], note: "Faltan 2" };
   const refused = await act(id, "receive", arrived);
   expect(await errorOf(refused)).toEqual(asks(second));
-  expect((await refused.json()).countedProducts).toEqual([
-    { id: nail.id, name: "Clavo", countNumber: second, countedAt: expect.any(String) },
+  const { countsSeen, countedProducts } = await refused.json();
+  expect(countedProducts).toEqual([
+    { id: nail.id, code: nail.code, name: "Clavo", countNumber: second, countedAt: expect.any(String) },
   ]);
+  // Counted again while they were asking: the answer was about the other count.
+  const third = await count(to.id, "8");
+  const late = await act(id, "receive", { ...arrived, countedProductIds: [], countsSeen });
+  expect(await errorOf(late)).toEqual(asks(third));
+  arrived.countsSeen = (await late.json()).countsSeen;
   expect((await act(id, "receive", { ...arrived, countedProductIds: [nail.id] })).status()).toBe(200);
   expect([await stock.balance(nail.id, from.id), await stock.balance(nail.id, to.id)]).toEqual(["90.0000", "8.0000"]);
 });

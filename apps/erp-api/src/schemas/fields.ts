@@ -38,14 +38,30 @@ export function changesOf<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {
 }
 
 /**
- * Goods that came in or went out at a moment nobody wrote down: the products whose last count at about that time already
- * included it, `[]` for none. Needed only when someone counted them, and without it the answer is 409, with them.
+ * For goods that came in or went out at a moment nobody wrote down. Needed only when someone counted them at about that
+ * time, and without it the answer is a 409 with `countedProductsSchema`.
  */
-export const countedProductIdsSchema = z.array(z.uuid().toLowerCase()).max(500).optional();
-/** Beside the `error` of that 409: what to ask, by the last count of each product. */
+export const countedAnswer = {
+  /** The products whose last count already included it, `[]` for none. */
+  countedProductIds: z.array(z.uuid().toLowerCase()).max(500).optional(),
+  /** The one of the 409 that asked. If there are other counts since then, it asks again. */
+  countsSeen: z.string().max(100).optional(),
+};
+export type CountedAnswer = z.infer<z.ZodObject<typeof countedAnswer>>;
+
+/** Beside the `error` of that 409: the last count of each product, to ask about it. */
 export const countedProductsSchema = z.object({
+  countsSeen: z.string(),
   countedProducts: z
-    .array(z.object({ id: z.uuid(), name: z.string(), countNumber: z.number().int(), countedAt: z.iso.datetime() }))
+    .array(
+      z.object({
+        id: z.uuid(),
+        code: z.string(),
+        name: z.string(),
+        countNumber: z.number().int(),
+        countedAt: z.iso.datetime(),
+      }),
+    )
     .min(1),
 });
-export type CountedProduct = z.infer<typeof countedProductsSchema>["countedProducts"][number];
+export type CountedProducts = z.infer<typeof countedProductsSchema>;

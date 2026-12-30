@@ -330,7 +330,10 @@ test("asks whether a count already saw what arrives or comes back", async ({ pag
   await page.getByRole("button", { name: "Confirmar lo que llegó" }).click();
   const dialog = page.getByRole("dialog", { name: "¿Ya había llegado cuando lo contaron?" });
   const confirm = dialog.getByRole("button", { name: "Confirmar lo que llegó" });
-  await dialog.getByRole("group", { name: "Clavo de acero" }).getByLabel("Sí, ya estaba").check();
+  const yes = dialog.getByRole("group", { name: "Clavo de acero" }).getByLabel("Sí, ya estaba");
+  await yes.check();
+  await yes.press("Enter");
+  await expect(dialog.getByRole("group", { name: "Tubo PVC" }).getByLabel("Sí, ya estaba")).toBeFocused();
   // Not without every answer.
   await confirm.click();
   await expect(dialog).toBeVisible();
@@ -349,7 +352,12 @@ test("asks whether a count already saw what arrives or comes back", async ({ pag
   await page.getByRole("button", { name: "Anular" }).click();
   await page.getByLabel("Motivo").fill("No salió");
   await page.getByRole("button", { name: "Anular traslado" }).click();
-  const back = page.getByRole("dialog", { name: "¿Ya estaba de vuelta cuando lo contaron?" });
+  const back = page.getByRole("dialog", { name: "¿Ya estaba en el almacén cuando lo contaron?" });
+  // Closing it gives back the reason that was typed.
+  await back.getByRole("button", { name: "Cancelar" }).click();
+  await expect(back).toHaveCount(0);
+  await expect(page.getByLabel("Motivo")).toHaveValue("No salió");
+  await page.getByRole("button", { name: "Anular traslado" }).click();
   await back.getByLabel("Sí, ya estaba").check();
   await back.getByRole("button", { name: "Anular traslado" }).click();
   await expect(page.getByText("Anulado", { exact: true })).toBeVisible();

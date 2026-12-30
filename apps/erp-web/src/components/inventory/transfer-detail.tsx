@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CountedProduct } from "@ticketya/erp-api/schemas/fields";
+import type { CountedProducts } from "@ticketya/erp-api/schemas/fields";
 import type {
   CancelTransferRequest,
   ReceiveTransferRequest,
@@ -220,13 +220,13 @@ function ReceiveForm({ transfer, here, onClose }: { transfer: Transfer; here: bo
   const noteError = attempts > 0 && differs && !note.trim() ? "Escribe qué pasó con lo que no coincide." : undefined;
 
   // What was sent, waiting for them to say whether a count already saw it.
-  const [asking, setAsking] = useState<{ json: ReceiveTransferRequest; products: CountedProduct[] } | null>(null);
+  const [asking, setAsking] = useState<{ json: ReceiveTransferRequest; counted: CountedProducts } | null>(null);
   const receive = useMutation({
     mutationFn: (json: ReceiveTransferRequest) =>
       parseResponse(api["stock-transfers"][":id"].receive.$post({ param: { id: transfer.id }, json }, keyOf(json))),
     onError: (error, json) => {
-      const products = countedProductsOf(error);
-      if (products) setAsking({ json, products });
+      const counted = countedProductsOf(error);
+      if (counted) setAsking({ json, counted });
     },
     // Also when it fails: someone else may have received it, or only the answer was lost.
     onSettled: () => refreshStock(client),
@@ -340,12 +340,13 @@ function ReceiveForm({ transfer, here, onClose }: { transfer: Transfer; here: bo
       </form>
       {asking ? (
         <CountedProductsDialog
-          products={asking.products}
+          key={asking.counted.countsSeen}
+          counted={asking.counted}
           question="¿Ya había llegado cuando lo contaron?"
           pending={receive.isPending || receive.isSuccess}
           error={countedProductsOf(receive.error) ? null : receive.error}
           submitLabel="Confirmar lo que llegó"
-          onAnswer={(countedProductIds) => receive.mutate({ ...asking.json, countedProductIds })}
+          onAnswer={(answer) => receive.mutate({ ...asking.json, ...answer }, { onSuccess: () => setAsking(null) })}
           onClose={() => {
             setAsking(null);
             receive.reset();
@@ -360,41 +361,46 @@ function CancelDialog({ transfer, onClose }: { transfer: Transfer; onClose: () =
   const { api } = useWorkspace();
   const client = useQueryClient();
   const keyOf = useSaveKey();
-  const [asking, setAsking] = useState<{ json: CancelTransferRequest; products: CountedProduct[] } | null>(null);
+  const [asking, setAsking] = useState<{ json: CancelTransferRequest; counted: CountedProducts } | null>(null);
   const cancel = useMutation({
     mutationFn: (json: CancelTransferRequest) =>
       parseResponse(api["stock-transfers"][":id"].cancel.$post({ param: { id: transfer.id }, json }, keyOf(json))),
     onError: (error, json) => {
-      const products = countedProductsOf(error);
-      if (products) setAsking({ json, products });
+      const counted = countedProductsOf(error);
+      if (counted) setAsking({ json, counted });
     },
     onSettled: () => refreshStock(client),
   });
-  if (asking) {
-    return (
-      <CountedProductsDialog
-        products={asking.products}
-        question="¿Ya estaba de vuelta cuando lo contaron?"
-        pending={cancel.isPending}
-        error={countedProductsOf(cancel.error) ? null : cancel.error}
-        submitLabel="Anular traslado"
-        onAnswer={(countedProductIds) => cancel.mutate({ ...asking.json, countedProductIds }, { onSuccess: onClose })}
-        onClose={onClose}
-      />
-    );
-  }
   return (
-    <FormDialog
-      title={`Anular el traslado N.º ${transfer.number}`}
-      description={`Los productos vuelven a ${describeEnd(transfer.from)}. Hazlo solo si no llegaron.`}
-      pending={cancel.isPending}
-      error={cancel.error}
-      onClose={onClose}
-      onSubmit={(data) => cancel.mutate({ reason: text(data, "reason") }, { onSuccess: onClose })}
-      submitLabel="Anular traslado"
-      destructive
-    >
-      <TextField name="reason" label="Motivo" required maxLength={500} />
-    </FormDialog>
+    <>
+      <FormDialog
+        title={`Anular el traslado N.º ${transfer.number}`}
+        description={`Los productos vuelven a ${describeEnd(transfer.from)}. Hazlo solo si no llegaron.`}
+        pending={cancel.isPending}
+        error={asking ? null : cancel.error}
+        onClose={onClose}
+        onSubmit={(data) => cancel.mutate({ reason: text(data, "reason") }, { onSuccess: onClose })}
+        submitLabel="Anular traslado"
+        destructive
+      >
+        <TextField name="reason" label="Motivo" required maxLength={500} />
+      </FormDialog>
+      {asking ? (
+        <CountedProductsDialog
+          key={asking.counted.countsSeen}
+          counted={asking.counted}
+          question="¿Ya estaba en el almacén cuando lo contaron?"
+          pending={cancel.isPending}
+          error={countedProductsOf(cancel.error) ? null : cancel.error}
+          submitLabel="Anular traslado"
+          destructive
+          onAnswer={(answer) => cancel.mutate({ ...asking.json, ...answer }, { onSuccess: onClose })}
+          onClose={() => {
+            setAsking(null);
+            cancel.reset();
+          }}
+        />
+      ) : null}
+    </>
   );
 }

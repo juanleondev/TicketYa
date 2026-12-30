@@ -280,7 +280,7 @@ export async function savePurchase(
   const { branchId } = await holdActiveWarehouse(w, input.warehouseId);
   const completed = input.draft ? undefined : await complete(w, input, products);
 
-  const { draft: _draft, lines: _lines, countedProductIds, ...fields } = input;
+  const { draft: _draft, lines: _lines, countedProductIds, countsSeen, ...fields } = input;
   const values = {
     ...fields,
     branchId,
@@ -339,7 +339,7 @@ export async function savePurchase(
     const occurredAt = await movedBetween(
       w,
       { warehouseId: row.warehouseId, productIds, since, until },
-      countedProductIds,
+      { countedProductIds, countsSeen },
       goodsMovedOn(receivedDate) ?? row.registeredAt ?? undefined,
     );
     await moveStock(

@@ -283,8 +283,10 @@ export async function receiveTransfer(w: Write, id: string, input: ReceiveTransf
   const hasDifferences = moves.length > lines.length;
   if (hasDifferences && !input.note) fail(400, "Llegó una cantidad distinta de la enviada: escribe qué pasó.");
 
-  const counted = { since: before.sentAt, warehouseId: before.toWarehouseId, productIds: productsOf(lines) };
-  const occurredAt = await movedBetween(w, counted, input.countedProductIds);
+  // Of what did not arrive, nothing enters: there is nothing to ask.
+  const arrived = lines.filter((line) => !decimal(received.get(line.id) ?? "0").eq("0"));
+  const counted = { since: before.sentAt, warehouseId: before.toWarehouseId, productIds: productsOf(arrived) };
+  const occurredAt = await movedBetween(w, counted, input);
   await moveStock(w, { type: "transfer", id, occurredAt }, moves);
   const receivedAt = new Date();
   const [row] = await tx
@@ -318,13 +320,13 @@ export async function receiveTransfer(w: Write, id: string, input: ReceiveTransf
 export async function cancelTransfer(
   w: Write,
   id: string,
-  { reason, countedProductIds }: CancelTransferRequest,
+  { reason, ...answer }: CancelTransferRequest,
 ): Promise<TransferDetail> {
   const { tx, tenantId, userId, branches, audit } = w;
   const { row: before, lines } = await lockSent(w, id);
   branches.assertCanWrite(before.fromBranchId);
   const counted = { since: before.sentAt, warehouseId: before.fromWarehouseId, productIds: productsOf(lines) };
-  await reverseStock(w, { type: "transfer", id, occurredAt: await movedBetween(w, counted, countedProductIds) });
+  await reverseStock(w, { type: "transfer", id, occurredAt: await movedBetween(w, counted, answer) });
   const cancelledAt = new Date();
   const [after] = await tx
     .update(stockTransfer)
