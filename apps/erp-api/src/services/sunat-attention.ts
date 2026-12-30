@@ -2,12 +2,14 @@ import { type Database, schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
 import { and, asc, desc, eq, exists, gte, inArray, isNotNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { lastGuideDay } from "../einvoicing/guiding";
 import type { Issue } from "../einvoicing/provider";
 import { VOID_DAYS } from "../einvoicing/voiding";
 import type { BranchAccess } from "../lib/branch-access";
 import {
   ATTENTION_REASONS,
   type AttentionDocument,
+  type AttentionGuide,
   type AttentionReason,
   type AttentionVoid,
   type SunatAttentionQuery,
@@ -17,14 +19,28 @@ import {
 } from "../schemas/sunat-attention";
 import type { Bindings } from "../types";
 import { attentionReason, lastDay, NORMAL_WAIT_MS, WATCHED_STATUSES } from "./sunat-deadlines";
-import { sendingState } from "./sunat-sending";
+import { guideSendingState, sendingState } from "./sunat-sending";
 
-const { auditLog, registerSale, salesDocument, salesVoid, sunatAnswer, sunatAttempt, UNRESOLVED_STATUSES } = schema;
+const {
+  auditLog,
+  despatchGuide,
+  registerSale,
+  salesDocument,
+  salesVoid,
+  sunatAnswer,
+  sunatAttempt,
+  UNRESOLVED_STATUSES,
+} = schema;
 
 const DAY_MS = 24 * 60 * 60_000;
 /** One that failed is news for this long: its document is valid, and nobody may want to do anything about it. */
 const FAILED_VOID_DAYS = 7;
 const MAX_VOIDS = 50;
+/** The same for a guide that will not be accepted: nothing marks that its goods went with another one. */
+const FAILED_GUIDE_DAYS = 7;
+/** Shorter than for documents, because the goods are waiting. SUNAT usually answers in seconds. */
+const GUIDE_WAIT_MS = 5 * 60_000;
+const MAX_GUIDES = 50;
 
 /**
  * Sales documents that SUNAT has not accepted and somebody has to know about, most urgent first.
@@ -71,7 +87,7 @@ export async function listSunatAttention(
       ),
   );
   const urgency = sql`array_position(array[${sql.raw(ATTENTION_REASONS.map((name) => `'${name}'`).join(", "))}], ${watched.reason})`;
-  const [sending, counted, rows, voids] = await Promise.all([
+  const [sending, counted, rows, voids, guides] = await Promise.all([
     sendingState(db, env, tenantId),
     db
       .with(watched)
@@ -88,6 +104,7 @@ export async function listSunatAttention(
       .limit(pageSize)
       .offset((page - 1) * pageSize),
     listVoids(db, tenantId, branches, branchId, now),
+    listGuides(db, env, tenantId, branches, branchId, now),
   ]);
   const of = (name: AttentionReason) => counted.find((row) => row.reason === name)?.documents ?? 0;
   const counts = Object.fromEntries(ATTENTION_REASONS.map((name) => [name, of(name)])) as Record<
@@ -111,6 +128,7 @@ export async function listSunatAttention(
       issues: issues.get(row.id) ?? [],
     })) as AttentionDocument[],
     ...voids,
+    guides,
   };
 }
 
@@ -218,6 +236,64 @@ async function listVoids(
   };
 }
 
+/** Those that nobody should wait for any more, and those that SUNAT takes too long to answer. */
+async function listGuides(
+  db: Database,
+  env: Bindings,
+  tenantId: string,
+  branches: BranchAccess,
+  branchId: string | undefined,
+  now: Date,
+): Promise<SunatAttentionResponse["guides"]> {
+  const stopped = and(
+    inArray(despatchGuide.status, ["needs_fix", "conflict", "rejected", "expired"]),
+    gte(despatchGuide.updatedAt, new Date(now.getTime() - FAILED_GUIDE_DAYS * DAY_MS)),
+  );
+  const silent = and(
+    inArray(despatchGuide.status, ["pending", "sending", "processing", "unknown"]),
+    lt(despatchGuide.issuedAt, new Date(now.getTime() - GUIDE_WAIT_MS)),
+  );
+  const [sending, rows] = await Promise.all([
+    guideSendingState(db, env, tenantId),
+    db
+      .select({
+        id: despatchGuide.id,
+        branchId: despatchGuide.branchId,
+        series: despatchGuide.series,
+        number: despatchGuide.number,
+        recipientName: despatchGuide.recipientName,
+        issueDate: despatchGuide.issueDate,
+        movesStock: despatchGuide.movesStock,
+        status: despatchGuide.status,
+        total: sql<number>`(count(*) over ())::int`,
+      })
+      .from(despatchGuide)
+      .where(
+        and(
+          eq(despatchGuide.tenantId, tenantId),
+          branches.where(despatchGuide.branchId, branchId),
+          or(stopped, silent),
+        ),
+      )
+      .orderBy(desc(despatchGuide.issuedAt), desc(despatchGuide.id))
+      .limit(MAX_GUIDES),
+  ]);
+  const issues = await lastIssues(
+    db,
+    tenantId,
+    "guideId",
+    rows.map(({ id }) => id),
+  );
+  return {
+    sending,
+    total: rows[0]?.total ?? 0,
+    first: rows.map(
+      ({ total: _total, ...row }) =>
+        ({ ...row, lastDay: lastGuideDay(row.issueDate), issues: issues.get(row.id) ?? [] }) as AttentionGuide,
+    ),
+  };
+}
+
 /** How many documents of each day SUNAT accepted, and what happened to the others. */
 export async function listSunatDays(
   db: Database,
@@ -282,7 +358,7 @@ async function findRegistered(db: Database, tenantId: string, ids: string[]): Pr
 async function lastIssues(
   db: Database,
   tenantId: string,
-  owner: "documentId" | "voidId",
+  owner: "documentId" | "voidId" | "guideId",
   ids: string[],
 ): Promise<Map<string, Issue[]>> {
   if (ids.length === 0) return new Map();

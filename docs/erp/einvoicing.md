@@ -258,10 +258,11 @@ What this asks of the code:
 > reason in `sunat_alert` (`services/sunat-alerts.ts`), after each answer and in every scheduled run. Nobody is told outside
 > the ERP yet: that is what a provider of emails would read.
 > The same screen has the voids that failed, need a fix or have waited for a day (`voids`). They are not in `sunat_alert` yet.
+> Nor are the guides that SUNAT did not accept, or has not accepted 5 minutes after they were issued (`guides`). One that is over leaves the list after 7 days.
 > Voids of facturas and boletas are built (`voiding.ts`), and accepted by the test service when sent by the adapter alone.
 > Closing by hand is built too, for a document (`services/close-document.ts`): it gives back the goods and the debt, and then the
 > sale can be issued again; and for a void (`services/close-void.ts`).
-> Still a design: closing a guide by hand and the alerts of guides, the document that replaces another without moving stock again (below), and checking
+> Still a design: closing a guide by hand, the document that replaces another without moving stock again (below), and checking
 > a closed one again during the 7 days after.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
@@ -442,7 +443,7 @@ A void follows the same steps with `getVoidStatus`. SUNAT answers voids and summ
   with a problem of the account pauses them too, and after resuming the file is sent again.
 - Guides pause and resume apart from the other documents.
 - **SUNAT's answer moves no stock.** The goods of a guide that was refused stay out until a person says what became of
-  them. That action is not built yet, nor the void of a guide, its alerts and the contingency guide.
+  them. That action is not built yet, nor the void of a guide and the contingency guide.
 
 ### Void or credit note? (D4, E6)
 

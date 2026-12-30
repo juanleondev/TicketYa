@@ -14,6 +14,7 @@ import { createParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
 import { createProduct } from "../src/services/products";
 import { issueSalesDocument } from "../src/services/sales-documents";
+import { listSunatAttention } from "../src/services/sunat-attention";
 import { saveSunatGuideAccount } from "../src/services/sunat-guide-account";
 import {
   dispatchJob,
@@ -28,7 +29,7 @@ import {
 } from "../src/services/sunat-sending";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
-const { auditLog, stockBalance, sunatAlert, sunatFile } = schema;
+const { auditLog, despatchGuide, stockBalance, sunatAlert, sunatFile } = schema;
 const db = useDb();
 const MINUTE = 60_000;
 
@@ -267,4 +268,59 @@ it("without a service of guides nothing leaves, and it waits", async () => {
   const staging = { ...env, ERP_ENV: "staging" as const };
   expect(await dispatchJob(db, staging, { tenantId, guideId })).toBeNull();
   expect(await sendingOf(guideId)).toMatchObject({ status: "pending", attempts: [], nextTryAt: expect.any(String) });
+});
+
+describe("the guides that need attention", () => {
+  const DAY = 24 * 60 * MINUTE;
+  const attention = async (tenantId: string, at = Date.now(), more = {}) =>
+    (
+      await listSunatAttention(
+        db,
+        { ...env, ...more },
+        tenantId,
+        systemBranches(),
+        { page: 1, pageSize: 50 },
+        new Date(at),
+      )
+    ).guides;
+
+  it("waits a few minutes for SUNAT, and forgets what is over in a week", async () => {
+    const { tenantId, issue } = await setUp();
+    const issuedAt = Date.now();
+    for (const status of despatchGuide.status.enumValues) {
+      await db
+        .update(despatchGuide)
+        .set({ status })
+        .where(eq(despatchGuide.id, await issue()));
+    }
+    const statuses = async (after: number) =>
+      (await attention(tenantId, issuedAt + after)).first.map(({ status }) => status).sort();
+    const over = ["conflict", "expired", "needs_fix", "rejected"];
+    const waiting = ["pending", "processing", "sending", "unknown"];
+    expect(await statuses(4 * MINUTE)).toEqual(over);
+    expect(await statuses(6 * MINUTE)).toEqual([...over, ...waiting].sort());
+    expect(await statuses(8 * DAY)).toEqual(waiting);
+  });
+
+  it("has the newest first, with the last reason SUNAT gave and its own last day", async () => {
+    const { tenantId, sunat, issue, follow } = await setUp();
+    sunat.next("rejected");
+    const old = await issue();
+    await follow(old);
+    const waiting = await issue();
+    const { total, first } = await attention(tenantId, Date.now() + 10 * MINUTE);
+    expect(total).toBe(2);
+    expect(first.map(({ id }) => id)).toEqual([waiting, old]);
+    expect(first[1]).toMatchObject({ status: "rejected", issues: [{ code: expect.any(String) }] });
+    expect(first[0]).toMatchObject({ issues: [], lastDay: toLimaDateString(new Date(Date.now() + DAY)) });
+  });
+
+  it("says apart whether the guides are being sent", async () => {
+    const { tenantId, sunat, issue, follow } = await setUp();
+    expect((await attention(tenantId)).sending).toBe("on");
+    expect((await attention(tenantId, Date.now(), { ERP_ENV: "staging" })).sending).toBe("not_ready");
+    sunat.next("account_blocked");
+    await follow(await issue(), 1);
+    expect((await attention(tenantId)).sending).toBe("paused");
+  });
 });

@@ -38,6 +38,7 @@ test("has what SUNAT rejected, with its reason, and not what it accepted", async
     documents: [],
     voidTotal: 0,
     voids: [],
+    guides: { sending: "on", total: 0, first: [] },
   });
   await issue("accepted");
   const id = await issue("rejected");
@@ -70,6 +71,7 @@ test("has what SUNAT rejected, with its reason, and not what it accepted", async
     ],
     voidTotal: 0,
     voids: [],
+    guides: { sending: "on", total: 0, first: [] },
   });
 });
 
