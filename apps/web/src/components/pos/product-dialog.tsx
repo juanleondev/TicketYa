@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import type { ProductCheck } from "@/lib/pos/live-search";
 import { useProductCheck } from "@/lib/pos/use-live-search";
 import { cn } from "@/lib/utils";
+import { BranchStockList } from "./branch-stock-list";
 import { ElsewhereList } from "./elsewhere-list";
 
 interface ProductDialogProps {
@@ -83,6 +84,7 @@ function ProductDetail({
         {doubtful ? "Agregar de todos modos" : "Agregar a la nota"}
       </Button>
 
+      {confirmed && check.otherBranches && <BranchStockList branches={check.otherBranches} />}
       {shared && <ElsewhereList productId={saved.id} online={online} />}
     </>
   );
@@ -100,6 +102,7 @@ function CheckStatus({
   onRetry: () => void;
 }) {
   const copy = copyAge ? `Este precio se guardó ${copyAge}.` : "Este es el precio guardado.";
+  const sourceStart = source.charAt(0).toUpperCase() + source.slice(1);
   let tone = "bg-warning/15";
   let icon: ReactNode = <TriangleAlert className="size-5 shrink-0 text-warning" aria-hidden />;
   let title: string;
@@ -111,22 +114,26 @@ function CheckStatus({
     title = `Confirmando en ${source}…`;
     detail = "Precio y stock de ahora mismo.";
   } else if (check.status === "confirmed") {
+    const byBranch = check.otherBranches !== undefined;
+    const now = byBranch ? `En tu sucursal, según ${source}.` : `Según ${source}, ahora mismo.`;
     if (check.stock !== null && check.stock <= 0) {
       tone = "bg-destructive/10";
       icon = <PackageX className="size-5 shrink-0 text-destructive" aria-hidden />;
       title = "Sin stock";
-      detail = `Según ${source}, ahora mismo.`;
+      detail = now;
     } else {
       tone = "bg-success/10";
       icon = <CircleCheck className="size-5 shrink-0 text-success" aria-hidden />;
       title = check.stock === null ? "Precio confirmado" : `En stock: ${check.stock.toLocaleString("es-PE")}`;
-      detail = check.stock === null ? `${source} no informa el stock.` : `Según ${source}, ahora mismo.`;
+      if (check.stock !== null) detail = now;
+      else if (byBranch) detail = "Esta tienda no tiene una sucursal activa en el ERP.";
+      else detail = `${sourceStart} no informa el stock.`;
     }
   } else if (check.status === "missing") {
     title = `Ya no aparece en ${source}`;
     detail = copy;
   } else if (check.status === "unpriced") {
-    title = `${source} no tiene su precio en soles`;
+    title = `${sourceStart} no tiene su precio en soles`;
     detail = copy;
   } else if (check.status === "offline") {
     icon = <CloudOff className="size-5 shrink-0 text-warning" aria-hidden />;
