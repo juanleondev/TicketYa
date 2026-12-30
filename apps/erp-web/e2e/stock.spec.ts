@@ -159,7 +159,12 @@ test.describe("kardex", () => {
     await shop.move(tube, shop.center.warehouseId, "purchase", "10");
     await shop.move(tube, shop.north.warehouseId, "sale", "3");
     const lines = [{ productId: tube, quantity: "2", unitPrice: "12.50" }];
-    await tenant.write("POST", "/api/v1/sales-documents", { branchId: shop.center.id, type: "boleta", lines });
+    await tenant.write("POST", "/api/v1/sales-documents", {
+      branchId: shop.center.id,
+      type: "boleta",
+      lines,
+      payment: { condition: "cash", payments: [{ method: "cash" }] },
+    });
     return { ...shop, tube };
   }
 

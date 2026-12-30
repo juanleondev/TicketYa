@@ -211,7 +211,12 @@ test.describe("movements", () => {
     const lines = [{ productId, quantity: "2", unitPrice: "12.50" }];
     for (const number of [1, 2]) {
       const response = await owner.post("/api/v1/sales-documents", {
-        data: { branchId: main.id, type: "boleta", lines },
+        data: {
+          branchId: main.id,
+          type: "boleta",
+          lines,
+          payment: { condition: "cash", payments: [{ method: "cash" }] },
+        },
         headers: { "Idempotency-Key": randomUUID() },
       });
       expect(response.status(), await response.text()).toBe(201);
