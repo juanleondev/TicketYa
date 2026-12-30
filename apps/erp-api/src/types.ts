@@ -1,0 +1,25 @@
+import type { Database } from "@ticketya/erp-db";
+import type { Session } from "./lib/session";
+
+/**
+ * Worker bindings. Declared explicitly so the web app can import `AppType` without the API's
+ * ambient types; `src/index.ts` asserts this stays in sync with `wrangler types`.
+ */
+export interface Bindings {
+  /** Postgres on Neon through Hyperdrive, with query caching disabled. */
+  ERP_DB: { connectionString: string };
+  ERP_ENV: string;
+  /** `on` accepts development sessions. Only given on the command line, see `lib/session.ts`. */
+  ERP_DEV_SESSIONS?: string;
+}
+
+export interface AppEnv {
+  Bindings: Bindings;
+  Variables: {
+    db: Database;
+    /** Set by `requireSession` on every `/api/v1` route. */
+    session: Session;
+    /** Tenant of the session: every query filters by it. */
+    tenantId: string;
+  };
+}

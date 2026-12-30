@@ -1,0 +1,7 @@
+{
+  "extends": "@ticketya/config/tsconfig.worker.json",
+  "compilerOptions": {
+    "types": ["./worker-configuration.d.ts", "node"]
+  },
+  "include": ["src", "test", "e2e", "scripts", "vitest.config.ts", "playwright.config.ts", "worker-configuration.d.ts"]
+}

@@ -6,19 +6,23 @@ exported to Excel and, eventually, sent to the customer's ERP.
 
 See [docs/STACK.md](docs/STACK.md) for the architecture and decisions.
 The MVP endpoint contract and code ownership live in
-[docs/mvp-contract.md](docs/mvp-contract.md).
+[docs/mvp-contract.md](docs/mvp-contract.md). The ERP that connects to it is
+described in [docs/ERP.md](docs/ERP.md).
 
 ## Repository layout
 
-| Path              | What it is                                                                                                                           |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `apps/web`        | Next.js app (admin panel + POS PWA) deployed to Workers with OpenNext. Proxies `/api/*` to the API Worker through a service binding. |
-| `apps/api`        | Hono API Worker: Better Auth, admin and POS routes, connector ingest, Queue consumer, Cron Triggers and Excel exports.               |
-| `apps/agent`      | Store-side agent that reads an on-premise SQL Server and pushes catalog changes. Compiled to a Windows `.exe` with Bun.              |
-| `packages/db`     | Drizzle schema for D1 and SQL migrations (including the FTS5 product index).                                                         |
-| `packages/shared` | Zod schemas, money helpers (integer céntimos), PIN hashing, IDs and the sync protocol.                                               |
-| `packages/search` | Text normalization shared by local (browser) and server search.                                                                      |
-| `packages/config` | Shared `tsconfig` bases.                                                                                                             |
+| Path                 | What it is                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/web`           | Next.js app (admin panel + POS PWA) deployed to Workers with OpenNext. Proxies `/api/*` to the API Worker through a service binding. |
+| `apps/api`           | Hono API Worker: Better Auth, admin and POS routes, connector ingest, Queue consumer, Cron Triggers and Excel exports.               |
+| `apps/agent`         | Store-side agent that reads an on-premise SQL Server and pushes catalog changes. Compiled to a Windows `.exe` with Bun.              |
+| `apps/erp-api`       | Hono API Worker of the ERP, on Postgres. See [its README](apps/erp-api/README.md).                                                   |
+| `packages/db`        | Drizzle schema for D1 and SQL migrations (including the FTS5 product index).                                                         |
+| `packages/shared`    | Zod schemas, money helpers (integer céntimos), PIN hashing, IDs and the sync protocol.                                               |
+| `packages/search`    | Text normalization shared by local (browser) and server search.                                                                      |
+| `packages/contracts` | Versioned messages between TicketYa and the ERP, with samples for the tests of both.                                                 |
+| `packages/erp-db`    | Postgres schema, migrations and seed of the ERP. See [its README](packages/erp-db/README.md).                                        |
+| `packages/config`    | Shared `tsconfig` bases.                                                                                                             |
 
 > **Next.js is pinned to `~16.4.6`.** Next 16.5 adds a dynamic `require()` of
 > `functions-config-manifest.json` that `@opennextjs/cloudflare` 1.20 does not
@@ -29,6 +33,8 @@ The MVP endpoint contract and code ownership live in
 
 - Node.js 22 (`.nvmrc`) with Corepack enabled (`corepack enable`), which provides the pinned pnpm version.
 - Bun, only to build the store agent.
+- Docker (or any Postgres 16 on `127.0.0.1:5432`), only for the ERP: `pnpm --filter @ticketya/erp-db db:up`.
+  `pnpm test` needs it running.
 - A Cloudflare account is **not** needed for local development: D1, R2, KV and
   Queues run in Miniflare. Workers AI and Vectorize are only bound in staging
   and production (see [Semantic search](#semantic-search)).
@@ -44,7 +50,7 @@ cp apps/api/.dev.vars.example apps/api/.dev.vars   # then set BETTER_AUTH_SECRET
 # Create the local D1 database and apply the migrations in packages/db/migrations
 pnpm --filter @ticketya/api db:migrate:local
 
-# Run the API (:8787) and the web app (:3000)
+# Run the API (:8787), the web app (:3000) and the ERP API (:8788)
 pnpm dev
 ```
 

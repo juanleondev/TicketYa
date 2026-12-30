@@ -1,0 +1,36 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ticketya-erp-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  // Development sessions need ERP_ENV "development" and ERP_DEV_SESSIONS, which only `pnpm dev`
+  // and the tests pass on the command line. Never add ERP_DEV_SESSIONS to this file.
+  "vars": { "ERP_ENV": "development" },
+  // Top-level config is used by `wrangler dev`, which connects straight to the local Postgres of
+  // packages/erp-db/compose.yaml. To use another one, set
+  // CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_ERP_DB in `.env` (see `.env.example`).
+  "hyperdrive": [
+    {
+      "binding": "ERP_DB",
+      "id": "00000000000000000000000000000000",
+      "localConnectionString": "postgres://erp:erp@127.0.0.1:5432/erp_dev"
+    }
+  ],
+  // Bindings are not inherited by environments: keep the blocks in sync.
+  // The placeholders are the ids that `wrangler hyperdrive create` prints (see the README). Always
+  // create the configuration with --caching-disabled: stock and numbering must never be stale.
+  "env": {
+    "staging": {
+      "name": "ticketya-erp-api-staging",
+      "vars": { "ERP_ENV": "staging" },
+      "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_STAGING_HYPERDRIVE_ID__" }]
+    },
+    "production": {
+      "name": "ticketya-erp-api",
+      "vars": { "ERP_ENV": "production" },
+      "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_PRODUCTION_HYPERDRIVE_ID__" }]
+    }
+  }
+}
