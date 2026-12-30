@@ -8,9 +8,11 @@ import {
   emptyGuide,
   type GuideDraft,
   type GuideLine,
+  guideOf,
   originOf,
   placesOf,
   type SavedTransport,
+  withLeft,
 } from "./guide-form";
 
 const TODAY = "2026-12-30";
@@ -175,4 +177,42 @@ it("sells only to customers, and sends anything else to anyone", () => {
   expect(
     check(guide({ recipient: supplier, reason: "other", reasonText: "Para reparar", leaves: "no" })).errors,
   ).toEqual({});
+});
+
+it("takes from a factura what is left to send of it, and no more", () => {
+  const nail = {
+    productId: "p1",
+    code: "CLA",
+    description: "Clavo",
+    unitName: "Unidad",
+    quantity: "4.0000",
+    certain: "4.0000",
+  };
+  const bolt = { ...nail, productId: "p2", quantity: "1.5000", certain: "1.5000" };
+  // Whoever bought it receives it, customer or not today.
+  const buyer = { ...party("Av. Uno 1"), isCustomer: false };
+  const draft = { ...guideOf({ id: "d1" }, [nail, bolt], buyer, TODAY), carriage };
+  expect(check(draft).request).toMatchObject({
+    salesDocumentId: "d1",
+    reason: { kind: "sale", movesStock: false },
+    lines: [
+      { productId: "p1", description: "Clavo", quantity: "4" },
+      { productId: "p2", quantity: "1.5" },
+    ],
+  });
+  const asking = (quantity: string) =>
+    check({ ...draft, lines: draft.lines.map((line) => (line.key === "p2" ? { ...line, quantity } : line)) }).errors;
+  expect(asking("1")).toEqual({});
+  expect(asking("1.6")).toEqual({ "p2.quantity": "Quedan 1.5 por enviar." });
+  expect(Object.keys(asking("0"))).toEqual(["p2.quantity"]);
+
+  // Somebody else sent the bolts, and a part of the nails.
+  const lines = withLeft(draft.lines, [{ ...nail, quantity: "3.0000", certain: "3.0000" }]);
+  expect(check({ ...draft, lines }).errors).toEqual({
+    "p1.quantity": "Quedan 3 por enviar.",
+    "p2.quantity": "Quedan 0 por enviar.",
+  });
+  // What came back may have been sent before or not: they say how much is left.
+  const unknown = guideOf({ id: "d1" }, [{ ...nail, certain: "0.0000" }], buyer, TODAY);
+  expect(unknown.lines[0]?.quantity).toBe("");
 });
