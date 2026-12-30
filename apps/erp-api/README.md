@@ -26,6 +26,10 @@ curl localhost:8788/api/v1/company -H "x-erp-dev-session: $SESSION"
 Staging and production never accept it: it needs `ERP_ENV` "development" and a variable that only
 `pnpm dev` and the tests pass on the command line. Until A6, their `/api/v1` answers 401.
 
+The web app also sends `x-erp-acting-as`, the user and tenant its screen was opened with (`actingAs`
+in `src/lib/session.ts`). If the session is now another one, because of a sign-in in another tab, the
+answer is 409 and nothing is read or saved.
+
 ## Endpoints
 
 | Method | Path                            | Roles      | Notes                                                                                                          |
