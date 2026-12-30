@@ -63,6 +63,8 @@ const COLUMNS: Column<Row>[] = [
     ),
     excel: ({ method }) => METHODS[method],
     width: 18,
+    // With the branches, on a tablet the amount would be out of sight.
+    className: "min-w-24 whitespace-normal",
   },
   { header: "N.º de operación", excel: ({ reference }) => reference, width: 24 },
   {
