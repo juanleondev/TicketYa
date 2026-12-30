@@ -81,7 +81,7 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.     |
 | PUT    | `/api/v1/users/:userId/roles`   | owner      | Replaces roles and, if sent, `branches` (ids or `"all"`). No roles: no access. 404 before the company exists.  |
 
-Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role
+Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role,
 no role at all or a branch that is not theirs, 404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data, 503 TicketYa does not answer.
 
 ## Add an area
@@ -109,10 +109,11 @@ Every write goes through `write` (`src/lib/write.ts`):
 .post("/", requireRole("warehouse"), validate("json", schema), async (c) => {
   const body = await write(
     c,
-    async ({ tx, tenantId, audit }) => {
-      const before = await lockRow(tx, stock, tenantId, id);
-      // change it with `tx`
-      await audit({ action: "stock.adjusted", entity: "stock", entityId: id, before, after });
+    async (w) => {
+      // Of a branch; `lockRow(tx, table, tenantId, id)` for what the company shares.
+      const before = await lockBranchRow(w, stock, id);
+      // change it with `w.tx`
+      await w.audit({ action: "stock.adjusted", entity: "stock", entityId: id, before, after });
       return { stock: after };
     },
     { requireKey: true },
@@ -124,8 +125,8 @@ Every write goes through `write` (`src/lib/write.ts`):
 - It is **one transaction**: everything is saved, or nothing. It starts again after a deadlock, so
   only touch the database inside. Send messages after it returns. Call `write` once per request: a
   second call would find the key of the first one and do nothing.
-- **Lock before you change.** Read stock, balances and numbers with `lockRow` or `lockRows`, never
-  with a plain `select`.
+- **Lock before you change.** Read stock, balances and numbers with `lockRow`, `lockRows` or
+  `lockBranchRow`, never with a plain `select`.
 - **It fails without an audit row.**
 - **Before a soft delete**, call `isReferenced` (`src/lib/references.ts`) if the row must stay while
   others use it: foreign keys do not see soft deletes. Whoever adds a reference reads the parent
