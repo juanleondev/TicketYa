@@ -15,7 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/amounts";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
-import { documentNumber } from "@/lib/document-status";
+import { documentNumber, isInvalid } from "@/lib/document-status";
 import { DOC_TYPES } from "@/lib/parties";
 import {
   canSolve,
@@ -229,15 +229,8 @@ function WhatIsLeft({ sale }: { sale: RegisterSale }) {
         <p>Motivo: {sale.void.reason}</p>
         {sale.status === "void_pending" ? (
           <>
-            <p>
-              Su comprobante sigue siendo válido, así que su mercadería todavía no vuelve al stock. Vuelve sola cuando
-              SUNAT acepte su nota de crédito.
-            </p>
-            {sale.documentProblem ? (
-              <p className="font-medium">{sale.documentProblem.message}</p>
-            ) : (
-              <p>La nota de crédito se emite sola cuando SUNAT acepta el comprobante. No tienes que hacer nada.</p>
-            )}
+            <p>{describeOpenVoid(sale.document?.status)}</p>
+            {sale.documentProblem ? <p className="font-medium">{sale.documentProblem.message}</p> : null}
             {sale.documentProblem?.code === "other" ? <p>La volvemos a intentar varias veces al día.</p> : null}
           </>
         ) : null}
@@ -253,6 +246,16 @@ function WhatIsLeft({ sale }: { sale: RegisterSale }) {
     );
   }
   return notices.length > 0 ? notices : null;
+}
+
+/** Its goods are still out: what the void waits for. */
+function describeOpenVoid(status: NonNullable<RegisterSale["document"]>["status"] | undefined): string {
+  if (status === "accepted") {
+    return "Su comprobante sigue siendo válido en SUNAT. Su mercadería vuelve sola al stock cuando SUNAT acepte la nota de crédito o la anulación.";
+  }
+  if (status && isInvalid(status))
+    return "Su comprobante ya no es válido. Su mercadería vuelve sola al stock en un momento.";
+  return "SUNAT todavía no acepta su comprobante. Cuando lo acepte, su nota de crédito se emite sola, y después su mercadería vuelve al stock.";
 }
 
 function Retry({ sale }: { sale: RegisterSale }) {

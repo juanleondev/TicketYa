@@ -1,6 +1,6 @@
 import { createDb, type Database, schema } from "@ticketya/db";
 import { and, eq, gt, ne, or, sql } from "drizzle-orm";
-import { softDeleteMissingProducts, upsertProducts } from "../services/catalog";
+import { restoreProducts, softDeleteMissingProducts, upsertProducts } from "../services/catalog";
 import { markRunFailed } from "../services/connectors";
 import { embedPendingProducts, removeProductVectors } from "../services/semantic";
 import type { Bindings, IngestMessage } from "../types";
@@ -37,6 +37,7 @@ export async function processIngestMessage(env: Bindings, db: Database, message:
     await markRunFailed(db, tenantId, batch.runId, "El conector se pausó antes de terminar.");
     return;
   }
+  if (message.restore) return restoreSource(env, db, message);
 
   const seen = await db.query.syncRunBatch.findFirst({
     where: and(
@@ -96,14 +97,35 @@ async function isPaused(db: Database, tenantId: string, connectorId: string): Pr
  * Soft-deletes the products of the sources that were replaced. Only now that the new one is complete:
  * registers always have something to sell. Every full run does it, so a failure is repaired by the next.
  */
-async function removeReplacedProducts(env: Bindings, db: Database, tenantId: string, runId: string): Promise<void> {
+async function removeReplacedProducts(env: Bindings, db: Database, tenantId: string, runId: string): Promise<number> {
   const paused = await db
     .select({ id: connector.id })
     .from(connector)
     .where(and(eq(connector.tenantId, tenantId), eq(connector.status, "paused")));
+  let removed = 0;
   for (const { id } of paused) {
-    await removeProductVectors(env, await softDeleteMissingProducts(db, tenantId, id, runId));
+    const deleted = await softDeleteMissingProducts(db, tenantId, id, runId);
+    await removeProductVectors(env, deleted);
+    removed += deleted.length;
   }
+  return removed;
+}
+
+/**
+ * The owner went back to an agent. Nobody can ask an agent for a full copy, and until its nightly one it only
+ * sends what changes, so its products return from what was kept. If there is nothing to return to, the replaced
+ * ones stay until its first full copy. A retry finishes what an attempt left halfway.
+ */
+async function restoreSource(env: Bindings, db: Database, { tenantId, connectorId, batch }: IngestMessage) {
+  const restored = await restoreProducts(db, tenantId, connectorId);
+  const deleted = restored === null ? 0 : await removeReplacedProducts(env, db, tenantId, batch.runId);
+  await db
+    .update(syncRun)
+    .set({ status: "succeeded", upserted: restored ?? 0, deleted, error: null, finishedAt: new Date() })
+    .where(and(eq(syncRun.tenantId, tenantId), eq(syncRun.id, batch.runId)));
+  await embedPendingProducts(env, db, tenantId, Math.max(100, restored ?? 0)).catch((error) =>
+    console.error("Embedding pending products failed", { tenantId, error }),
+  );
 }
 
 async function finalizeRun(env: Bindings, db: Database, { tenantId, connectorId, batch, sync }: IngestMessage) {

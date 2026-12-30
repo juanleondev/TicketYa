@@ -394,6 +394,10 @@ export type SaveSusiiConnectorResponse = z.infer<typeof saveSusiiConnectorRespon
 export const connectErpResponseSchema = z.object({ connector: adminConnectorSchema });
 export type ConnectErpResponse = z.infer<typeof connectErpResponseSchema>;
 
+/** `POST /admin/connectors/:id/resume`: back to an agent that the ERP replaced. */
+export const resumeConnectorResponseSchema = z.object({ connector: adminConnectorSchema });
+export type ResumeConnectorResponse = z.infer<typeof resumeConnectorResponseSchema>;
+
 export const createConnectorResponseSchema = z.object({
   connector: adminConnectorSchema,
   /** `sqlserver_agent` only, shown once; only its SHA-256 hex hash is stored. */

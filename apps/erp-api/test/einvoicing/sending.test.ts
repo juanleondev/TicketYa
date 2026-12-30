@@ -151,7 +151,7 @@ describe("after a lookup", () => {
     expect(afterLookup(unknown, factura())).toEqual({ status: "unknown", next: "later" });
     expect(afterLookup(blocked, factura())).toEqual({ status: "unknown", next: "later" });
     expect(afterLookup(rejected, factura()).status).toBe("rejected");
-    expect(afterLookup({ kind: "voided" }, factura()).status).toBe("voided");
+    expect(afterLookup({ kind: "voided" }, factura()).status).toBe("conflict");
   });
 
   it("SUNAT said it has one and then does not show it", () => {

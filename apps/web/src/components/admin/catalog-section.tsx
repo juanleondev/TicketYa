@@ -74,6 +74,7 @@ function ConnectorsPanel() {
   const [agentToken, setAgentToken] = useState<string | null>(null);
   const [susiiOpen, setSusiiOpen] = useState(false);
   const [erpOpen, setErpOpen] = useState(false);
+  const [resuming, setResuming] = useState<AdminConnector | null>(null);
 
   const connectors = useQuery({
     queryKey: ["admin", "connectors"],
@@ -174,6 +175,8 @@ function ConnectorsPanel() {
                     {running || (sync.isPending && sync.variables === connector.id) ? <Spinner /> : null}
                     {running ? "Sincronizando…" : "Sincronizar ahora"}
                   </Button>
+                ) : connector.status === "paused" ? (
+                  <Button onClick={() => setResuming(connector)}>Volver a usar</Button>
                 ) : (
                   <p className="self-center text-muted-foreground text-sm">
                     El agente envía los cambios por su cuenta.
@@ -197,6 +200,13 @@ function ConnectorsPanel() {
         <SusiiDialog connector={susii ?? null} replacesErp={usesErp === true} onClose={() => setSusiiOpen(false)} />
       ) : null}
       {erpOpen ? <ErpDialog onClose={() => setErpOpen(false)} /> : null}
+      {resuming ? (
+        <ResumeAgentDialog
+          agent={resuming}
+          replaced={(connectors.data?.connectors ?? []).filter((c) => c.type === "rest_api" && c.status === "active")}
+          onClose={() => setResuming(null)}
+        />
+      ) : null}
       <RunsDialog connector={runsFor} onClose={() => setRunsFor(null)} />
       <CreateAgentDialog
         open={creating}
@@ -278,6 +288,71 @@ function ErpDialog({ onClose }: { onClose: () => void }) {
           <Button disabled={connect.isPending} onClick={() => connect.mutate()}>
             {connect.isPending ? <Spinner /> : null}
             {connect.isPending ? "Copiando productos…" : "Usar el ERP"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ResumeAgentDialog({
+  agent,
+  replaced,
+  onClose,
+}: {
+  agent: AdminConnector;
+  /** The sources that will stop. */
+  replaced: AdminConnector[];
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const resume = useMutation({
+    mutationFn: () => parseResponse(adminApi.api.v1.admin.connectors[":id"].resume.$post({ param: { id: agent.id } })),
+    onSuccess: () => {
+      toast.success(`Listo. Volviste a usar ${agent.name}.`);
+      onClose();
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "connectors"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "runs"] });
+    },
+  });
+
+  return (
+    <Dialog open onOpenChange={(open) => (open || resume.isPending ? undefined : onClose())}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Volver a usar {agent.name}</DialogTitle>
+          <DialogDescription>
+            {agent.lastSyncAt
+              ? `Las cajas venderán los productos que envió el agente, con sus precios del ${formatLimaDateTime(agent.lastSyncAt)}. Lo que cambió después llegará cuando el agente se conecte.`
+              : "Este agente todavía no ha enviado productos. Las cajas los tendrán cuando termine su primera copia."}
+          </DialogDescription>
+        </DialogHeader>
+        <ul className="grid list-disc gap-1 pl-5 text-sm">
+          {replaced.map(({ id, name, provider }) => (
+            <li key={id}>
+              Los productos {provider === ERP ? "del ERP" : `de ${name}`} dejarán de aparecer en las cajas
+              {agent.lastSyncAt ? "" : " en ese momento"}.
+              {provider === ERP
+                ? " En el ERP no se borra nada, pero lo que vendan las cajas ya no descontará su stock."
+                : null}
+            </li>
+          ))}
+          <li>Revisa que el agente esté encendido en la computadora de la tienda.</li>
+        </ul>
+        {resume.isError ? (
+          <p role="alert" className="text-destructive text-sm">
+            {apiErrorMessage(resume.error, "No se pudo volver a usar el agente.")}
+          </p>
+        ) : null}
+        <DialogFooter>
+          <Button variant="outline" disabled={resume.isPending} onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button disabled={resume.isPending} onClick={() => resume.mutate()}>
+            {resume.isPending ? <Spinner /> : null}
+            Volver a usar
           </Button>
         </DialogFooter>
       </DialogContent>
