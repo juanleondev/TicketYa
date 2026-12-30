@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { BrandedScreen } from "@/components/brand/branded-screen";
@@ -13,6 +14,7 @@ type Mode = "signin" | "signup";
 
 export function LoginForm() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const session = useSession();
   const [mode, setMode] = useState<Mode>("signin");
   const [name, setName] = useState("");
@@ -20,10 +22,18 @@ export function LoginForm() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [accepted, setAccepted] = useState(false);
 
+  // Right after signing out the closed session is still cached: going to /admin with it comes back
+  // here with an empty form, so wait until a check succeeds.
+  const signedIn = Boolean(session.data) && !session.isRefetching && !session.error;
   useEffect(() => {
-    if (session.data) router.replace("/admin");
-  }, [session.data, router]);
+    if (signedIn) router.replace("/admin");
+  }, [signedIn, router]);
+
+  // The credentials were right but the new session could not be loaded.
+  const openFailed = accepted && !session.isRefetching && Boolean(session.error);
+  const busy = pending || (accepted && !openFailed);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -33,6 +43,7 @@ export function LoginForm() {
       return;
     }
     setPending(true);
+    setAccepted(false);
     try {
       const result =
         mode === "signin"
@@ -46,8 +57,10 @@ export function LoginForm() {
         );
         return;
       }
-      // The admin layout sends first-time owners on to /onboarding.
-      router.replace("/admin");
+      // Whatever ended the previous session, its data must not reach this account. The effect above
+      // opens /admin once the check that follows the sign-in has loaded the new session.
+      queryClient.clear();
+      setAccepted(true);
     } catch {
       setError("No hay conexión con el servidor.");
     } finally {
@@ -104,18 +117,18 @@ export function LoginForm() {
                 className="h-11"
               />
             </Field>
-            {error ? (
+            {error || openFailed ? (
               <p role="alert" className="text-destructive text-sm">
-                {error}
+                {error ?? "No se pudo abrir el panel. Inténtalo de nuevo."}
               </p>
             ) : null}
             <Button
               type="submit"
               size="lg"
               className="h-11"
-              disabled={pending || !email || !password || (signingUp && !name.trim())}
+              disabled={busy || !email || !password || (signingUp && !name.trim())}
             >
-              {pending ? <Spinner /> : null}
+              {busy ? <Spinner /> : null}
               {signingUp ? "Crear cuenta" : "Ingresar"}
             </Button>
             <Button
