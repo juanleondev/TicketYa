@@ -74,7 +74,9 @@ export interface Sendable<Provider, Facts extends BaseFacts, Outcome extends Any
    * with the same status, so it must do things only once.
    */
   settled?(w: SystemWrite, on: Context<Provider, Facts>, status: string): Promise<void>;
-  /** For a kind with a login besides the one of `sunat_account`: whether the owner replaced it since `connect`. */
+  /**
+   * For a kind with a login besides the one of `sunat_account`: whether the owner replaced it since the run
+   * started. */
   loginChanged?(tx: Transaction, tenantId: string): Promise<boolean>;
 }
 

@@ -65,10 +65,20 @@ describe("first step", () => {
     expect(firstGuideStep(at(past))).toEqual({ do: "send" });
     expect(guideMayBeThere(past)).toBe(true);
   });
-  it("nor one that blames the login again after fixing it", () => {
+  it("but one asked for in the same second may still be known later", () => {
+    const early = { ...asked("not_found"), at: ago(10) };
+    expect(firstGuideStep(at([received(), early]))).toEqual({ do: "lookup" });
+  });
+  it("a login refused keeps the ticket, unless the ticket itself ended in that", () => {
     const blocked = asked("account_blocked");
-    expect(firstGuideStep(at([received(), blocked]))).toEqual({ do: "lookup" });
-    expect(firstGuideStep(at([received(), blocked, blocked]))).toEqual({ do: "send" });
+    expect(firstGuideStep(at([received(), blocked, blocked]))).toEqual({ do: "lookup" });
+    const ended = [received(), asked("account_blocked", { ended: true })];
+    expect(firstGuideStep(at(ended, { status: "pending" }))).toEqual({ do: "send" });
+    expect(guideMayBeThere(ended)).toBe(false);
+  });
+  it("a rejection whose answer came too late is asked for again, not sent", () => {
+    expect(firstGuideStep(at([received(), asked("rejected")]))).toEqual({ do: "lookup" });
+    expect(firstGuideStep(at([received(), asked("rejected", { accountProblem: true })]))).toEqual({ do: "send" });
   });
 });
 
@@ -90,7 +100,28 @@ describe("after each answer", () => {
       [],
       { status: "processing", next: "lookup" },
     ],
-    ["still in process", "lookup", { kind: "processing" }, [received()], { status: "processing", next: "later" }],
+    [
+      "still in process",
+      "lookup",
+      { kind: "processing" },
+      [received()],
+      { status: "processing", next: "later", fresh: true },
+    ],
+    [
+      "still in process, again",
+      "lookup",
+      { kind: "processing" },
+      [received(), asked("processing")],
+      { status: "processing", next: "later" },
+    ],
+    [
+      "the ticket ended with the account",
+      "lookup",
+      { kind: "account_blocked", ended: true, ...issues },
+      [received()],
+      { status: "pending", next: "stop", pause: true },
+    ],
+    ["too late to send it", "send", { kind: "late" }, [], { status: "expired", next: "stop" }],
     ["accepted", "lookup", accepted("ours"), [received()], { status: "accepted", next: "stop" }],
     ["accepted, but another file", "lookup", accepted("theirs"), [received()], { status: "conflict", next: "stop" }],
     ["somebody else has the number", "lookup", registered(), [received()], { status: "conflict", next: "stop" }],

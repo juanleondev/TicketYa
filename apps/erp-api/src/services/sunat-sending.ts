@@ -40,7 +40,7 @@ import {
 } from "./sendable";
 import { openSunatAccount } from "./sunat-account";
 import { recordAlerts } from "./sunat-alerts";
-import { openGuideCredentials } from "./sunat-guide-account";
+import { currentGuideAccountId, openGuideCredentials } from "./sunat-guide-account";
 
 const {
   company,
@@ -80,11 +80,13 @@ export async function dispatchJob(
 ): Promise<Date | null> {
   const { tenantId } = job;
   if ("guideId" in job) {
+    // Before opening them, as in `dispatch`.
+    const credentialsId = await currentGuideAccountId(db, tenantId);
     const guides = await openGuideCredentials(db, env, tenantId);
     const kind = despatchGuides(
       (_, account, store) =>
         guideProvider ?? createGuideProvider(env, account && guides && { ...account, guides }, store),
-      guides?.id ?? null,
+      credentialsId,
     );
     return dispatch(db, env, kind, { tenantId, id: job.guideId }, options);
   }
@@ -183,7 +185,7 @@ function take<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
       await auditStatus(tx, run, row.status, status);
     }
     const facts = await kind.load(tx, tenantId, id);
-    if (run.accountId !== (await currentAccountId(tx, tenantId))) {
+    if (run.accountId !== (await currentAccountId(tx, tenantId)) || (await kind.loginChanged?.(tx, tenantId))) {
       // The owner has just saved another one: start again with the new one.
       await update(tx, run, { status, sendNextAt: now });
       return { retryAt: now };
@@ -344,12 +346,13 @@ function settle<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
       return { next };
     }
 
-    const retryAt = next === "later" ? nextTry(now, row.sendTries) : null;
+    const tries = decision.fresh ? 0 : row.sendTries;
+    const retryAt = next === "later" ? nextTry(now, tries) : null;
     await update(tx, run, {
       status,
       // One that is paused waits for a person, but it must still be found when the sending resumes.
       sendNextAt: retryAt ?? (isWaiting(status) ? now : null),
-      sendTries: retryAt ? row.sendTries + 1 : 0,
+      sendTries: retryAt ? tries + 1 : 0,
     });
     const audit = (entry: AuditEntry) => recordAudit(tx, { tenantId, userId: null }, entry);
     await kind.settled?.({ tx, tenantId, userId: null, branches: systemBranches(), audit }, on, status);
@@ -453,14 +456,14 @@ export const attemptsOf = (db: Reader, { kind, tenantId, id }: Target) =>
     .where(and(eq(sunatAttempt.tenantId, tenantId), eq(sunatAttempt[kind.owner], id)))
     .orderBy(asc(sunatAttempt.id));
 
-type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "accountProblem" | "what" | "ticket">> & {
+type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "accountProblem" | "what" | "ended" | "ticket">> & {
   issues?: Issue[];
   observations?: Issue[];
 };
 
 export function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAttempt[] {
   return attempts.map(({ kind, at, outcome, detail }) => {
-    const { retryable, invalid, accountProblem, what, ticket } = (detail ?? {}) as Detail;
+    const { retryable, invalid, accountProblem, what, ended, ticket } = (detail ?? {}) as Detail;
     return {
       kind,
       at,
@@ -469,6 +472,7 @@ export function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAt
       ...(invalid !== undefined && { invalid }),
       ...(accountProblem !== undefined && { accountProblem }),
       ...(what !== undefined && { what }),
+      ...(ended !== undefined && { ended }),
       ...(ticket !== undefined && { ticket }),
     };
   });

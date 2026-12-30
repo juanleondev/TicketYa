@@ -132,7 +132,8 @@ test.describe("issue", () => {
       },
     ]);
     const { entries } = await (await owner.get("/api/v1/audit-log?entity=despatch_guide")).json();
-    expect(entries).toMatchObject([{ action: "despatch_guide.created", entityId: saved.id }]);
+    // What SUNAT answers is saved after it.
+    expect(entries.at(-1)).toMatchObject({ action: "despatch_guide.created", entityId: saved.id });
     // Its recipient cannot be deleted any more.
     expect((await owner.delete(`/api/v1/parties/${business.id}`)).status()).toBe(409);
   });

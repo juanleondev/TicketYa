@@ -25,8 +25,8 @@ export const DESPATCH_GUIDE: Kind = {
 type On = Context<GuideProvider, BaseFacts & { saved: SavedGuide }>;
 
 /**
- * Sender's guides. Their rules are in `einvoicing/guiding.ts`. `credentialsId`: the ones with which `connect` opens
- * SUNAT's service of guides. Accepting or refusing one moves no stock: a person says what became of the goods.
+ * Sender's guides. Their rules are in `einvoicing/guiding.ts`. `credentialsId`: the ones that were saved when
+ * the run started, even if they cannot be used. Accepting or refusing one moves no stock: a person says what became of the goods.
  */
 export function despatchGuides(
   connect: Sendable<GuideProvider, On["facts"], GuideOutcome>["connect"],
@@ -46,8 +46,7 @@ export function despatchGuides(
       const lastDay = lastGuideDay(facts.saved.guide.issueDate);
       // One that may have arrived goes again whatever the day: SUNAT says what it did with the first.
       if (toLimaDateString(progress.now) > lastDay && !guideMayBeThere(progress.past)) {
-        const message = "Ya pasó el plazo para enviar esta guía a SUNAT";
-        return { kind: "not_reported", retryable: false, issues: [{ code: "LATE", message }] };
+        return { kind: "late" };
       }
       const outcome = await provider.send(payload);
       return outcome.kind === "received" ? { kind: "processing", ticket: outcome.ticket } : outcome;

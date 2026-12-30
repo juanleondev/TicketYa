@@ -390,7 +390,7 @@ or a boleta: stock, number, document, lines and receivable in one transaction. `
 
 `issueDespatchGuide` (`src/services/despatch-guides.ts`) issues a sender's guide for a sale or another reason. It
 works like a sales document: a number, copies of everything it prints, born `pending`, never edited or deleted.
-**Nothing sends it yet.**
+The queue sends it, but only to the fake: the real SUNAT is still switched off.
 
 - **The goods leave the stock once.** A guide without a sales document takes them out, from the default warehouse of
   its branch. With `salesDocumentId` they already left with that factura or boleta, so the guide moves nothing, and all

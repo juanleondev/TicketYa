@@ -150,16 +150,13 @@ it("several workers at once send it only once", async () => {
 });
 
 describe("after its last day", () => {
-  it("is not sent", async () => {
+  it("is not sent, and another one can be issued", async () => {
     const { issue, follow, pass, sendingOf, as } = await setUp();
     const id = await issue();
     pass(2);
-    expect(await follow(id)).toEqual({ status: "needs_fix", calls: ["send:not_reported"] });
-    expect((await sendingOf(id)).attempts[0]?.issues).toEqual([
-      { code: "LATE", message: "Ya pasó el plazo para enviar esta guía a SUNAT" },
-    ]);
-    await as((w) => retryGuide(w, id));
-    expect((await follow(id)).status).toBe("needs_fix");
+    expect(await follow(id)).toEqual({ status: "expired", calls: ["send:late"] });
+    expect((await sendingOf(id)).nextTryAt).toBeNull();
+    await expect(as((w) => retryGuide(w, id))).rejects.toMatchObject({ status: 409 });
   });
   it("unless SUNAT may have it: only sending it again tells", async () => {
     const { sunat, issue, follow, pass } = await setUp();
@@ -218,6 +215,41 @@ describe("the pause of the guides", () => {
     pass(0.01);
     expect((await follow(id)).status).toBe("accepted");
   });
+});
+
+it("credentials saved while a worker was starting are used at once", async () => {
+  const { tenantId, as, issue } = await setUp();
+  const guideId = await issue();
+  let saved = false;
+  // The owner's save commits right after the worker found none.
+  const racing = new Proxy(db, {
+    get: (target, key) => {
+      const value = Reflect.get(target, key);
+      if (key !== "transaction") return typeof value === "function" ? value.bind(target) : value;
+      return async (...args: Parameters<typeof db.transaction>) => {
+        if (!saved) {
+          saved = true;
+          await as((w) => saveSunatGuideAccount(w, env, { clientId: "nuevo", clientSecret: "secreto" }));
+        }
+        return target.transaction(...args);
+      };
+    },
+  });
+  const now = new Date(Date.now() + MINUTE);
+  const production = { ...env, ERP_ENV: "production" } as typeof env;
+  expect(await dispatchJob(racing, production, { tenantId, guideId }, { now: () => now })).toEqual(now);
+});
+
+it("a ticket still in process is asked for soon, however long SUNAT was down before", async () => {
+  const { tenantId, sunat, issue, run, now, pass } = await setUp();
+  const guideId = await issue();
+  sunat.next("unavailable", "unavailable", "unavailable", "processing");
+  for (let n = 0; n < 3; n++) {
+    await run({ tenantId, guideId });
+    pass(0.1);
+  }
+  const at = await run({ tenantId, guideId });
+  expect((at?.getTime() ?? 0) - now().getTime()).toBe(MINUTE);
 });
 
 it("a guide whose message was lost is found, and new credentials wake all of them", async () => {

@@ -27,7 +27,10 @@ export const lastGuideDay = (issueDate: string) =>
 export type GuideOutcome =
   | Exclude<GuideSendOutcome, { kind: "received" }>
   | Exclude<GuideTicketOutcome, { kind: "processing" }>
-  | { kind: "processing"; ticket?: string };
+  | { kind: "processing"; ticket?: string }
+  /** It was not sent, because its last day had passed. */
+  | { kind: "late" };
+type GuideDecision = Omit<Decision, "status"> & { status: Decision["status"] | "expired" };
 
 export type GuideSituation = {
   status: WaitingStatus;
@@ -37,28 +40,34 @@ export type GuideSituation = {
   now: Date;
 };
 
-/** Of a ticket that has nothing more to say. */
-const ENDS = ["already_registered", "not_reported", "rejected"];
+const hadTime = (sentAt: Date, now: Date) => now.getTime() - sentAt.getTime() >= IN_FLIGHT_MS;
 
 /**
- * The same attempts, in the same places, where each send says what its ticket ended in. One that SUNAT does not know,
- * or that blames the login again after the owner fixed it, is no longer of use, but the guide may be there.
+ * After which the ticket is of no more use. One that says that the guide was accepted or rejected is asked for again, if
+ * its answer came when another worker already had the guide.
+ */
+const isOver = ({ outcome, ended, accountProblem }: PastAttempt) =>
+  outcome === "already_registered" ||
+  outcome === "not_reported" ||
+  (outcome === "account_blocked" && ended === true) ||
+  (outcome === "rejected" && accountProblem === true);
+
+/**
+ * The same attempts, in the same places, where each send says what its ticket ended in. If SUNAT does not know the
+ * ticket once it had the time to, the guide may still be there.
  */
 export function withTickets(past: PastAttempt[]): PastAttempt[] {
   const result = [...past];
   let sent = -1;
-  let blocked = 0;
   for (const [index, attempt] of past.entries()) {
     if (attempt.kind === "send") {
       sent = index;
-      blocked = 0;
       continue;
     }
     const send = past[sent];
-    if (!send?.ticket || attempt.outcome === null) continue;
-    if (attempt.outcome === "account_blocked") blocked++;
-    if (ENDS.includes(attempt.outcome)) result[sent] = { ...attempt, kind: "send", at: send.at };
-    else if (attempt.outcome === "not_found" || blocked > 1) {
+    if (!send?.ticket) continue;
+    if (isOver(attempt)) result[sent] = { ...attempt, kind: "send", at: send.at };
+    else if (attempt.outcome === "not_found" && hadTime(send.at, attempt.at)) {
       result[sent] = { kind: "send", at: send.at, outcome: "unknown" };
     }
   }
@@ -73,8 +82,6 @@ export const guideTicketOf = (past: PastAttempt[]) => sendsOf(past).at(-1)?.tick
 /** SUNAT may have it, or may still take it. */
 export const guideMayBeThere = (past: PastAttempt[]) => mayStillBeThere(sendsOf(past));
 
-const hadTime = (sentAt: Date, now: Date) => now.getTime() - sentAt.getTime() >= IN_FLIGHT_MS;
-
 export function firstGuideStep({ status, past, now }: GuideSituation): Step {
   const sent = sendsOf(past).at(-1);
   if (!sent || status === "pending") return { do: "send" };
@@ -87,7 +94,8 @@ export function firstGuideStep({ status, past, now }: GuideSituation): Step {
 export const needsNewGuideFile = ({ past }: GuideSituation, signedWithCurrentAccount: boolean) =>
   needsNewFile({ past: sendsOf(past), canLookUp: false }, signedWithCurrentAccount);
 
-export function afterGuide(step: "send" | "lookup", outcome: GuideOutcome, situation: GuideSituation): Decision {
+export function afterGuide(step: "send" | "lookup", outcome: GuideOutcome, situation: GuideSituation): GuideDecision {
+  if (outcome.kind === "late") return { status: "expired", next: "stop" };
   const { hashes, now } = situation;
   const sends = sendsOf(situation.past);
   const lookup = step === "lookup";
@@ -98,9 +106,14 @@ export function afterGuide(step: "send" | "lookup", outcome: GuideOutcome, situa
   }
   // The goods are waiting: often it has already decided.
   if (outcome.kind === "processing" && !lookup) return { status: "processing", next: "lookup" };
+  // The waits of sends that failed before are not for this one.
+  if (outcome.kind === "processing" && situation.past.at(-1)?.kind === "send") {
+    return { status: "processing", next: "later", fresh: true };
+  }
   // Nothing was learnt of the ticket. Its login is the one of the sends.
   if (lookup && outcome.kind === "unknown") return { status, next: "later" };
-  if (lookup && outcome.kind === "account_blocked") return { status, next: "stop", pause: true };
+  if (lookup && outcome.kind === "account_blocked" && !("ended" in outcome))
+    return { status, next: "stop", pause: true };
   // What a ticket says is of its own send, so only the ones before may have arrived too.
   const past = lookup ? sends.slice(0, -1) : sends;
   return afterSend(outcome as SendOutcome, { past, canLookUp: false, hashes });

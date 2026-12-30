@@ -30,6 +30,8 @@ export type PastAttempt = {
   what?: "document" | "notice";
   /** Of `rejected`: refused for the company or its certificate, not for the document. */
   accountProblem?: boolean;
+  /** Of `account_blocked`, when asking for a ticket: it is what the ticket ended in. */
+  ended?: boolean;
   /** With which to ask about it later, for what SUNAT does not answer at once. */
   ticket?: string;
 };
@@ -58,6 +60,8 @@ export type Decision = {
   status: SettledStatus | Exclude<WaitingStatus, "sending">;
   /** `send` and `lookup`: at once. `later`: try again after a while. `stop`: it is settled, or a person must act. */
   next: "send" | "lookup" | "later" | "stop";
+  /** The waits for the next tries start again from the shortest: this is about something new. */
+  fresh?: true;
   /** Stop the sending of the whole business: the next documents would fail too. */
   pause?: true;
 };
