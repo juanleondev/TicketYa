@@ -50,6 +50,13 @@
       "when": 1798606320090,
       "tag": "20261230045200_exchange_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798606615392,
+      "tag": "20261230045655_product_catalogs",
+      "breakpoints": true
     }
   ]
 }

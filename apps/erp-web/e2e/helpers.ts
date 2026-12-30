@@ -7,12 +7,12 @@ export const COMPANY = { ruc: "20999999991", legalName: "Ferretería Prueba S.A.
 
 const API = "http://127.0.0.1:8788";
 
-interface Tenant {
+export interface Tenant {
   id: string;
   /** Signs the browser in with those roles. */
   signIn: (...roles: Role[]) => Promise<void>;
-  /** Sends a write to the real API as the owner. */
-  write: (method: "POST" | "PATCH", path: string, data: unknown) => Promise<void>;
+  /** Sends a write to the real API as the owner, and gives back what it answers. */
+  write: <T>(method: "POST" | "PATCH" | "DELETE", path: string, data?: unknown) => Promise<T>;
   /** What the real API answers to the owner. */
   read: (path: string) => Promise<unknown>;
 }
@@ -30,6 +30,7 @@ export const test = base.extend<{ tenant: Tenant }>({
       write: async (method, path, data) => {
         const response = await request.fetch(`${API}${path}`, { method, data, headers });
         expect(response.ok()).toBe(true);
+        return response.status() === 204 ? undefined : response.json();
       },
       read: async (path) => {
         const response = await request.get(`${API}${path}`, { headers });

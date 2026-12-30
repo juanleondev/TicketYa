@@ -37,7 +37,7 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/health`                   | —          | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails). |
 | GET    | `/api/v1/me`                    | all        | The session: tenant, user and roles.                                                                           |
 | GET    | `/api/v1/company`               | all        | 404 before it is created.                                                                                      |
-| POST   | `/api/v1/company`               | owner      | 201, or 409 when it exists. Also creates its first branch, warehouse, series and IGV rate.                     |
+| POST   | `/api/v1/company`               | owner      | 201, or 409 when it exists. Also creates its first branch, warehouse, series, IGV rate and units.              |
 | PATCH  | `/api/v1/company`               | owner      | Partial. 409 to a new RUC once a document was issued.                                                          |
 | GET    | `/api/v1/company/logo`          | all        | The file. `company.logoId` changes with it.                                                                    |
 | PUT    | `/api/v1/company/logo`          | owner      | `{ contentType, data }`: PNG or JPEG in base64, 256 KB at most.                                                |
@@ -66,6 +66,10 @@ answer is 409 and nothing is read or saved.
 | PATCH  | `/api/v1/parties/:id`           | all        | Partial; the document changes with `document`. `isSupplier: true` makes a customer a supplier too.             |
 | DELETE | `/api/v1/parties/:id`           | accountant | Soft delete. 409 once it has operations.                                                                       |
 | POST   | `/api/v1/parties/:id/addresses` | all        | Needs `Idempotency-Key`. `PATCH` and `DELETE` on `/:addressId`.                                                |
+| GET    | `/api/v1/product-families`      | all        | Also `/product-groups` (filter `familyId`), `/brands` and `/units`. Not paged.                                 |
+| POST   | the same four                   | warehouse  | And accountant, as below. A group needs `familyId`; a unit, `sunatCode` (`SUNAT_UNITS`).                       |
+| PATCH  | the same, `/:id`                | warehouse  | Partial. A group never changes its family.                                                                     |
+| DELETE | the same, `/:id`                | warehouse  | Soft delete. 409 while something uses it.                                                                      |
 | GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.           |
 | POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                            |
 

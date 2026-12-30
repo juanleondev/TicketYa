@@ -21,12 +21,16 @@ import type { Column, ListQuery } from "@/lib/list";
 
 type Entry = AuditLogResponse["entries"][number];
 
-/** A deletion changes nothing else. Any other: saved again with the same data. */
+/** A deletion without data, like the logo's file. Any other: saved again with the same data. */
 const noChanges = ({ action }: Entry) => (action.endsWith(".deleted") ? "Se eliminó" : "Sin cambios");
 
 const summary = (entry: Entry) =>
-  describeChanges(entry.before, entry.after)
-    .map((change) => `${change.field}: ${entry.before === null ? "" : `${change.before} → `}${change.after}`)
+  describeChanges(entry)
+    .map(({ field, before, after }) => {
+      if (entry.action.endsWith(".deleted")) return `${field}: ${before}`;
+      if (entry.before === null || entry.action.endsWith(".restored")) return `${field}: ${after}`;
+      return `${field}: ${before} → ${after}`;
+    })
     .join("; ") || noChanges(entry);
 
 export function AuditLogList() {
@@ -83,7 +87,7 @@ export function AuditLogList() {
 
 function ChangesDialog({ entry, user }: { entry: Entry; user: string }) {
   const title = describeAction(entry.action, entry.entity);
-  const changes = describeChanges(entry.before, entry.after);
+  const changes = describeChanges(entry);
   return (
     <Dialog>
       <DialogTrigger render={<Button variant="outline" size="sm" />}>Ver</DialogTrigger>
