@@ -1,14 +1,16 @@
 import { expect, test } from "vitest";
-import { pickBranch } from "./branches";
+import { currentBranch } from "./branches";
 
-const branches = [
-  { id: "a", name: "Centro" },
-  { id: "b", name: "Norte" },
-];
+const centro = { id: "a", name: "Centro" };
+const norte = { id: "b", name: "Norte" };
 
-test("keeps the branch chosen before while it exists", () => {
-  expect(pickBranch(branches, "b")?.name).toBe("Norte");
-  expect(pickBranch(branches, "closed")?.name).toBe("Centro");
-  expect(pickBranch(branches, null)?.name).toBe("Centro");
-  expect(pickBranch([], "a")).toBeNull();
+test("never moves the user to another branch", () => {
+  expect(currentBranch([centro, norte], norte)).toEqual({ branch: norte, closedBranch: null });
+  expect(currentBranch([centro], norte)).toEqual({ branch: null, closedBranch: norte });
+  expect(currentBranch([], norte)).toEqual({ branch: null, closedBranch: norte });
+});
+
+test("starts in the first one, if there is any", () => {
+  expect(currentBranch([centro, norte], null)).toEqual({ branch: centro, closedBranch: null });
+  expect(currentBranch([], null)).toEqual({ branch: null, closedBranch: null });
 });

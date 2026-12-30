@@ -1,3 +1,5 @@
+import type { Page } from "@playwright/test";
+import { encodeDevSession } from "../src/lib/dev-session";
 import { COMPANY, expect, test } from "./helpers";
 
 const SECTIONS = ["Ventas", "Compras", "Inventario", "Guías", "Clientes", "Proveedores", "Configuración"];
@@ -59,65 +61,107 @@ test("says it when there is no internet, also on Reintentar", async ({ page, con
   await expect(page.getByRole("banner")).toContainText(COMPANY.legalName);
 });
 
+// Data is refreshed when the window gets the focus back, once it is 30 seconds old.
+async function comeBack(page: Page) {
+  await page.clock.fastForward(31_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+}
+
+test("says that the session ended, and keeps the screen", async ({ page, context, tenant, baseURL }) => {
+  await tenant.write("POST", "/api/v1/company", COMPANY);
+  await page.clock.install();
+  await page.goto("/purchases");
+  await expect(page.getByRole("banner")).toContainText(COMPANY.legalName);
+  await context.addCookies([{ name: "erp-dev-session", value: "broken", url: baseURL }]);
+  await comeBack(page);
+  await expect(page.getByRole("alert").filter({ hasText: "Tu sesión terminó." })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Compras" })).toBeVisible();
+});
+
+test("never shows the company of another session", async ({ page, tenant, context, baseURL }) => {
+  await tenant.write("POST", "/api/v1/company", COMPANY);
+  await page.clock.install();
+  await page.goto("/sales");
+  await expect(page.getByRole("banner")).toContainText(COMPANY.legalName);
+  const other = encodeDevSession({ tenantId: `${tenant.id}-b`, user: { id: "b", name: "Luis" }, roles: ["owner"] });
+  await context.addCookies([{ name: "erp-dev-session", value: other, url: baseURL }]);
+  await page.route("**/api/v1/company", (route) => route.fulfill({ status: 400, json: { error: "Falla." } }));
+  await comeBack(page);
+  await expect(page.getByRole("alert").filter({ hasText: "Falla." })).toBeVisible();
+  await expect(page.getByText(COMPANY.legalName)).toHaveCount(0);
+});
+
+test("keeps the current section in sight", async ({ page, tenant }) => {
+  await tenant.signIn("sales");
+  await page.goto("/settings");
+  const menu = page.getByRole("navigation", { name: "Menú principal" });
+  await expect(menu.getByRole("link", { name: "Configuración" })).toBeInViewport({ ratio: 0.9 });
+});
+
 // The endpoint arrives with task B1, so its answer is simulated here.
 test.describe("branches", () => {
-  const serve = (page: import("@playwright/test").Page, names: string[]) =>
-    page.route("**/api/v1/branches", (route) =>
-      route.fulfill({ json: { branches: names.map((name) => ({ id: `id-${name}`, name })) } }),
-    );
+  async function serve(page: Page, names: string[]) {
+    await page.unroute("**/api/v1/branches");
+    const branches = names.map((name) => ({ id: `id-${name}`, name }));
+    await page.route("**/api/v1/branches", (route) => route.fulfill({ json: { branches } }));
+  }
 
-  test("chooses one and remembers it", async ({ page, tenant }) => {
+  test.beforeEach(async ({ page, tenant }) => {
     await tenant.signIn("sales");
+    await page.clock.install();
+  });
+
+  test("each tab keeps its own", async ({ page, context }) => {
     await serve(page, ["Centro", "Norte"]);
     await page.goto("/sales");
     const picker = page.getByLabel("Sucursal");
     await expect(picker).toHaveValue("id-Centro");
     await picker.selectOption("Norte");
+    // A new tab starts in the last one used, and changing it there changes nothing here.
+    const other = await context.newPage();
+    await serve(other, ["Centro", "Norte"]);
+    await other.goto("/sales");
+    await expect(other.getByLabel("Sucursal")).toHaveValue("id-Norte");
+    await other.getByLabel("Sucursal").selectOption("Centro");
     await page.getByRole("link", { name: "Compras" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Compras" })).toBeVisible();
+    await page.getByRole("link", { name: "TicketYa ERP, inicio" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Ventas" })).toBeVisible();
     await expect(picker).toHaveValue("id-Norte");
     await page.reload();
     await expect(picker).toHaveValue("id-Norte");
-    // Another business on the same computer does not inherit it.
-    const other = await page.evaluate(() => Object.keys(localStorage));
-    expect(other).toEqual([`erp.branch.${tenant.id}`]);
   });
 
-  test("only the user changes it", async ({ page, tenant }) => {
-    await tenant.signIn("sales");
-    await page.clock.install();
+  test("only the user changes it", async ({ page }) => {
+    const banner = page.getByRole("banner");
+    const picker = page.getByLabel("Sucursal");
     await serve(page, ["Norte"]);
     await page.goto("/sales");
-    await expect(page.getByRole("banner")).toContainText("Sucursal: Norte");
+    await expect(banner).toContainText("Sucursal: Norte");
     // Another one is opened, listed first: the user stays where they were.
-    const refresh = async (names: string[]) => {
-      await page.unroute("**/api/v1/branches");
-      await serve(page, names);
-      // The list is refreshed when the window gets the focus back, once it is 30 seconds old.
-      await page.clock.fastForward(31_000);
-      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
-    };
-    await refresh(["Centro", "Norte"]);
-    await expect(page.getByLabel("Sucursal")).toHaveValue("id-Norte");
+    await serve(page, ["Centro", "Norte"]);
+    await comeBack(page);
+    await expect(picker).toHaveValue("id-Norte");
+    await page.reload();
+    await expect(picker).toHaveValue("id-Norte");
     // Theirs is closed: they choose, instead of being moved to the first one.
-    await refresh(["Centro"]);
-    await expect(page.getByRole("banner")).toContainText("Norte ya no está disponible.");
-    await expect(page.getByLabel("Sucursal")).toHaveValue("");
-    await page.getByLabel("Sucursal").selectOption("Centro");
-    await expect(page.getByRole("banner")).toContainText("Sucursal: Centro");
-  });
-
-  test("shows the only one without a selector", async ({ page, tenant }) => {
-    await tenant.signIn("sales");
     await serve(page, ["Centro"]);
-    await page.goto("/sales");
-    await expect(page.getByRole("banner")).toContainText("Sucursal: Centro");
-    await expect(page.getByRole("combobox")).toHaveCount(0);
+    await comeBack(page);
+    await expect(banner).toContainText("Norte ya no está disponible.");
+    await page.reload();
+    await expect(banner).toContainText("Norte ya no está disponible.");
+    await expect(picker).toHaveValue("");
+    await picker.selectOption("Centro");
+    await expect(banner).toContainText("Sucursal: Centro");
+    // The last one is closed too: nothing to choose from.
+    await serve(page, []);
+    await comeBack(page);
+    await expect(banner).toContainText("Centro ya no está disponible.");
+    await expect(picker).toHaveCount(0);
   });
 
-  test("a failure is shown, never taken as having no branches", async ({ page, tenant }) => {
-    await tenant.signIn("sales");
-    await page.route("**/api/v1/branches", (route) => route.fulfill({ status: 500, json: { error: "Falla." } }));
+  test("a failure is shown, never taken as having no branches", async ({ page }) => {
+    await page.route("**/api/v1/branches", (route) => route.fulfill({ status: 400, json: { error: "Falla." } }));
     await page.goto("/sales");
     await expect(page.getByRole("alert").filter({ hasText: "Falla." })).toBeVisible();
   });

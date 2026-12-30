@@ -3,7 +3,7 @@
 import { Building2Icon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { Logo } from "@/components/brand/logo";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
@@ -23,6 +23,7 @@ export function ErpShell({ children }: { children: ReactNode }) {
         <Sidebar />
         {/* `clip`, not `hidden`: the header stays sticky while wide tables scroll on their own. */}
         <div className="min-w-0 overflow-x-clip">
+          <SignedOutNotice />
           <WorkspaceBar />
           <main id="content" tabIndex={-1} className="p-4 outline-none md:p-6 lg:p-8">
             <div className="mx-auto max-w-7xl">{children}</div>
@@ -36,6 +37,12 @@ export function ErpShell({ children }: { children: ReactNode }) {
 function Sidebar() {
   const pathname = usePathname();
   const { session } = useWorkspace();
+  const nav = useRef<HTMLElement>(null);
+  // On tablets the menu scrolls sideways: keep the current section in sight.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it moves when the path changes.
+  useEffect(() => {
+    nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [pathname]);
   return (
     <aside className="border-b bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:border-r lg:border-b-0">
       <div className="flex items-center justify-between gap-3 px-4 py-3 lg:px-5 lg:pt-6 lg:pb-4">
@@ -48,6 +55,7 @@ function Sidebar() {
         <p className="truncate text-muted-foreground text-xs lg:hidden">{session.user.name}</p>
       </div>
       <nav
+        ref={nav}
         aria-label="Menú principal"
         className="flex gap-1 overflow-x-auto px-3 pb-2 lg:grid lg:gap-0.5 lg:overflow-visible lg:pb-0"
       >
@@ -71,6 +79,15 @@ function Sidebar() {
       </nav>
       <p className="mt-auto hidden truncate border-t p-4 text-muted-foreground text-xs lg:block">{session.user.name}</p>
     </aside>
+  );
+}
+
+function SignedOutNotice() {
+  if (!useWorkspace().signedOut) return null;
+  return (
+    <p role="alert" className="border-b bg-destructive/10 px-4 py-2 text-destructive text-sm md:px-6 lg:px-8">
+      Tu sesión terminó. Inicia sesión de nuevo para guardar tus cambios.
+    </p>
   );
 }
 
@@ -106,17 +123,26 @@ function BranchPicker() {
       </p>
     );
   }
+  const notice = closedBranch ? (
+    <p role="alert" className="text-sm text-warning">
+      {closedBranch.name} ya no está disponible.
+    </p>
+  ) : null;
+  if (branches.length === 0) return notice;
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
-      {closedBranch ? (
-        <p role="alert" className="text-warning">
-          {closedBranch.name} ya no está disponible.
-        </p>
-      ) : null}
+      {notice}
       <label htmlFor="branch" className="text-muted-foreground">
         Sucursal
       </label>
-      <NativeSelect id="branch" value={branch?.id ?? ""} onChange={(event) => selectBranch(event.target.value)}>
+      <NativeSelect
+        id="branch"
+        value={branch?.id ?? ""}
+        onChange={(event) => {
+          const selected = branches.find(({ id }) => id === event.target.value);
+          if (selected) selectBranch(selected);
+        }}
+      >
         {branch ? null : (
           <NativeSelectOption value="" disabled>
             Elige una
