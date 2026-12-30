@@ -67,8 +67,8 @@ export async function sendDocument(api: Api, { key, json }: SentDocument, again:
       { json },
       { headers: { "Idempotency-Key": key }, init: { signal: AbortSignal.timeout(30_000) } },
     );
-    const { status, headers } = response as Response;
-    notSaved = headers.get(NOT_SAVED_HEADER) === "true" || (!again && status >= 400 && status < 500);
+    const status: number = response.status;
+    notSaved = response.headers.get(NOT_SAVED_HEADER) === "true" || (!again && status >= 400 && status < 500);
     return { status: "issued", answer: await parseResponse(response) };
   } catch (error) {
     return { status: notSaved ? "refused" : "unknown", error };

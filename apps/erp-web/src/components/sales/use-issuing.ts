@@ -1,8 +1,9 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import type { IssueSalesDocumentResponse } from "@ticketya/erp-api/schemas/sales-documents";
-import { useCallback } from "react";
+import type { Session } from "@ticketya/erp-api/session";
+import { useSyncExternalStore } from "react";
 import { useWorkspace } from "@/components/shell/workspace";
 import { forgetSent, readUnconfirmed, rememberSent, type SentDocument, sendDocument } from "@/lib/issuing";
 import { type Draft, EMPTY_DRAFT } from "@/lib/sales-document";
@@ -18,35 +19,47 @@ interface Issuing {
   issued: { answer: IssueSalesDocumentResponse; branchName: string } | null;
 }
 
-const KEY = ["issuing"];
+/** One for each cache, and so for each session: nobody finds what someone else was writing. */
+const stores = new WeakMap<QueryClient, Store>();
+
+/** Not in the cache itself: it tells React a moment later, and a field that is typed in quickly would lose letters. */
+class Store {
+  private listeners = new Set<() => void>();
+  constructor(private state: Issuing) {}
+  read = () => this.state;
+  write = (changes: Partial<Issuing>) => {
+    this.state = { ...this.state, ...changes };
+    for (const listener of this.listeners) listener();
+  };
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+}
+
+function storeOf(client: QueryClient, session: Session): Store {
+  const existing = stores.get(client);
+  if (existing) return existing;
+  const store = new Store({
+    draft: EMPTY_DRAFT,
+    sending: null,
+    unconfirmed: readUnconfirmed(session),
+    refusal: null,
+    issued: null,
+  });
+  stores.set(client, store);
+  return store;
+}
 
 /**
- * The document being written and what happened to the last one that was sent. It lives in the cache and not in the
- * screen: going to another section and coming back loses nothing, nor hides an answer that arrived meanwhile.
+ * The document being written and what happened to the last one that was sent. It does not live in the screen: going to
+ * another section and coming back loses nothing, nor hides an answer that arrived meanwhile.
  */
 export function useIssuing() {
   const { api, session } = useWorkspace();
   const client = useQueryClient();
-  const { data } = useQuery<Issuing>({
-    queryKey: KEY,
-    queryFn: () => read(),
-    enabled: false,
-    initialData: () => ({
-      draft: EMPTY_DRAFT,
-      sending: null,
-      unconfirmed: readUnconfirmed(session),
-      refusal: null,
-      issued: null,
-    }),
-    gcTime: Number.POSITIVE_INFINITY,
-    // What the client keeps is not JSON of ours: errors too.
-    structuralSharing: false,
-  });
-  const read = useCallback(() => client.getQueryData<Issuing>(KEY) as Issuing, [client]);
-  const write = useCallback(
-    (changes: Partial<Issuing>) => client.setQueryData<Issuing>(KEY, { ...read(), ...changes }),
-    [client, read],
-  );
+  const { read, write, subscribe } = storeOf(client, session);
+  const state = useSyncExternalStore(subscribe, read, read);
 
   async function send(sent: SentDocument, again: boolean) {
     // Not the state of the screen: the second click of two arrives before it is drawn.
@@ -74,7 +87,7 @@ export function useIssuing() {
   }
 
   return {
-    ...data,
+    ...state,
     setDraft: (change: (draft: Draft) => Draft) => write({ draft: change(read().draft), refusal: null }),
     /** Issues a new document. Its key is its own: only `retry` repeats one. */
     issue: (sent: Omit<SentDocument, "key">) => {

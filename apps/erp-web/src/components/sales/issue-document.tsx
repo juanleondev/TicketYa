@@ -5,7 +5,7 @@ import { toLimaDateString } from "@ticketya/shared";
 import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
-import { FormDialog, FormError, Section } from "@/components/form/fields";
+import { Field, FormDialog, FormError, Section } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -156,9 +156,9 @@ function DraftForm({
         <Section title="Comprobante">
           <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
             <TypePicker value={draft.type} onChange={(type) => setDraft((current) => ({ ...current, type }))} />
-            <label className="grid gap-1.5 text-sm">
-              <span className="font-medium">Moneda</span>
+            <Field label="Moneda" htmlFor="currency">
               <NativeSelect
+                id="currency"
                 className="h-11 lg:h-9"
                 value={draft.currency}
                 onChange={(event) => {
@@ -172,7 +172,7 @@ function DraftForm({
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
-            </label>
+            </Field>
             {dollars ? <ExchangeRate query={exchange} /> : null}
           </div>
         </Section>

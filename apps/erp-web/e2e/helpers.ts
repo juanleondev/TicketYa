@@ -16,7 +16,7 @@ export interface Tenant {
   /** Signs the browser in as the owner of another business. */
   signInElsewhere: () => Promise<void>;
   /** Sends a write to the real API as the owner, and gives back what it answers. */
-  write: <T>(method: "POST" | "PATCH" | "DELETE", path: string, data?: unknown) => Promise<T>;
+  write: <T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, data?: unknown) => Promise<T>;
   /** What the real API answers to the owner. */
   read: <T = unknown>(path: string) => Promise<T>;
 }
