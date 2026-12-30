@@ -23,15 +23,15 @@ export function ErpShell({ children }: { children: ReactNode }) {
       >
         Ir al contenido
       </a>
-      <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr]">
+      <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr] print:block">
         <Sidebar />
         {/* `clip`, not `hidden`: the header stays sticky while wide tables scroll on their own. */}
         <div className="min-w-0 overflow-x-clip">
-          <div className="sticky top-0 z-30 bg-card">
+          <div className="sticky top-0 z-30 bg-card print:hidden">
             <SignedOutNotice />
             <WorkspaceBar />
           </div>
-          <main id="content" tabIndex={-1} className="p-4 outline-none md:p-6 lg:p-8">
+          <main id="content" tabIndex={-1} className="p-4 outline-none md:p-6 lg:p-8 print:p-0">
             <div className="mx-auto max-w-7xl">{children}</div>
           </main>
         </div>
@@ -50,7 +50,7 @@ function Sidebar() {
     nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [pathname]);
   return (
-    <aside className="border-b bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:border-r lg:border-b-0">
+    <aside className="border-b print:hidden bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:border-r lg:border-b-0">
       <div className="flex items-center justify-between gap-3 px-4 py-3 lg:px-5 lg:pt-6 lg:pb-4">
         <Link href="/sales" aria-label="TicketYa ERP, inicio" className="flex items-center gap-2">
           <Logo />
