@@ -3,6 +3,7 @@ import type { Role } from "@ticketya/erp-api/session";
 import { DOC_TYPES } from "./parties";
 
 export const GUIDES_PATH = "/despatch-guides";
+export const NEW_GUIDE_PATH = `${GUIDES_PATH}/new`;
 export const TRANSPORT_PATH = `${GUIDES_PATH}/transport`;
 
 /** As in the API: only they see the documents of the drivers. */

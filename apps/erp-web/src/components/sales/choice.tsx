@@ -7,17 +7,22 @@ export function Choice<Value extends string>({
   options,
   value,
   onChange,
+  invalid = false,
+  describedBy,
 }: {
   legend: string;
   name: string;
   options: Readonly<Record<Value, string>>;
-  value: Value;
+  /** Null until one is chosen, when there is no usual one. */
+  value: Value | null;
   onChange: (value: Value) => void;
+  invalid?: boolean;
+  describedBy?: string;
 }) {
   return (
     <fieldset>
       <legend className="mb-1.5 font-medium text-sm">{legend}</legend>
-      <div className="flex w-fit gap-1 rounded-lg bg-muted p-1">
+      <div className={cn("flex w-fit flex-wrap gap-1 rounded-lg bg-muted p-1", invalid && "ring-1 ring-destructive")}>
         {Object.entries<string>(options).map(([option, label]) => (
           <label
             key={option}
@@ -31,6 +36,8 @@ export function Choice<Value extends string>({
               name={name}
               className="sr-only"
               checked={option === value}
+              aria-invalid={invalid || undefined}
+              aria-describedby={describedBy}
               onChange={() => onChange(option as Value)}
             />
             {label}

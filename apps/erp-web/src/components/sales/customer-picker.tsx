@@ -14,11 +14,14 @@ import { formatAddress, formatDocument, formatTaxStatus, hasTaxProblem } from "@
 export function CustomerPicker({
   customer,
   optional,
+  anyone = false,
   error,
   onChange,
 }: {
   customer: Party | null;
   optional: boolean;
+  /** Also suppliers. */
+  anyone?: boolean;
   error?: string;
   onChange: (customer: Party | null) => void;
 }) {
@@ -75,11 +78,15 @@ export function CustomerPicker({
         <div className="min-w-60 flex-1">
           <SearchInput<Party>
             inputRef={search}
-            label="Buscar cliente"
+            label={anyone ? "Buscar cliente o proveedor" : "Buscar cliente"}
             placeholder="Busca por nombre, RUC o DNI"
-            queryKey={["customer"]}
+            queryKey={[anyone ? "party-search" : "customer"]}
             search={async (q) =>
-              (await parseResponse(api.parties.search.$post({ json: { q, role: "customer", pageSize: "10" } }))).parties
+              (
+                await parseResponse(
+                  api.parties.search.$post({ json: { q, role: anyone ? undefined : "customer", pageSize: "10" } }),
+                )
+              ).parties
             }
             itemKey={(party) => party.id}
             itemLabel={(party) => party.name}
@@ -90,7 +97,7 @@ export function CustomerPicker({
               </span>
             )}
             isExact={(party, text) => party.docNumber.toLowerCase() === text.toLowerCase()}
-            none="Ningún cliente coincide. Puedes registrarlo."
+            none={anyone ? "Nadie coincide. Puedes registrarlo." : "Ningún cliente coincide. Puedes registrarlo."}
             invalid={Boolean(error)}
             describedBy={error ? `${id}-error` : undefined}
             onChoose={(party) => onChange(party)}
