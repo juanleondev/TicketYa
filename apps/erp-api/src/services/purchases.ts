@@ -26,6 +26,7 @@ import { holdProducts, holdSupplier, paddedCode, recordLastCosts } from "./produ
 import { goodsMovedOn, movedBetween, moveStock, reverseStock } from "./stock";
 import { activeNotes, creditNotesOf, returnedByLine } from "./supplier-credit-notes";
 import { paymentsOf, payPurchase } from "./supplier-payments";
+import { supplierRefundsOf } from "./supplier-refunds";
 
 const { party, payable, product, purchase, purchaseLine } = schema;
 type PurchaseRow = typeof purchase.$inferSelect;
@@ -134,6 +135,7 @@ export async function getPurchase(db: Reader, tenantId: string, branches: Branch
     })),
     creditNotes,
     payments: await paymentsOf(db, tenantId, id),
+    refunds: await supplierRefundsOf(db, tenantId, id),
     payable: debt ?? null,
   };
 }

@@ -107,6 +107,8 @@ for this machine.
 | POST   | `/api/v1/purchases/:id/void`                      | warehouse  | `{ reason }`. Undoes stock, debt and last cost. `shortages`: what was already sold.                                                      |
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
+| POST   | `/api/v1/purchases/:id/refunds`                   | warehouse  | Money that the supplier gave back. Needs `Idempotency-Key`. 409 for more than what the supplier owes.                                    |
+| POST   | `/api/v1/purchases/:id/refunds/:refundId/void`    | owner      | `{ reason }`. The supplier owes it again. Nothing is erased.                                                                             |
 | GET    | `/api/v1/payables`                                | warehouse  | Owed, the first due first, with `totals`. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. And accountant.   |
 | GET    | `/api/v1/supplier-payments`                       | warehouse  | Newest first. `branchId`, `supplierId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.                           |
 | POST   | `/api/v1/supplier-payments`                       | warehouse  | For one or several purchases of a supplier, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
@@ -362,6 +364,8 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
   without it, it is owed until someone records its payment. Only the owner voids a payment, and a purchase with
   payments that are not void cannot be voided. If goods go back after paying, the debt is below zero: the supplier
   owes it.
+- **A refund** (`supplier_refund`, `src/services/supplier-refunds.ts`) is the money that the supplier gives back then:
+  it brings the debt up, never above zero. Only the owner voids it, and before the payment or the credit note behind it.
 - **A supplier credit note** (`src/services/supplier-credit-notes.ts`) returns goods of one purchase: out of its
   warehouse with the net cost they had, and off its debt. Never more than what was bought and not returned yet. Its
   amounts are the share of what it returns, or the ones printed on it (`base`, `igv`) up to 0.05 away. What it

@@ -40,6 +40,7 @@ export const ENTITIES: Record<string, string> = {
   sunat_pause: "Pausa del envío a SUNAT",
   supplier_credit_note: "Nota de crédito de proveedor",
   supplier_payment: "Pago a proveedor",
+  supplier_refund: "Reembolso de proveedor",
   unit: "Unidad",
   user_access: "Acceso de usuario",
   vehicle: "Vehículo",
