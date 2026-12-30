@@ -35,7 +35,10 @@ export function statusTone(status: DocumentStatus): "good" | "bad" | "waiting" |
 export function paymentStatus({ payment }: Pick<SalesDocumentSummary, "payment">): string {
   // A credit note is not paid.
   if (!payment) return "—";
-  if (Number(payment.balance) === 0) return "Pagado";
+  if (Number(payment.balance) === 0) {
+    // A credit note, or the void of the document, took all of the debt.
+    return Number(payment.paid) === 0 && Number(payment.credited) > 0 ? "Sin deuda" : "Pagado";
+  }
   return Number(payment.paid) === 0 ? "Por cobrar" : "Pagado en parte";
 }
 

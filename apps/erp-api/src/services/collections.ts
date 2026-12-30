@@ -1,7 +1,7 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import type { Write } from "../lib/write";
@@ -16,7 +16,7 @@ import type {
 import type { VoidRequest } from "../schemas/purchases";
 import { balanceOf, recordPayments, SYMBOLS } from "./receivables";
 
-const { branch, collection, party, receivable, receivablePayment, salesDocument } = schema;
+const { branch, collection, party, receivable, receivableCredit, receivablePayment, salesDocument } = schema;
 type Reader = Pick<Database, "select">;
 
 const NOT_FOUND = "No encontramos este cobro.";
@@ -95,7 +95,7 @@ export async function recordCollection(w: Write, input: RecordCollectionRequest)
     // Not the day it was issued: a register without internet issues days after the sale.
     if (receivedDate < toLimaDateString(soldAt)) fail(409, `La venta de ${name} es posterior a la fecha del cobro.`);
     const balance = balanceOf(debt);
-    if (decimal(balance).eq("0")) fail(409, `${name} ya está pagado.`);
+    if (decimal(balance).eq("0")) fail(409, `${name} ya no debe nada.`);
     if (decimal(amount).gt(decimal(balance))) {
       const show = (value: string) => `${SYMBOLS[currency]} ${value}`;
       fail(409, `${name} debe ${show(balance)}: no puedes cobrar ${show(amount)}.`);
@@ -156,6 +156,24 @@ export async function voidCollection(w: Write, id: string, { reason }: VoidReque
     )
     .orderBy(asc(receivable.id))
     .for("no key update");
+  // It would be owed again, although the customer already has that money in their favour.
+  const credited = await tx.$count(
+    receivableCredit,
+    and(
+      eq(receivableCredit.tenantId, tenantId),
+      gt(receivableCredit.toReturn, "0"),
+      inArray(
+        receivableCredit.receivableId,
+        payments.map(({ receivableId }) => receivableId),
+      ),
+    ),
+  );
+  if (credited > 0) {
+    fail(
+      409,
+      "No puedes anular este cobro: parte de ese dinero ya está por devolver al cliente, por una nota de crédito o una anulación.",
+    );
+  }
   const voidedAt = new Date();
   await recordPayments(
     w,
