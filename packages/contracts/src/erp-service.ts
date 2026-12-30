@@ -40,4 +40,9 @@ export interface ErpService {
   catalogChanged(secret: string, tenantId: string): Promise<void>;
   /** All the stores of the tenant, by name. */
   listStores(secret: string, tenantId: string): Promise<ErpStore[]>;
+  /**
+   * The ERP saved these messages, by their ids: TicketYa stops sending them. Call it only after the commit.
+   * Repeating it does no harm.
+   */
+  confirmMessages(secret: string, tenantId: string, messageIds: string[]): Promise<void>;
 }

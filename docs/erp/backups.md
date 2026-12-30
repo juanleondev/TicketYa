@@ -161,13 +161,20 @@ part needs before the ERP opens again:
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
 | No document number is used twice                             | Raise the next number of every series above the last one SUNAT, TicketYa or a printed document shows. When in doubt, skip numbers: a gap is legal             | By hand. Tool: with the documents (D2) |
 | Documents issued after the copy are back, with their stock   | Load them from SUNAT's answers and from TicketYa's copy of each status                                                                                        | Pending (D1, D6)                       |
-| Sales, voids and links confirmed after the copy arrive again | TicketYa forgets the receipts since the copy **started** and sends them again; the ERP ignores the ones it has                                                | Pending (E2)                           |
+| Sales, voids and links confirmed after the copy arrive again | The command below: TicketYa forgets the receipts since the copy **started** and sends them again; the ERP ignores the ones it has                             | Done (E3)                              |
 | No sale gets a second document, debt or stock movement       | Recovered documents are loaded **before** the sales arrive                                                                                                    | Pending (D1, E2)                       |
 | Registers get the products as they are in the copy           | In TicketYa, Catálogo › ERP › Sincronizar ahora, in each business. It copies everything and does not depend on the old cursor. The nightly copy does the same | Done (E1)                              |
 | Status revisions do not go back                              | Raise the counter above the last value TicketYa received                                                                                                      | Pending (E3)                           |
 
-**Each of those tasks replaces its row with a tested command.** Until they do, the ERP has no sales or
-documents to lose. No ERP goes to production with a row still pending.
+To get the sales again, with the UTC time at which the copy started, from `apps/api`:
+
+```sh
+npx wrangler d1 execute DB --remote --env production --command "UPDATE domain_event SET confirmed_at = NULL, next_delivery_at = 1, delivery_attempts = 0 WHERE confirmed_at >= unixepoch('2026-12-29 04:30:00') * 1000"
+```
+
+They arrive with the next runs of TicketYa's cron, in batches.
+
+**Each of those tasks replaces its row with a tested command.** No ERP goes to production with a row still pending.
 
 ## Tests
 

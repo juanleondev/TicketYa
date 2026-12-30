@@ -63,7 +63,9 @@ jobs:
 
   destroy:
     name: Delete preview
-    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    # The ERP's Worker consumes a queue of this stack. If deleting it failed, this still tries.
+    needs: destroy-erp
+    if: always() && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     environment: preview
     env:
