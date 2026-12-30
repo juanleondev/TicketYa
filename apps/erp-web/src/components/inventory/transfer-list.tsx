@@ -8,10 +8,11 @@ import { useCallback } from "react";
 import { PageHeader } from "@/components/common";
 import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { parseResponse } from "@/lib/api";
 import type { Column, ListQuery } from "@/lib/list";
 import { canMoveStock, describeEnd, describeStatus, TRANSFER_STATUSES } from "@/lib/transfers";
+import { cn } from "@/lib/utils";
 import { useBranchNotice } from "./branch-notice";
 import { TransferStatus } from "./transfer-status";
 
@@ -85,9 +86,9 @@ export function TransferList() {
         description="Lo que va de un almacén a otro: lo envía uno y lo recibe el otro."
         actions={
           canMoveStock(session.roles) && !readOnly ? (
-            <Button size="lg" className="h-11 lg:h-9" render={<Link href="/inventory/transfers/new" />}>
+            <Link href="/inventory/transfers/new" className={cn(buttonVariants({ size: "lg" }), "h-11 lg:h-9")}>
               <PlusIcon /> Nuevo traslado
-            </Button>
+            </Link>
           ) : null
         }
       />

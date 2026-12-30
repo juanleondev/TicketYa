@@ -6,6 +6,14 @@ const pickBranch = (page: Page, label: string) => page.getByLabel("Sucursal", { 
 const rows = (page: Page) => page.getByRole("table").getByRole("rowgroup").nth(1).getByRole("row");
 const search = (page: Page) => page.getByRole("combobox", { name: "Agregar producto" });
 
+/** As a barcode reader: the whole code and Enter, before any answer. */
+async function scan(page: Page, code: string) {
+  await search(page).focus();
+  await page.keyboard.type(code);
+  await page.keyboard.press("Enter");
+  await expect(search(page)).toHaveValue("");
+}
+
 /** 100 nails and 10.5 tubes in Centro. */
 async function stocked(tenant: Tenant) {
   const shop = await openShop(tenant);
@@ -41,11 +49,8 @@ test("one branch sends and the other receives, with what was missing in sight", 
   await expect(page.getByLabel("Clavo de acero", { exact: true })).toBeFocused();
   await page.keyboard.type("20");
   await page.keyboard.press("Enter");
-  // As a barcode reader: the whole code and Enter, before any answer.
-  await search(page).fill("TUB-1");
-  await search(page).press("Enter");
-  await expect(page.getByLabel("Tubo PVC", { exact: true })).toBeFocused();
-  await page.keyboard.type("2.5");
+  await scan(page, "TUB-1");
+  await page.getByLabel("Tubo PVC", { exact: true }).fill("2.5");
   await expect(page.getByText("Hay 10.5")).toBeVisible();
   await page.getByRole("button", { name: "Enviar traslado" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Traslado N.º 1" })).toBeVisible();
@@ -102,24 +107,23 @@ test("says what is missing before sending, and keeps what was typed", async ({ p
   await expect(page.getByText("Agrega al menos un producto.")).toBeVisible();
   await search(page).fill("nada de esto");
   await expect(page.getByText("Ningún producto coincide.")).toBeVisible();
-  await search(page).fill("CLA-1");
-  await search(page).press("Enter");
+  await search(page).clear();
+  await scan(page, "CLA-1");
   const quantity = page.getByLabel("Clavo de acero", { exact: true });
-  await expect(quantity).toBeFocused();
+  await expect(quantity).toHaveValue("1");
   await quantity.fill("0");
   await send.click();
   await expect(page.getByText("Debe ser más de cero.")).toBeVisible();
   await quantity.fill("150");
   await expect(page.getByText("No alcanza: quedaría en -50.")).toBeVisible();
-  // The same product again goes back to its line.
-  await search(page).fill("CLA-1");
-  await search(page).press("Enter");
-  await expect(quantity).toBeFocused();
-  await expect(quantity).toHaveValue("150");
   await tenant.write("PATCH", "/api/v1/company", { allowNegativeStock: false });
   await send.click();
   await expect(page.getByRole("alert").filter({ hasText: /stock/i })).toBeVisible();
   await expect(quantity).toHaveValue("150");
+  await pickBranch(page, "Norte");
+  await expect(page.getByText("Vuelve a Centro para enviarlo.")).toBeVisible();
+  await expect(page.getByLabel("Llega a")).toContainText("Norte, ");
+  await expect(send).toBeDisabled();
   await pickBranch(page, "Todas las sucursales");
   await expect(send).toBeDisabled();
   await page.getByRole("link", { name: "Stock" }).click();
@@ -127,13 +131,72 @@ test("says what is missing before sending, and keeps what was typed", async ({ p
   await expect(page).toHaveURL(/\/inventory\/stock$/);
 });
 
+test("each reading of a code adds one, and one not found does not stop the reader", async ({ page, tenant }) => {
+  const { add } = await stocked(tenant);
+  await add("Clavo de madera");
+  await page.goto("/inventory/transfers/new");
+  await scan(page, "CLA-1");
+  await scan(page, "TUB-1");
+  await scan(page, "CLA-1");
+  await expect(page.getByLabel("Clavo de acero", { exact: true })).toHaveValue("2");
+  await expect(page.getByLabel("Tubo PVC", { exact: true })).toHaveValue("1");
+  await page.keyboard.type("NOPE");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Ningún producto coincide.")).toBeVisible();
+  // It replaces the one that was not found.
+  await scan(page, "TUB-1");
+  await expect(page.getByLabel("Tubo PVC", { exact: true })).toHaveValue("2");
+  // With several, they choose.
+  await page.keyboard.type("clavo");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option")).toHaveCount(2);
+  await page.getByRole("option", { name: /madera/ }).click();
+  await expect(page.getByLabel("Clavo de madera", { exact: true })).toBeFocused();
+});
+
+test("does not send while a code is being looked up, and says what went below zero", async ({ page, tenant }) => {
+  const { nail, center, move } = await stocked(tenant);
+  await page.goto("/inventory/transfers/new");
+  await scan(page, "CLA-1");
+  await page.getByLabel("Clavo de acero", { exact: true }).fill("50");
+  await move(nail, center.warehouseId, "sale", "97");
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/v1/stock?*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await search(page).focus();
+  await page.keyboard.type("TUB-1");
+  await page.keyboard.press("Enter");
+  const send = page.getByRole("button", { name: "Enviar traslado" });
+  // The open list hides the rest from screen readers.
+  await expect(page.getByRole("button", { name: "Enviar traslado", includeHidden: true })).toBeDisabled();
+  answer();
+  await expect(page.getByLabel("Tubo PVC", { exact: true })).toHaveValue("1");
+  await send.click();
+  await expect(page.getByText("Almacén principal quedó en negativo")).toBeVisible();
+  await expect(page.getByText("Clavo de acero: -47")).toBeVisible();
+  expect((await tenant.read<{ total: number }>("/api/v1/stock-transfers")).total).toBe(1);
+});
+
+test("who only reads in a branch is not offered to receive there", async ({ page, tenant }) => {
+  const { nail, center, send } = await stocked(tenant);
+  const id = await send([{ productId: nail, quantity: "1" }]);
+  await tenant.signInAt([center.id], "warehouse", "accountant");
+  await page.goto(`/inventory/transfers/${id}`);
+  await expect(page.getByRole("button", { name: "Anular" })).toBeVisible();
+  await pickBranch(page, "Norte");
+  await expect(page.getByRole("button", { name: "Anular" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Recibir" })).toHaveCount(0);
+});
+
 test("sending again after losing the answer does not send twice", async ({ page, tenant }) => {
   await stocked(tenant);
   await page.goto("/inventory/transfers/new");
-  await search(page).fill("CLA-1");
-  await search(page).press("Enter");
-  await expect(page.getByLabel("Clavo de acero", { exact: true })).toBeFocused();
-  await page.keyboard.type("5");
+  await scan(page, "CLA-1");
   await page.route("**/api/v1/stock-transfers", async (route) => {
     await route.fetch();
     await route.abort();

@@ -24,7 +24,7 @@ import { canMoveStock, checkQuantity } from "@/lib/transfers";
 import { BackLink } from "./back-link";
 import { type Places, placesQuery } from "./places";
 import { ProductSearch } from "./product-search";
-import { refreshStock } from "./refresh-stock";
+import { refreshStock, shortagesKey } from "./refresh-stock";
 
 export function NewTransfer() {
   const { api, session, readOnly } = useWorkspace();
@@ -43,7 +43,6 @@ export function NewTransfer() {
     }
     if (places.isError && !places.data) return <ErrorState error={places.error} onRetry={places.refetch} />;
     if (!places.data) return <Skeleton className="h-64 w-full" role="status" aria-label="Cargando" />;
-    // With what was typed on the screen, changing the branch must not lose it: the button is disabled instead.
     return <TransferForm places={places.data} readOnly={readOnly} />;
   }
 }
@@ -61,44 +60,89 @@ function TransferForm({ places, readOnly }: { places: Places; readOnly: string |
   const form = useRef<HTMLFormElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const keyOf = useSaveKey();
-  const [chosenFrom, setFrom] = useState("");
-  const [chosenTo, setTo] = useState("");
+  const open = {
+    branches: places.branches.filter(({ active }) => active),
+    warehouses: places.warehouses.filter(({ active }) => active),
+  };
+  const every = namePlaces(open.branches, open.warehouses);
+  /** The first of the branch, and the other one if there is only one. */
+  const endsOf = (branchId?: string) => {
+    const fromId = every.find((place) => place.branchId === branchId)?.id ?? "";
+    return { fromId, toId: onlyOther(fromId) };
+  };
+  function onlyOther(fromId: string): string {
+    const others = every.filter((place) => place.id !== fromId);
+    return others.length === 1 && others[0] ? others[0].id : "";
+  }
+  const [origin, setOrigin] = useState(branch);
+  const [ends, setEnds] = useState(() => endsOf(branch?.id));
   const [note, setNote] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
   // Nothing is marked as wrong before the first attempt to send.
   const [attempts, setAttempts] = useState(0);
   const [focusOn, setFocusOn] = useState<{ productId: string } | null>(null);
 
-  const open = {
-    branches: places.branches.filter(({ active }) => active),
-    warehouses: places.warehouses.filter(({ active }) => active),
-  };
-  const own = branch ? namePlaces(open.branches, open.warehouses, branch.id) : [];
-  const from = own.find((place) => place.id === chosenFrom) ?? own[0];
-  const others = namePlaces(open.branches, open.warehouses).filter((place) => place.id !== from?.id);
-  const to = others.find((place) => place.id === chosenTo) ?? (others.length === 1 ? others[0] : undefined);
+  const [searching, setSearching] = useState(false);
+
   const changed = lines.length > 0 || note !== "";
+  // Going to another branch starts again there, but never moves what was already typed.
+  if (!changed && branch && branch.id !== origin?.id) {
+    setOrigin(branch);
+    setEnds(endsOf(branch.id));
+  }
+  const blocked = readOnly ?? (origin && branch?.id !== origin.id ? `Vuelve a ${origin.name} para enviarlo.` : null);
+  const own = origin ? namePlaces(open.branches, open.warehouses, origin.id) : [];
+  // One that was closed meanwhile is not replaced by another: they must choose.
+  const from = own.find((place) => place.id === ends.fromId);
+  const others = every.filter((place) => place.id !== from?.id);
+  const to = others.find((place) => place.id === ends.toId);
 
   const send = useMutation({
     mutationFn: (json: SendTransferRequest) => parseResponse(api["stock-transfers"].$post({ json }, keyOf(json))),
+    onSuccess: ({ transfer, shortages }) => client.setQueryData(shortagesKey(transfer.id), shortages),
+    onError: () => refreshLines(),
     // Also when it fails: it may be sent, with only the answer lost.
     onSettled: () => refreshStock(client),
   });
   const guard = useLeaveGuard(changed && !send.isSuccess);
 
   const errors = {
+    from: from ? null : "Elige de dónde sale.",
     to: to ? null : "Elige a dónde va.",
     lines: lines.length > 0 ? null : "Agrega al menos un producto.",
   };
   const show = attempts > 0;
 
-  function add(found: ProductStock) {
+  // Sending: what is added now would not go, and the form must not be ready to send again.
+  const sending = send.isPending || send.isSuccess;
+
+  /** Each reading of a code is one more unit. Chosen from the list, its quantity is typed. */
+  function add(found: ProductStock, scanned: boolean) {
+    if (sending) return;
     send.reset();
     const { id: productId } = found.product;
-    setLines((current) =>
-      current.some((line) => line.product.id === productId) ? current : [...current, { ...found, sent: "" }],
+    setLines((current) => {
+      const line = current.find((other) => other.product.id === productId);
+      if (!line) return [...current, { ...found, sent: scanned ? "1" : "" }];
+      const typed = line.sent.trim() === "" ? "0" : parseAmount(line.sent, "quantity");
+      // With what there is now, which may have changed.
+      const next = { ...found, sent: scanned && typed !== null ? subtract(typed, "-1") : line.sent };
+      return current.map((other) => (other === line ? next : other));
+    });
+    if (!scanned) setFocusOn({ productId });
+  }
+  /** What there is, after it was refused: someone sold meanwhile. */
+  async function refreshLines() {
+    const products = await Promise.allSettled(
+      lines.slice(0, 50).map(({ product }) => parseResponse(api.stock[":id"].$get({ param: { id: product.id } }))),
     );
-    setFocusOn({ productId });
+    const latest = products.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    setLines((current) =>
+      current.map((line) => {
+        const found = latest.find(({ product }) => product.id === line.product.id);
+        return found ? { ...found, sent: line.sent } : line;
+      }),
+    );
   }
   useEffect(() => {
     if (!focusOn) return;
@@ -112,7 +156,7 @@ function TransferForm({ places, readOnly }: { places: Places; readOnly: string |
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (send.isPending || send.isSuccess || readOnly) return;
+    if (sending || searching || blocked) return;
     setAttempts((count) => count + 1);
     if (!from || !to || lines.length === 0 || lines.some((line) => checkQuantity(line.sent))) return;
     const json = {
@@ -129,16 +173,28 @@ function TransferForm({ places, readOnly }: { places: Places; readOnly: string |
 
   return (
     <form ref={form} className="grid gap-6" onSubmit={submit} onKeyDown={moveWithKeys} noValidate>
-      <fieldset disabled={send.isPending || send.isSuccess} className="grid gap-6">
+      <fieldset disabled={sending} className="grid gap-6">
         <div className="grid gap-4 rounded-xl border bg-card p-4 sm:grid-cols-2 md:p-6">
-          <Field label="Sale de" htmlFor={`${id}-from`} hint={branch ? `Sucursal ${branch.name}` : undefined}>
+          <Field
+            label="Sale de"
+            htmlFor={`${id}-from`}
+            hint={origin ? `Sucursal ${origin.name}` : undefined}
+            error={(show && errors.from) || undefined}
+          >
             <NativeSelect
               id={`${id}-from`}
               className="h-11 w-full lg:h-9"
               value={from?.id ?? ""}
               disabled={own.length === 0}
-              onChange={(event) => setFrom(event.target.value)}
+              aria-invalid={(show && Boolean(errors.from)) || undefined}
+              aria-describedby={show && errors.from ? `${id}-from-error` : undefined}
+              onChange={({ target: { value } }) =>
+                setEnds(({ toId }) => ({ fromId: value, toId: toId && toId !== value ? toId : onlyOther(value) }))
+              }
             >
+              <NativeSelectOption value="" disabled>
+                Elige un almacén
+              </NativeSelectOption>
               {own.map((place) => (
                 <NativeSelectOption key={place.id} value={place.id}>
                   {place.name}
@@ -153,7 +209,7 @@ function TransferForm({ places, readOnly }: { places: Places; readOnly: string |
               value={to?.id ?? ""}
               aria-invalid={(show && Boolean(errors.to)) || undefined}
               aria-describedby={show && errors.to ? `${id}-to-error` : undefined}
-              onChange={(event) => setTo(event.target.value)}
+              onChange={({ target: { value } }) => setEnds((current) => ({ ...current, toId: value }))}
             >
               <NativeSelectOption value="" disabled>
                 {others.length === 0 ? "No hay otro almacén" : "Elige un almacén"}
@@ -208,16 +264,23 @@ function TransferForm({ places, readOnly }: { places: Places; readOnly: string |
             label="Agregar producto"
             htmlFor={`${id}-search`}
             error={(show && errors.lines) || undefined}
-            hint="Con un lector de códigos también funciona."
+            hint="Con un lector de códigos, cada lectura suma 1."
           >
-            <ProductSearch id={`${id}-search`} ref={search} onPick={add} />
+            <ProductSearch
+              id={`${id}-search`}
+              ref={search}
+              onPick={add}
+              onBusy={setSearching}
+              aria-invalid={(show && Boolean(errors.lines)) || undefined}
+              aria-describedby={show && errors.lines ? `${id}-search-error` : undefined}
+            />
           </Field>
         </section>
       </fieldset>
       <FormError error={send.error} />
       <div className="flex flex-wrap items-center justify-end gap-3">
-        {readOnly ? <p className="text-sm text-warning">{readOnly}</p> : null}
-        <SaveButton pending={send.isPending || send.isSuccess} disabled={readOnly !== null}>
+        {blocked ? <p className="text-sm text-warning">{blocked}</p> : null}
+        <SaveButton pending={sending} disabled={searching || blocked !== null}>
           Enviar traslado
         </SaveButton>
       </div>

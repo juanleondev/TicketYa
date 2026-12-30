@@ -4,7 +4,7 @@ import { Combobox } from "@base-ui/react/combobox";
 import { useQuery } from "@tanstack/react-query";
 import type { ProductStock } from "@ticketya/erp-api/schemas/stock";
 import { SearchIcon } from "lucide-react";
-import { type Ref, useEffect, useState } from "react";
+import { type ComponentProps, type RefObject, useEffect, useState } from "react";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Input } from "@/components/ui/input";
 import { apiErrorMessage, parseResponse } from "@/lib/api";
@@ -14,19 +14,23 @@ const codesOf = ({ product }: ProductStock) => [product.code, product.sku].filte
 /**
  * Finds a product with stock and gives it to `onPick`, with what every warehouse has. It stays empty for
  * the next one. A barcode reader works too: it types the code and presses Enter before the answer comes,
- * and the only product found is taken.
+ * and the only product found is taken, with `scanned`. The focus stays here for the next code.
  */
 export function ProductSearch({
   id,
   onPick,
+  onBusy,
   disabled,
   ref,
+  ...aria
 }: {
   id: string;
-  onPick: (product: ProductStock) => void;
+  onPick: (product: ProductStock, scanned: boolean) => void;
+  /** Whether a code is waiting for its answer: what is saved then would be without it. */
+  onBusy?: (busy: boolean) => void;
   disabled?: boolean;
-  ref?: Ref<HTMLInputElement>;
-}) {
+  ref: RefObject<HTMLInputElement | null>;
+} & Pick<ComponentProps<"input">, "aria-invalid" | "aria-describedby">) {
   const { api } = useWorkspace();
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
@@ -49,20 +53,26 @@ export function ProductSearch({
   const loading = typed !== query || search.isFetching;
   const found = typed && !loading && search.data ? search.data : [];
 
-  function pick(product: ProductStock) {
+  function wait(busy: boolean) {
+    setEntered(busy);
+    onBusy?.(busy);
+  }
+  function pick(product: ProductStock, scanned: boolean) {
     setText("");
     setQuery("");
     setOpen(false);
-    setEntered(false);
-    onPick(product);
+    wait(false);
+    onPick(product, scanned);
   }
 
-  // Enter came before the answer. With several, they choose.
+  // Enter came before the answer. With several, they choose; with none, the next code replaces this one.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when the answer arrives.
   useEffect(() => {
     if (!entered || loading) return;
-    setEntered(false);
-    if (found.length === 1 && found[0]) pick(found[0]);
+    if (found.length === 1 && found[0]) return pick(found[0], true);
+    wait(false);
+    setOpen(true);
+    if (document.activeElement === ref.current) ref.current?.select();
   }, [entered, loading]);
 
   const message = () => {
@@ -76,13 +86,13 @@ export function ProductSearch({
     <Combobox.Root<ProductStock>
       value={null}
       onValueChange={(product, { reason }) => {
-        if (reason === "item-press" && product) pick(product);
+        if (reason === "item-press" && product) pick(product, false);
       }}
       inputValue={text}
       onInputValueChange={(next, { reason }) => {
         // Base UI also writes here on its own, such as on leaving the field.
         if (reason !== "input-change") return;
-        setEntered(false);
+        wait(false);
         setText(next);
       }}
       open={open && typed !== ""}
@@ -105,13 +115,17 @@ export function ProductSearch({
           placeholder="Escribe el nombre o lee el código"
           autoComplete="off"
           maxLength={100}
+          {...aria}
           render={<Input className="h-11 pl-8" />}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || !typed || (!loading && found.length > 0)) return;
             // Not to the next field: it is still searching, or found nothing.
             event.preventDefault();
+            // Base UI would close the list, with what it says.
+            event.preventBaseUIHandler();
+            if (search.isError && typed === query) search.refetch();
             setQuery(typed);
-            setEntered(true);
+            wait(true);
           }}
         />
       </div>

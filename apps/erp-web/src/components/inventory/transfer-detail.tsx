@@ -12,6 +12,7 @@ import { Field, FormDialog, FormError, SaveButton, TextField } from "@/component
 import { moveWithKeys } from "@/components/form/form-keys";
 import { useLeaveGuard } from "@/components/form/leave-guard";
 import { useWorkspace } from "@/components/shell/workspace";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -23,7 +24,7 @@ import { formatQuantity, isNegative } from "@/lib/stock";
 import { canMoveStock, checkQuantity, describeEnd, differenceOf, type TransferLine } from "@/lib/transfers";
 import { cn } from "@/lib/utils";
 import { BackLink } from "./back-link";
-import { refreshStock } from "./refresh-stock";
+import { refreshStock, type Shortage, shortagesKey } from "./refresh-stock";
 import { TransferStatus } from "./transfer-status";
 
 export function TransferDetail({ id }: { id: string }) {
@@ -64,12 +65,15 @@ export function TransferDetail({ id }: { id: string }) {
 }
 
 function TransferData({ transfer }: { transfer: Transfer }) {
-  const { session, branch } = useWorkspace();
+  const { session, branch, readOnly } = useWorkspace();
+  const shortages = useQueryClient().getQueryData<Shortage[]>(shortagesKey(transfer.id)) ?? [];
   const [receiving, setReceiving] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const { number, status, from, to } = transfer;
   const waiting = status === "sent" && canMoveStock(session.roles);
-  const [arrivesHere, leftHere] = [branch?.id === to.branch.id, branch?.id === from.branch.id];
+  // They may only read in the branch they are in.
+  const works = (id: string) => !readOnly && branch?.id === id;
+  const [arrivesHere, leftHere] = [works(to.branch.id), works(from.branch.id)];
   return (
     <>
       <PageHeader
@@ -112,6 +116,22 @@ function TransferData({ transfer }: { transfer: Transfer }) {
           </Fact>
         ) : null}
       </dl>
+      {shortages.length > 0 ? (
+        <Alert className="mb-4">
+          <AlertTitle>{from.warehouse.name} quedó en negativo</AlertTitle>
+          <AlertDescription>
+            <p>El traslado salió igual. Revisa cuánto hay en realidad de:</p>
+            <ul className="mt-1 tabular-nums">
+              {shortages.map(({ productId, balance }) => (
+                <li key={productId}>
+                  {transfer.lines.find((line) => line.product.id === productId)?.product.name}:{" "}
+                  {formatQuantity(balance)}
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {waiting && !arrivesHere && !receiving ? (
         <p className="mb-4 text-muted-foreground text-sm">
           Está en camino. Se recibe desde la sucursal {to.branch.name}
