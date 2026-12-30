@@ -25,7 +25,8 @@ app_role=erp_app
 retry_delay=${RETRY_DELAY:-2}
 
 errors=$(mktemp)
-trap 'rm -f "$errors"' EXIT
+secrets=$(mktemp)
+trap 'rm -f "$errors" "$secrets"' EXIT
 
 fail() { echo "::error title=ERP preview::$1" >&2; exit 1; }
 
@@ -178,10 +179,12 @@ up() {
     [ -f "$root/apps/$app/wrangler.jsonc" ] || continue
     sed -i -e "s/pr-xxx/pr-$pr/g" -e "s/__ERP_PREVIEW_HYPERDRIVE_ID__/$id/" "$root/apps/$app/wrangler.jsonc"
   done
-  for app in erp-api erp-web; do
-    [ -f "$root/apps/$app/wrangler.jsonc" ] || continue
-    pnpm --filter "@ticketya/$app" run deploy:preview
-  done
+  # The ERP API binds to TicketYa's API, which must be deployed already (see preview.yml).
+  password=$("$root/.github/scripts/preview-erp-secret.sh" "$pr")
+  echo "::add-mask::$password"
+  jq -n --arg secret "$password" '{ERP_SERVICE_SECRET: $secret}' >"$secrets"
+  pnpm --filter @ticketya/erp-api run deploy:preview --secrets-file "$secrets"
+  [ ! -f "$root/apps/erp-web/wrangler.jsonc" ] || pnpm --filter @ticketya/erp-web run deploy:preview
 }
 
 case "$action" in

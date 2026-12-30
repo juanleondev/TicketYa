@@ -112,17 +112,22 @@ up() {
     migrate
   fi
 
-  # Better Auth needs a secret. Set it only on the first deploy so pushes keep sessions alive.
+  # The ERP's preview calls this API with the same secret. The secrets file only adds or replaces.
   # Global, not local: the EXIT trap runs after `up` returns.
-  secrets_file=""
+  secrets_file=$(mktemp)
+  trap 'rm -f "$secrets_file"' EXIT
+  local erp_secret
+  erp_secret=$("$root/.github/scripts/preview-erp-secret.sh" "$pr")
+  echo "::add-mask::$erp_secret"
+  jq -n --arg secret "$erp_secret" '{ERP_SERVICE_SECRET: $secret}' >"$secrets_file"
+  # Better Auth needs a secret. Set it only on the first deploy so pushes keep sessions alive.
   if ! wrangler secret list --env preview 2>/dev/null | jq -e 'any(.[]; .name == "BETTER_AUTH_SECRET")' >/dev/null 2>&1; then
-    secrets_file=$(mktemp)
-    trap 'rm -f "$secrets_file"' EXIT
-    jq -n --arg secret "$(openssl rand -base64 32)" '{BETTER_AUTH_SECRET: $secret}' >"$secrets_file"
+    jq -n --arg erp "$erp_secret" --arg auth "$(openssl rand -base64 32)" \
+      '{ERP_SERVICE_SECRET: $erp, BETTER_AUTH_SECRET: $auth}' >"$secrets_file"
   fi
 
   # The API goes first: the web Worker's service binding points at it.
-  pnpm --filter @ticketya/api run deploy:preview ${secrets_file:+--secrets-file "$secrets_file"}
+  pnpm --filter @ticketya/api run deploy:preview --secrets-file "$secrets_file"
   pnpm --filter @ticketya/web run deploy:preview
 }
 

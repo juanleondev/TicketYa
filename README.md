@@ -394,7 +394,7 @@ resources, fills the placeholders of the `preview` env in both
 `wrangler.jsonc` files and deploys, or deletes everything with `down`.
 
 A pull request that touches the ERP or `packages/contracts` also gets an ERP
-(`.github/workflows/preview-erp.yml`): Workers `ticketya-erp-*-pr-<n>`, a
+(the same workflow, after TicketYa's): Workers `ticketya-erp-*-pr-<n>`, a
 Hyperdrive configuration `ticketya-erp-pr-<n>` and a Neon branch `pr-<n>` of the
 staging database, with its data. Every push copies staging again, so the preview
 always shows what the merge will do to it and never keeps what was entered

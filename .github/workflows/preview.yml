@@ -2,7 +2,9 @@ name: Preview
 
 # Every pull request from this repository gets an isolated stack on workers.dev (API and web
 # Workers, D1 database and ingest queue named after the PR number), redeployed on each push
-# and deleted when the PR is closed. Fork PRs are skipped: they get no secrets.
+# and deleted when the PR is closed. A PR that touches the ERP or the contracts also gets an ERP: its
+# own Workers, a Neon branch of the staging database and a Hyperdrive configuration.
+# Fork PRs are skipped: they get no secrets.
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
@@ -77,3 +79,102 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Delete the preview stack
         run: .github/scripts/preview-stack.sh down "$PR_NUMBER"
+
+  erp-changes:
+    name: Look for changes in the ERP
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment:
+      name: preview
+      deployment: false
+    outputs:
+      deploy: ${{ steps.changes.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+        run: |
+          deploy=$(.github/scripts/affected.sh "$BASE_SHA" erp-api erp-web erp-db contracts \
+            .github/workflows/preview.yml .github/scripts/preview-erp-stack.sh)
+          if [ "$deploy" = true ]; then deploy=$(.github/scripts/erp-configured.sh preview); fi
+          echo "deploy=$deploy" >>"$GITHUB_OUTPUT"
+
+  deploy-erp:
+    name: Deploy ERP preview
+    # After TicketYa's: the ERP API binds to its API, and a binding needs its target to exist.
+    needs: [deploy, erp-changes]
+    if: needs.erp-changes.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: preview
+      # The `deploy` job records the deployment of the pull request, with its URL.
+      deployment: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      GH_TOKEN: ${{ github.token }}
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Deploy the ERP preview
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+          NEON_BRANCH_LIMIT: ${{ vars.NEON_BRANCH_LIMIT }}
+        run: .github/scripts/preview-erp-stack.sh up "$PR_NUMBER"
+      - name: Comment the ERP preview URL
+        env:
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
+          APP: ${{ hashFiles('apps/erp-web/package.json') != '' && 'web' || 'api' }}
+        run: |
+          marker='<!-- ticketya-erp-preview -->'
+          url="https://ticketya-erp-$APP-pr-$PR_NUMBER.jjleoncamilo.workers.dev"
+          [ "$APP" = web ] || url="$url/api/health"
+          body="$marker
+          **ERP preview:** $url (commit \`${COMMIT_SHA::7}\`)
+
+          Isolated ERP for this PR: its own Workers and a branch of the staging database, with this branch's migrations applied. Every push starts again from staging, so what you enter here is lost. It is deleted when the PR is closed."
+          comment_id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --paginate \
+            --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)
+          if [ -n "$comment_id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$comment_id" -f body="$body"
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -f body="$body"
+          fi
+
+  destroy-erp:
+    name: Delete ERP preview
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment:
+      name: preview
+      deployment: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Delete the ERP preview
+        run: |
+          if [ "$(.github/scripts/erp-configured.sh preview)" = true ]; then
+            .github/scripts/preview-erp-stack.sh down "$PR_NUMBER"
+          fi
