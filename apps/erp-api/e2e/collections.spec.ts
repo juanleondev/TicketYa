@@ -63,6 +63,7 @@ test("a payment is spread over several documents, in parts, until nothing is owe
   expect(collection).toEqual({
     id: expect.any(String),
     branchId: main.id,
+    branchName: main.name,
     customer: { id: customer.id, name: "Constructora Prueba S.A.", docNumber: "20999999027" },
     currency: "PEN",
     method: "transfer",
