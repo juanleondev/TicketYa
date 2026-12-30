@@ -4,8 +4,9 @@ import { limaDayRange, toLimaDateString } from "@ticketya/shared";
 import { and, asc, eq, gt, inArray, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
+import { isServiceUnit } from "../schemas/product-catalogs";
 import { holdActiveWarehouse } from "./branches";
-import { holdProducts } from "./products";
+import { holdProducts, PRODUCT_NOT_FOUND } from "./products";
 
 const { branch, company, stockBalance, stockMovement, warehouse } = schema;
 export type StockMovementRow = typeof stockMovement.$inferSelect;
@@ -205,6 +206,34 @@ async function save(
     balance: toQuantity(quantity),
   }));
   return { movements, shortages };
+}
+
+/** What users may adjust: not a service nor a deleted product, unless a late sale left stock of it there. */
+export async function assertHasStock(
+  { tx, tenantId }: Hold,
+  warehouseId: string,
+  products: Awaited<ReturnType<typeof holdProducts>>,
+) {
+  const odd = [...products.values()].filter((row) => row.deletedAt || isServiceUnit(row.unit.sunatCode));
+  if (odd.length === 0) return;
+  const rows = await tx
+    .select({ productId: stockBalance.productId })
+    .from(stockBalance)
+    .where(
+      and(
+        eq(stockBalance.tenantId, tenantId),
+        eq(stockBalance.warehouseId, warehouseId),
+        inArray(
+          stockBalance.productId,
+          odd.map((row) => row.id),
+        ),
+        ne(stockBalance.quantity, "0"),
+      ),
+    );
+  const left = new Set(rows.map((row) => row.productId));
+  const refused = odd.find((row) => !left.has(row.id));
+  if (refused?.deletedAt) fail(404, PRODUCT_NOT_FOUND);
+  if (refused) fail(409, `"${refused.name}" es un servicio: no tiene stock.`);
 }
 
 /** Without the zeros at the end: "3", "2.5". */

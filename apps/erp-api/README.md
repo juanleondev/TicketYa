@@ -103,6 +103,8 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/stock`                                   | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                        |
 | GET    | `/api/v1/stock/:id`                               | all        | The same of one product, by its id, also if it was deleted.                                                                              |
 | GET    | `/api/v1/stock/movements`                         | all        | Newest first. `productId`, `branchId`, `warehouseId`, `from`, `to`. Only of the branches they read.                                      |
+| GET    | `/api/v1/stock-adjustments`                       | all        | Only of the branches they read. Filter `branchId`. Also `/:id`, with its lines.                                                          |
+| POST   | `/api/v1/stock-adjustments`                       | warehouse  | Needs `Idempotency-Key`, a `reason` and signed quantities. Never changed: correct it with the opposite one.                              |
 | GET    | `/api/v1/stock-transfers`                         | branches   | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.                             |
 | GET    | `/api/v1/stock-transfers/:id`                     | branches   | With its lines: what was sent and what arrived.                                                                                          |
 | POST   | `/api/v1/stock-transfers`                         | warehouse  | Sends. Needs `Idempotency-Key` and to work in the branch it leaves. Answers `shortages` too.                                             |
@@ -337,6 +339,9 @@ in transit is the sum of the lines of those transfers. Receiving puts in the sec
 transfer alone never changes the total of the company, transit included, and what was lost stays in sight. Whoever
 sends works in the first branch and whoever receives in the second: neither needs access to the other. A warehouse
 with a transfer on the road, from it or to it, cannot be deactivated.
+
+**Adjustments** (`src/services/stock-adjustments.ts`) are a ledger: one moves the stock when it is created and is
+never changed.
 
 ### Register sales
 
