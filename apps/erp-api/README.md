@@ -127,7 +127,7 @@ for this machine.
 | GET    | `/api/v1/stock-counts`                            | all        | Only of the branches they read. Filters `branchId` and `status`. `/:id` says how many are pending and differ.                            |
 | GET    | `/api/v1/stock-counts/:id/lines`                  | all        | The products, with what was counted and expected. Filters `q` and `state`.                                                               |
 | POST   | `/api/v1/stock-counts`                            | warehouse  | Starts one, of a warehouse or of a `familyId` in it. Needs `Idempotency-Key`.                                                            |
-| PUT    | `/api/v1/stock-counts/:id/lines`                  | warehouse  | Needs `Idempotency-Key`. What was counted, 500 products at most each time. `quantity: null` clears it. Moves no stock.                   |
+| PUT    | `/api/v1/stock-counts/:id/lines`                  | warehouse  | What was counted, 500 products at most each time. `quantity: null` clears it. 412 if `replaces` is not what it had.                      |
 | POST   | `/api/v1/stock-counts/:id/import`                 | warehouse  | Needs `Idempotency-Key`. Rows of `code` and `quantity`, 5,000 at most. All or none: `problems` says which rows.                          |
 | POST   | `…/:id/apply`, `…/:id/cancel`                     | warehouse  | Puts the differences in the stock, or gives up with a `reason`. 409 once it is closed.                                                   |
 | GET    | `/api/v1/stock-transfers`                         | branches   | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.                             |

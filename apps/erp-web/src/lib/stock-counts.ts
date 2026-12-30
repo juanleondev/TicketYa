@@ -23,34 +23,37 @@ export interface CountEntry {
   quantity: string;
   /** When it was typed, in the time of the server. Null when that is not known. */
   countedAt: string | null;
-  /** What the count already had of it was added to `quantity`. */
-  sum?: boolean;
 }
 
 /** What the API takes at once. */
 export const MAX_ENTRIES = 500;
 
-/** A product to count, its first reading, or one more unit of it. */
+/** A product to count, its first reading, or one more unit of it. Null when it cannot take it. */
 export function addEntry(
   entries: readonly CountEntry[],
   product: CountEntry["product"],
   scanned: boolean,
   countedAt: string | null,
-): CountEntry[] {
+): readonly CountEntry[] | null {
   const found = entries.find((entry) => entry.product.id === product.id);
   if (!found) {
-    if (entries.length >= MAX_ENTRIES) return [...entries];
+    if (entries.length >= MAX_ENTRIES) return null;
     // First: that is where they look.
     return [{ product, quantity: scanned ? "1" : "", countedAt }, ...entries];
   }
+  if (!scanned) return entries;
   const typed = found.quantity.trim() === "" ? "0" : parseAmount(found.quantity, "quantity");
-  if (!scanned || typed === null) return [...entries];
+  if (typed === null) return null;
   const next = { ...found, quantity: subtract(typed, "-1"), countedAt };
   return entries.map((entry) => (entry === found ? next : entry));
 }
 
 /** What is sent, or null while a quantity cannot be read. Zero is an answer too: there is none. */
-export function countRequest(entries: readonly CountEntry[]): SaveCountLinesRequest | null {
+export function countRequest(
+  entries: readonly CountEntry[],
+  /** What the count has of each one, as shown. */
+  before: ReadonlyMap<string, string>,
+): SaveCountLinesRequest | null {
   if (entries.length === 0 || entries.some(({ quantity }) => checkQuantity(quantity, { zero: true }))) return null;
   return {
     lines: entries.map(({ product, quantity, countedAt }) => ({
@@ -58,6 +61,8 @@ export function countRequest(entries: readonly CountEntry[]): SaveCountLinesRequ
       quantity: parseAmount(quantity, "quantity"),
       // Without it, the API takes the moment it is saved.
       ...(countedAt && { countedAt }),
+      // If someone else counted it meanwhile, the API says so instead of replacing it.
+      replaces: before.get(product.id) ?? null,
     })),
   };
 }

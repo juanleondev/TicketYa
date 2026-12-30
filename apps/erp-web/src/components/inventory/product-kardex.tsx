@@ -26,6 +26,8 @@ import {
   statusOf,
   wasLate,
 } from "@/lib/stock";
+import { ADJUSTMENTS_PATH } from "@/lib/stock-adjustments";
+import { COUNTS_PATH } from "@/lib/stock-counts";
 import { cn } from "@/lib/utils";
 import { BackLink } from "./back-link";
 import { useBranchNotice } from "./branch-notice";
@@ -115,13 +117,20 @@ function CurrentStock({ stock, places }: { stock: ProductStock; places: readonly
   );
 }
 
-/** Links the document once it has a screen. */
+/** The documents with a screen. */
+const SOURCE_PATHS: Partial<Record<Movement["source"]["type"], string>> = {
+  transfer: "/inventory/transfers",
+  adjustment: ADJUSTMENTS_PATH,
+  stock_count: COUNTS_PATH,
+};
+
 function SourceDocument({ source }: Pick<Movement, "source">) {
   const className = "block text-muted-foreground tabular-nums";
   const name = describeSource(source);
-  if (source.type !== "transfer") return <span className={className}>{name}</span>;
+  const path = SOURCE_PATHS[source.type];
+  if (!path) return <span className={className}>{name}</span>;
   return (
-    <Link href={`/inventory/transfers/${source.id}`} className={cn(className, "underline-offset-4 hover:underline")}>
+    <Link href={`${path}/${source.id}`} className={cn(className, "underline-offset-4 hover:underline")}>
       {name}
     </Link>
   );

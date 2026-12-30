@@ -120,7 +120,9 @@ function CountData({ count, offset }: { count: CountDetail; offset: number | nul
         {status === "cancelled" ? <Notice title="Este conteo se anuló">No cambió el stock.</Notice> : null}
         {mayCount && !here ? (
           <p className="text-muted-foreground text-sm">
-            Para contar o aplicarlo, ve a la sucursal {branchName ?? "del conteo"}.
+            {branch?.id === branchId && readOnly
+              ? readOnly
+              : `Para contar o aplicarlo, ve a la sucursal ${branchName ?? "del conteo"}.`}
           </p>
         ) : null}
         <CountEntries ref={entries} count={count} offset={offset} here={mayCount && here} onUnsaved={setUnsaved} />
@@ -278,23 +280,36 @@ function ApplyDialog({ count, onClose }: { count: CountDetail; onClose: () => vo
     mutationFn: () => parseResponse(api["stock-counts"][":id"].apply.$post({ param: { id: count.id } })),
     onSettled: refresh,
   });
-  const { counted, different, pending } = count;
+  // What others counted since this page was loaded is applied too, so it has to be in the summary.
+  const latest = useQuery({
+    queryKey: ["stock-count-summary", count.id],
+    queryFn: async () => (await parseResponse(api["stock-counts"][":id"].$get({ param: { id: count.id } }))).count,
+    gcTime: 0,
+    staleTime: 0,
+  });
+  const { counted, different, pending } = latest.data ?? count;
   return (
     <FormDialog
       title={`¿Aplicar el conteo N.º ${count.number}?`}
-      description={[
-        different === 0
-          ? "Todo lo contado coincide con el sistema."
-          : `Se corregirá el stock de ${products(different)} de ${counted.toLocaleString("es-PE")} contados.`,
-        pending > 0 ? `Falta contar ${products(pending)}: su stock se queda como está.` : "",
-        "Después no se podrá contar más.",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      pending={apply.isPending}
-      error={apply.error}
+      description={
+        latest.data
+          ? [
+              different === 0
+                ? "Todo lo contado coincide con el sistema."
+                : `Se corregirá el stock de ${products(different)} de ${counted.toLocaleString("es-PE")} contados.`,
+              pending > 0 ? `Falta contar ${products(pending)}: su stock se queda como está.` : "",
+              "Después no se podrá contar más.",
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : latest.isError
+            ? "No pudimos revisar lo contado. Cierra e inténtalo de nuevo."
+            : "Revisando lo contado…"
+      }
+      pending={apply.isPending || latest.isFetching}
+      error={apply.error ?? latest.error}
       onClose={onClose}
-      onSubmit={() => apply.mutate(undefined, { onSuccess: onClose })}
+      onSubmit={() => (latest.data ? apply.mutate(undefined, { onSuccess: onClose }) : latest.refetch())}
       submitLabel="Aplicar al stock"
     />
   );

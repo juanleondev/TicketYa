@@ -21,6 +21,27 @@ const cancel = (client: APIRequestContext, id: string, reason = "Se repite maña
 const linesOf = async (client: APIRequestContext, id: string, query = "") =>
   (await (await client.get(`${PATH}/${id}/lines?${query}`)).json()).lines;
 
+test("does not replace what someone else counted without having seen it", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, nail, pipe } = stock;
+  const { id } = await started(stock);
+  const line = (quantity: string | null, replaces?: string | null) => ({ productId: nail.id, quantity, replaces });
+  const quantities = async () =>
+    (await linesOf(owner, id, "state=counted")).map((row: { countedQuantity: string }) => row.countedQuantity);
+  expect((await save(owner, id, [line("12", null)])).status()).toBe(200);
+  const seen = '"Clavo" ya se contó: 12. Revísalo y guarda de nuevo para reemplazarlo.';
+  // Nothing of it is saved.
+  const both = [{ productId: pipe.id, quantity: "1", replaces: null }, line("5", null)];
+  expect(await errorOf(await save(owner, id, both))).toEqual([412, seen]);
+  expect(await errorOf(await save(owner, id, [line("5", "11")]))).toEqual([412, seen]);
+  expect(await quantities()).toEqual(["12.0000"]);
+  expect((await save(owner, id, [line("5", "12")])).status()).toBe(200);
+  expect((await save(owner, id, [line(null, "5.0000")])).status()).toBe(200);
+  expect(await quantities()).toEqual([]);
+  expect((await save(owner, id, [line("7", "5")])).status()).toBe(412);
+  expect((await save(owner, id, [line("7", null)])).status()).toBe(200);
+});
+
 test("counts, shows the differences and applies them", async ({ newClient }) => {
   const stock = await createStock(newClient);
   const { owner, main, from, nail, pipe } = stock;
@@ -385,7 +406,7 @@ test("by family, and what is found out of place", async ({ newClient }) => {
   const other = await started(stock);
   expect(await errorOf(await save(owner, other.id, [found[0] ?? {}]))).toEqual([
     409,
-    "Uno de estos productos ya está en otro conteo abierto de este almacén.",
+    `"Codo" ya está en el conteo ${count.number}, que sigue abierto.`,
   ]);
   expect((await save(owner, other.id, [{ productId: nail.id, quantity: "100" }])).status()).toBe(200);
   // Cleared, it is free again.

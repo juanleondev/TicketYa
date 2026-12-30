@@ -157,7 +157,7 @@ function StartDialog({ branch, onClose }: { branch: Branch; onClose: () => void 
     <FormDialog
       title="Empezar conteo"
       description={`En ${branch.name}. Nada se bloquea: lo que se venda mientras cuentas no aparece como diferencia.`}
-      pending={start.isPending || start.isSuccess}
+      pending={start.isPending || start.isSuccess || (loading && !failed)}
       error={start.error ?? failed?.error}
       onClose={onClose}
       onSubmit={(data) => {

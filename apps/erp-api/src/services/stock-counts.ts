@@ -351,6 +351,42 @@ async function assertNothingUnclear({ tx, tenantId }: Write, id: string, product
   }
 }
 
+/** Nobody replaces what someone else counted without having seen it. */
+function assertReplaces({ lines }: SaveCountLinesRequest, before: (typeof stockCountLine.$inferSelect)[]) {
+  const counted = new Map(before.map((row) => [row.productId, row]));
+  for (const { productId, replaces } of lines) {
+    const row = counted.get(productId);
+    const quantity = row?.countedQuantity ?? null;
+    if (replaces === undefined || (replaces && toQuantity(replaces)) === quantity) continue;
+    fail(
+      412,
+      row && quantity !== null
+        ? `"${row.productName}" ya se contó: ${decimal(quantity).toFixed()}. Revísalo y guarda de nuevo para reemplazarlo.`
+        : `Alguien quitó ${row ? `"${row.productName}"` : "un producto"} del conteo. Revísalo y guarda de nuevo.`,
+    );
+  }
+}
+
+/** The index would refuse it too, without saying which one. */
+async function assertNotElsewhere({ tx, tenantId }: Write, { id, warehouseId }: CountRow, productIds: string[]) {
+  const [found] = await tx
+    .select({ name: stockCountLine.productName, number: stockCount.number })
+    .from(stockCountLine)
+    .innerJoin(stockCount, and(eq(stockCount.tenantId, tenantId), eq(stockCount.id, stockCountLine.countId)))
+    .where(
+      and(
+        eq(stockCountLine.tenantId, tenantId),
+        eq(stockCountLine.warehouseId, warehouseId),
+        eq(stockCountLine.open, true),
+        ne(stockCountLine.countId, id),
+        inArray(stockCountLine.productId, productIds),
+        isCounted,
+      ),
+    )
+    .limit(1);
+  if (found) fail(409, `"${found.name}" ya está en el conteo ${found.number}, que sigue abierto.`);
+}
+
 /** Saves what was counted. It replaces what those products had, and moves no stock yet. */
 export async function saveCountLines(w: Write, id: string, input: SaveCountLinesRequest): Promise<CountLine[]> {
   const { tx, tenantId, userId, audit } = w;
@@ -386,6 +422,9 @@ export async function saveCountLines(w: Write, id: string, input: SaveCountLines
     .where(and(mine, inArray(stockCountLine.productId, ids)))
     .orderBy(asc(stockCountLine.productId))
     .for("no key update");
+  assertReplaces(input, before);
+  const counted = lines.flatMap(({ productId, quantity }) => (quantity === null ? [] : [productId]));
+  await assertNotElsewhere(w, count, counted);
   // What is already in the count can always be corrected.
   const there = new Set(before.map((row) => row.productId));
   await assertHasStock(w, count.warehouseId, new Map([...products].filter(([productId]) => !there.has(productId))));

@@ -99,15 +99,96 @@ test("reads codes one after another, and says when something was already counted
   await page.getByRole("button", { name: `Corregir ${NAIL}` }).click();
   await page.keyboard.type("4");
   await expect(pending(page)).toContainText("Ya se contó 2: esto lo reemplaza.");
-  await page.getByRole("button", { name: "Sumar los dos" }).click();
-  await expect(quantity(page, NAIL)).toHaveValue("6");
-  await expect(pending(page)).not.toContainText("Ya se contó");
+  // One Enter too many does not save it.
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(quantity(page, NAIL)).toHaveValue("4");
   // Not until what is typed is saved.
   await expect(apply(page)).toBeDisabled();
   await save(page);
   await expect(page.getByText("Se guardó 1 producto.")).toBeVisible();
-  await expect(row(page, NAIL)).toContainText("-94");
+  await expect(row(page, NAIL)).toContainText("-96");
   await expect(apply(page)).toBeEnabled();
+
+  // Read by mistake.
+  await page.getByRole("button", { name: `Corregir ${TUBE}` }).click();
+  await page.getByRole("button", { name: "Quitar del conteo" }).click();
+  await expect(page.getByText("Se quitó del conteo.")).toBeVisible();
+  await expect(total(page, "Contados")).toHaveText("1");
+});
+
+test("two people count at once: nothing is replaced or applied without being seen", async ({ page, tenant }) => {
+  const { nail, tube, center, move, start, stockOf } = await stocked(tenant);
+  const id = await start();
+  const other = (productId: string, quantity: string) =>
+    tenant.write("PUT", `/api/v1/stock-counts/${id}/lines`, { lines: [{ productId, quantity }] });
+  await page.goto(`${PATH}/${id}`);
+  await page.getByRole("button", { name: `Contar ${NAIL}` }).click();
+  await page.keyboard.type("5");
+  await expect(pending(page)).not.toContainText("Ya se contó");
+  await other(nail, "12");
+  await save(page);
+  await expect(page.getByText(`"${NAIL}" ya se contó: 12.`)).toBeVisible();
+  await expect(pending(page)).toContainText("Ya se contó 12: esto lo reemplaza.");
+  await save(page);
+  await expect(page.getByText("Se guardó 1 producto.")).toBeVisible();
+
+  // The same quantity, counted again after goods came in.
+  await page.getByRole("button", { name: `Corregir ${NAIL}` }).click();
+  await page.keyboard.type("6");
+  await page.waitForTimeout(1500);
+  await move(nail, center.warehouseId, "purchase", "1");
+  await save(page);
+  await expect(page.getByText(/Cuéntalo de nuevo/)).toBeVisible();
+  await page.waitForTimeout(1500);
+  await page.getByRole("button", { name: "Lo conté de nuevo y hay 6" }).click();
+  await save(page);
+  await expect(page.getByText("Se guardó 1 producto.")).toBeVisible();
+
+  // Counted by the other one with this page open.
+  await expect(total(page, "Contados")).toHaveText("1");
+  await other(tube, "8");
+  await apply(page).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Se corregirá el stock de 2 productos de 2 contados.");
+  await dialog.getByRole("button", { name: "Aplicar al stock" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await stockOf(nail)).toBe("6.0000");
+  expect(await stockOf(tube)).toBe("8.0000");
+});
+
+test("codes read while it saves are not lost", async ({ page, tenant }) => {
+  const { nail, tube, start } = await stocked(tenant);
+  await tenant.write("PATCH", `/api/v1/products/${nail}`, { barcode: "7750000000017" });
+  await tenant.write("PATCH", `/api/v1/products/${tube}`, { barcode: "7750000000024" });
+  await page.goto(`${PATH}/${await start()}`);
+  const read = async (code: string) => {
+    await page.keyboard.type(code);
+    await page.keyboard.press("Enter");
+  };
+  await search(page).click();
+  await read("7750000000017");
+  await expect(quantity(page, NAIL)).toHaveValue("1");
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/lines", async (route) => {
+    if (route.request().method() === "PUT") await held;
+    await route.fallback();
+  });
+  await save(page);
+  await read("7750000000024");
+  await read("7750000000017");
+  await expect(quantity(page, TUBE)).toHaveValue("1");
+  await expect(quantity(page, NAIL)).toHaveValue("2");
+  answer();
+  await expect(pending(page)).toContainText("Ya se contó 1: esto lo reemplaza.");
+  await expect(quantity(page, NAIL)).toHaveValue("2");
+  await expect(quantity(page, TUBE)).toHaveValue("1");
+  await save(page);
+  await expect(page.getByText("Se guardaron 2 productos.")).toBeVisible();
+  await expect(row(page, NAIL)).toContainText("-98");
 });
 
 test("nothing typed is lost: a wrong quantity, no connection, or leaving", async ({ page, tenant }) => {
