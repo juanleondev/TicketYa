@@ -114,7 +114,7 @@ function Detail({ document }: { document: SalesDocument }) {
           ) : null}
           {isSale(document) ? <CreditNotes document={document} /> : null}
           <DocumentSending document={document} />
-          <StockMoves document={document} />
+          <StockMoves sourceId={document.id} branchId={document.branchId} empty="Este comprobante no movió stock." />
         </div>
         <div className="grid gap-4">
           <Section title="Resumen">
@@ -226,7 +226,7 @@ function Detail({ document }: { document: SalesDocument }) {
   );
 }
 
-const Row = ({ label, children }: { label: string; children: ReactNode }) => (
+export const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="flex items-baseline justify-between gap-4">
     <dt className="shrink-0 text-muted-foreground">{label}</dt>
     <dd className="min-w-0 break-words text-right">{children}</dd>
@@ -282,11 +282,12 @@ function Lines({ document, money }: { document: SalesDocument; money: (amount: s
   );
 }
 
-function StockMoves({ document }: { document: SalesDocument }) {
+/** The movements of a document or a register sale. */
+export function StockMoves({ sourceId, branchId, empty }: { sourceId: string; branchId: string; empty: string }) {
   const { api } = useWorkspace();
   const places = useQuery(placesQuery(api));
-  const moves = useQuery(documentMovementsQuery(api, document.id));
-  const named = places.data ? namePlaces(places.data.branches, places.data.warehouses, document.branchId) : [];
+  const moves = useQuery(documentMovementsQuery(api, sourceId));
+  const named = places.data ? namePlaces(places.data.branches, places.data.warehouses, branchId) : [];
   return (
     <Section title="Movimientos de stock">
       {moves.isError ? (
@@ -294,7 +295,7 @@ function StockMoves({ document }: { document: SalesDocument }) {
       ) : !moves.data ? (
         LOADING
       ) : moves.data.length === 0 ? (
-        <p className="text-muted-foreground text-sm">Este comprobante no movió stock.</p>
+        <p className="text-muted-foreground text-sm">{empty}</p>
       ) : (
         <Table>
           <TableHeader>
