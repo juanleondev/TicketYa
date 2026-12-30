@@ -88,7 +88,8 @@ use `GET /sunat-attention`; the reasons are in `ATTENTION_REASONS`. After an act
 user moves to another screen, never on a timer, so that a screen left open does not keep the database awake. The common
 rejections are explained in `src/lib/sunat-errors.ts`, by code; `/sales/attention/days` compares each day what was issued
 with what was accepted. The owner closes from there what the sending cannot settle: `src/lib/close-document.ts` offers only
-what fits each state, as `closeDocument` in the API does, and the API has the last word.
+what fits each state, as `closeDocument` in the API does, and the API has the last word. When the sale stands, `IssueAgain`
+fills the form of a new document with what the closed one had (`src/lib/issue-again.ts`). It is never sent by itself.
 
 ### Issuing documents
 
