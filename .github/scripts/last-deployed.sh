@@ -18,8 +18,10 @@ find_last() {
     --jq '.workflow_runs | sort_by(.run_started_at) | reverse | .[] | "\(.id) \(.head_sha)"') || return 1
   while read -r id sha; do
     [ -n "$id" ] || continue
-    conclusion=$(gh api "$api/runs/$id/jobs" \
-      --jq '[.jobs[] | select((.name | startswith("Deploy ")) and .conclusion != "skipped" and (.steps | length > 0))][0].conclusion // empty') || return 1
+    # Every attempt: a re-run that was cancelled early would hide the attempt that deployed.
+    conclusion=$(gh api "$api/runs/$id/jobs?filter=all&per_page=100" \
+      --jq '[.jobs[] | select((.name | startswith("Deploy ")) and .conclusion != "skipped" and (.steps | length > 0))]
+        | sort_by(.started_at) | last.conclusion // empty') || return 1
     [ -n "$conclusion" ] || continue
     [ "$conclusion" != success ] || echo "$sha"
     return 0

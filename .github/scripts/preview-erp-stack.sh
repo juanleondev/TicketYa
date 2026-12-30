@@ -2,7 +2,7 @@
 # Deploys or deletes the ERP part of a pull request's preview: a Neon branch `pr-<n>` of the staging
 # project, a Hyperdrive configuration and the ticketya-erp-*-pr-<n> Workers.
 #
-#   preview-erp-stack.sh up <pr-number>     create what is missing, migrate and deploy
+#   preview-erp-stack.sh up <pr-number>     copy the staging database again, migrate and deploy
 #   preview-erp-stack.sh down <pr-number>   delete the Workers, the configuration and the branch
 #
 # Needs CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, NEON_API_KEY and NEON_PROJECT_ID; `up` also
@@ -25,16 +25,7 @@ app_role=erp_app
 retry_delay=${RETRY_DELAY:-2}
 
 errors=$(mktemp)
-new_branch=""
-# A copy of staging that never got to work is deleted, even if the job is cancelled: the next run
-# would reuse it, without what was missing in staging.
-finish() {
-  local status=$?
-  rm -f "$errors"
-  [ -z "$new_branch" ] || neon DELETE "/branches/$new_branch" >/dev/null || true
-  exit "$status"
-}
-trap finish EXIT
+trap 'rm -f "$errors"' EXIT
 
 fail() { echo "::error title=ERP preview::$1" >&2; exit 1; }
 
@@ -76,6 +67,32 @@ remove() {
   [ "$status" -eq 0 ] || [ "$status" -eq 44 ] || { cat "$errors" >&2; return 1; }
 }
 
+# Waits for what a Neon answer (stdin) says is still being done.
+wait_for_operations() {
+  local operation status
+  for operation in $(jq -r '.operations // [] | .[].id'); do
+    for _ in $(seq 60); do
+      status=$(neon GET "/operations/$operation" | jq -r .operation.status)
+      case "$status" in
+        finished | skipped) continue 2 ;;
+        failed | cancelled) break ;;
+      esac
+      sleep "$retry_delay"
+    done
+    echo "Neon did not finish the operation $operation: $status" >&2
+    return 1
+  done
+}
+
+delete_branch() {
+  local id response status=0
+  id=$(branch_id "$1") || return 1
+  [ -n "$id" ] || return 0
+  response=$(neon DELETE "/branches/$id") || status=$?
+  [ "$status" -ne 44 ] || return 0
+  [ "$status" -eq 0 ] && wait_for_operations <<<"$response"
+}
+
 # Safe to run again. The web Worker goes first, because it is bound to the API; the
 # configuration goes after the Worker that uses it.
 down() {
@@ -87,10 +104,7 @@ down() {
   else failed=1; fi
   # The branch goes last, and only if the rest is gone: it is how a leftover is found later.
   [ "$failed" -eq 0 ] || return 1
-  if id=$(branch_id "$n"); then
-    [ -z "$id" ] || remove neon DELETE "/branches/$id" || failed=1
-  else failed=1; fi
-  return "$failed"
+  delete_branch "$n"
 }
 
 # Previews whose pull request is closed, for example because its cleanup failed. Only a branch
@@ -109,7 +123,7 @@ clean_leftovers() {
 }
 
 create_branch() {
-  local list count response operation status
+  local list count response
   list=$(branches)
   clean_leftovers "$list"
   list=$(branches)
@@ -119,54 +133,24 @@ create_branch() {
   fi
   response=$(neon POST /branches "$(jq -n --arg name "pr-$pr" '{branch: {name: $name}, endpoints: [{type: "read_write"}]}')") ||
     fail "Neon did not create the branch pr-$pr."
-  new_branch=$(jq -r .branch.id <<<"$response")
-  for operation in $(jq -r '.operations[].id' <<<"$response"); do
-    for _ in $(seq 60); do
-      status=$(neon GET "/operations/$operation" | jq -r .operation.status)
-      case "$status" in
-        finished | skipped) break ;;
-        failed | cancelled) fail "Neon could not prepare the branch pr-$pr." ;;
-      esac
-      sleep "$retry_delay"
-    done
-  done
+  wait_for_operations <<<"$response" || fail "Neon could not prepare the branch pr-$pr."
 }
 
-# Leaves the connection string of the owner role in `uri`.
-prepare_database() {
-  local branch owner password
+up() {
+  local branch owner uri password host origin config id app
+  # Always a new copy of staging. Keeping the old one would leave migrations that the pull request
+  # has changed or removed since, or a copy that a cancelled run left half made.
+  delete_branch "$pr" || fail "Neon did not delete the previous branch pr-$pr."
+  create_branch
   branch=$(branch_id "$pr")
-  if [ -z "$branch" ]; then
-    create_branch
-    branch=$(branch_id "$pr")
-  fi
+
   owner=$(neon GET "/branches/$branch/databases" | jq -r --arg name "$database" '.databases[] | select(.name == $name) | .owner_name')
   [ -n "$owner" ] || fail "The staging project has no database \"$database\" (see packages/erp-db/README.md)."
   uri=$(neon GET "/connection_uri?branch_id=$branch&database_name=$database&role_name=$owner&pooled=false" | jq -r .uri)
   echo "::add-mask::$uri"
   password=${uri#*://*:}
   echo "::add-mask::${password%%@*}"
-}
-
-# `--dir` and not `--filter`, which would hide the exit code.
-migrate() { ERP_DATABASE_URL_PREVIEW=$uri pnpm --dir "$root/packages/erp-db" run db:migrate:preview "$@"; }
-
-up() {
-  local uri existing password host origin config id app status=0
-  existing=$(branch_id "$pr")
-  prepare_database
-  # A new copy may have migrations of staging that this checkout lacks; a preview that already
-  # worked must match the pull request exactly.
-  migrate ${existing:+--exact} || status=$?
-  if [ -n "$existing" ] && [ "$status" -eq 3 ]; then
-    # The pull request changed or removed a migration that this preview already had.
-    echo "::warning title=ERP preview::The migrations do not fit the preview's database. Starting again from a copy of staging; what was entered in this preview is lost."
-    neon DELETE "/branches/$existing" >/dev/null
-    prepare_database
-    migrate
-  elif [ "$status" -ne 0 ]; then
-    fail "The migrations failed. The database of the preview was not touched."
-  fi
+  ERP_DATABASE_URL_PREVIEW=$uri pnpm --filter @ticketya/erp-db run db:migrate:preview
 
   # The API connects with the role that cannot delete, as in staging. A branch inherits its
   # password from staging, so each preview gets its own.
@@ -188,7 +172,6 @@ up() {
     id=$(cloudflare POST /hyperdrive/configs "$config" | jq -r .result.id) ||
       fail "Cloudflare did not create the Hyperdrive configuration. The Free plan allows 10 per account."
   fi
-  new_branch=""
 
   # The API goes first: the web Worker's service binding points at it.
   for app in erp-api erp-web; do

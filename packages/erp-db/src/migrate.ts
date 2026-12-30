@@ -11,9 +11,6 @@ export const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations", import.meta
 /** Any fixed number: serializes migration runs on the same database. */
 const LOCK_ID = 7_310_116;
 
-/** The database and the migration files tell different stories: running them again cannot help. */
-export class MigrationMismatchError extends Error {}
-
 interface JournalEntry {
   tag: string;
   when: number;
@@ -27,14 +24,8 @@ export function readJournal(dir = MIGRATIONS_DIR): JournalEntry[] {
  * Drizzle only runs migrations newer than the last one applied, so a migration merged with an
  * older date would be skipped without a word. This finds those, files edited after they ran, and
  * applied migrations missing from the journal: a regenerated copy would run their data changes twice.
- * With `exact`, a missing one is a problem even when it is the newest.
  */
-export function findProblems(
-  journal: JournalEntry[],
-  applied: Map<number, string>,
-  dir = MIGRATIONS_DIR,
-  exact = false,
-): string[] {
+export function findProblems(journal: JournalEntry[], applied: Map<number, string>, dir = MIGRATIONS_DIR): string[] {
   const problems: string[] = [];
   const last = Math.max(0, ...applied.keys());
   journal.forEach((entry, index) => {
@@ -56,7 +47,7 @@ export function findProblems(
   const known = new Set(journal.map((entry) => entry.when));
   const newest = Math.max(0, ...known);
   for (const when of applied.keys()) {
-    if ((exact || when < newest) && !known.has(when)) {
+    if (when < newest && !known.has(when)) {
       problems.push(`the migration applied with date ${when} is missing from the journal: restore it`);
     }
   }
@@ -74,19 +65,15 @@ async function appliedMigrations(client: Client): Promise<Map<number, string>> {
  * Applies the pending migrations in one transaction and returns their names. Needs a direct
  * connection: the lock belongs to the session, which a transaction pooler does not keep.
  */
-export async function applyMigrations(
-  connectionString: string,
-  dir = MIGRATIONS_DIR,
-  exact = false,
-): Promise<string[]> {
+export async function applyMigrations(connectionString: string, dir = MIGRATIONS_DIR): Promise<string[]> {
   const client = new Client({ connectionString });
   await client.connect();
   try {
     await client.query("select pg_advisory_lock($1)", [LOCK_ID]);
     const journal = readJournal(dir);
     const before = await appliedMigrations(client);
-    const problems = findProblems(journal, before, dir, exact);
-    if (problems.length > 0) throw new MigrationMismatchError(`Migrations not applied:\n- ${problems.join("\n- ")}`);
+    const problems = findProblems(journal, before, dir);
+    if (problems.length > 0) throw new Error(`Migrations not applied:\n- ${problems.join("\n- ")}`);
     await migrate(drizzle(client), { migrationsFolder: dir });
     return journal.filter((entry) => !before.has(entry.when)).map((entry) => entry.tag);
   } finally {

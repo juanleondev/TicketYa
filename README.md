@@ -393,12 +393,13 @@ resources, fills the placeholders of the `preview` env in both
 A pull request that touches the ERP or `packages/contracts` also gets an ERP
 (`.github/workflows/preview-erp.yml`): Workers `ticketya-erp-*-pr-<n>`, a
 Hyperdrive configuration `ticketya-erp-pr-<n>` and a Neon branch `pr-<n>` of the
-staging database, with its data. If the pull request changes or removes a migration its
-preview already had, the branch is created again from staging. All are deleted when the pull request is closed.
-Neon Free allows 10 branches per project, and Cloudflare Free 10 Hyperdrive
-configurations per account. Before creating a branch, the job deletes the ones
-left by closed pull requests; if there is still no room, it fails and lists them.
-On a bigger Neon plan, raise the variable `NEON_BRANCH_LIMIT`.
+staging database, with its data. Every push copies staging again, so the preview
+always shows what the merge will do to it and never keeps what was entered
+before. All are deleted when the pull request is closed. Neon Free allows 10
+branches per project, and Cloudflare Free 10 Hyperdrive configurations per
+account. Before creating a branch, the job deletes the ones left by closed pull
+requests; if there is still no room, it fails and lists them. On a bigger Neon
+plan, raise the variable `NEON_BRANCH_LIMIT`.
 
 One-time setup: create a GitHub environment named `preview` with the same two
 secrets as staging (`CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`) and no

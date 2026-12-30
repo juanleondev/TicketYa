@@ -4,7 +4,7 @@ import path from "node:path";
 import { Client, Pool } from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createDb, schema } from "../src";
-import { applyMigrations, findProblems, MIGRATIONS_DIR, MigrationMismatchError, readJournal } from "../src/migrate";
+import { applyMigrations, findProblems, MIGRATIONS_DIR, readJournal } from "../src/migrate";
 import { seed } from "../src/seed";
 import { createTestDatabase, type TestDatabase } from "../src/testing";
 
@@ -95,8 +95,6 @@ describe("migrations", () => {
     await applyMigrations(database.url);
     writeJournal(readJournal().slice(0, -1));
     expect(await applyMigrations(database.url, dir)).toEqual([]);
-    // A preview wants to know: the pull request removed a migration it had.
-    await expect(applyMigrations(database.url, dir, true)).rejects.toThrow(MigrationMismatchError);
   });
 
   it("stop when an applied migration was edited", async () => {
