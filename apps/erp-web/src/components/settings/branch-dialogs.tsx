@@ -33,7 +33,7 @@ export const DOCUMENT_TYPES: Record<DocumentType, string> = {
 const NOT_BLANK = { pattern: ".*\\S.*", title: "Escribe un nombre." };
 
 /** Closes the dialog once the screen shows the change. */
-function useSave(run: (data: FormData) => Promise<unknown>, onClose: () => void) {
+export function useSave(run: (data: FormData) => Promise<unknown>, onClose: () => void) {
   const queryClient = useQueryClient();
   const refresh = () => queryClient.invalidateQueries();
   const { mutate, isPending, error } = useMutation({

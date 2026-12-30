@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2Icon, ChevronRightIcon, HistoryIcon, type LucideIcon, StoreIcon } from "lucide-react";
+import { Building2Icon, ChevronRightIcon, DollarSignIcon, HistoryIcon, type LucideIcon, StoreIcon } from "lucide-react";
 import Link from "next/link";
 import { useWorkspace } from "@/components/shell/workspace";
 
@@ -25,6 +25,12 @@ const ITEMS: readonly Item[] = [
     label: "Sucursales",
     description: "Locales, almacenes y series de comprobantes.",
     icon: StoreIcon,
+  },
+  {
+    href: "/settings/exchange-rates",
+    label: "Tipo de cambio",
+    description: "Compra y venta del dólar de cada día.",
+    icon: DollarSignIcon,
   },
   {
     href: "/settings/audit-log",
