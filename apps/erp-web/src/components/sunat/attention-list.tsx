@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import type { AttentionDocument } from "@ticketya/erp-api/schemas/sunat-attention";
 import { TriangleAlertIcon } from "lucide-react";
 import { useCallback, useMemo } from "react";
@@ -16,12 +16,10 @@ import { formatDate } from "@/lib/dates";
 import type { Column, ListQuery } from "@/lib/list";
 import { canRetry, describeDeadline, describeSituation } from "@/lib/sunat-attention";
 import { SendingPause } from "./sending-pause";
-import { ATTENTION_KEY, useAttention } from "./use-attention";
+import { useAttention, useRefreshSending, waitForAnswer } from "./use-attention";
 
 const TYPES = { factura: "Factura", boleta: "Boleta" };
 const CURRENCY = { PEN: "S/", USD: "US$" };
-/** What the sending usually takes: then the list says how it went. */
-const SENDING_MS = 4000;
 
 const formatNumber = ({ series, number }: AttentionDocument) => `${series}-${number}`;
 const formatIssues = ({ issues }: AttentionDocument) =>
@@ -95,15 +93,11 @@ function columnsOf(paused: boolean, mayRetry: boolean): Column<AttentionDocument
 
 function Retry({ id, name }: { id: string; name: string }) {
   const { api } = useWorkspace();
-  const queryClient = useQueryClient();
-  const refresh = () => {
-    queryClient.invalidateQueries({ queryKey: ATTENTION_KEY });
-    queryClient.invalidateQueries({ queryKey: ["list"] });
-  };
+  const refresh = useRefreshSending();
   const retry = useMutation({
     mutationFn: async () => {
       await parseResponse(api["sales-documents"][":id"].sending.retry.$post({ param: { id } }));
-      await new Promise((resolve) => setTimeout(resolve, SENDING_MS));
+      await waitForAnswer();
     },
     onSettled: refresh,
   });
@@ -168,7 +162,7 @@ function PausedForOthers() {
       <TriangleAlertIcon />
       <AlertTitle>El envío a SUNAT está en pausa</AlertTitle>
       <AlertDescription>
-        Avisa al dueño del negocio: solo él o ella puede reanudarlo. Puedes seguir vendiendo.
+        Avisa al dueño del negocio para que lo reanude. Puedes seguir vendiendo.
       </AlertDescription>
     </Alert>
   );

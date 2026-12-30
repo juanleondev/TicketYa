@@ -83,6 +83,8 @@ test("the owner resumes the paused sending, from the panel or the settings", asy
   const resumed = page.waitForResponse((response) => response.url().endsWith("/resume") && response.ok());
   await alert.getByRole("button", { name: "Reanudar envío" }).click();
   await resumed;
+  // The login is still wrong, so it does not say that it works.
+  await expect(alert).toContainText("Se volvió a pausar");
   const { entries } = await tenant.read<{ entries: { action: string }[] }>("/api/v1/audit-log?entity=sunat_pause");
   expect(entries.map(({ action }) => action)).toContain("sunat_pause.resumed");
 });
