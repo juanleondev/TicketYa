@@ -65,4 +65,6 @@ export interface IngestMessage {
   batch: IngestBatch;
   /** A sync of a `rest_api` connector, and not the refresh of what a live search returned. */
   sync?: boolean;
+  /** The owner went back to this source: its products return as they were. `batch` is empty and only names the run. */
+  restore?: boolean;
 }

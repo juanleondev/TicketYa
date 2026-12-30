@@ -1,10 +1,10 @@
 import { type Database, schema } from "@ticketya/db";
 import { buildSearchText } from "@ticketya/search";
 import type { ProductInput, SyncPullQuery, SyncPullResponse } from "@ticketya/shared";
-import { and, asc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { chunk } from "../lib/chunk";
 
-const { product, tenantSequence } = schema;
+const { product, syncRun, tenantSequence } = schema;
 
 // D1 allows 100 bound parameters per statement; keep `IN (...)` lists below it.
 const IN_CHUNK = 90;
@@ -310,18 +310,65 @@ export async function softDeleteMissingProducts(
         or(isNull(product.lastSeenRunId), ne(product.lastSeenRunId, runId)),
       ),
     );
-  if (stale.length === 0) return [];
+  const ids = stale.map((row) => row.id);
+  await setWithNewVersions(db, tenantId, ids, { deletedAt: new Date() });
+  return ids;
+}
 
-  const firstVersion = await reserveSequence(db, tenantId, "product_version", stale.length);
-  const now = new Date();
+/** Changes these products, each with its own new version so registers pull them. Only for the ingest consumer. */
+async function setWithNewVersions(
+  db: Database,
+  tenantId: string,
+  ids: string[],
+  values: Partial<Pick<typeof product.$inferSelect, "deletedAt" | "embeddingStatus">>,
+): Promise<void> {
+  if (ids.length === 0) return;
+  const firstVersion = await reserveSequence(db, tenantId, "product_version", ids.length);
+  const updatedAt = new Date();
   await runBatches(
     db,
-    stale.map((row, i) =>
+    ids.map((id, i) =>
       db
         .update(product)
-        .set({ deletedAt: now, version: firstVersion + i, updatedAt: now })
-        .where(and(eq(product.tenantId, tenantId), eq(product.id, row.id))),
+        .set({ ...values, version: firstVersion + i, updatedAt })
+        .where(and(eq(product.tenantId, tenantId), eq(product.id, id))),
     ),
   );
-  return stale.map((row) => row.id);
+}
+
+/**
+ * Brings back the products that a connector had when another source replaced it, and returns how many.
+ * Those that its last full snapshot had already left out stay deleted. Null when it has none to sell,
+ * or never finished a full snapshot: then what it has can be only a part.
+ */
+export async function restoreProducts(db: Database, tenantId: string, connectorId: string): Promise<number | null> {
+  const ofConnector = and(eq(syncRun.tenantId, tenantId), eq(syncRun.connectorId, connectorId));
+  const lastFull = await db.query.syncRun.findFirst({
+    where: and(ofConnector, eq(syncRun.mode, "full"), eq(syncRun.status, "succeeded")),
+    orderBy: [desc(syncRun.startedAt), desc(syncRun.id)],
+    columns: { startedAt: true },
+  });
+  if (!lastFull) return null;
+
+  const mine = and(eq(product.tenantId, tenantId), eq(product.connectorId, connectorId));
+  const seenSince = db
+    .select({ id: syncRun.id })
+    .from(syncRun)
+    .where(and(ofConnector, gte(syncRun.startedAt, lastFull.startedAt)));
+  const replaced = await db
+    .select({ id: product.id })
+    .from(product)
+    .where(and(mine, isNotNull(product.deletedAt), inArray(product.lastSeenRunId, seenSince)));
+  // Their vectors were removed with them.
+  await setWithNewVersions(
+    db,
+    tenantId,
+    replaced.map(({ id }) => id),
+    { deletedAt: null, embeddingStatus: "pending" },
+  );
+  const forSale = await db.query.product.findFirst({
+    where: and(mine, isNull(product.deletedAt)),
+    columns: { id: true },
+  });
+  return forSale ? replaced.length : null;
 }
