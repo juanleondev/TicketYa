@@ -122,11 +122,26 @@ const FIELDS: Record<string, string> = {
   newPassword: "Escribió la contraseña SOL",
   issues: "Respuesta de SUNAT",
   resumedAt: "Reanudado",
-  resumedBy: "Reanudado por",
 };
 
-/** `allBranches` says the same as `branches`. */
-const HIDDEN = new Set<string>([...AUDIT_HIDDEN_FIELDS, "allBranches"]);
+/** Of a document with SUNAT. */
+const STATUSES: Record<string, string> = {
+  pending: "Por enviar",
+  sending: "Enviándose",
+  processing: "SUNAT lo está procesando",
+  unknown: "Sin respuesta de SUNAT",
+  needs_fix: "Por corregir",
+  conflict: "Número en conflicto",
+  accepted: "Aceptado",
+  rejected: "Rechazado",
+  expired: "Vencido",
+  cancelled: "Cancelado",
+  superseded: "Reemplazado",
+  voided: "Anulado",
+};
+
+/** `allBranches` says the same as `branches`, and whoever resumed is the user of the entry. */
+const HIDDEN = new Set<string>([...AUDIT_HIDDEN_FIELDS, "allBranches", "resumedBy"]);
 
 /** `company.updated`: "Cambió · Empresa". */
 export function describeAction(action: string, entity: string): string {
@@ -150,6 +165,10 @@ function text(field: string, value: unknown, branchNames: BranchNames): string {
   if (field === "roles" && Array.isArray(value)) return describeRoles(value) || "—";
   if (field === "branches" && value === "all") return "Todas";
   if (field === "branches" && Array.isArray(value)) return value.map((id) => branchNames[id] ?? id).join(", ") || "—";
+  if (field === "status" && typeof value === "string") return STATUSES[value] ?? value;
+  if (field === "issues" && Array.isArray(value)) {
+    return value.map(({ code, message }) => `${message} (${code})`).join("; ") || "—";
+  }
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "Sí" : "No";
   if (typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value)) return formatLimaDateTime(value);

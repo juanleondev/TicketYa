@@ -18,13 +18,12 @@ export const sunatAccountRoutes = new Hono<AppEnv>()
   .put("/", validate("json", saveSunatAccountRequestSchema), async (c) => {
     const request = c.req.valid("json");
     const opened = openCertificate(request);
-    let jobs: SendJob[] = [];
-    const body = await write<SunatAccountResponse>(
+    // A repeated request gets the same documents: their messages may be what was missing.
+    const { jobs, ...body } = await write<SunatAccountResponse & { jobs: SendJob[] }>(
       c,
       async (w) => {
         const sunatAccount = await saveSunatAccount(w, c.env, request, opened);
-        jobs = await wakeDocuments(w);
-        return { sunatAccount };
+        return { sunatAccount, jobs: await wakeDocuments(w) };
       },
       { hashKey: c.env.ERP_SECRETS_KEY },
     );
