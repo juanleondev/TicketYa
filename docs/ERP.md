@@ -271,7 +271,7 @@ How it works (C), built in task A6:
    own: it works while the TicketYa session it came from does. Only TicketYa's pages extend that one, so
    someone who works only in the ERP signs in again every 7 days.
 
-**Who may enter.** Three things are checked:
+**Who may enter.** Four things are checked:
 
 - The business has the ERP: `tenant_settings.erp_enabled_at` in D1. Off by default, and only set by
   hand (see the [README](../README.md#enable-the-erp-for-a-business)), because no screen of TicketYa
@@ -280,6 +280,8 @@ How it works (C), built in task A6:
 - The user has a role in the ERP: `user_access` in Postgres. The owner of the business in TicketYa
   is always an owner in the ERP, so nobody can be locked out. Everyone else, admins of TicketYa
   included, has no access until an owner gives it.
+- For anything kept per branch, the user works in that branch (`user_branch`), or has all of them. See
+  "Access per branch" in the [README of the API](../apps/erp-api/README.md#access-per-branch).
 
 **Credentials between the APIs.** What the ERP asks is a method of the `ErpService` entrypoint of
 `apps/api`, declared in `@ticketya/contracts`. It is not a route, so the Internet cannot reach it.

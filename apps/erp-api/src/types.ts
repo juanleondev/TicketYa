@@ -1,5 +1,6 @@
 import type { ErpService } from "@ticketya/contracts";
 import type { Database } from "@ticketya/erp-db";
+import type { BranchAccess } from "./lib/branch-access";
 import type { Session } from "./lib/session";
 
 /**
@@ -32,5 +33,7 @@ export interface AppEnv {
     session: Session;
     /** Tenant of the session: every query filters by it. */
     tenantId: string;
+    /** Branches of the session: every query of data kept per branch goes through it. */
+    branches: BranchAccess;
   };
 }

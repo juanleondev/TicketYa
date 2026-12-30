@@ -77,7 +77,12 @@ test("never shows the company of another session", async ({ page, tenant, contex
   await page.clock.install();
   await page.goto("/sales");
   await expect(page.getByRole("banner")).toContainText(COMPANY.legalName);
-  const other = encodeDevSession({ tenantId: `${tenant.id}-b`, user: { id: "b", name: "Luis" }, roles: ["owner"] });
+  const other = encodeDevSession({
+    tenantId: `${tenant.id}-b`,
+    user: { id: "b", name: "Luis" },
+    roles: ["owner"],
+    branches: "all",
+  });
   await context.addCookies([{ name: "erp-dev-session", value: other, url: baseURL }]);
   await page.route("**/api/v1/company", (route) => route.fulfill({ status: 400, json: { error: "Falla." } }));
   await comeBack(page);
