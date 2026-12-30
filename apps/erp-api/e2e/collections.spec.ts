@@ -106,9 +106,9 @@ test("never more than what is owed", async ({ newClient }) => {
   // All of it or nothing.
   expect((await paymentOf(second)).paid).toBe("0.00");
   await received(owner, pay([[first, "40"]]));
-  expect(await errorOf(await send(owner, pay([[first, "0.01"]])))).toEqual([409, "F001-1 ya está pagado."]);
+  expect(await errorOf(await send(owner, pay([[first, "0.01"]])))).toEqual([409, "F001-1 ya no debe nada."]);
   const cash = await sell({ payment: { condition: "cash", payments: [{ method: "cash" }] } });
-  expect(await errorOf(await send(owner, pay([[cash, "1"]])))).toEqual([409, "F001-3 ya está pagado."]);
+  expect(await errorOf(await send(owner, pay([[cash, "1"]])))).toEqual([409, "F001-3 ya no debe nada."]);
   expect((await list()).total).toBe(2);
 });
 

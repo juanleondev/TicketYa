@@ -95,7 +95,7 @@ export async function recordCollection(w: Write, input: RecordCollectionRequest)
     // Not the day it was issued: a register without internet issues days after the sale.
     if (receivedDate < toLimaDateString(soldAt)) fail(409, `La venta de ${name} es posterior a la fecha del cobro.`);
     const balance = balanceOf(debt);
-    if (decimal(balance).eq("0")) fail(409, `${name} ya está pagado.`);
+    if (decimal(balance).eq("0")) fail(409, `${name} ya no debe nada.`);
     if (decimal(amount).gt(decimal(balance))) {
       const show = (value: string) => `${SYMBOLS[currency]} ${value}`;
       fail(409, `${name} debe ${show(balance)}: no puedes cobrar ${show(amount)}.`);
@@ -169,7 +169,10 @@ export async function voidCollection(w: Write, id: string, { reason }: VoidReque
     ),
   );
   if (credited > 0) {
-    fail(409, "No puedes anular este cobro: una nota de crédito ya dejó parte de ese dinero por devolver al cliente.");
+    fail(
+      409,
+      "No puedes anular este cobro: parte de ese dinero ya está por devolver al cliente, por una nota de crédito o una anulación.",
+    );
   }
   const voidedAt = new Date();
   await recordPayments(

@@ -175,7 +175,8 @@ export async function applyCreditNote(w: SystemWrite, note: SalesDocumentRow): P
   const fallback = sold.length < goods.length ? await defaultWarehouse(w, note.branchId) : "";
   await moveStock(
     w,
-    { type: "credit_note", id: note.id },
+    // Whoever issued it had the goods, and somebody may have counted them before SUNAT answered.
+    { type: "credit_note", id: note.id, occurredAt: note.issuedAt },
     goods.map(({ position, productId, quantity, soldLine }) => {
       const original = sold.find(({ sourceLine }) => sourceLine === String(soldLine));
       return {
@@ -197,9 +198,14 @@ export async function applyCreditNote(w: SystemWrite, note: SalesDocumentRow): P
  * its goods come back, nothing more is owed, and what was paid is money to give back. If the sale stands, its
  * document is replaced instead, and the goods and the debt stay as they are. Call it with the document locked,
  * in the transaction that changes its status, and before locking products, customers or stock. The second time,
- * or with a credit note, it does nothing.
+ * or with a credit note, it does nothing. `backAt`: when the goods were back, now by default. `neverMoved`: they never
+ * left the shelf. Both are for who counted them meanwhile: see "Counts" in the README.
  */
-export async function undoSale(w: SystemWrite, sale: SalesDocumentRow): Promise<void> {
+export async function undoSale(
+  w: SystemWrite,
+  sale: SalesDocumentRow,
+  { backAt, neverMoved }: { backAt?: Date; neverMoved?: boolean } = {},
+): Promise<void> {
   const { tx, tenantId } = w;
   if (sale.affectedId || (await isCredited(w, sale.id))) return;
   // Its goods and its debt would come back twice.
@@ -230,7 +236,7 @@ export async function undoSale(w: SystemWrite, sale: SalesDocumentRow): Promise<
     { includeInactive: true },
   );
   await creditReceivable(w, sale, sale.id);
-  await reverseStock(w, source);
+  await reverseStock(w, { ...source, occurredAt: backAt }, undefined, { neverMoved });
 }
 
 /** The lines of a note that have stock, each with the line of the sale that it credits. */

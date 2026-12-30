@@ -15,12 +15,14 @@ import { units } from "../src/services/product-catalogs";
 import { createProduct, deleteProduct, updateProduct } from "../src/services/products";
 import { getStatement, listAging } from "../src/services/receivable-reports";
 import {
+  defaultWarehouse,
   getSalesDocument,
   type IssueOptions,
   issueSalesDocument,
   readSalesDocument,
   toIssueRequest,
 } from "../src/services/sales-documents";
+import { applyCount, saveCountLines, startCount } from "../src/services/stock-counts";
 import { createTenant, useDb, writeAs } from "./helpers";
 
 const {
@@ -769,6 +771,18 @@ describe("credit notes", () => {
     await db.update(schema.branch).set({ active: false }).where(eq(schema.branch.id, north));
     await accept(note.id);
     expect(await stockOf(nail)).toEqual(["0.0000"]);
+  });
+
+  it("a count between the note and the answer of SUNAT already saw the goods", async () => {
+    const { as, nail, main, accepted, credit, accept, stockOf } = await withNotes();
+    const document = await accepted();
+    const note = await credit(document.id, all);
+    const warehouseId = await as((w) => defaultWarehouse(w, main));
+    const { id } = await as((w) => startCount(w, { warehouseId, familyId: null, note: null }));
+    await as((w) => saveCountLines(w, id, { lines: [{ productId: nail, quantity: "10" }] }));
+    await as((w) => applyCount(w, id));
+    await accept(note.id);
+    expect(await stockOf(nail)).toEqual(["10.0000"]);
   });
 
   it("a sale without validity gives back its goods and its debt, only once", async () => {
