@@ -183,6 +183,13 @@
       "when": 1798624008282,
       "tag": "20261230094648_credit_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798625505498,
+      "tag": "20261230101145_sunat_guide_account",
+      "breakpoints": true
     }
   ]
 }
