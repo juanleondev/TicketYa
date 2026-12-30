@@ -341,6 +341,8 @@ export type IssueCreditNoteRequest = z.infer<typeof issueCreditNoteRequestSchema
 export const creditableResponseSchema = z.object({
   /** Without other notes, so it can still be credited whole. */
   untouched: z.boolean(),
+  /** The sale was void at the register, which gave the money back: none is left to return. */
+  returnedAtRegister: z.boolean(),
   /** Of the notes that SUNAT has not answered yet: the debt does not count them. */
   pending: z.string(),
   lines: z.array(

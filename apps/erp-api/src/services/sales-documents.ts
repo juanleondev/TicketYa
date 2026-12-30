@@ -1,7 +1,7 @@
 import { type Database, newId, schema } from "@ticketya/erp-db";
 import { decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { isValidRuc, toLimaDateString } from "@ticketya/shared";
-import { and, asc, desc, eq, gte, isNull, lte, notInArray, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte, not, notInArray, or, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/request";
@@ -41,6 +41,7 @@ import {
   type ReceivableRow,
   settled,
 } from "./receivables";
+import { isRegisterMoney } from "./register-sale-money";
 import { moveStock } from "./stock";
 
 const {
@@ -70,6 +71,7 @@ export interface SavedDocument {
   instalments: InstalmentRow[];
   payments: PaymentRow[];
   /** What its credit notes, or undoing it, did to its debt. */
+  /** What left money to give back here, and not at a register. */
   creditRows: CreditRow[];
   /** Those it invoices, by number. */
   guides: InvoicedGuide[];
@@ -598,7 +600,13 @@ export async function readSalesDocument(
   const creditRows = await db
     .select()
     .from(receivableCredit)
-    .where(and(eq(receivableCredit.tenantId, tenantId), eq(receivableCredit.receivableId, receivableId)));
+    .where(
+      and(
+        eq(receivableCredit.tenantId, tenantId),
+        eq(receivableCredit.receivableId, receivableId),
+        not(isRegisterMoney(receivableCredit.tenantId, sql`${id}::uuid`)),
+      ),
+    );
   return { ...found, lastVoid, lines, instalments, payments, creditRows, guides };
 }
 

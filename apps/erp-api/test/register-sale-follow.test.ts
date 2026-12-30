@@ -1,34 +1,38 @@
 import type { SaleIssuedV1 } from "@ticketya/contracts";
 import { schema } from "@ticketya/erp-db";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeProvider, type FakeScenario } from "../src/einvoicing/fake";
 import { systemBranches } from "../src/lib/branch-access";
 import { closeDocument } from "../src/services/close-document";
-import { issueCreditNote } from "../src/services/credit-notes";
+import { getCreditable, issueCreditNote } from "../src/services/credit-notes";
 import { listPendingRefunds } from "../src/services/refunds";
-import { invoiceSale, issueRequestedDocuments } from "../src/services/register-sale-documents";
+import { invoiceSale, issueRequestedDocuments, tryToIssue } from "../src/services/register-sale-documents";
 import { followDocuments } from "../src/services/register-sale-follow";
+import { listRegisterSales } from "../src/services/register-sale-reads";
+import { getSalesDocument } from "../src/services/sales-documents";
 import { requestVoid } from "../src/services/sales-voids";
 import { dispatchJob } from "../src/services/sunat-sending";
 import { env, useDb } from "./helpers";
 import { setUpSales } from "./register-sale-data";
 
-const { documentSeries, registerSaleDocument, salesDocument } = schema;
+const { documentSeries, registerSaleDocument, salesDocument, stockMovement } = schema;
 const db = useDb();
 afterEach(() => void vi.restoreAllMocks());
 
 const CLOSE = { reason: "La venta se emitirá otra vez", checkedInSunat: false } as const;
 
+type Items = Parameters<Awaited<ReturnType<typeof setUpSales>>["sale"]>[0];
+
 /** A sale of 3 drills and 2 cables with a boleta, and a fake SUNAT that is told what to answer. */
-async function setUp() {
+async function setUp(items?: (ids: Pick<Awaited<ReturnType<typeof setUpSales>>, "drill" | "cable">) => Items) {
   const base = await setUpSales(db);
   const { tenantId, saved, receive, voidOf, sale, drill, cable, left } = base;
   const sunat = new FakeProvider();
   let clock = Date.now() + 60_000;
   const options = { provider: sunat, now: () => new Date(clock) };
   const message = sale(
-    [
+    items?.({ drill, cable }) ?? [
       { productId: drill, quantity: 3, unitPrice: 1000 },
       { productId: cable, quantity: 2, unitPrice: 500 },
     ],
@@ -196,6 +200,105 @@ describe("a sale void at the register", () => {
     expect((await row()).documentProblem).toBeNull();
   });
 
+  it("gives back the goods of a line that was linked twice to the same product", async () => {
+    const { tenantId, as, issue, receive, linkOf, message, annul, notes, send, state, drill, cable } = await setUp(
+      ({ drill }) => [
+        { productId: drill, quantity: 3, unitPrice: 1000 },
+        { quantity: 2, unitPrice: 500 },
+      ],
+    );
+    const documentId = await issue();
+    await receive(linkOf(message, 1, cable, 1));
+    await receive(linkOf(message, 1, cable, 2));
+    expect(await state()).toEqual(["invoiced", -3, -2]);
+    const input = { reasonCode: "07", reason: "Devolvió uno", returnsGoods: true } as const;
+    const { document } = await as((w) =>
+      issueCreditNote(w, documentId, { ...input, lines: [{ position: 1, quantity: "1" }] }),
+    );
+    await send(document.id);
+    await annul();
+    await send((await notes())[1]?.id ?? "");
+    expect(await state()).toEqual(["voided", 0, 0]);
+    const drills = await db.select().from(stockMovement).where(eq(stockMovement.productId, drill));
+    expect(drills.every((row) => row.tenantId === tenantId)).toBe(true);
+    expect(drills.map(({ quantity }) => Number(quantity)).sort()).toEqual([-3, 1, 2]);
+  });
+
+  it("does not wait for céntimos that no note can credit", async () => {
+    const { as, issue, annul, notes, send, state } = await setUp(({ drill, cable }) => [
+      { productId: drill, quantity: 100, unitPrice: 5 },
+      { productId: cable, quantity: 2, unitPrice: 500 },
+    ]);
+    const documentId = await issue();
+    const input = { reasonCode: "07", reason: "Devolvió casi todo", returnsGoods: true } as const;
+    const { document } = await as((w) =>
+      issueCreditNote(w, documentId, { ...input, lines: [{ position: 1, quantity: "99" }] }),
+    );
+    await send(document.id);
+    expect(await annul()).toHaveLength(1);
+    const note = (await notes())[1];
+    expect(note?.total).toBe("10.00");
+    await send(note?.id ?? "");
+    expect(await state()).toEqual(["voided", 0, 0]);
+  });
+
+  it("says when its document, or its note, needs someone, and goes on once it is solved", async () => {
+    const { tenantId, issue, annul, notes, follow, row, send, state } = await setUp();
+    const set = async (id: string, status: "needs_fix" | "conflict" | "pending" | "accepted") => {
+      await db.update(salesDocument).set({ status }).where(eq(salesDocument.id, id));
+      return follow();
+    };
+    const documentId = await issue("unavailable");
+    await annul();
+    await set(documentId, "needs_fix");
+    expect((await row()).documentProblemDetail).toMatch(/^Su comprobante, B\w{3}-1, tiene un problema/);
+    const { sales } = await listRegisterSales(db, tenantId, systemBranches(), {
+      ...{ page: 1, pageSize: 50, awaitingDocument: "true" },
+    });
+    expect(sales).toMatchObject([{ status: "void_pending", documentProblem: { code: "document" } }]);
+    await set(documentId, "pending");
+    expect((await row()).documentProblem).toBeNull();
+    await set(documentId, "accepted");
+    const [note] = await notes();
+    await set(note?.id ?? "", "conflict");
+    expect((await row()).documentProblemDetail).toMatch(/^Una nota de crédito de su comprobante, B\w{3}-1/);
+    expect(await notes()).toHaveLength(1);
+    await set(note?.id ?? "", "pending");
+    expect((await row()).documentProblem).toBeNull();
+    await send(note?.id ?? "");
+    expect(await state()).toEqual(["voided", 0, 0]);
+  });
+
+  it("a note that SUNAT rejected to somebody else before does not count as its own", async () => {
+    const { as, issue, annul, notes, send, state } = await setUp();
+    const documentId = await issue();
+    const input = { reasonCode: "07", reason: "Devolvió uno", returnsGoods: false } as const;
+    const { document } = await as((w) =>
+      issueCreditNote(w, documentId, { ...input, lines: [{ position: 1, quantity: "1" }] }),
+    );
+    await send(document.id, "rejected");
+    expect(await annul()).toHaveLength(1);
+    await send((await notes())[1]?.id ?? "");
+    expect(await state()).toEqual(["voided", 0, 0]);
+  });
+
+  it("leaves no money to give back, also for a document that the ledger does not have", async () => {
+    const { tenantId, issue, annul, notes, send, refunds } = await setUp();
+    const documentId = await issue();
+    // Issued by the version that did not know the ledger.
+    await db.execute(sql`alter table register_sale_document disable trigger user`);
+    await db.delete(registerSaleDocument).where(eq(registerSaleDocument.documentId, documentId));
+    await db.execute(sql`alter table register_sale_document enable trigger user`);
+    const creditable = async () => (await getCreditable(db, tenantId, systemBranches(), documentId)).returnedAtRegister;
+    expect(await creditable()).toBe(false);
+    await annul();
+    expect(await creditable()).toBe(true);
+    await send((await notes())[0]?.id ?? "");
+    expect(await refunds()).toBe(0);
+    const { payment } = await getSalesDocument(db, tenantId, systemBranches(), documentId);
+    expect(payment?.toReturn).toBe("0.00");
+  });
+
   it("waits for a void of its document that somebody asked for", async () => {
     const { as, tenantId, issue, annul, follow, notes, state, pass, options } = await setUp();
     const documentId = await issue();
@@ -214,6 +317,13 @@ describe("a sale void at the register", () => {
 });
 
 describe("a sale that stands", () => {
+  it("is not issued again by a run that had picked it before SUNAT rejected its document", async () => {
+    const { tenantId, issue, row } = await setUp();
+    await issue("rejected");
+    await tryToIssue(db, { id: (await row()).id, tenantId });
+    expect(await row()).toMatchObject({ status: "to_invoice", documentProblem: "document" });
+  });
+
   it("can be issued again when SUNAT rejects its document, never by itself", async () => {
     const { as, tenantId, issue, follow, row, state, refunds, message, receive, voidOf } = await setUp();
     const first = await issue("rejected");

@@ -41,8 +41,9 @@ function InvoiceDialog({ sale, onClose }: { sale: RegisterSale; onClose: () => v
     : null;
   const [type, setType] = useState<DocumentType>(sale.requestedDocument ?? "boleta");
   const [source, setSource] = useState<Source>(() => {
-    // What the seller typed is what did not work.
+    // What the seller typed is what did not work, or may be.
     if (sale.documentProblem?.code === "customer") return "other";
+    if (sale.documentProblem?.code === "document" && typed) return "other";
     return typed ? "typed" : "none";
   });
   const [customer, setCustomer] = useState<Party | null>(null);

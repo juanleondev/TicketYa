@@ -1,6 +1,6 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toQuantity } from "@ticketya/erp-db/decimal";
-import { and, asc, eq, gt, inArray, isNull, notExists, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { describeError, refusalOf } from "../lib/errors";
 import { type SendJob, trySendSoon } from "../lib/send-queue";
@@ -14,12 +14,27 @@ import { asSystem, changeSale, type Hold, lockSale, notInTheFuture, type Sale } 
 import { nameOf } from "./sales-documents";
 import { moveStock, reverseStock } from "./stock";
 
-const { registerSale, salesDocument, salesDocumentLine, stockMovement, UNRESOLVED_STATUSES } = schema;
+const {
+  registerSale,
+  registerSaleDocument,
+  registerSaleLink,
+  salesDocument,
+  salesDocumentLine,
+  salesVoid,
+  stockMovement,
+  UNRESOLVED_STATUSES,
+} = schema;
 type DocumentRow = typeof salesDocument.$inferSelect;
+type Named = Parameters<typeof nameOf>[0];
 type Change = { status: Sale["status"]; job?: SendJob } | null;
 
 /** Sales per run: the scheduled one comes back for the rest. */
 const MAX_SALES = 200;
+
+/** Nothing happens to them until someone looks at them. */
+const STUCK_STATUSES = ["needs_fix", "conflict"] as const satisfies readonly DocumentRow["status"][];
+const isStuck = (status: string) => STUCK_STATUSES.some((stuck) => stuck === status);
+const isMoving = (status: DocumentRow["status"]) => !isStuck(status);
 
 const ENDINGS: Partial<Record<DocumentRow["status"], string>> = {
   rejected: "SUNAT rechazó",
@@ -39,7 +54,7 @@ const ENDINGS: Partial<Record<DocumentRow["status"], string>> = {
  */
 export async function followDocuments(db: Database, tenantId?: string): Promise<SendJob[]> {
   const note = alias(salesDocument, "note");
-  const isAnswered = notExists(
+  const nothingOnItsWay = notExists(
     db
       .select({ id: note.id })
       .from(note)
@@ -47,7 +62,7 @@ export async function followDocuments(db: Database, tenantId?: string): Promise<
         and(
           eq(note.tenantId, salesDocument.tenantId),
           eq(note.affectedId, salesDocument.id),
-          inArray(note.status, [...UNRESOLVED_STATUSES]),
+          inArray(note.status, UNRESOLVED_STATUSES.filter(isMoving)),
         ),
       ),
   );
@@ -66,7 +81,15 @@ export async function followDocuments(db: Database, tenantId?: string): Promise<
         inArray(registerSale.status, ["invoiced", "void_pending"]),
         or(
           inArray(salesDocument.status, [...INVALID_STATUSES]),
-          and(eq(registerSale.status, "void_pending"), eq(salesDocument.status, "accepted"), isAnswered),
+          and(
+            eq(registerSale.status, "void_pending"),
+            or(
+              // Someone may have solved it.
+              isNotNull(registerSale.documentProblem),
+              inArray(salesDocument.status, [...STUCK_STATUSES]),
+              and(eq(salesDocument.status, "accepted"), nothingOnItsWay),
+            ),
+          ),
         ),
       ),
     )
@@ -109,11 +132,40 @@ async function follow(hold: Hold, id: string): Promise<Change> {
     // As who issues a credit note or a void of it: they wait for each other here.
     .for("no key update");
   if (!document) throw new Error("The document of the sale is missing");
+  // One that was issued before the ledger existed, or while it was being deployed.
+  await tx
+    .insert(registerSaleDocument)
+    .values({ tenantId, registerSaleId: sale.id, documentId: document.id })
+    .onConflictDoNothing({ target: [registerSaleDocument.tenantId, registerSaleDocument.documentId] });
   const isOver = INVALID_STATUSES.some((status) => status === document.status);
   if (sale.status === "invoiced") return isOver ? issueAgain(hold, sale, document) : null;
   if (isOver) return finishVoid(hold, sale, document);
-  if (document.status !== "accepted" || (await hasOpenVoid(tx, tenantId, document.id))) return null;
+  if (isStuck(document.status)) return needsSomeone(hold, sale, "Su comprobante", document);
+  if (document.status !== "accepted") return onItsWay(hold, sale);
+  if (await hasOpenVoid(tx, tenantId, document.id)) {
+    const [asked] = await tx
+      .select({ status: salesVoid.status })
+      .from(salesVoid)
+      .where(and(eq(salesVoid.tenantId, tenantId), eq(salesVoid.documentId, document.id)))
+      .orderBy(desc(salesVoid.id))
+      .limit(1);
+    return asked && isStuck(asked.status)
+      ? needsSomeone(hold, sale, "La anulación de su comprobante", document)
+      : onItsWay(hold, sale);
+  }
   return creditRest(hold, sale, document);
+}
+
+/** The void goes on by itself: whatever stopped it is solved. */
+async function onItsWay(hold: Hold, sale: Sale): Promise<null> {
+  if (sale.documentProblem) await changeSale(hold, sale, { documentProblem: null, documentProblemDetail: null });
+  return null;
+}
+
+async function needsSomeone(hold: Hold, sale: Sale, what: string, document: Named): Promise<null> {
+  const message = `${what}, ${nameOf(document)}, tiene un problema con SUNAT. Revísalo en Comprobantes por revisar.`;
+  await keepProblem(hold, sale, "document", message);
+  return null;
 }
 
 /** The sale stands without a valid document. Its goods and its money stay as they are. */
@@ -140,21 +192,27 @@ async function issueAgain(hold: Hold, sale: Sale, document: DocumentRow): Promis
 async function creditRest(hold: Hold, sale: Sale, document: DocumentRow): Promise<Change> {
   const { tx, tenantId } = hold;
   const notes = await tx
-    .select({ status: salesDocument.status, createdAt: salesDocument.createdAt })
+    .select()
     .from(salesDocument)
     .where(and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.affectedId, document.id)));
-  if (notes.some(({ status }) => UNRESOLVED_STATUSES.some((unresolved) => unresolved === status))) return null;
+  const stuck = notes.find(({ status }) => isStuck(status));
+  if (stuck) return needsSomeone(hold, sale, "Una nota de crédito de su comprobante", stuck);
+  if (notes.some(({ status }) => UNRESOLVED_STATUSES.some((unresolved) => unresolved === status))) {
+    return onItsWay(hold, sale);
+  }
   const { left, untouched } = await whatIsLeft(hold as Write, document);
-  const rest = left.filter(({ quantity, total }) => quantity.gt("0") && total.gt("0"));
+  // A few céntimos without IGV cannot be credited: see `priceCredits`.
+  const rest = left.filter(
+    ({ line, quantity, value, igv }) => quantity.gt("0") && value.gt("0") && (line.igvType !== "taxed" || igv.gt("0")),
+  );
   if (rest.length === 0) return finishVoid(hold, sale, document);
-  const { voidedAt } = sale;
-  // The same note would end the same, and use up another number.
-  if (voidedAt && notes.some(({ status, createdAt }) => status !== "accepted" && createdAt > voidedAt)) {
+  // Nobody issued it: it is the one of this void. The same note would end the same, and use up another number.
+  if (notes.some(({ status, issuedBy }) => status !== "accepted" && issuedBy === null)) {
     await keepProblem(
       hold,
       sale,
       "document",
-      "SUNAT no aceptó la nota de crédito de esta anulación. Emite otra desde el comprobante.",
+      "SUNAT no aceptó la nota de crédito de esta anulación. El dueño debe emitir otra desde el comprobante.",
     );
     return null;
   }
@@ -194,51 +252,64 @@ async function returnGoods(hold: Hold, sale: Sale, document: DocumentRow): Promi
   const occurredAt = notInTheFuture(sale.voidedAt ?? new Date());
   const source = { type: "sale_note", id: sale.saleNoteId, occurredAt } as const;
   const back = await returnedWithNotes(hold, document.id);
-  if (back.size === 0) {
+  if (back.length === 0) {
     await reverseStock(hold, source);
     return;
   }
-  const items = await readItems(tx, tenantId, sale);
+  const undone = alias(stockMovement, "undone");
   const out = await tx
-    .select()
+    .select({ movement: stockMovement })
     .from(stockMovement)
+    .leftJoin(undone, and(eq(undone.tenantId, stockMovement.tenantId), eq(undone.reversesId, stockMovement.id)))
     .where(
       and(
         eq(stockMovement.tenantId, tenantId),
         eq(stockMovement.sourceType, source.type),
         eq(stockMovement.sourceId, source.id),
         isNull(stockMovement.reversesId),
+        isNull(undone.id),
       ),
     );
+  // A line that was linked moved its goods with one of its links, not always the newest.
+  const links = await tx
+    .select({ id: registerSaleLink.id, itemId: registerSaleLink.itemId })
+    .from(registerSaleLink)
+    .where(and(eq(registerSaleLink.tenantId, tenantId), eq(registerSaleLink.saleNoteId, sale.saleNoteId)));
+  const itemOf = new Map(links.map(({ id, itemId }) => [id, itemId]));
+  // The document has the lines of the sale, in the same order.
+  const items = await readItems(tx, tenantId, sale);
+  const positions = new Map(items.map(({ id }, index) => [id, index + 1]));
   const whole: string[] = [];
   const part: Parameters<typeof moveStock>[2][number][] = [];
-  // The document has the lines of the sale, in the same order.
-  for (const [index, { stockLine }] of items.entries()) {
-    const movement = out.find(({ sourceLine }) => sourceLine === stockLine);
-    if (!movement) continue;
-    const returned = back.get(index + 1);
-    // What goes out is negative.
-    const rest = decimal(movement.quantity)
-      .times("-1")
-      .minus(returned ?? "0");
-    if (!returned) whole.push(stockLine);
-    else if (rest.gt("0")) {
-      const { productId, warehouseId, unitCost } = movement;
-      const quantity = toQuantity(rest);
-      part.push({ line: `${stockLine}:rest`, productId, warehouseId, reason: "sale_return", quantity, unitCost });
+  for (const { movement } of out) {
+    const { sourceLine, productId, warehouseId, unitCost } = movement;
+    const position = positions.get(itemOf.get(sourceLine) ?? sourceLine);
+    const returned = back.find((row) => row.position === position && row.productId === productId)?.quantity;
+    if (!returned) {
+      whole.push(sourceLine);
+      continue;
     }
+    // What goes out is negative.
+    const rest = decimal(movement.quantity).times("-1").minus(returned);
+    if (rest.lte("0")) continue;
+    const quantity = toQuantity(rest);
+    part.push({ line: `${sourceLine}:rest`, productId, warehouseId, reason: "sale_return", quantity, unitCost });
   }
-  const products = out.map(({ productId }) => productId);
+  const products = out.map(({ movement }) => movement.productId);
   await holdProducts(tx, tenantId, products, { includeInactive: true });
   if (whole.length > 0) await reverseStock(hold, source, whole);
   if (part.length > 0) await moveStock(hold, source, part, { alreadyHappened: true });
 }
 
-/** Units that came back with the credit notes of a document, by the position of its lines. */
+/** Units that came back with the credit notes of a document, by the position of its lines and product. */
 async function returnedWithNotes({ tx, tenantId }: Hold, documentId: string) {
   const sold = alias(salesDocumentLine, "sold");
-  const rows = await tx
-    .select({ position: sold.position, quantity: sql<string>`sum(${stockMovement.quantity})::text` })
+  return tx
+    .select({
+      position: sold.position,
+      productId: stockMovement.productId,
+      quantity: sql<string>`sum(${stockMovement.quantity})::text`,
+    })
     .from(salesDocument)
     .innerJoin(
       salesDocumentLine,
@@ -261,8 +332,7 @@ async function returnedWithNotes({ tx, tenantId }: Hold, documentId: string) {
         gt(stockMovement.quantity, "0"),
       ),
     )
-    .groupBy(sold.position);
-  return new Map(rows.map(({ position, quantity }) => [position, quantity]));
+    .groupBy(sold.position, stockMovement.productId);
 }
 
 async function noteProblem(hold: Hold, id: string, message: string | undefined): Promise<null> {

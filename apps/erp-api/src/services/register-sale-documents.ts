@@ -80,12 +80,18 @@ export async function issueRequestedDocuments(
   return jobs;
 }
 
-async function tryToIssue(db: Database, { id, tenantId }: { id: string; tenantId: string }): Promise<string | null> {
+/** Of one that a run found waiting. Null when it does not wait any more, or could not be issued. */
+export async function tryToIssue(
+  db: Database,
+  { id, tenantId }: { id: string; tenantId: string },
+): Promise<string | null> {
   try {
     return await asSystem(db, tenantId, async (hold) => {
       const sale = await lockSale(hold, id);
       // Voided or issued meanwhile. The lock is what keeps a sale from having two documents, or one after its void.
       if (sale?.status !== "to_invoice" || !sale.requestedDocument) return null;
+      // Issued, rejected and open again meanwhile: with the same data it would end the same.
+      if (sale.documentProblem && sale.documentProblem !== "other") return null;
       return issueFor(hold, sale, { type: sale.requestedDocument });
     });
   } catch (error) {

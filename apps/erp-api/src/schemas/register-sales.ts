@@ -34,7 +34,10 @@ export const registerSaleListQuerySchema = pageQuerySchema
     to: daySchema.optional(),
     /** Whether a line has a `problem`. Never those of a void sale: nothing is left to solve. */
     needsReview: z.enum(["true", "false"]).optional(),
-    /** `true`: the customer asked for a document, and the sale only lacks it. One without a branch waits for that first. */
+    /**
+     * `true`: the customer asked for a document, and the sale only lacks it. One without a branch waits for that first.
+     * Also a void one that needs someone: its document, or its credit note, is stuck.
+     */
     awaitingDocument: z.enum(["true", "false"]).optional(),
   })
   .refine(({ from, to }) => !from || !to || from <= to, { path: ["to"] });
