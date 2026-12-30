@@ -32,7 +32,12 @@ export function createAuth(env: Bindings) {
     trustedOrigins: [env.APP_URL],
     database: drizzleAdapter(db, { provider: "sqlite", schema }),
     emailAndPassword: { enabled: true },
-    plugins: [organization()],
+    // Removing a member deletes the row for good, and the sales a register still has to send for
+    // that seller would then be rejected and lost.
+    disabledPaths: ["/organization/remove-member", "/organization/leave"],
+    // Every business table cascades from the organization, so deleting one would erase its
+    // stores, registers and sale notes for good.
+    plugins: [organization({ disableOrganizationDeletion: true })],
     databaseHooks: {
       session: {
         create: {
