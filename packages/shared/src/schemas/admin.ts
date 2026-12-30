@@ -12,6 +12,7 @@ import {
   pageQuerySchema,
   paymentMethodKindSchema,
   paymentMethodSchema,
+  requestedDocumentSchema,
   rucSchema,
   saleNoteStatusSchema,
   seriesSchema,
@@ -170,6 +171,8 @@ export const adminRegisterSchema = z.object({
   active: z.boolean(),
   /** A device token was issued (`device_token_hash` is set). */
   hasDevice: z.boolean(),
+  /** What a sale starts with at this register, only for a business with the ERP. Null: only the sale note. */
+  defaultDocument: requestedDocumentSchema.nullable(),
   createdAt: isoDateTimeSchema,
 });
 export type AdminRegister = z.infer<typeof adminRegisterSchema>;
@@ -185,8 +188,14 @@ export const createRegisterRequestSchema = z.object({
 });
 export type CreateRegisterRequest = z.input<typeof createRegisterRequestSchema>;
 
-/** A register never changes store: its notes and series belong to the one it was created in. */
-export const updateRegisterRequestSchema = z.object({ active: z.boolean() });
+/**
+ * One change at a time. A register never changes store: its notes and series belong to the one it was
+ * created in. `defaultDocument` answers 409 without the ERP.
+ */
+export const updateRegisterRequestSchema = z.union([
+  z.strictObject({ active: z.boolean() }),
+  z.strictObject({ defaultDocument: requestedDocumentSchema.nullable() }),
+]);
 export type UpdateRegisterRequest = z.infer<typeof updateRegisterRequestSchema>;
 
 export const registerResponseSchema = z.object({ register: adminRegisterSchema });
@@ -471,6 +480,8 @@ export const saleNoteSummarySchema = z.object({
   customerDocType: customerDocTypeSchema.nullable(),
   customerDocNumber: z.string().nullable(),
   customerName: z.string().nullable(),
+  /** What the customer asked for, not whether it was issued. */
+  requestedDocument: requestedDocumentSchema.nullable(),
   subtotal: centsSchema,
   itemsDiscount: centsSchema,
   /** Note-level discount. */
