@@ -14,6 +14,7 @@ export const AUDIT_HIDDEN_FIELDS = [
   "deletedBy",
   "searchText",
   "partyId",
+  "taxCheckedAt",
 ];
 
 const filtersSchema = pageQuerySchema.extend({

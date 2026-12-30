@@ -1,5 +1,3 @@
-const pad = (value: number) => String(value).padStart(2, "0");
-
 /** Whether it is a day of the calendar, written `YYYY-MM-DD`, between 1900 and 2100. */
 export function isIsoDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -17,8 +15,8 @@ export function parseDate(text: string): string | null {
     /^(\d{1,2})[/\-. ](\d{1,2})[/\-. ](\d{4}|\d{2})$/.exec(text.trim()) ??
     /^(\d{2})(\d{2})(\d{4}|\d{2})$/.exec(text.trim());
   if (!match) return null;
-  const [, day, month, year] = match.map(Number) as [number, number, number, number];
-  const iso = `${year < 100 ? 2000 + year : year}-${pad(month)}-${pad(day)}`;
+  const [, day = "", month = "", year = ""] = match;
+  const iso = `${year.length === 2 ? `20${year}` : year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
   return isIsoDate(iso) ? iso : null;
 }
 

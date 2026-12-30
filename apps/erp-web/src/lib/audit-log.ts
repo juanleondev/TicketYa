@@ -44,6 +44,8 @@ const FIELDS: Record<string, string> = {
   sell: "Venta",
   docType: "Tipo de documento",
   docNumber: "Número de documento",
+  taxStatus: "Estado en SUNAT",
+  taxCondition: "Condición en SUNAT",
   contactName: "Contacto",
   contactPhone: "Teléfono del contacto",
   contactEmail: "Correo del contacto",
@@ -81,8 +83,18 @@ function text(value: unknown): string {
 }
 
 /** The fields that changed, in the order of the row. */
-export function describeChanges(before: unknown, after: unknown): Change[] {
-  const [old, current] = [isRow(before) ? before : {}, isRow(after) ? after : {}];
+export function describeChanges({
+  action,
+  before,
+  after,
+}: {
+  action: string;
+  before: unknown;
+  after: unknown;
+}): Change[] {
+  // Rows are only marked as deleted, so both sides are the same row: say what was deleted, or is back.
+  const old = isRow(before) && !action.endsWith(".restored") ? before : {};
+  const current = isRow(after) && !action.endsWith(".deleted") ? after : {};
   return [...new Set([...Object.keys(old), ...Object.keys(current)])]
     .filter((field) => !HIDDEN.has(field))
     .map((field) => ({ field: FIELDS[field] ?? field, before: text(old[field]), after: text(current[field]) }))

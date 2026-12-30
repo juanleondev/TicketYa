@@ -85,7 +85,12 @@ function columnsOf(kind: PartyKind): Column<Party>[] {
     { header: "Correo", excel: (party) => party.contactEmail, width: 28 },
     { header: "Dirección", excel: formatAddress, width: 50 },
     ...terms,
-    { header: "SUNAT", cell: (party) => <TaxStatus party={party} />, excel: formatTaxStatus, width: 22 },
+    {
+      header: "SUNAT",
+      cell: (party) => (party.docType === "ruc" ? <TaxStatus party={party} /> : dash),
+      excel: formatTaxStatus,
+      width: 22,
+    },
   ];
 }
 

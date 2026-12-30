@@ -116,7 +116,7 @@ function PartyData({ party, kind }: { party: PartyWithAddresses; kind: PartyKind
             </Section>
           ) : null}
         </div>
-        <Addresses addresses={party.addresses} />
+        {party.isCustomer || party.addresses.length > 0 ? <Addresses addresses={party.addresses} /> : null}
       </div>
     </>
   );
@@ -129,7 +129,7 @@ function Addresses({ addresses }: Pick<PartyWithAddresses, "addresses">) {
         Direcciones de entrega
       </h2>
       {addresses.length === 0 ? (
-        <p className="mt-2 text-muted-foreground text-sm">No tiene otras direcciones, además de la fiscal.</p>
+        <p className="mt-2 text-muted-foreground text-sm">No tiene direcciones de entrega.</p>
       ) : (
         <ul className="mt-2 divide-y">
           {addresses.map((address) => (
@@ -148,7 +148,7 @@ function Addresses({ addresses }: Pick<PartyWithAddresses, "addresses">) {
 function Notice({ title, children }: { title: string; children: ReactNode }) {
   return (
     <Alert className="border-warning/40 bg-warning/10">
-      <TriangleAlertIcon className="text-warning" />
+      <TriangleAlertIcon className="text-warning!" />
       <AlertTitle className="text-warning">{title}</AlertTitle>
       <AlertDescription>{children}</AlertDescription>
     </Alert>
@@ -168,7 +168,7 @@ function Item({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="break-words">{children || "—"}</dd>
+      <dd className="wrap-anywhere">{children || "—"}</dd>
     </div>
   );
 }

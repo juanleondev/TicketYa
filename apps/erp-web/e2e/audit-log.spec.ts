@@ -34,6 +34,20 @@ test("opens from the settings and shows each change", async ({ page, tenant }) =
   await expect(dialog).toHaveCount(0);
 });
 
+test("says what was deleted", async ({ page, tenant }) => {
+  await tenant.write("POST", "/api/v1/company", COMPANY);
+  const { rate } = await tenant.write<{ rate: { id: string } }>("POST", "/api/v1/igv-rates", {
+    validFrom: "2099-01-01",
+    percentage: "10.50",
+  });
+  await tenant.write("DELETE", `/api/v1/igv-rates/${rate.id}`);
+  await page.goto(`${PATH}?entity=igv_rate`);
+  await expect(rows(page).first()).toContainText("Eliminó · IGV");
+  await expect(rows(page).first()).toContainText("Porcentaje: 10.50");
+  await rows(page).first().getByRole("button", { name: "Ver" }).click();
+  await expect(page.getByRole("dialog").getByRole("row", { name: "Porcentaje 10.50 —" })).toBeVisible();
+});
+
 test("says when there is nothing yet", async ({ page, tenant }) => {
   await tenant.signIn("owner");
   await page.goto(PATH);

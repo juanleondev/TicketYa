@@ -38,7 +38,7 @@ async function register(tenant: Tenant, ...parties: object[]) {
   await tenant.write("POST", "/api/v1/company", COMPANY);
   const ids: string[] = [];
   for (const party of parties) {
-    const body = (await tenant.write("POST", "/api/v1/parties", party)) as { party: { id: string } };
+    const body = await tenant.write<{ party: { id: string } }>("POST", "/api/v1/parties", party);
     ids.push(body.party.id);
   }
   return ids as [string, ...string[]];
@@ -88,9 +88,11 @@ test("says when there are none, and never shows those of another business", asyn
   await expect(page.getByText("Todavía no hay clientes")).toBeVisible();
   await page.goto("/suppliers");
   await expect(page.getByText("Todavía no hay proveedores")).toBeVisible();
-  await tenant.signIn("sales");
-  // One of the seed's, of the demo business.
-  await page.goto("/customers/01900000-0000-7000-8000-000000000101");
+  const [id] = await register(tenant, CUSTOMER);
+  await page.goto(`/customers/${id}`);
+  await expect(page.getByRole("heading", { level: 1, name: CUSTOMER.name })).toBeVisible();
+  await tenant.signInElsewhere();
+  await page.reload();
   await expect(page.getByText("No encontramos este cliente")).toBeVisible();
   await page.goto("/suppliers/cortado");
   await expect(page.getByText("No encontramos este proveedor")).toBeVisible();
@@ -185,7 +187,27 @@ test("a failed deletion is said and changes nothing", async ({ page, tenant }) =
   // Someone else deleted it meanwhile: the API says so.
   await tenant.write("DELETE", `/api/v1/parties/${id}`);
   await dialog.getByRole("button", { name: "Eliminar" }).click();
-  await expect(alert(page, "No encontramos este cliente o proveedor.")).toBeVisible();
+  await expect(alert(page, "Está eliminado")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Eliminar" })).toHaveCount(0);
+});
+
+test("repeats a deletion whose answer was lost", async ({ page, tenant }) => {
+  const [id] = await register(tenant, CUSTOMER);
+  await page.goto(`/customers/${id}`);
+  let lost = false;
+  await page.route(`**/api/v1/parties/${id}`, async (route) => {
+    if (lost || route.request().method() !== "DELETE") return route.continue();
+    lost = true;
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Eliminar" }).click();
+  const confirm = page.getByRole("dialog").getByRole("button", { name: "Eliminar" });
+  await confirm.click();
+  await expect(alert(page, "No hay conexión con el servidor.")).toBeVisible();
+  await confirm.click();
+  await expect(page).toHaveURL(/\/customers$/);
+  await expect(page.getByText("Todavía no hay clientes")).toBeVisible();
 });
 
 test("only the owner and the accountant can delete", async ({ page, tenant }) => {

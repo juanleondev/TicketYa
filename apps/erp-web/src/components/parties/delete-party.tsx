@@ -16,7 +16,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { apiErrorMessage, parseResponse } from "@/lib/api";
+import { apiErrorMessage, apiErrorStatus, parseResponse } from "@/lib/api";
 import { PARTY_KINDS, type PartyKind } from "@/lib/parties";
 
 /** Only for the owner and the accountant, as in the API. */
@@ -24,24 +24,39 @@ export function DeleteParty({ party, kind }: { party: Party; kind: PartyKind }) 
   const { api, session } = useWorkspace();
   const router = useRouter();
   const client = useQueryClient();
-  const [open, setOpen] = useState(false);
+  // Null while closed. The key is the same for every attempt, so repeating one whose answer was lost works.
+  const [key, setKey] = useState<string | null>(null);
   const remove = useMutation({
-    mutationFn: () => parseResponse(api.parties[":id"].$delete({ param: { id: party.id } })),
+    mutationFn: () =>
+      parseResponse(
+        api.parties[":id"].$delete({ param: { id: party.id } }, { headers: { "Idempotency-Key": key ?? "" } }),
+      ),
     onSuccess: () => {
-      // Forgotten, not refreshed: the lists and this page load again when they are opened.
-      client.removeQueries({ queryKey: ["list"] });
-      client.removeQueries({ queryKey: ["party", party.id] });
-      router.replace(PARTY_KINDS[kind].path);
+      refreshLists();
+      // Not now: this page is about to close.
+      client.invalidateQueries({ queryKey: ["party", party.id], refetchType: "none" });
+    },
+    onError: (error) => {
+      if (apiErrorStatus(error) !== 404) return;
+      // Someone else deleted it: the page says so once it loads again.
+      refreshLists();
+      client.invalidateQueries({ queryKey: ["party", party.id] });
     },
   });
+  function refreshLists() {
+    client.removeQueries({ queryKey: ["list"], type: "inactive" });
+    client.invalidateQueries({ queryKey: ["list"] });
+  }
+  // Here and not in the mutation, so that it does nothing when the user already left the page.
+  const run = () => remove.mutate(undefined, { onSuccess: () => router.replace(PARTY_KINDS[kind].path) });
   if (!session.roles.some((name) => name === "owner" || name === "accountant")) return null;
   const both = party.isCustomer && party.isSupplier;
   return (
     <Dialog
-      open={open}
+      open={key !== null}
       onOpenChange={(next) => {
         if (remove.isPending) return;
-        setOpen(next);
+        setKey(next ? crypto.randomUUID() : null);
         if (next) remove.reset();
       }}
     >
@@ -63,7 +78,7 @@ export function DeleteParty({ party, kind }: { party: Party; kind: PartyKind }) 
         ) : null}
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={remove.isPending} />}>Cancelar</DialogClose>
-          <Button variant="destructive" disabled={remove.isPending || remove.isSuccess} onClick={() => remove.mutate()}>
+          <Button variant="destructive" disabled={remove.isPending || remove.isSuccess} onClick={run}>
             {remove.isPending ? "Eliminando…" : "Eliminar"}
           </Button>
         </DialogFooter>
