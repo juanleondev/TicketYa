@@ -48,7 +48,8 @@ jobs:
           if [ "$(.github/scripts/affected.sh "$BASE_SHA" .github/workflows/checks.yml)" = true ]; then filter=(); else
             filter=("--filter=...[$BASE_SHA]")
           fi
-          pnpm turbo run typecheck test --ui=stream "${filter[@]}"
+          # Two packages at once: with all of them, the tests that measure time or use Postgres starve each other.
+          pnpm turbo run typecheck test --ui=stream --concurrency=2 "${filter[@]}"
 
   erp-e2e:
     name: ERP end to end
