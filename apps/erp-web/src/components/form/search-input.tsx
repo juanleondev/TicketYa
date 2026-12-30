@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { apiErrorMessage } from "@/lib/api";
+import { CreateOption } from "./create-option";
 
 /**
  * Looks for something in the API while typing, and gives the one that was chosen. It keeps nothing: afterwards it is
@@ -23,6 +24,7 @@ export function SearchInput<Item>({
   isExact,
   onChoose,
   none,
+  onCreate,
   invalid = false,
   describedBy,
 }: {
@@ -43,6 +45,8 @@ export function SearchInput<Item>({
   onChoose: (item: Item, scanned: boolean) => void;
   /** When nothing is found. */
   none: string;
+  /** Registers the one that is missing, with what was typed. A second Enter does it when nothing is found. */
+  onCreate?: (text: string) => void;
   invalid?: boolean;
   describedBy?: string;
 }) {
@@ -74,6 +78,10 @@ export function SearchInput<Item>({
     setTyped("");
     setEntered(null);
     onChoose(item, scanned);
+  }
+  function create() {
+    setOpen(false);
+    onCreate?.(wanted);
   }
   // Whoever pressed it was told that it failed, and may be somewhere else when it works again.
   useEffect(() => {
@@ -124,12 +132,20 @@ export function SearchInput<Item>({
         autoComplete="off"
         maxLength={100}
         render={<Input className="h-11 lg:h-9" />}
+        // Its results may come when they are already typing somewhere else.
+        onBlur={() => setEntered(null)}
         onKeyDown={(event) => {
           const chosen = current && open ? highlighted.current : undefined;
           if (event.key === "Enter" && chosen && isExact?.(chosen, wanted)) {
             event.preventBaseUIHandler();
             event.preventDefault();
             choose(chosen, true);
+            return;
+          }
+          if (event.key === "Enter" && wanted && open && current && items.length === 0 && onCreate) {
+            event.preventBaseUIHandler();
+            event.preventDefault();
+            create();
             return;
           }
           if (event.key === "Enter" && wanted && !chosen) {
@@ -160,6 +176,7 @@ export function SearchInput<Item>({
                     ? none
                     : null}
             </Combobox.Status>
+            {current && items.length === 0 && onCreate ? <CreateOption onCreate={create} /> : null}
             <Combobox.List>
               {(item: Item) => (
                 <Combobox.Item
