@@ -19,6 +19,23 @@ import { describe, expect, it } from "vitest";
 import { sha256Hex } from "../src/lib/hash";
 import { activateDevice, createOnboardedOwner, createOwner, deviceFetch, signUp, TestClient } from "./helpers";
 
+describe("organization deletion", () => {
+  it("is refused to the owner and keeps the business data", async () => {
+    const { client, tenantId, onboarding } = await createOnboardedOwner();
+
+    const response = await client.fetch("/auth/organization/delete", {
+      method: "POST",
+      json: { organizationId: tenantId },
+    });
+    expect(response.status).toBe(404);
+
+    const { stores } = await client.json<StoresResponse>("/v1/admin/stores");
+    expect(stores.map((store) => store.id)).toEqual([onboarding.storeId]);
+    const { registers } = await client.json<RegistersResponse>("/v1/admin/registers");
+    expect(registers.map((register) => register.id)).toEqual([onboarding.registerId]);
+  });
+});
+
 describe("onboarding", () => {
   it("signs up, creates the organization and onboards the tenant with its defaults", async () => {
     const { client, tenantId, userId } = await createOwner("Rosa");

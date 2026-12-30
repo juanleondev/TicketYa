@@ -32,7 +32,9 @@ export function createAuth(env: Bindings) {
     trustedOrigins: [env.APP_URL],
     database: drizzleAdapter(db, { provider: "sqlite", schema }),
     emailAndPassword: { enabled: true },
-    plugins: [organization()],
+    // Every business table cascades from the organization, so deleting one would erase its
+    // stores, registers and sale notes for good.
+    plugins: [organization({ disableOrganizationDeletion: true })],
     databaseHooks: {
       session: {
         create: {
