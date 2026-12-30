@@ -49,7 +49,7 @@ export interface FakeStore {
   update(key: string, change: (before: string | undefined) => string | undefined): Promise<string | undefined>;
 }
 
-function memoryStore(): FakeStore {
+export function memoryStore(): FakeStore {
   const values = new Map<string, string>();
   return {
     update: async (key, change) => {
@@ -224,35 +224,48 @@ export class FakeProvider implements EInvoicingProvider {
     return { kind: "voided", receipt: receiptOf(ticket) };
   }
 
-  private scenarioOf({ xml }: Payload): FakeScenario {
-    return this.queue.shift() ?? (TAG.exec(xml)?.[1] as FakeScenario | undefined) ?? "accepted";
+  private scenarioOf(payload: Payload): FakeScenario {
+    return this.queue.shift() ?? writtenScenario(payload);
   }
 
   private read<T>(key: string): Promise<T | undefined> {
     return this.update<T>(key, () => undefined);
   }
 
-  private async update<T>(key: string, change: (before: T | undefined) => T | undefined): Promise<T | undefined> {
-    const parse = (value: string | undefined) => (value === undefined ? undefined : (JSON.parse(value) as T));
-    const before = await this.store.update(key, (value) => {
-      const after = change(parse(value));
-      return after === undefined ? undefined : JSON.stringify(after);
-    });
-    return parse(before);
+  private update<T>(key: string, change: (before: T | undefined) => T | undefined): Promise<T | undefined> {
+    return updateJson(this.store, key, change);
   }
 }
 
-const UNAVAILABLE: Issue = { code: "0109", message: "El sistema no puede responder su solicitud (simulado)" };
-const WRONG_LOGIN: Issue = { code: "0102", message: "Usuario o contraseña incorrectos (simulado)" };
-const TIMEOUT: Issue = { code: "TIMEOUT", message: "SUNAT no respondió a tiempo (simulado)" };
-const REGISTERED: Issue = { code: "1033", message: "El comprobante fue registrado previamente (simulado)" };
-const INVALID: Issue = { code: "1001", message: "El dato ingresado no cumple con el estándar (simulado)" };
-const REJECTED: Issue = { code: "2017", message: "El dato ingresado del receptor no es válido (simulado)" };
-const BAD_CERTIFICATE: Issue = { code: "2325", message: "El certificado no es válido (simulado)" };
-const OBSERVED: Issue = { code: "4000", message: "El comprobante tiene observaciones (simulado)" };
+/** The scenario written in a text of the document. */
+export const writtenScenario = ({ xml }: Payload): FakeScenario =>
+  (TAG.exec(xml)?.[1] as FakeScenario | undefined) ?? "accepted";
+
+/** `FakeStore.update`, for values that are not text. */
+export async function updateJson<T>(
+  store: FakeStore,
+  key: string,
+  change: (before: T | undefined) => T | undefined,
+): Promise<T | undefined> {
+  const parse = (value: string | undefined) => (value === undefined ? undefined : (JSON.parse(value) as T));
+  const before = await store.update(key, (value) => {
+    const after = change(parse(value));
+    return after === undefined ? undefined : JSON.stringify(after);
+  });
+  return parse(before);
+}
+
+export const UNAVAILABLE: Issue = { code: "0109", message: "El sistema no puede responder su solicitud (simulado)" };
+export const WRONG_LOGIN: Issue = { code: "0102", message: "Usuario o contraseña incorrectos (simulado)" };
+export const TIMEOUT: Issue = { code: "TIMEOUT", message: "SUNAT no respondió a tiempo (simulado)" };
+export const REGISTERED: Issue = { code: "1033", message: "El comprobante fue registrado previamente (simulado)" };
+export const INVALID: Issue = { code: "1001", message: "El dato ingresado no cumple con el estándar (simulado)" };
+export const REJECTED: Issue = { code: "2017", message: "El dato ingresado del receptor no es válido (simulado)" };
+export const BAD_CERTIFICATE: Issue = { code: "2325", message: "El certificado no es válido (simulado)" };
+export const OBSERVED: Issue = { code: "4000", message: "El comprobante tiene observaciones (simulado)" };
 const NOT_REGISTERED: Issue = { code: "2105", message: "Comprobante a dar de baja no registrado (simulado)" };
 const TOO_LATE: Issue = { code: "2957", message: "Excede el plazo para darlo de baja (simulado)" };
-const UNKNOWN_TICKET: Issue = { code: "0127", message: "El ticket no existe (simulado)" };
+export const UNKNOWN_TICKET: Issue = { code: "0127", message: "El ticket no existe (simulado)" };
 const NO_LOOKUP: Issue = { code: "0010", message: "Solo se pueden consultar series que empiezan con F (simulado)" };
 
 const NOTICE_TAKEN: VoidOutcome = { kind: "already_registered", what: "notice", issues: [REGISTERED] };
@@ -273,17 +286,17 @@ function documentsOf({ fileName, xml }: Payload): string[] {
   ];
 }
 
-async function payloadOf({ fileName, xml }: Unsigned): Promise<Payload> {
+export async function payloadOf({ fileName, xml }: Unsigned): Promise<Payload> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(xml)));
   return { fileName, xml: `<?xml version="1.0" encoding="UTF-8"?>${xml}`, hash: btoa(String.fromCharCode(...digest)) };
 }
 
-function receiptOf(fileName: string): Receipt {
+export function receiptOf(fileName: string): Receipt {
   const content = strToU8(`Constancia simulada de ${fileName}. No tiene valor tributario.`);
   return { fileName: `R-${fileName}.zip`, zip: zipSync({ [`R-${fileName}.txt`]: content }) };
 }
 
-function accepted(fileName: string, hash: string, observations: Issue[] = []): SendOutcome {
+export function accepted(fileName: string, hash: string, observations: Issue[] = []): SendOutcome {
   const registered: Registered = { total: null, customerId: null, issueDate: null, hash };
   return { kind: "accepted", registered, observations, receipt: receiptOf(fileName) };
 }
