@@ -5,7 +5,7 @@ import { fail } from "../lib/errors";
 import { inSnapshot } from "../lib/transaction";
 import { type PublicDocumentResponse, printableDocumentSchema } from "../schemas/document-links";
 import { getLogo } from "./company";
-import { canBeGiven } from "./document-deliveries";
+import { whyNotDeliverable } from "./document-deliveries";
 import { readSalesDocument, toResponse } from "./sales-documents";
 import { getDocumentSending, getSentFile } from "./sunat-sending";
 
@@ -22,8 +22,11 @@ async function open(db: Database, token: string) {
     .where(and(eq(documentLink.token, token), isNull(documentLink.deletedAt)));
   if (!link) fail(404, "Este enlace no existe o ya no funciona. Pide otro al negocio que te lo envió.");
   const { tenantId, documentId } = link;
-  const saved = await inSnapshot(db, (tx) => readSalesDocument(tx, tenantId, systemBranches(), documentId));
-  if (!canBeGiven(saved.document)) {
+  const { saved, problem } = await inSnapshot(db, async (tx) => {
+    const saved = await readSalesDocument(tx, tenantId, systemBranches(), documentId);
+    return { saved, problem: await whyNotDeliverable({ tx, tenantId }, saved.document) };
+  });
+  if (problem) {
     fail(409, "Este comprobante no está disponible. Consulta con el negocio que te lo envió.");
   }
   return { ...link, saved };

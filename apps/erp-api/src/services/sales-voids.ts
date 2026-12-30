@@ -52,10 +52,7 @@ export async function requestVoid(
   // Whoever prints it locks the document too. What was given before we saved it, only the owner knows.
   const given = and(eq(documentDelivery.tenantId, tenantId), eq(documentDelivery.documentId, documentId));
   if ((await tx.$count(documentDelivery, given)) > 0) {
-    fail(
-      409,
-      "Este comprobante ya se imprimió para el cliente, así que no se puede anular. Emite una nota de crédito.",
-    );
+    fail(409, "Este comprobante ya se entregó al cliente, así que no se puede anular. Emite una nota de crédito.");
   }
   if (await hasOpenVoid(tx, tenantId, documentId)) fail(409, "Este comprobante ya tiene una anulación en curso.");
   if (await hasCreditNote(tx, tenantId, documentId)) {

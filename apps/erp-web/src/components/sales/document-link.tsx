@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { parseResponse } from "@/lib/api";
 import { isPrintable } from "@/lib/printed-document";
+import { hasOpenVoid } from "@/lib/sales-void";
 import { deliveriesQuery } from "./deliveries";
 import { readsSending, useSending } from "./use-sending";
 
@@ -41,7 +42,8 @@ export function DocumentLink({ document }: { document: SalesDocument }) {
     onSettled: () => queryClient.invalidateQueries({ queryKey: deliveriesQuery(api, id).queryKey }),
   });
   // The same as to print it: the page of the customer has the same paper.
-  const mayGive = isPrintable(document.status, sending.data?.lastDay) && Boolean(sending.data?.hash);
+  const mayGive =
+    !hasOpenVoid(document) && isPrintable(document.status, sending.data?.lastDay) && Boolean(sending.data?.hash);
   if (mayRead && link.isError && link.data === undefined) {
     return (
       <Section title="Enlace para el cliente">

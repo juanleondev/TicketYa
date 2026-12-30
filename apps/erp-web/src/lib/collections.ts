@@ -127,11 +127,13 @@ export function unpaidAccounts<T extends UnpaidDocument>(documents: readonly T[]
   return [...accounts].map(([key, account]) => ({ key, ...account }));
 }
 
-export const owedOf = (documents: readonly UnpaidDocument[]) =>
-  toAmount(sum(documents.map(({ payment }) => payment.balance)));
+/** Anything that is still owed. */
+export type Owed = { id: string; payment: { balance: string } };
+
+export const owedOf = (documents: readonly Owed[]) => toAmount(sum(documents.map(({ payment }) => payment.balance)));
 
 /** Money received, on the documents in their order: each one is paid whole before the next. */
-export function spreadPayment(received: string, documents: readonly UnpaidDocument[], currency: Currency) {
+export function spreadPayment(received: string, documents: readonly Owed[], currency: Currency) {
   let rest = decimal(parseAmount(received, "amount", currency) ?? "0");
   const amounts: Record<string, string> = {};
   for (const { id, payment } of documents) {
@@ -155,6 +157,44 @@ export interface PaymentTyped {
   amounts: Readonly<Record<string, string>>;
 }
 
+/** What changes between being paid and paying. */
+export const COLLECTING = {
+  howMuch: "Escribe cuánto recibiste.",
+  owes: "Debe",
+  tooMuch: "Es más de lo que debe",
+  spread: "En los comprobantes repartiste",
+  tooMany: (count: number) =>
+    `Paga ${count} comprobantes y cada cobro puede tener ${MAX_DOCUMENTS}. Regístralo en partes.`,
+};
+
+/** Checks how a payment is spread over what is owed. What is wrong, by debt or in the `total`. */
+export function checkAmounts(
+  total: string,
+  amounts: PaymentTyped["amounts"],
+  { currency, debts, words }: { currency: Currency; debts: readonly Owed[]; words: typeof COLLECTING },
+) {
+  const errors: Record<string, string> = {};
+  const paid: { id: string; amount: string }[] = [];
+  for (const { id, payment } of debts) {
+    const typed = amounts[id]?.trim();
+    if (!typed) continue;
+    const amount = parseAmount(typed, "amount", currency);
+    if (amount === null) errors[id] = "Escribe un monto válido.";
+    else if (decimal(amount).gt(payment.balance)) {
+      errors[id] = `${words.owes} ${formatMoney(payment.balance, currency)}.`;
+    } else if (decimal(amount).gt("0")) paid.push({ id, amount });
+  }
+  const read = parseAmount(total, "amount", currency);
+  let wrong: string | undefined;
+  if (!read && total) wrong = "Escribe un monto válido, como 120.50.";
+  else if (!read || decimal(read).eq("0")) wrong = words.howMuch;
+  else if (decimal(read).gt(owedOf(debts))) wrong = `${words.tooMuch}: ${formatMoney(owedOf(debts), currency)}.`;
+  else if (Object.keys(errors).length === 0 && !decimal(totalOf(amounts, currency)).eq(read)) {
+    wrong = `${words.spread} ${formatMoney(totalOf(amounts, currency), currency)}.`;
+  } else if (paid.length > MAX_DOCUMENTS) wrong = words.tooMany(paid.length);
+  return { errors, wrong, paid };
+}
+
 /** Checks a payment as the API will. What is wrong, by field or document; or what to send. */
 export function checkCollection(
   { method, reference, receivedDate, received, amounts }: PaymentTyped,
@@ -165,26 +205,8 @@ export function checkCollection(
     today,
   }: { customerId: string; currency: Currency; documents: readonly UnpaidDocument[]; today: string },
 ): { errors: Record<string, string>; request: RecordCollectionRequest | null } {
-  const errors: Record<string, string> = {};
-  const paid: RecordCollectionRequest["documents"] = [];
-  for (const { id, payment } of documents) {
-    const typed = amounts[id]?.trim();
-    if (!typed) continue;
-    const amount = parseAmount(typed, "amount", currency);
-    if (amount === null) errors[id] = "Escribe un monto válido.";
-    else if (decimal(amount).gt(payment.balance)) errors[id] = `Debe ${formatMoney(payment.balance, currency)}.`;
-    else if (decimal(amount).gt("0")) paid.push({ documentId: id, amount });
-  }
-  const total = parseAmount(received, "amount", currency);
-  if (!total && received) errors.received = "Escribe un monto válido, como 120.50.";
-  else if (!total || decimal(total).eq("0")) errors.received = "Escribe cuánto recibiste.";
-  else if (decimal(total).gt(owedOf(documents))) {
-    errors.received = `Es más de lo que debe: ${formatMoney(owedOf(documents), currency)}.`;
-  } else if (Object.keys(errors).length === 0 && !decimal(totalOf(amounts, currency)).eq(total)) {
-    errors.received = `En los comprobantes repartiste ${formatMoney(totalOf(amounts, currency), currency)}.`;
-  } else if (paid.length > MAX_DOCUMENTS) {
-    errors.received = `Paga ${paid.length} comprobantes y cada cobro puede tener ${MAX_DOCUMENTS}. Regístralo en partes.`;
-  }
+  const { errors, wrong, paid } = checkAmounts(received, amounts, { currency, debts: documents, words: COLLECTING });
+  if (wrong) errors.received = wrong;
   if (!method) errors.method = "Elige cómo te pagó.";
   if (!isIsoDate(receivedDate)) errors.receivedDate = "Escribe la fecha.";
   else if (receivedDate > today) errors.receivedDate = "No puede ser futura.";
@@ -193,7 +215,10 @@ export function checkCollection(
   const note = method === "cash" ? "" : reference.trim();
   return {
     errors,
-    request: { customerId, method, receivedDate, ...(note ? { reference: note } : {}), documents: paid },
+    request: {
+      ...{ customerId, method, receivedDate, ...(note ? { reference: note } : {}) },
+      documents: paid.map(({ id, amount }) => ({ documentId: id, amount })),
+    },
   };
 }
 /** As in the API. */

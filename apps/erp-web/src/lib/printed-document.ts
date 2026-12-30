@@ -1,17 +1,11 @@
+import { TYPE_CODES } from "@ticketya/erp-api/qr-text";
 import type { PrintableDocument } from "@ticketya/erp-api/schemas/document-links";
 import { toLimaDateString } from "@ticketya/shared";
 import { type DocumentStatus, documentNumber, isMoving } from "./document-status";
 
-type Type = PrintableDocument["type"];
+export { qrText } from "@ticketya/erp-api/qr-text";
 
-/** SUNAT's codes: catalog 01, and catalog 06 for who buys. The XML has the same ones. */
-const TYPE_CODES: Record<Type, string> = {
-  factura: "01",
-  boleta: "03",
-  factura_credit_note: "07",
-  boleta_credit_note: "07",
-};
-const ID_CODES = { ruc: "6", dni: "1", ce: "4", passport: "7" } as const;
+type Type = PrintableDocument["type"];
 
 /** What the paper has to call it. */
 export const PRINTED_TYPES: Record<Type, string> = {
@@ -20,25 +14,6 @@ export const PRINTED_TYPES: Record<Type, string> = {
   factura_credit_note: "Nota de crédito electrónica",
   boleta_credit_note: "Nota de crédito electrónica",
 };
-
-/**
- * What SUNAT wants in the QR, in its order: 6.4 of annex VI of its resolution 114-2019. `hash` is the digest of the
- * signature.
- */
-export const qrText = (document: PrintableDocument, hash: string) =>
-  [
-    document.issuer.ruc,
-    TYPE_CODES[document.type],
-    document.series,
-    document.number,
-    document.igv,
-    document.total,
-    document.issueDate,
-    // Without a customer, as in the XML.
-    document.customer ? ID_CODES[document.customer.docType] : "0",
-    document.customer?.docNumber ?? "-",
-    hash,
-  ].join("|");
 
 /** The name of its files for SUNAT, without extension. Browsers offer it when the paper is saved as a PDF. */
 export const fileName = (document: PrintableDocument) =>

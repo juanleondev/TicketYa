@@ -31,6 +31,9 @@ async function enter(page: Page, ...texts: string[]) {
   }
 }
 
+/** What a cash purchase asks. */
+const paidWith = (page: Page, method = "Efectivo") => field(page, "Cómo la pagaste").selectOption({ label: method });
+
 const saved = async (tenant: Tenant, page: Page) => {
   await expect(page).toHaveURL(/\/purchases\/[0-9a-f-]{36}$/);
   return (await tenant.read<PurchaseResponse>(`/api/v1/purchases/${page.url().split("/").at(-1)}`)).purchase;
@@ -63,7 +66,13 @@ test("registers a purchase of 10 lines without the mouse", async ({ page, tenant
   await page.keyboard.press("Enter");
   await expect(heading(page, "Factura F001-12")).toBeVisible();
   const purchase = await saved(tenant, page);
-  expect(purchase).toMatchObject({ status: "registered", total: "283.20", paymentTermDays: 30, discount: "10.00" });
+  expect(purchase).toMatchObject({
+    status: "registered",
+    total: "283.20",
+    paymentTermDays: 30,
+    discount: "10.00",
+    payments: [],
+  });
   expect(purchase.lines).toHaveLength(10);
   // Going back does not open the form again.
   await page.goBack();
@@ -82,6 +91,7 @@ test("says at once that a document is repeated, and the API refuses it", async (
   await expect(page.getByText("Ya está en otra compra:")).toBeVisible();
   await expect(page.getByRole("link", { name: "Factura F001-500" })).toBeVisible();
   await field(page, "Fecha de emisión").fill(display(dayAgo(0)));
+  await paidWith(page);
   await search(page).click();
   await pick(page, "clavo", /Clavo/);
   await enter(page, "1", "2");
@@ -111,6 +121,8 @@ test("a purchase in dollars uses the rate of its date, or the one typed", async 
   await field(page, "Serie").fill("E001");
   await field(page, "Número").fill("9");
   await field(page, "Fecha de emisión").fill(display(dayAgo(3)));
+  await paidWith(page, "Transferencia");
+  await field(page, "N.º de operación (opcional)").fill("BCP 77");
   await expect(page.getByText(`Venta del ${display(dayAgo(3))}.`)).toBeVisible();
   await expect(field(page, "Tipo de cambio")).toHaveAttribute("placeholder", /^3\.450?$/);
   await search(page).click();
@@ -121,7 +133,10 @@ test("a purchase in dollars uses the rate of its date, or the one typed", async 
   await page.getByRole("button", { name: "Registrar compra" }).click();
   await expect(heading(page, "Factura E001-9")).toBeVisible();
   const purchase = await saved(tenant, page);
-  expect(purchase).toMatchObject({ currency: "USD", total: "177.00" });
+  expect(purchase).toMatchObject({
+    ...{ currency: "USD", total: "177.00", payable: { balance: "0.00" } },
+    payments: [{ method: "transfer", reference: "BCP 77", amount: "177.00", paidDate: dayAgo(3) }],
+  });
   expect(Number(purchase.exchangeRate)).toBe(3.5);
   expect(Number(purchase.lines[0]?.netCostPen)).toBe(5.25);
   expect(purchase.lines[0]?.productId).toBe(nail);
@@ -133,6 +148,7 @@ test("registers a supplier and a product without leaving the form", async ({ pag
   await field(page, "Serie").fill("F002");
   await field(page, "Número").fill("8");
   await field(page, "Fecha de emisión").fill(display(dayAgo(0)));
+  await paidWith(page);
   await field(page, "Proveedor").click();
   await page.keyboard.type("20999999043");
   await expect(page.getByText("Ningún proveedor coincide.")).toBeVisible();
@@ -196,7 +212,12 @@ test("keeps a draft, goes on with it and registers it", async ({ page, tenant })
   await expect(line(page, /Clavo/).getByLabel("Cantidad")).toHaveValue("7");
   // Registering asks for what is missing and marks it.
   await page.getByRole("button", { name: "Registrar compra" }).click();
-  for (const text of ["Elige el proveedor.", "Escribe la serie, como F001.", "Escribe el costo."]) {
+  for (const text of [
+    "Elige el proveedor.",
+    "Escribe la serie, como F001.",
+    "Escribe el costo.",
+    "Elige cómo la pagaste.",
+  ]) {
     await expect(page.getByText(text)).toBeVisible();
   }
   await expect(field(page, "Proveedor")).toBeFocused();
@@ -204,6 +225,7 @@ test("keeps a draft, goes on with it and registers it", async ({ page, tenant })
   await field(page, "Serie").fill("F001");
   await field(page, "Número").fill("3");
   await field(page, "Fecha de emisión").fill(display(dayAgo(0)));
+  await paidWith(page);
   await line(page, /Clavo/).getByLabel("Costo unitario").fill("2");
   await page.getByRole("button", { name: "Registrar compra" }).click();
   await expect(heading(page, "Factura F001-3")).toBeVisible();
@@ -241,6 +263,7 @@ test("a save whose answer was lost is not registered twice", async ({ page, tena
   await field(page, "Serie").fill("F001");
   await field(page, "Número").fill("44");
   await field(page, "Fecha de emisión").fill(display(dayAgo(0)));
+  await paidWith(page);
   await search(page).click();
   await pick(page, "clavo", /Clavo/);
   await enter(page, "1", "2");
@@ -277,6 +300,7 @@ test("goes into the chosen branch, and what was typed survives changing it", asy
   await field(page, "Serie").fill("F001");
   await field(page, "Número").fill("70");
   await field(page, "Fecha de emisión").fill(display(dayAgo(0)));
+  await paidWith(page);
   await search(page).click();
   await pick(page, "clavo", /Clavo/);
   await enter(page, "1", "2");
@@ -407,6 +431,7 @@ test("a draft whose answer was lost is registered once", async ({ page, tenant }
   const draft = await buy({ draft: true, series: "F001", number: "61" });
   await page.goto(`/purchases/${draft.id}/edit`);
   await expect(line(page, /Clavo/)).toBeVisible();
+  await paidWith(page);
   await page.route(`**/api/v1/purchases/${draft.id}`, async (route) => {
     await route.fetch();
     await route.abort();
@@ -427,6 +452,7 @@ test("a draft of a closed warehouse asks for another one", async ({ page, tenant
   await tenant.write("PATCH", `/api/v1/warehouses/${warehouse.id}`, { active: false });
   await page.goto(`/purchases/${draft.id}/edit`);
   await expect(page.getByText("El de este borrador está cerrado: elige otro.")).toBeVisible();
+  await paidWith(page, "Todavía no la pago");
   await page.getByRole("button", { name: "Registrar compra" }).click();
   await expect(page.getByText("Elige el almacén.")).toBeVisible();
   await expect(field(page, "Almacén")).toBeFocused();
@@ -458,6 +484,7 @@ test("asks whether a count already had the goods", async ({ page, tenant }) => {
     await field(page, "Serie").fill("F001");
     await field(page, "Número").fill(number);
     await field(page, "Fecha de emisión").fill(display(dayAgo(0)));
+    await paidWith(page);
     await search(page).click();
     await pick(page, "clavo", /Clavo/);
     await enter(page, "10", "2");
@@ -512,6 +539,7 @@ test("a draft is registered before its warehouses load", async ({ page, tenant }
   await page.goto(`/purchases/${draft.id}/edit`);
   await expect(line(page, /Clavo/)).toBeVisible();
   await expect(field(page, "Almacén").locator("option", { hasText: "principal" })).toHaveCount(0);
+  await paidWith(page);
   await page.getByRole("button", { name: "Registrar compra" }).click();
   await expect(page.getByText("Ingreso al almacén")).toBeVisible();
   load();
