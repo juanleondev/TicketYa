@@ -368,6 +368,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
         open={customerOpen}
         onOpenChange={setCustomerOpen}
         customer={cart.customer}
+        findsName={Boolean(bootstrap.documents)}
         onSave={(customer) => dispatch({ type: "setCustomer", customer })}
       />
     </main>

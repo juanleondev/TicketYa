@@ -1,3 +1,4 @@
+import type { CustomerNameAnswer, CustomerNameRequest } from "@ticketya/contracts";
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { decimal } from "@ticketya/erp-db/decimal";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
@@ -287,4 +288,17 @@ export async function lookupParty(
     console.error(`Document lookup failed: ${reason}`);
     return { status: "unavailable" };
   }
+}
+
+/** The same, for a register of TicketYa: only the name. */
+export async function findCustomerName(
+  db: Database,
+  { tenantId, docType, docNumber }: CustomerNameRequest,
+  lookup: DocumentLookup | null,
+): Promise<CustomerNameAnswer> {
+  const answer = await lookupParty(db, tenantId, { docType, docNumber }, lookup);
+  if (answer.status === "not_found" || answer.status === "unavailable") return { status: answer.status };
+  const { name } = answer.status === "registered" ? answer.party : answer.data;
+  // A sale takes no more.
+  return { status: "found", name: name.slice(0, 200) };
 }

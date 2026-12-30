@@ -1,5 +1,8 @@
 import {
   type CatalogProduct,
+  type CustomerNameAnswer,
+  type CustomerNameRequest,
+  customerNameAnswerSchema,
   type ErpCatalog,
   type PrintDocumentAnswer,
   type PrintDocumentRequest,
@@ -86,6 +89,16 @@ export async function shareErpDocument(
 ): Promise<ShareDocumentAnswer> {
   const { erp, secret } = openErp({ env });
   return shareDocumentAnswerSchema.parse(await withTimeout(erp.shareDocument(secret, request), timeoutMs));
+}
+
+/** The name behind a RUC or DNI. Throws when the ERP does not answer in time. */
+export async function findErpCustomerName(
+  { env }: Pick<ProviderContext, "env">,
+  request: CustomerNameRequest,
+  timeoutMs: number,
+): Promise<CustomerNameAnswer> {
+  const { erp, secret } = openErp({ env });
+  return customerNameAnswerSchema.parse(await withTimeout(erp.customerName(secret, request), timeoutMs));
 }
 
 async function readPage(context: ProviderContext, cursor: string | null) {

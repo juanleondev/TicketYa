@@ -2,9 +2,12 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import {
   type CatalogChangesRequest,
   type CatalogLookupRequest,
+  type CustomerNameAnswer,
+  type CustomerNameRequest,
   catalogChangesRequestSchema,
   catalogLookupRequestSchema,
   createMessage,
+  customerNameRequestSchema,
   type ErpCatalog as ErpCatalogContract,
   type PrintDocumentAnswer,
   type PrintDocumentRequest,
@@ -13,8 +16,10 @@ import {
 } from "@ticketya/contracts";
 import type { Database } from "@ticketya/erp-db";
 import { openDb } from "../lib/db";
+import { createDocumentLookup } from "../lib/document-lookup";
 import { checkServiceSecret } from "../lib/service-secret";
 import { listCatalogChanges, lookupCatalog } from "../services/catalog-feed";
+import { findCustomerName } from "../services/parties";
 import { printRegisterDocument, shareRegisterDocument } from "../services/register-sale-print";
 import type { Bindings } from "../types";
 
@@ -53,6 +58,12 @@ export class ErpCatalog extends WorkerEntrypoint<Bindings> implements ErpCatalog
     await checkServiceSecret(this.env.ERP_SERVICE_SECRET, secret);
     const request = printDocumentRequestSchema.parse(input);
     return this.#open((db) => shareRegisterDocument(db, this.env, request));
+  }
+
+  async customerName(secret: string, input: CustomerNameRequest): Promise<CustomerNameAnswer> {
+    await checkServiceSecret(this.env.ERP_SERVICE_SECRET, secret);
+    const request = customerNameRequestSchema.parse(input);
+    return this.#open((db) => findCustomerName(db, request, createDocumentLookup(this.env)));
   }
 
   async #open<T>(run: (db: Database) => Promise<T>): Promise<T> {

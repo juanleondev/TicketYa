@@ -34,6 +34,8 @@
       { "queue": "ticketya-sales-dlq-dev", "max_batch_size": 10, "max_retries": 5 }
     ]
   },
+  // Names behind a RUC or DNI, a minute, for each register. The namespaces are numbers of ours, one per environment.
+  "ratelimits": [{ "name": "CUSTOMER_NAME_LIMIT", "namespace_id": "7811", "simple": { "limit": 20, "period": 60 } }],
   "triggers": { "crons": ["*/10 * * * *"] },
   // The ERP, as a source of the catalog. Cloudflare refuses a binding to a Worker that does not exist,
   // and each environment gets its ERP later, so there .github/scripts/bind-erp.sh turns the line on.
@@ -76,6 +78,9 @@
         ]
       },
       // ERP_BINDING "services": [{ "binding": "ERP_CATALOG", "service": "ticketya-erp-api-staging", "entrypoint": "ErpCatalog" }],
+      "ratelimits": [
+        { "name": "CUSTOMER_NAME_LIMIT", "namespace_id": "7812", "simple": { "limit": 20, "period": 60 } }
+      ],
       "triggers": { "crons": ["*/10 * * * *"] },
       "ai": { "binding": "AI" },
       "vectorize": [{ "binding": "VECTORIZE", "index_name": "ticketya-products-staging" }]
@@ -113,6 +118,9 @@
         ]
       },
       // ERP_BINDING "services": [{ "binding": "ERP_CATALOG", "service": "ticketya-erp-api", "entrypoint": "ErpCatalog" }],
+      "ratelimits": [
+        { "name": "CUSTOMER_NAME_LIMIT", "namespace_id": "7813", "simple": { "limit": 20, "period": 60 } }
+      ],
       "triggers": { "crons": ["*/10 * * * *"] },
       "ai": { "binding": "AI" },
       "vectorize": [{ "binding": "VECTORIZE", "index_name": "ticketya-products" }]
@@ -148,6 +156,9 @@
         ]
       },
       // ERP_BINDING "services": [{ "binding": "ERP_CATALOG", "service": "ticketya-erp-api-pr-xxx", "entrypoint": "ErpCatalog" }],
+      "ratelimits": [
+        { "name": "CUSTOMER_NAME_LIMIT", "namespace_id": "7814", "simple": { "limit": 20, "period": 60 } }
+      ],
       "triggers": { "crons": ["*/10 * * * *"] }
     }
   }

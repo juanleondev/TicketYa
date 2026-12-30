@@ -85,6 +85,7 @@ export function DocumentField({
             customer={request.customer}
             onChange={(next) => onChange({ ...request, customer: next })}
             onlyRuc={document === "factura"}
+            findsName
             numberInvalid={Boolean(numberError)}
             nameInvalid={Boolean(nameError)}
           />

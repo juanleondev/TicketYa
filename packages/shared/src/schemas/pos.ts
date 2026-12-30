@@ -3,6 +3,7 @@
  * <deviceToken>`). See docs/mvp-contract.md.
  */
 import { z } from "zod";
+import { isValidRuc } from "../ruc";
 import { posOpenLoanSchema } from "./cash-movement";
 import {
   isoDateTimeSchema,
@@ -141,6 +142,13 @@ export type PosPrintDocumentRequest = z.infer<typeof posPrintDocumentRequestSche
 /** `POST /pos/sale-notes/:id/document/share`: a link to it for the customer. */
 export const posShareDocumentRequestSchema = posPrintDocumentRequestSchema.pick({ sellerId: true });
 export type PosShareDocumentRequest = z.infer<typeof posShareDocumentRequestSchema>;
+
+/** `POST /pos/customer-name`: the name behind a number. In the body, and not in the address: it is personal data. */
+export const posCustomerNameRequestSchema = z.discriminatedUnion("docType", [
+  z.object({ docType: z.literal("dni"), docNumber: z.string().regex(/^\d{8}$/) }),
+  z.object({ docType: z.literal("ruc"), docNumber: z.string().refine(isValidRuc) }),
+]);
+export type PosCustomerNameRequest = z.infer<typeof posCustomerNameRequestSchema>;
 
 /** `POST /pos/documents`: how the boletas and facturas of some sales of this register are going. */
 export const posDocumentsRequestSchema = z.strictObject({ saleNoteIds: z.array(z.uuid()).min(1).max(100) });

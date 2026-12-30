@@ -394,3 +394,18 @@ test("TicketYa gets the number and the state of each document, without anyone as
   await expect.poll(async () => (await told(note))?.void?.state, soon).toBe("accepted");
   expect((await told(note))?.document).toBeNull();
 });
+
+test("a register finds the name behind a RUC or DNI in the ERP", async ({ newBusiness }, { config }) => {
+  const business = await newBusiness();
+  const { post } = await setUp(config, business);
+  const { registers } = await (await business.owner.pos.get("/api/v1/admin/registers")).json();
+  const activated = await business.owner.pos.post(`/api/v1/admin/registers/${registers[0].id}/activate`);
+  const headers = { Authorization: `Bearer ${(await activated.json()).deviceToken}` };
+  const find = async (docType: string, docNumber: string) =>
+    (await business.owner.pos.post("/api/v1/pos/customer-name", { headers, data: { docType, docNumber } })).json();
+  expect(await find("ruc", "20999999019")).toEqual({ status: "found", name: "EMPRESA DE PRUEBA 901 S.A.C." });
+  await post("/api/v1/parties", { docType: "ruc", docNumber: "20999999019", name: "Constructora", isCustomer: true });
+  expect(await find("ruc", "20999999019")).toEqual({ status: "found", name: "Constructora" });
+  expect(await find("dni", "12345404")).toEqual({ status: "not_found" });
+  expect(await find("dni", "12345500")).toEqual({ status: "unavailable" });
+});

@@ -1,3 +1,4 @@
+import type { CustomerNameAnswer } from "@ticketya/contracts";
 import { schema } from "@ticketya/db";
 import type {
   CompanionPairResponse,
@@ -16,6 +17,7 @@ import {
   posBootstrapQuerySchema,
   posCashMovementsRequestSchema,
   posCatalogQuerySchema,
+  posCustomerNameRequestSchema,
   posDocumentsRequestSchema,
   posLiveProductsRequestSchema,
   posLiveSearchQuerySchema,
@@ -36,6 +38,7 @@ import { listOpenLoans, pushCashMovements } from "../services/cash-movements";
 import { pullProducts } from "../services/catalog";
 import { listPartners } from "../services/catalog-shares";
 import { getCompanionStatus, startPairing, unlinkCompanion } from "../services/companion";
+import { findCustomerName } from "../services/customer-name";
 import { findElsewhere } from "../services/elsewhere";
 import { deliverSales } from "../services/erp-delivery";
 import { getLiveSearchSettings, liveProducts, liveSearch } from "../services/live-search";
@@ -140,6 +143,16 @@ export const posRoutes = new Hono<AppEnv>()
       tenantId: c.get("tenantId"),
       registerId: c.get("registerId"),
       saleNoteIds: c.req.valid("json").saleNoteIds,
+    });
+    return c.json(body);
+  })
+  // A help while typing: the sale never waits for it.
+  .post("/customer-name", validate("json", posCustomerNameRequestSchema), async (c) => {
+    const { success } = await c.env.CUSTOMER_NAME_LIMIT.limit({ key: c.get("registerId") });
+    if (!success) fail(429, "Buscaste muchos números seguidos. Escribe el nombre a mano.");
+    const body: CustomerNameAnswer = await findCustomerName(c.env, c.get("db"), {
+      tenantId: c.get("tenantId"),
+      ...c.req.valid("json"),
     });
     return c.json(body);
   })

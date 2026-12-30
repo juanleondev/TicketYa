@@ -14,6 +14,8 @@ export interface Bindings {
   INGEST_QUEUE: Queue<IngestMessage>;
   /** Sales and voids for the ERP. */
   SALES_QUEUE: Queue<Message>;
+  /** Names behind a RUC or DNI that each register asks for: the service behind it has a monthly quota. */
+  CUSTOMER_NAME_LIMIT: RateLimit;
   /** Workers AI, only bound in staging/production (semantic search). */
   AI?: Ai;
   /** Product embeddings (1024 dims, cosine), only bound in staging/production. */
