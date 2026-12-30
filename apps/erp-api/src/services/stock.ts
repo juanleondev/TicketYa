@@ -3,12 +3,14 @@ import { type Decimal, decimal, sum, toQuantity, toUnitPrice } from "@ticketya/e
 import { limaDayRange, newId, toLimaDateString } from "@ticketya/shared";
 import { and, asc, between, eq, gt, gte, inArray, isNotNull, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
+import { sha256 } from "../lib/idempotency";
 import type { Write } from "../lib/write";
+import type { CountedAnswer, CountedProducts } from "../schemas/fields";
 import { isServiceUnit } from "../schemas/product-catalogs";
 import { holdActiveWarehouse } from "./branches";
-import { holdProducts, PRODUCT_NOT_FOUND } from "./products";
+import { holdProducts, PRODUCT_NOT_FOUND, paddedCode } from "./products";
 
-const { branch, company, stockBalance, stockCount, stockCountLine, stockMovement, warehouse } = schema;
+const { branch, company, product, stockBalance, stockCount, stockCountLine, stockMovement, warehouse } = schema;
 export type StockMovementRow = typeof stockMovement.$inferSelect;
 /** The `w` of a write. Queues have no user and pass `userId: null` and `systemBranches()`. */
 type Hold = Pick<Write, "tx" | "tenantId" | "branches"> & { userId: string | null };
@@ -286,13 +288,15 @@ async function lastCounted(
 ) {
   const rows = await tx
     .select({
-      productId: stockCountLine.productId,
+      id: stockCountLine.productId,
+      code: product.code,
       name: stockCountLine.productName,
-      number: stockCount.number,
-      countedAt: stockCountLine.countedAt,
+      countNumber: stockCount.number,
+      countedAt: sql<Date>`${stockCountLine.countedAt}`.mapWith(stockCountLine.countedAt),
     })
     .from(stockCountLine)
     .innerJoin(stockCount, and(eq(stockCount.tenantId, tenantId), eq(stockCount.id, stockCountLine.countId)))
+    .innerJoin(product, and(eq(product.tenantId, tenantId), eq(product.id, stockCountLine.productId)))
     .where(
       and(
         eq(stockCountLine.tenantId, tenantId),
@@ -304,33 +308,41 @@ async function lastCounted(
       ),
     )
     .orderBy(asc(stockCountLine.countedAt));
-  return new Map(rows.map((row) => [row.productId, row]));
+  return new Map(rows.map((row) => [row.id, { ...row, code: paddedCode(row.code) }]));
 }
 
 /**
  * The `occurredAt` of goods that moved at some moment between `since` and `until` (now by default) that nobody wrote
  * down. It only matters for the products someone counted in between, and only the user knows whether the last of
- * those counts already saw it: `counted` are the products where it did. Without it, 409.
+ * those counts already saw it: that is `answer`. Without it, 409. Hold the products before with "no key update":
+ * a count of them that is being saved would not be seen.
  */
 export async function movedBetween(
   hold: Hold,
   range: { warehouseId: string; productIds: string[]; since: Date; until?: Date },
-  counted?: readonly string[],
+  answer: CountedAnswer,
   /** For the other products. */
   otherwise?: Date,
 ): Promise<(productId: string) => Date> {
+  const { countedProductIds } = answer;
   const now = new Date();
   const until = range.until && range.until < now ? range.until : now;
   const counts = await lastCounted(hold, { ...range, until });
   const [first] = counts.values();
-  if (first && !counted) {
-    fail(
-      409,
-      `"${first.name}" se contó en el conteo ${first.number} por esas fechas. Indica si ese conteo ya incluía este movimiento.`,
-    );
+  if (first) {
+    const last = [...counts.values()].map(({ countedAt, ...row }) => ({ ...row, countedAt: countedAt.toISOString() }));
+    const countsSeen = await sha256(JSON.stringify(last.map((row) => [row.id, row.countNumber, row.countedAt]).sort()));
+    // Counted again while they were answering: the answer was about another count.
+    if (!countedProductIds || (answer.countsSeen && answer.countsSeen !== countsSeen)) {
+      fail(
+        409,
+        `"${first.name}" se contó en el conteo ${first.countNumber} por esas fechas. Indica si ese conteo ya incluía este movimiento.`,
+        { countsSeen, countedProducts: last } satisfies CountedProducts,
+      );
+    }
   }
   return (productId) =>
-    counts.has(productId) ? (counted?.includes(productId) ? range.since : until) : (otherwise ?? until);
+    counts.has(productId) ? (countedProductIds?.includes(productId) ? range.since : until) : (otherwise ?? until);
 }
 
 /** What users may adjust or count: not a service nor a deleted product, unless a late sale left stock of it there. */
