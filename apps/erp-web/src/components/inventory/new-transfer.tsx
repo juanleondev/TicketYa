@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { parseAmount } from "@/lib/amounts";
-import { parseResponse } from "@/lib/api";
+import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { useSaveKey } from "@/lib/save-key";
 import { formatQuantity, isNegative, namePlaces, subtract } from "@/lib/stock";
 import { canMoveStock, checkQuantity } from "@/lib/transfers";
@@ -100,10 +100,13 @@ function TransferForm({ places, readOnly }: { places: Places; readOnly: string |
   const others = every.filter((place) => place.id !== from?.id);
   const to = others.find((place) => place.id === ends.toId);
 
+  // Its answer was lost. With any change it would be another transfer, so this stays though the error goes.
+  const [unsure, setUnsure] = useState(false);
   const send = useMutation({
     mutationFn: (json: SendTransferRequest) => parseResponse(api["stock-transfers"].$post({ json }, keyOf(json))),
     onSuccess: ({ transfer, shortages }) => client.setQueryData(shortagesKey(transfer.id), shortages),
-    onError: () => {
+    onError: (error) => {
+      if ((apiErrorStatus(error) ?? 500) >= 500) setUnsure(true);
       refreshLines();
     },
     // Also when it fails: it may be sent, with only the answer lost.
@@ -285,6 +288,15 @@ function TransferForm({ places, readOnly }: { places: Places; readOnly: string |
         </section>
       </fieldset>
       <FormError error={send.error} />
+      {unsure && !sending ? (
+        <p role="alert" className="text-sm text-warning">
+          Puede que el traslado sí haya salido. Antes de cambiarlo y enviarlo otra vez,{" "}
+          <a href="/inventory/transfers" target="_blank" rel="noreferrer" className="font-medium underline">
+            revisa tus traslados
+          </a>
+          .
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center justify-end gap-3">
         {blocked ? <p className="text-sm text-warning">{blocked}</p> : null}
         <SaveButton pending={sending} disabled={searching || blocked !== null}>

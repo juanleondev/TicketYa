@@ -155,7 +155,7 @@ test("each reading of a code adds one, and one not found does not stop the reade
     await expect(page.getByRole("option", { name: /acero/ })).toBeVisible();
   }
   await expect(page.getByLabel("Clavo de acero", { exact: true })).toHaveValue("2");
-  await expect(page.getByText("Sin agregar: CLA")).toBeVisible();
+  await expect(page.getByText("Sin agregar: CLA, CLA", { exact: true })).toBeVisible();
   // With several, they choose.
   await page.keyboard.type("clavo");
   await page.keyboard.press("Enter");
@@ -163,7 +163,7 @@ test("each reading of a code adds one, and one not found does not stop the reade
   await page.getByRole("option", { name: /madera/ }).click();
   await expect(page.getByLabel("Clavo de madera", { exact: true })).toBeFocused();
   // It was chosen, so it is not missing.
-  await expect(page.getByText("Sin agregar: CLA", { exact: true })).toBeVisible();
+  await expect(page.getByText("Sin agregar: CLA, CLA", { exact: true })).toBeVisible();
 });
 
 test("codes read faster than the answers are all added", async ({ page, tenant }) => {
@@ -181,6 +181,37 @@ test("codes read faster than the answers are all added", async ({ page, tenant }
   await expect(page.getByLabel("Clavo de acero", { exact: true })).toHaveValue("2");
   await expect(page.getByLabel("Tubo PVC", { exact: true })).toHaveValue("1");
   await expect(page.getByText("Sin agregar: NOPE")).toBeVisible();
+});
+
+test("a name and Enter, without waiting for the list, leaves it to choose", async ({ page, tenant }) => {
+  await stocked(tenant);
+  await page.goto("/inventory/transfers/new");
+  await search(page).focus();
+  await page.keyboard.type("clavo");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option", { name: /acero/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  const quantity = page.getByLabel("Clavo de acero", { exact: true });
+  await expect(quantity).toBeFocused();
+  await page.keyboard.type("20");
+  await page.keyboard.press("Enter");
+  await expect(quantity).toHaveValue("20");
+  await expect(page.getByText("Sin agregar")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Nuevo traslado" })).toBeVisible();
+});
+
+test("a reading lost with the connection is still said when the code works later", async ({ page, tenant }) => {
+  await stocked(tenant);
+  await page.goto("/inventory/transfers/new");
+  await page.route("**/api/v1/stock?*", (route) => route.abort());
+  await search(page).focus();
+  await page.keyboard.type("CLA-1");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Sin agregar: CLA-1")).toBeVisible();
+  await page.unroute("**/api/v1/stock?*");
+  await scan(page, "CLA-1");
+  await expect(page.getByLabel("Clavo de acero", { exact: true })).toHaveValue("1");
+  await expect(page.getByText("Sin agregar: CLA-1")).toBeVisible();
 });
 
 test("what was typed before choosing a branch can be sent from it", async ({ page, tenant }) => {
@@ -245,6 +276,7 @@ test("sending again after losing the answer does not send twice", async ({ page,
   const send = page.getByRole("button", { name: "Enviar traslado" });
   await send.click();
   await expect(page.getByText("No hay conexión con el servidor.")).toBeVisible();
+  await expect(page.getByText("Puede que el traslado sí haya salido.")).toBeVisible();
   await page.unroute("**/api/v1/stock-transfers");
   await send.click();
   await expect(page.getByRole("heading", { level: 1, name: "Traslado N.º 1" })).toBeVisible();
