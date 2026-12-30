@@ -31,7 +31,8 @@ export function ProductSearch({
   ...aria
 }: {
   id: string;
-  onPick: (product: ProductStock, scanned: boolean) => void;
+  /** `false` when it could not take the reading: its code is said too. */
+  onPick: (product: ProductStock, scanned: boolean) => unknown;
   /** Whether codes are waiting for their answer: what is saved then would be without them. */
   onBusy?: (busy: boolean) => void;
   disabled?: boolean;
@@ -75,14 +76,14 @@ export function ProductSearch({
   function choose(product: ProductStock) {
     const code = returned.current;
     returned.current = null;
-    if (code) {
+    const taken = onPick(product, false) !== false;
+    if (code && taken) {
       setMissed((codes) => {
         const last = codes.lastIndexOf(code);
         return codes.filter((_, index) => index !== last);
       });
     }
     restart("");
-    onPick(product, false);
   }
 
   async function read(code: string) {
@@ -101,7 +102,7 @@ export function ProductSearch({
     waiting.current -= 1;
     if (waiting.current === 0) onBusy?.(false);
     const [product, another] = found;
-    if (product && !another) return onPick(product, true);
+    if (product && !another && onPick(product, true) !== false) return;
     // Once for each reading, though a later one of the same code works: that unit is still missing.
     setMissed((codes) => [...codes, code]);
     // It may be a name typed by hand.

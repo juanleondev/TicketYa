@@ -43,7 +43,7 @@ const type = (tenantId: string, date: string, sell: string) =>
 describe("loading the rate", () => {
   it("runs on schedule for every business, once", async () => {
     const [a, b] = [await createTenant(connection.db), await createTenant(connection.db)];
-    const run = () => worker.scheduled({} as ScheduledController, bindings);
+    const run = () => worker.scheduled({ scheduledTime: Date.now() } as ScheduledController, bindings);
     await Promise.all([run(), run()]);
     await run();
     for (const { tenantId } of [a, b]) {

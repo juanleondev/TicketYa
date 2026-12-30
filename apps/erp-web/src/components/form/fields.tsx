@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { apiErrorMessage } from "@/lib/api";
 import { moveWithKeys } from "./form-keys";
 import { useLeaveGuard } from "./leave-guard";
@@ -72,6 +73,37 @@ export function TextField({
         readOnly={readOnly || saving}
         {...props}
       />
+    </Field>
+  );
+}
+
+export interface Named {
+  id: string;
+  name: string;
+}
+
+/** To choose one of a list, or none. Its `name` is also its id. */
+export function SelectField({
+  name,
+  label,
+  hint,
+  options,
+  empty = "Sin elegir",
+  ...props
+}: { name: string; label: string; hint?: string; options: readonly Named[]; empty?: string } & Omit<
+  ComponentProps<"select">,
+  "size"
+>) {
+  return (
+    <Field label={label} htmlFor={name} hint={hint}>
+      <NativeSelect id={name} name={name} className="h-11 w-full lg:h-9" {...props}>
+        <NativeSelectOption value="">{props.required ? "Elige una" : empty}</NativeSelectOption>
+        {options.map((option) => (
+          <NativeSelectOption key={option.id} value={option.id}>
+            {option.name}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
     </Field>
   );
 }

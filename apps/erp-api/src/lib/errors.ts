@@ -2,11 +2,25 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
 /** An answer we wrote ourselves; Hono throws `HTTPException`s of its own, in English. */
-class ApiError extends HTTPException {}
+class ApiError extends HTTPException {
+  details?: object;
+}
 
-/** Throws a JSON `{ error }` response; messages users may see are in Spanish. */
-export function fail(status: 400 | 401 | 403 | 404 | 409 | 422 | 503, message: string): never {
-  throw new ApiError(status, { message });
+/** Throws a JSON `{ error }` response; messages users may see are in Spanish. `details` go beside it, for the screen. */
+export function fail(status: 400 | 401 | 403 | 404 | 409 | 412 | 422 | 503, message: string, details?: object): never {
+  throw Object.assign(new ApiError(status, { message }), { details });
+}
+
+/** A refusal about amounts that will be the same however many times it is tried. */
+export class AmountError extends ApiError {
+  constructor(message: string) {
+    super(409, { message });
+  }
+}
+
+/** What we answered with `fail`, or undefined for any other error: a bug, or something that is down. */
+export function refusalOf(error: unknown): string | undefined {
+  return error instanceof ApiError && error.status < 500 ? error.message : undefined;
 }
 
 interface PostgresError extends Error {
@@ -53,7 +67,7 @@ export function describeError(error: unknown): string {
 }
 
 export function handleError(error: Error, c: Context): Response {
-  if (error instanceof ApiError) return c.json({ error: error.message }, error.status);
+  if (error instanceof ApiError) return c.json({ ...error.details, error: error.message }, error.status);
   if (error instanceof HTTPException) return c.json({ error: "Datos inválidos." }, error.status);
   const postgres = postgresError(error);
   // The first write of a tenant without a company: every table references it.

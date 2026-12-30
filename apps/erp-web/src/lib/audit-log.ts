@@ -2,6 +2,8 @@ import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
 import { CREDIT_NOTE_REASONS } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { formatDate } from "./dates";
+import { DOCUMENT_STATUSES } from "./document-status";
+import { DOC_TYPES } from "./parties";
 import { IGV_TYPES } from "./products";
 import { describeRoles } from "./users";
 
@@ -12,6 +14,7 @@ export const ENTITIES: Record<string, string> = {
   branch: "Sucursal",
   collection: "Cobro",
   warehouse: "Almacén",
+  despatch_guide: "Guía de remisión",
   document_series: "Serie",
   igv_rate: "IGV",
   exchange_rate: "Tipo de cambio",
@@ -25,14 +28,18 @@ export const ENTITIES: Record<string, string> = {
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
+  carrier: "Transportista",
+  driver: "Chofer",
   receivable: "Cuenta por cobrar",
   register_sale: "Venta de caja",
   sales_document: "Comprobante de venta",
   sunat_account: "Conexión con SUNAT",
+  sunat_guide_account: "Credenciales de guías",
   sunat_pause: "Pausa del envío a SUNAT",
   supplier_credit_note: "Nota de crédito de proveedor",
   unit: "Unidad",
   user_access: "Acceso de usuario",
+  vehicle: "Vehículo",
 };
 
 const VERBS: Record<string, string> = {
@@ -57,6 +64,10 @@ const VERBS: Record<string, string> = {
   credited: "Acreditó",
   settled: "Descontó el stock",
   closed: "Cerró",
+  delivered: "Imprimió",
+  invoiced: "Emitió el comprobante",
+  held: "No pudo emitir el comprobante",
+  void_requested: "Pidió anular",
 };
 
 const FIELDS: Record<string, string> = {
@@ -71,6 +82,14 @@ const FIELDS: Record<string, string> = {
   ubigeo: "Ubigeo",
   allowNegativeStock: "Vender sin stock",
   phone: "Teléfono",
+  mtcNumber: "Registro del MTC",
+  idType: "Tipo de documento",
+  idNumber: "Número de documento",
+  firstNames: "Nombres",
+  lastNames: "Apellidos",
+  licence: "Licencia",
+  plate: "Placa",
+  description: "Descripción",
   establishmentCode: "Código de establecimiento",
   storeId: "Tienda de TicketYa",
   active: "En uso",
@@ -162,6 +181,9 @@ const FIELDS: Record<string, string> = {
   storeName: "Nombre de la tienda",
   pricesIncludeIgv: "Precios con IGV",
   requestedDocument: "Comprobante pedido",
+  documentProblem: "Por qué no se emitió",
+  documentProblemDetail: "Detalle",
+  documentTriedAt: "Último intento de emitirlo",
   waitingReason: "Motivo de la espera",
   movesStock: "Mueve stock",
   fromWarehouseId: "Almacén de salida",
@@ -196,19 +218,42 @@ const FIELDS: Record<string, string> = {
   reasonCode: "Tipo de nota de crédito",
   customer: "Cliente",
   method: "Medio de pago",
+  paper: "Papel",
   documents: "Comprobantes",
   solUser: "Usuario SOL",
+  clientId: "ID de las credenciales",
+  newSecret: "Escribió la clave",
   validTo: "Vigente hasta",
   namesRuc: "El certificado dice el RUC",
   newCertificate: "Subió un certificado",
   newPassword: "Escribió la contraseña SOL",
   issues: "Respuesta de SUNAT",
   resumedAt: "Reanudado",
+  reasonText: "Detalle del motivo",
+  recipientDocType: "Tipo de documento del destinatario",
+  recipientDocNumber: "Documento del destinatario",
+  recipientName: "Nombre del destinatario",
+  transportDate: "Fecha del traslado",
+  transport: "Transporte",
+  grossWeight: "Peso bruto",
+  weightUnit: "Unidad del peso",
+  packages: "Bultos",
+  originAddress: "Dirección de partida",
+  originUbigeo: "Ubigeo de partida",
+  destinationAddress: "Dirección de llegada",
+  destinationUbigeo: "Ubigeo de llegada",
+  destinationEstablishmentCode: "Código de la sucursal de llegada",
+  transfer: "Traslado",
+  guides: "Guías que factura",
 };
 
 /** Spanish names of the values of a field. */
 const VALUES: Record<string, Record<string, string>> = {
   igvType: IGV_TYPES,
+  docType: DOC_TYPES,
+  customerDocType: DOC_TYPES,
+  recipientDocType: DOC_TYPES,
+  idType: DOC_TYPES,
   type: {
     factura: "Factura",
     boleta: "Boleta",
@@ -218,6 +263,8 @@ const VALUES: Record<string, Record<string, string>> = {
   },
   reasonCode: Object.fromEntries(Object.entries(CREDIT_NOTE_REASONS).map(([code, { name }]) => [code, name])),
   goods: { never_left: "No llegaron a salir", returned: "Volvieron" },
+  reason: { sale: "Venta", branch_transfer: "Traslado entre sucursales", other: "Otro" },
+  weightUnit: { KGM: "Kilogramos", TNE: "Toneladas" },
   documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },
   method: {
     cash: "Efectivo",
@@ -233,26 +280,18 @@ const VALUES: Record<string, Record<string, string>> = {
     applied: "Aplicado",
     sent: "En camino",
     received: "Recibido",
-    pending: "Por enviar a SUNAT",
-    sending: "Enviando a SUNAT",
-    processing: "En proceso en SUNAT",
-    unknown: "Sin respuesta de SUNAT",
-    needs_fix: "Por corregir",
-    conflict: "En conflicto con SUNAT",
-    accepted: "Aceptado",
-    rejected: "Rechazado",
-    expired: "Fuera de plazo",
-    cancelled: "Cancelado",
-    superseded: "Reemplazado",
-    voided: "Anulado",
+    ...DOCUMENT_STATUSES,
     draft: "Borrador",
     registered: "Registrada",
     void: "Anulada",
     waiting: "En espera",
     to_invoice: "Sin comprobante",
+    invoiced: "Con comprobante",
+    void_pending: "Anulación pendiente",
     awaiting_sale: "Anulada antes de llegar",
   },
   waitingReason: { no_branch: "Su tienda no está enlazada a una sucursal" },
+  documentProblem: { customer: "Datos del cliente", amounts: "Importes", other: "Otro" },
   requestedDocument: { factura: "Factura", boleta: "Boleta" },
 };
 
@@ -308,6 +347,13 @@ const plain = (number: string) => (number.includes(".") ? number.replace(/\.?0+$
 const lineText = ({ productName, quantity, unitCost, igvType }: Line) =>
   `${plain(quantity)} × ${productName}${unitCost ? ` a ${plain(unitCost)}` : ""}${igvType === "exempt" || igvType === "unaffected" ? " (sin IGV)" : ""}`;
 
+/** How the goods of a guide travel. */
+function transportText({ kind, plate, driver, carrier }: Record<string, unknown>): string {
+  if (kind === "public" && isRow(carrier)) return `Público: ${carrier.name} (${carrier.ruc})`;
+  if (kind !== "private" || !isRow(driver)) return "Privado, en auto o moto";
+  return `Privado: ${plate}, ${driver.firstNames} ${driver.lastNames} (${driver.idNumber}), licencia ${driver.licence}`;
+}
+
 function text(field: string, value: unknown, names: Names): string {
   if (field === "roles" && Array.isArray(value)) return describeRoles(value) || "—";
   if (field === "branches" && value === "all") return "Todas";
@@ -323,6 +369,7 @@ function text(field: string, value: unknown, names: Names): string {
   }
   // As in the screens of products.
   if (field === "code" && typeof value === "number") return String(value).padStart(6, "0");
+  if (field === "transport" && isRow(value)) return transportText(value);
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "Sí" : "No";
   if (Array.isArray(value) && value.every(isLine)) return value.map(lineText).join("; ") || "—";

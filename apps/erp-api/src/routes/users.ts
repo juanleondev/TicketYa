@@ -4,12 +4,24 @@ import { ticketya } from "../lib/ticketya";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
 import { requireRole } from "../middleware/session";
-import { setUserRolesRequestSchema, type UserResponse, type UsersResponse, userParamSchema } from "../schemas/users";
+import {
+  setUserRolesRequestSchema,
+  type UserNamesResponse,
+  type UserResponse,
+  type UsersResponse,
+  userParamSchema,
+} from "../schemas/users";
 import { listUsers, setUserAccess } from "../services/users";
 import type { AppEnv } from "../types";
 
 /** Who may enter the ERP. The people come from TicketYa; what they can do here is decided here. */
 export const userRoutes = new Hono<AppEnv>()
+  /** To say who did something. Everyone sees the names, and nothing else. */
+  .get("/names", async (c) => {
+    const members = await ticketya(c.env).listMembers(c.get("tenantId"));
+    const body: UserNamesResponse = { users: members.map(({ id, name }) => ({ id, name })) };
+    return c.json(body);
+  })
   .use(requireRole("owner"))
   .get("/", async (c) => {
     const tenantId = c.get("tenantId");

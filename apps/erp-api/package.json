@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/app.ts",
+    "./amount-in-words": "./src/lib/amount-in-words.ts",
     "./document-amounts": "./src/lib/document-amounts.ts",
     "./schemas/*": "./src/schemas/*.ts",
     "./session": "./src/lib/session.ts"
@@ -18,6 +19,7 @@
     "typecheck": "wrangler types && tsc",
     "test": "vitest run",
     "test:e2e": "tsx scripts/e2e.ts",
+    "sample-data": "tsx scripts/sample-data/index.ts",
     "cf-typegen": "wrangler types"
   },
   "dependencies": {

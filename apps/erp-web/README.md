@@ -85,7 +85,9 @@ with `apps/erp-api/test/einvoicing/certificates.ts`; never use a real one.
 `/sales/attention` lists them, most urgent first, and `AttentionBanner` says on every screen that there are some. Both
 use `GET /sunat-attention`; the reasons are in `ATTENTION_REASONS`. After an action that sends something, call
 `useRefreshSending` once `waitForAnswer` ends: the queue answers a moment later. The notice is read again when the
-user moves to another screen, never on a timer, so that a screen left open does not keep the database awake.
+user moves to another screen, never on a timer, so that a screen left open does not keep the database awake. The common
+rejections are explained in `src/lib/sunat-errors.ts`, by code; `/sales/attention/days` compares each day what was issued
+with what was accepted.
 
 ### Issuing documents
 
@@ -97,6 +99,13 @@ issued until the same request, sent again, says what happened: a new key would i
 means "it was not issued" with the header `Idempotency-Not-Saved`, or on the first try.
 
 `SearchInput` (`src/components/form/search-input.tsx`) looks for a customer or a product while typing.
+
+### Printing
+
+`PrintDocument` (`src/components/sales/print-document.tsx`) prints a sales document in A4 or 80 mm. The PDF is the one that
+the browser saves from the same dialog, named like the files of SUNAT. While it prints, `.print-job` in `globals.css` leaves
+it alone on the paper. The QR follows 6.4 of [annex VI](https://www.sunat.gob.pe/legislacion/superin/2019/anexoVI-114-2019.pdf)
+of SUNAT's resolution 114-2019 and carries the digest of the signature, so nothing is printed before the file is signed.
 
 ### Districts
 

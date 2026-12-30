@@ -7,10 +7,11 @@ import type {
   TicketSettings,
 } from "@ticketya/shared";
 import type { EntityTable, IDType } from "dexie";
-import { apiErrorMessage, apiErrorStatus, parseResponse, posApi } from "../api";
+import { apiErrorMessage, apiErrorStatus, createPosApi, parseResponse } from "../api";
 import { getDeviceRegistration } from "../device";
 import { photoFile } from "../image";
 import {
+  type DeviceRegistration,
   getMeta,
   type LocalCashMovement,
   type LocalSaleNote,
@@ -26,7 +27,12 @@ import { uploadPendingVouchers } from "./vouchers";
  * POS sync engine: pushes the outbox (issued notes, then cash movements) and the voucher photos,
  * then pulls bootstrap data, catalog changes and the ticket logo into Dexie. Runs are serialized;
  * a request while running schedules one more run right after.
+ *
+ * Each run belongs to the device registration it started with: it sends everything with that token, and
+ * once another one is activated it saves nothing more over it (see `isCurrent`).
  */
+
+type PosApi = ReturnType<typeof createPosApi>;
 
 export interface SyncState {
   running: boolean;
@@ -162,20 +168,41 @@ async function asPushResponse(request: () => Promise<SyncPushResponse>): Promise
   }
 }
 
-const pushSaleNotes: PushRecords<SaleNoteInput> = (saleNotes) =>
-  asPushResponse(() => parseResponse(posApi().api.v1.pos["sale-notes"].$post({ json: { saleNotes } })));
+const pushSaleNotes =
+  (api: PosApi): PushRecords<SaleNoteInput> =>
+  (saleNotes) =>
+    asPushResponse(() => parseResponse(api.api.v1.pos["sale-notes"].$post({ json: { saleNotes } })));
 
-const pushCashMovements: PushRecords<CashMovementInput> = (cashMovements) =>
-  asPushResponse(() => parseResponse(posApi().api.v1.pos["cash-movements"].$post({ json: { cashMovements } })));
+const pushCashMovements =
+  (api: PosApi): PushRecords<CashMovementInput> =>
+  (cashMovements) =>
+    asPushResponse(() => parseResponse(api.api.v1.pos["cash-movements"].$post({ json: { cashMovements } })));
 
-async function uploadVoucher(id: string, blob: Blob): Promise<void> {
-  await parseResponse(posApi().api.v1.pos.vouchers[":id"].$put({ param: { id }, form: { file: photoFile(blob, id) } }));
+const uploadVoucher = (api: PosApi) => async (id: string, blob: Blob) => {
+  await parseResponse(api.api.v1.pos.vouchers[":id"].$put({ param: { id }, form: { file: photoFile(blob, id) } }));
+};
+
+/** Whether the browser still has the registration a run started with. Inside the transaction that depends on it. */
+async function isCurrent(device: DeviceRegistration): Promise<boolean> {
+  return (await getMeta("device"))?.token === device.token;
 }
 
-async function pullBootstrap(): Promise<Omit<PosBootstrapResponse, "sellers" | "paymentMethods">> {
+/** Changes `meta` for a registration, unless another one was activated meanwhile. */
+function saveMeta(device: DeviceRegistration, save: () => Promise<void>): Promise<void> {
+  return localDb.transaction("rw", localDb.meta, async () => {
+    if (await isCurrent(device)) await save();
+  });
+}
+
+/** Null when another registration was activated meanwhile: nothing is saved. */
+async function pullBootstrap(
+  api: PosApi,
+  device: DeviceRegistration,
+): Promise<Omit<PosBootstrapResponse, "sellers" | "paymentMethods"> | null> {
   const requestedAt = new Date().toISOString();
-  const { sellers, paymentMethods, ...bootstrap } = await parseResponse(posApi().api.v1.pos.bootstrap.$get());
-  await localDb.transaction("rw", [localDb.meta, localDb.sellers, localDb.paymentMethods], async () => {
+  const { sellers, paymentMethods, ...bootstrap } = await parseResponse(api.api.v1.pos.bootstrap.$get());
+  return localDb.transaction("rw", [localDb.meta, localDb.sellers, localDb.paymentMethods], async () => {
+    if (!(await isCurrent(device))) return null;
     await localDb.sellers.clear();
     await localDb.sellers.bulkPut(sellers);
     await localDb.paymentMethods.clear();
@@ -183,25 +210,28 @@ async function pullBootstrap(): Promise<Omit<PosBootstrapResponse, "sellers" | "
     await setMeta("bootstrap", bootstrap);
     await setMeta("bootstrapAt", requestedAt);
     await localDb.meta.delete("deactivated");
+    return bootstrap;
   });
-  return bootstrap;
 }
 
 /** Pulls catalog changes since the stored cursor. Deleted products are dropped from the device. */
-async function pullCatalog(): Promise<void> {
+async function pullCatalog(api: PosApi, device: DeviceRegistration): Promise<void> {
   let cursor = (await getMeta("catalogCursor")) ?? 0;
   for (;;) {
     const page = await parseResponse(
-      posApi().api.v1.pos.catalog.$get({ query: { cursor: String(cursor), limit: String(CATALOG_PAGE_SIZE) } }),
+      api.api.v1.pos.catalog.$get({ query: { cursor: String(cursor), limit: String(CATALOG_PAGE_SIZE) } }),
     );
-    await localDb.transaction("rw", [localDb.products, localDb.meta], async () => {
+    const saved = await localDb.transaction("rw", [localDb.products, localDb.meta], async () => {
+      if (!(await isCurrent(device))) return false;
+      if (((await getMeta("catalogCursor")) ?? 0) !== cursor) return false;
       const kept = page.products.filter((p) => !p.deleted).map((p) => ({ ...p, searchText: buildSearchText(p) }));
       const removed = page.products.filter((p) => p.deleted).map((p) => p.id);
       if (kept.length > 0) await localDb.products.bulkPut(kept);
       if (removed.length > 0) await localDb.products.bulkDelete(removed);
       await setMeta("catalogCursor", page.cursor);
+      return true;
     });
-    if (!page.hasMore || page.cursor <= cursor) return;
+    if (!saved || !page.hasMore || page.cursor <= cursor) return;
     cursor = page.cursor;
   }
 }
@@ -216,18 +246,19 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 /** Caches the logo as a data URL so tickets print it offline; re-downloads when `logoVersion` changes. */
-async function syncLogo(settings: TicketSettings): Promise<void> {
+async function syncLogo(api: PosApi, device: DeviceRegistration, settings: TicketSettings): Promise<void> {
   if (!settings.hasLogo || !settings.logoVersion) {
-    await localDb.meta.delete("logo");
+    await saveMeta(device, () => localDb.meta.delete("logo"));
     return;
   }
   const cached = await getMeta("logo");
   if (cached?.version === settings.logoVersion) return;
-  const response = await posApi().api.v1.files.logo.$get();
+  const response = await api.api.v1.files.logo.$get();
   // Keep the previous logo when the download fails.
   if (!response.ok) return;
   const dataUrl = await blobToDataUrl(await response.blob());
-  await setMeta("logo", { version: settings.logoVersion, dataUrl });
+  const logo = { version: settings.logoVersion, dataUrl };
+  await saveMeta(device, () => setMeta("logo", logo));
 }
 
 function errorStatus(error: unknown): number | undefined {
@@ -259,6 +290,7 @@ async function syncOnce(): Promise<void> {
   const device = await getDeviceRegistration();
   if (!device) return;
   if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  const api = createPosApi(device.token);
   setState({ running: true });
   let firstError: unknown = null;
   try {
@@ -266,8 +298,8 @@ async function syncOnce(): Promise<void> {
     // receiving catalog updates.
     const options = { registerId: device.registerId };
     for (const push of [
-      () => processOutbox(saleNoteOutbox, pushSaleNotes, options),
-      () => processOutbox(cashMovementOutbox, pushCashMovements, options),
+      () => processOutbox(saleNoteOutbox, pushSaleNotes(api), options),
+      () => processOutbox(cashMovementOutbox, pushCashMovements(api), options),
     ]) {
       try {
         await push();
@@ -277,26 +309,29 @@ async function syncOnce(): Promise<void> {
       }
     }
     try {
-      await uploadPendingVouchers(uploadVoucher);
+      await uploadPendingVouchers(device.registerId, uploadVoucher(api));
     } catch (error) {
       if (errorStatus(error) === 401) throw error;
       firstError ??= error;
     }
     // The pushes above still work for a deactivated register; the bootstrap answers 403.
-    const bootstrap = await pullBootstrap().catch(async (error) => {
+    const bootstrap = await pullBootstrap(api, device).catch(async (error) => {
       if (!isDeactivatedError(error)) throw error;
-      await setMeta("deactivated", true);
+      await saveMeta(device, () => setMeta("deactivated", true));
       return null;
     });
-    if (!bootstrap) {
-      setState({ running: false, lastError: firstError ? errorMessage(firstError) : null, unauthorized: false });
-      return;
+    if (bootstrap) {
+      await pullCatalog(api, device);
+      await syncLogo(api, device, bootstrap.settings).catch((error) => console.warn("Logo download failed", error));
+      await saveMeta(device, () => setMeta("lastSyncAt", new Date().toISOString()));
     }
-    await pullCatalog();
-    await syncLogo(bootstrap.settings).catch((error) => console.warn("Logo download failed", error));
-    await setMeta("lastSyncAt", new Date().toISOString());
   } catch (error) {
     firstError ??= error;
+  }
+  if (!(await isCurrent(device))) {
+    // How the previous registration ended is not the state of the new one, which syncs next.
+    rerun = true;
+    firstError = null;
   }
   setState({
     running: false,

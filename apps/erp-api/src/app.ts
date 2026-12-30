@@ -9,6 +9,7 @@ import { authRoutes } from "./routes/auth";
 import { branchRoutes } from "./routes/branches";
 import { collectionRoutes } from "./routes/collections";
 import { companyRoutes } from "./routes/company";
+import { despatchGuideRoutes } from "./routes/despatch-guides";
 import { documentSeriesRoutes } from "./routes/document-series";
 import { exchangeRateRoutes } from "./routes/exchange-rates";
 import { healthRoutes } from "./routes/health";
@@ -20,6 +21,7 @@ import { brandRoutes, productFamilyRoutes, productGroupRoutes, unitRoutes } from
 import { productRoutes } from "./routes/products";
 import { purchaseRoutes } from "./routes/purchases";
 import { receivableRoutes } from "./routes/receivables";
+import { registerSaleRoutes } from "./routes/register-sales";
 import { salesDocumentRoutes } from "./routes/sales-documents";
 import { stockRoutes } from "./routes/stock";
 import { stockAdjustmentRoutes } from "./routes/stock-adjustments";
@@ -28,7 +30,9 @@ import { stockTransferRoutes } from "./routes/stock-transfers";
 import { storeRoutes } from "./routes/stores";
 import { sunatAccountRoutes } from "./routes/sunat-account";
 import { sunatAttentionRoutes } from "./routes/sunat-attention";
+import { sunatGuideAccountRoutes } from "./routes/sunat-guide-account";
 import { sunatSendingRoutes } from "./routes/sunat-sending";
+import { carrierRoutes, driverRoutes, vehicleRoutes } from "./routes/transport";
 import { userRoutes } from "./routes/users";
 import { warehouseRoutes } from "./routes/warehouses";
 import type { AppEnv } from "./types";
@@ -45,9 +49,12 @@ const app = new Hono<AppEnv>()
   .route("/v1/audit-log", auditLogRoutes)
   .route("/v1/branches", branchRoutes)
   .route("/v1/brands", brandRoutes)
+  .route("/v1/carriers", carrierRoutes)
   .route("/v1/collections", collectionRoutes)
   .route("/v1/company", companyRoutes)
+  .route("/v1/despatch-guides", despatchGuideRoutes)
   .route("/v1/document-series", documentSeriesRoutes)
+  .route("/v1/drivers", driverRoutes)
   .route("/v1/exchange-rates", exchangeRateRoutes)
   .route("/v1/igv-rates", igvRateRoutes)
   .route("/v1/me", meRoutes)
@@ -58,6 +65,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/products", productRoutes)
   .route("/v1/purchases", purchaseRoutes)
   .route("/v1/receivables", receivableRoutes)
+  .route("/v1/register-sales", registerSaleRoutes)
   .route("/v1/sales-documents", salesDocumentRoutes)
   .route("/v1/stock", stockRoutes)
   .route("/v1/stock-adjustments", stockAdjustmentRoutes)
@@ -65,10 +73,12 @@ const app = new Hono<AppEnv>()
   .route("/v1/stock-transfers", stockTransferRoutes)
   .route("/v1/stores", storeRoutes)
   .route("/v1/sunat-account", sunatAccountRoutes)
+  .route("/v1/sunat-guide-account", sunatGuideAccountRoutes)
   .route("/v1/sunat-attention", sunatAttentionRoutes)
   .route("/v1/sunat-sending", sunatSendingRoutes)
   .route("/v1/units", unitRoutes)
   .route("/v1/users", userRoutes)
+  .route("/v1/vehicles", vehicleRoutes)
   .route("/v1/warehouses", warehouseRoutes);
 
 app.notFound((c) => c.json({ error: "Recurso no encontrado." }, 404));

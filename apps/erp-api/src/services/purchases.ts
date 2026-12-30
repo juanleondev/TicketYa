@@ -1,7 +1,7 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { limaDayRange, toLimaDateString } from "@ticketya/shared";
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
@@ -73,7 +73,12 @@ export async function listPurchases(
     supplierId ? eq(purchase.supplierId, supplierId) : undefined,
     status ? eq(purchase.status, status) : undefined,
     currency ? eq(purchase.currency, currency) : undefined,
-    number ? eq(purchase.number, number) : undefined,
+    number &&
+      or(
+        ...number.map((one) =>
+          and(eq(purchase.number, one.number), one.series ? eq(purchase.series, one.series) : undefined),
+        ),
+      ),
     from ? gte(purchase.issueDate, from) : undefined,
     to ? lte(purchase.issueDate, to) : undefined,
   );
@@ -280,7 +285,7 @@ export async function savePurchase(
   const { branchId } = await holdActiveWarehouse(w, input.warehouseId);
   const completed = input.draft ? undefined : await complete(w, input, products);
 
-  const { draft: _draft, lines: _lines, countedProductIds, ...fields } = input;
+  const { draft: _draft, lines: _lines, seenIn, countedProductIds, countsSeen, ...fields } = input;
   const values = {
     ...fields,
     branchId,
@@ -339,7 +344,7 @@ export async function savePurchase(
     const occurredAt = await movedBetween(
       w,
       { warehouseId: row.warehouseId, productIds, since, until },
-      countedProductIds,
+      { seenIn, countedProductIds, countsSeen },
       goodsMovedOn(receivedDate) ?? row.registeredAt ?? undefined,
     );
     await moveStock(

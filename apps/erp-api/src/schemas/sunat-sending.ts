@@ -1,4 +1,4 @@
-import { isoDateTimeSchema } from "@ticketya/shared";
+import { isoDateTimeSchema, limaDateSchema } from "@ticketya/shared";
 import { z } from "zod";
 
 export const issueSchema = z.object({ code: z.string(), message: z.string() });
@@ -8,10 +8,14 @@ export const documentSendingSchema = z.object({
   status: z.string(),
   /** Not before then. Null when nothing else will be tried by itself. */
   nextTryAt: isoDateTimeSchema.nullable(),
+  /** Last Lima day on which SUNAT takes it. */
+  lastDay: limaDateSchema,
   /** The sending of the whole business is stopped until its owner resumes it. */
   paused: z.boolean(),
   /** Digest of the signature of the file that SUNAT has, for the printed document. Null until one is sent. */
   hash: z.string().nullable(),
+  /** What can be downloaded: the signed file, and SUNAT's signed answer (CDR). */
+  files: z.object({ xml: z.boolean(), cdr: z.boolean() }),
   /** Oldest first. */
   attempts: z.array(
     z.object({

@@ -1,7 +1,7 @@
 "use client";
 
 import type { Product } from "@ticketya/erp-api/schemas/products";
-import { PlusIcon } from "lucide-react";
+import { PercentIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useMemo } from "react";
 import { PageHeader } from "@/components/common";
@@ -11,7 +11,15 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { parseResponse } from "@/lib/api";
 import type { Column, ListQuery } from "@/lib/list";
-import { canEditProducts, canSeeCosts, costWarning, formatPrice, IGV_TYPES, PRODUCTS_PATH } from "@/lib/products";
+import {
+  canEditProducts,
+  canSeeCosts,
+  costWarning,
+  formatPrice,
+  IGV_TYPES,
+  PRICES_PATH,
+  PRODUCTS_PATH,
+} from "@/lib/products";
 import { cn } from "@/lib/utils";
 import { useBrands, useFamilies, useIgvRate } from "./queries";
 
@@ -122,9 +130,14 @@ export function ProductList() {
     [api],
   );
   const add = canEditProducts(session) ? (
-    <Link href={`${PRODUCTS_PATH}/new`} className={cn(buttonVariants({ size: "lg" }))}>
-      <PlusIcon /> Nuevo producto
-    </Link>
+    <>
+      <Link href={PRICES_PATH} className={cn(buttonVariants({ variant: "outline", size: "lg" }))}>
+        <PercentIcon /> Cambiar precios
+      </Link>
+      <Link href={`${PRODUCTS_PATH}/new`} className={cn(buttonVariants({ size: "lg" }))}>
+        <PlusIcon /> Nuevo producto
+      </Link>
+    </>
   ) : null;
   return (
     <>

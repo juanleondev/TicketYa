@@ -25,6 +25,7 @@ export type RecordCollectionRequest = z.infer<typeof recordCollectionRequestSche
 export const collectionSummarySchema = z.object({
   id: z.uuid(),
   branchId: z.uuid(),
+  branchName: z.string(),
   customer: z.object({ id: z.uuid(), name: z.string(), docNumber: z.string() }),
   currency: z.enum(CURRENCIES),
   method: collectionMethodSchema,

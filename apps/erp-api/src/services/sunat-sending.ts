@@ -5,7 +5,9 @@ import { createProvider } from "../einvoicing/create";
 import type { FakeStore } from "../einvoicing/fake";
 import { type EInvoicingProvider, InvalidRequestError, type Issue, type Payload } from "../einvoicing/provider";
 import {
+  decidingAnswer,
   IN_FLIGHT_MS,
+  lastDayOf,
   nextTry,
   type PastAttempt,
   WAITING_STATUSES,
@@ -32,6 +34,7 @@ import {
   salesDocuments,
 } from "./sendable";
 import { openSunatAccount } from "./sunat-account";
+import { recordAlerts } from "./sunat-alerts";
 
 const { company, salesDocument, sunatAccount, sunatAnswer, sunatAttempt, sunatFake, sunatFile, sunatPause } = schema;
 type Reader = Pick<Database, "select">;
@@ -318,6 +321,7 @@ function settle<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
     });
     const audit = (entry: AuditEntry) => recordAudit(tx, { tenantId, userId: null }, entry);
     await kind.settled?.({ tx, tenantId, userId: null, branches: systemBranches(), audit }, on, status);
+    if (status !== "accepted") await recordAlerts(tx, now, { tenantId, documentId: on.facts.documentId });
     return { retryAt };
   });
 }
@@ -400,6 +404,7 @@ export const attemptsOf = (db: Reader, { kind, tenantId, id }: Target) =>
       at: sunatAttempt.createdAt,
       outcome: sunatAnswer.outcome,
       detail: sunatAnswer.detail,
+      answerId: sunatAnswer.id,
       answeredAt: sunatAnswer.createdAt,
       receiptName: sunatAnswer.receiptName,
     })
@@ -411,20 +416,21 @@ export const attemptsOf = (db: Reader, { kind, tenantId, id }: Target) =>
     .where(and(eq(sunatAttempt.tenantId, tenantId), eq(sunatAttempt[kind.owner], id)))
     .orderBy(asc(sunatAttempt.id));
 
-type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "ticket">> & {
+type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "accountProblem" | "ticket">> & {
   issues?: Issue[];
   observations?: Issue[];
 };
 
 export function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAttempt[] {
   return attempts.map(({ kind, at, outcome, detail }) => {
-    const { retryable, invalid, ticket } = (detail ?? {}) as Detail;
+    const { retryable, invalid, accountProblem, ticket } = (detail ?? {}) as Detail;
     return {
       kind,
       at,
       outcome: outcome as PastAttempt["outcome"],
       ...(retryable !== undefined && { retryable }),
       ...(invalid !== undefined && { invalid }),
+      ...(accountProblem !== undefined && { accountProblem }),
       ...(ticket !== undefined && { ticket }),
     };
   });
@@ -442,6 +448,7 @@ const isPaused = async (db: Reader, tenantId: string) => (await currentPause(db,
 /** Whether anything leaves for SUNAT now. */
 export async function sendingState(db: Database, env: Bindings, tenantId: string) {
   if (await isPaused(db, tenantId)) return "paused";
+  // Opening the account takes about 1 ms, and tells when its secrets no longer open.
   const provider = createProvider(env, await openSunatAccount(db, env, tenantId), fakeStore(db, tenantId));
   return provider ? "on" : "not_ready";
 }
@@ -519,12 +526,8 @@ export async function resumeSending(w: Write): Promise<SendJob[]> {
   return wakeDocuments(w);
 }
 
-export async function getDocumentSending(
-  db: Database,
-  tenantId: string,
-  branches: BranchAccess,
-  documentId: string,
-): Promise<DocumentSending> {
+/** The document, its calls to SUNAT, and which file and which answer are the ones that count. */
+async function readSending(db: Reader, tenantId: string, branches: BranchAccess, documentId: string) {
   const [row] = await db
     .select()
     .from(salesDocument)
@@ -537,7 +540,47 @@ export async function getDocumentSending(
     );
   if (!row) fail(404, NOT_FOUND);
   const attempts = await attemptsOf(db, { kind: SALES_DOCUMENT, tenantId, id: documentId });
-  const fileId = attempts[winningSend(toPast(attempts))]?.fileId;
+  const past = toPast(attempts);
+  const answer = attempts[decidingAnswer(row.status, past)];
+  return {
+    row,
+    attempts,
+    fileId: attempts[winningSend(past)]?.fileId ?? null,
+    answerId: answer?.receiptName ? answer.answerId : null,
+  };
+}
+
+/** The signed file that SUNAT has, or else the last one that was sent, byte by byte: any change breaks its signature. */
+export async function getSentFile(db: Database, tenantId: string, branches: BranchAccess, documentId: string) {
+  const { fileId } = await readSending(db, tenantId, branches, documentId);
+  if (!fileId) fail(404, "Este comprobante todavía no tiene XML: aún no se envía a SUNAT.");
+  const [file] = await db
+    .select({ name: sunatFile.fileName, xml: sunatFile.xml })
+    .from(sunatFile)
+    .where(and(eq(sunatFile.tenantId, tenantId), eq(sunatFile.id, fileId)));
+  if (!file) fail(404, NOT_FOUND);
+  return { fileName: `${file.name}.xml`, data: Uint8Array.from(new TextEncoder().encode(file.xml)) };
+}
+
+/** The signed answer (CDR) with which SUNAT accepted or rejected it, the zip as it came. */
+export async function getReceipt(db: Database, tenantId: string, branches: BranchAccess, documentId: string) {
+  const { answerId } = await readSending(db, tenantId, branches, documentId);
+  if (!answerId) fail(404, "SUNAT todavía no entrega la constancia (CDR) de este comprobante.");
+  const [answer] = await db
+    .select({ fileName: sunatAnswer.receiptName, data: sunatAnswer.receipt })
+    .from(sunatAnswer)
+    .where(and(eq(sunatAnswer.tenantId, tenantId), eq(sunatAnswer.id, answerId)));
+  if (!answer?.fileName || !answer.data) fail(404, NOT_FOUND);
+  return { fileName: answer.fileName, data: new Uint8Array(answer.data) };
+}
+
+export async function getDocumentSending(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  documentId: string,
+): Promise<DocumentSending> {
+  const { row, attempts, fileId, answerId } = await readSending(db, tenantId, branches, documentId);
   const [file] = fileId
     ? await db
         .select({ hash: sunatFile.hash })
@@ -548,8 +591,10 @@ export async function getDocumentSending(
   return {
     status: row.status,
     nextTryAt: paused ? null : (row.sendNextAt?.toISOString() ?? null),
+    lastDay: lastDayOf(row),
     paused,
     hash: file?.hash ?? null,
+    files: { xml: file !== undefined, cdr: answerId !== null },
     attempts: attempts.map(({ id, kind, at, outcome, detail, answeredAt, receiptName }) => {
       const { issues, observations } = (detail ?? {}) as Detail;
       return {

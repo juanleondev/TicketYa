@@ -1,5 +1,17 @@
 import { expect, test } from "vitest";
-import { canSeeDebts, describeEntry, type Entry, explainEntry, statementSheets } from "./collections";
+import {
+  canSeeDebts,
+  checkCollection,
+  describeEntry,
+  type Entry,
+  explainEntry,
+  owedOf,
+  type PaymentTyped,
+  spreadPayment,
+  statementSheets,
+  type UnpaidDocument,
+  unpaidAccounts,
+} from "./collections";
 
 const sale: Entry = {
   ...{
@@ -73,4 +85,69 @@ test("the warehouse does not see debts", () => {
   expect(canSeeDebts(["warehouse"])).toBe(false);
   expect(canSeeDebts(["warehouse", "sales"])).toBe(true);
   expect([canSeeDebts(["owner"]), canSeeDebts(["accountant"])]).toEqual([true, true]);
+});
+
+const debt = (id: string, balance: string, dueDate: string, more: Partial<UnpaidDocument> = {}): UnpaidDocument => ({
+  ...{ id, branchId: "a", type: "factura", series: "F001", number: Number(id), currency: "PEN" },
+  payment: { balance, nextDueDate: dueDate },
+  ...more,
+});
+
+test("groups what is owed by branch and currency, first what is due before", () => {
+  const debts = [
+    debt("3", "30", "2026-03-01"),
+    debt("10", "5", "2026-02-01"),
+    debt("2", "20.10", "2026-02-01"),
+    debt("4", "7", "2026-01-01", { currency: "USD" }),
+    debt("5", "9", "2026-04-01", { branchId: "b" }),
+  ];
+  const accounts = unpaidAccounts(debts);
+  expect(accounts.map(({ key, documents }) => [key, documents.map(({ id }) => id)])).toEqual([
+    ["a USD", ["4"]],
+    ["a PEN", ["2", "10", "3"]],
+    ["b PEN", ["5"]],
+  ]);
+  expect(owedOf(accounts[1]?.documents ?? [])).toBe("55.10");
+});
+
+const documents = [debt("1", "100.10", "2026-01-01"), debt("2", "50", "2026-02-01"), debt("3", "9", "2026-03-01")];
+
+test("spreads the money over the documents in their order", () => {
+  expect(spreadPayment("120", documents, "PEN")).toEqual({ 1: "100.10", 2: "19.90" });
+  expect(spreadPayment("0.10", documents, "PEN")).toEqual({ 1: "0.10" });
+  expect(spreadPayment("1000", documents, "PEN")).toEqual({ 1: "100.10", 2: "50.00", 3: "9.00" });
+  expect(spreadPayment("abc", documents, "PEN")).toEqual({});
+});
+
+test("sends a payment only when everything adds up", () => {
+  const good: PaymentTyped = {
+    ...{ method: "transfer", reference: " BCP 1 ", receivedDate: "2026-03-05", received: "120.00" },
+    amounts: { 1: "100.10", 2: "19.90", 3: "" },
+  };
+  const check = (change: Partial<PaymentTyped> = {}) =>
+    checkCollection({ ...good, ...change }, { customerId: "c", currency: "PEN", documents, today: "2026-03-05" });
+  const paid = [
+    { documentId: "1", amount: "100.10" },
+    { documentId: "2", amount: "19.90" },
+  ];
+  const request = { customerId: "c", method: "transfer", receivedDate: "2026-03-05", documents: paid };
+  expect(check()).toEqual({ errors: {}, request: { ...request, reference: "BCP 1" } });
+  // The number of an operation typed before choosing cash.
+  expect(check({ method: "cash" }).request).toEqual({ ...request, method: "cash" });
+
+  const errors = (change: Partial<PaymentTyped>) => {
+    const checked = check(change);
+    expect(checked.request).toBeNull();
+    return Object.keys(checked.errors);
+  };
+  expect(errors({ method: "" })).toEqual(["method"]);
+  expect(errors({ receivedDate: "2026-03-06" })).toEqual(["receivedDate"]);
+  expect(errors({ receivedDate: "ayer" })).toEqual(["receivedDate"]);
+  expect(errors({ received: "0", amounts: {} })).toEqual(["received"]);
+  expect(check({ received: "120,50", amounts: {} }).errors.received).toContain("válido");
+  expect(errors({ received: "500" })).toEqual(["received"]);
+  // The two amounts no longer match.
+  expect(errors({ received: "119" })).toEqual(["received"]);
+  expect(errors({ amounts: { 1: "100.11", 2: "19.89" } })).toEqual(["1"]);
+  expect(errors({ amounts: { ...good.amounts, 3: "nueve" } })).toEqual(["3"]);
 });

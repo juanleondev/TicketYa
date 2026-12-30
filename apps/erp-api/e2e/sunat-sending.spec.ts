@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { unzipSync } from "fflate";
 import { newOpensslPfx } from "../test/einvoicing/certificates";
 import { RUC } from "../test/einvoicing/samples";
 import { type APIRequestContext, createTwoBranches, errorOf, expect, test } from "./helpers";
@@ -49,8 +50,10 @@ test.describe("each answer of SUNAT", () => {
     expect(await settled(owner, id, "accepted")).toEqual({
       status: "accepted",
       nextTryAt: null,
+      lastDay: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       paused: false,
       hash: expect.any(String),
+      files: { xml: true, cdr: true },
       calls: ["send:accepted"],
       attempts: [
         {
@@ -238,6 +241,52 @@ test.describe("close by hand", () => {
   });
 });
 
+test.describe("the files", () => {
+  test("the signed XML and the CDR of an accepted one, as they were saved", async ({ newClient }) => {
+    const { owner, issue } = await setUp(newClient);
+    const id = await issue("accepted", { lines: [{ description: "Ñandú & Cía", quantity: "1", unitPrice: "118" }] });
+    await settled(owner, id, "accepted");
+    const xml = await owner.get(`${PATH}/${id}/sending/xml`);
+    expect(xml.status()).toBe(200);
+    expect(xml.headers()).toMatchObject({
+      "content-type": "application/xml",
+      "content-disposition": expect.stringMatching(/^attachment; filename="\d{11}-01-F001-1\.xml"$/),
+      "cache-control": "private, no-store",
+    });
+    const text = (await xml.body()).toString("utf8");
+    expect(text.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
+    expect(text).toContain("Ñandú");
+    const cdr = await owner.get(`${PATH}/${id}/sending/cdr`);
+    expect(cdr.status()).toBe(200);
+    expect(cdr.headers()["content-type"]).toBe("application/zip");
+    expect(cdr.headers()["content-disposition"]).toMatch(/filename="R-\d{11}-01-F001-1\.zip"$/);
+    expect(Object.keys(unzipSync(new Uint8Array(await cdr.body())))).toHaveLength(1);
+  });
+
+  test("a rejected one has both; one that SUNAT did not receive, only its XML", async ({ newClient }) => {
+    const { owner, issue } = await setUp(newClient);
+    const rejected = await issue("rejected");
+    expect((await settled(owner, rejected, "rejected")).files).toEqual({ xml: true, cdr: true });
+    const waiting = await issue("unavailable");
+    await expect
+      .poll(async () => (await sendingOf(owner, waiting)).attempts[0]?.outcome, { timeout: 20_000 })
+      .toBe("not_reported");
+    expect((await sendingOf(owner, waiting)).files).toEqual({ xml: true, cdr: false });
+    expect((await owner.get(`${PATH}/${waiting}/sending/xml`)).status()).toBe(200);
+    expect(await errorOf(await owner.get(`${PATH}/${waiting}/sending/cdr`))).toEqual([
+      404,
+      "SUNAT todavía no entrega la constancia (CDR) de este comprobante.",
+    ]);
+  });
+});
+
+test("the CDR of another document with its number is not offered", async ({ newClient }) => {
+  const { owner, issue } = await setUp(newClient);
+  const id = await issue("conflict");
+  expect((await settled(owner, id, "conflict")).files).toEqual({ xml: true, cdr: false });
+  expect((await owner.get(`${PATH}/${id}/sending/cdr`)).status()).toBe(404);
+});
+
 test.describe("a blocked account", () => {
   test("stops everything until the owner resumes it", async ({ newClient }) => {
     const { tenantId, owner, issue } = await setUp(newClient);
@@ -259,7 +308,16 @@ test.describe("a blocked account", () => {
       pause: { since: expect.any(String), issues: [{ code: expect.any(String), message: expect.any(String) }] },
       unresolved: { pending: 2 },
     });
-    expect(await sendingOf(owner, waiting)).toMatchObject({ status: "pending", paused: true, attempts: [] });
+    expect(await sendingOf(owner, waiting)).toMatchObject({
+      status: "pending",
+      paused: true,
+      files: { xml: false, cdr: false },
+      attempts: [],
+    });
+    expect(await errorOf(await owner.get(`${PATH}/${waiting}/sending/xml`))).toEqual([
+      404,
+      "Este comprobante todavía no tiene XML: aún no se envía a SUNAT.",
+    ]);
 
     const sales = await newClient(tenantId, "sales");
     expect((await sales.get("/api/v1/sunat-sending")).status()).toBe(403);
@@ -283,7 +341,9 @@ test.describe("who may see it", () => {
     const elsewhere = await newBranchClient(tenantId, [north.id], "sales");
     const other = await setUp(newClient);
     for (const client of [elsewhere, other.owner]) {
-      expect(await errorOf(await client.get(`${PATH}/${id}/sending`))).toEqual([404, "Comprobante no encontrado."]);
+      for (const path of ["sending", "sending/xml", "sending/cdr"]) {
+        expect(await errorOf(await client.get(`${PATH}/${id}/${path}`))).toEqual([404, "Comprobante no encontrado."]);
+      }
       expect(await errorOf(await client.post(`${PATH}/${id}/sending/retry`))).toEqual([
         404,
         "Comprobante no encontrado.",
@@ -291,8 +351,13 @@ test.describe("who may see it", () => {
     }
     const here = await newBranchClient(tenantId, [main.id], "sales");
     expect((await sendingOf(here, id)).status).toBe("accepted");
-    expect((await request.get(`${PATH}/${id}/sending`)).status()).toBe(401);
-    expect((await (await newClient(tenantId, "warehouse")).get(`${PATH}/${id}/sending`)).status()).toBe(403);
+    const [warehouse, accountant] = [await newClient(tenantId, "warehouse"), await newClient(tenantId, "accountant")];
+    for (const path of ["sending", "sending/xml", "sending/cdr"]) {
+      expect((await request.get(`${PATH}/${id}/${path}`)).status()).toBe(401);
+      expect((await warehouse.get(`${PATH}/${id}/${path}`)).status()).toBe(403);
+      expect((await accountant.get(`${PATH}/${id}/${path}`)).status()).toBe(200);
+    }
+    expect((await accountant.post(`${PATH}/${id}/sending/retry`)).status()).toBe(403);
     expect((await owner.get(`${PATH}/${UNKNOWN}/sending`)).status()).toBe(404);
     expect((await owner.get(`${PATH}/nope/sending`)).status()).toBe(400);
   });

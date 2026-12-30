@@ -1,5 +1,6 @@
 import { newId, type PaymentMethod } from "@ticketya/shared";
-import { type LocalVoucher, localDb } from "../local-db";
+import { apiErrorStatus } from "../api";
+import { type LocalSaleNote, type LocalVoucher, localDb } from "../local-db";
 
 /** Photos never attached to a note (sale cancelled, tab closed) are dropped after this long. */
 export const UNATTACHED_VOUCHER_TTL_MS = 24 * 60 * 60 * 1000;
@@ -41,18 +42,45 @@ export async function discardUnattachedVouchers(ids: readonly string[]): Promise
     .delete();
 }
 
+export type OfRegister = (record: { registerId: string }) => boolean;
+
+/** Photos of issued notes that are not on the server yet, with the note: its register is the photo's too. */
+export async function unsentVouchers(ofRegister: OfRegister): Promise<{ id: string; note: LocalSaleNote }[]> {
+  const vouchers = await localDb.vouchers.filter((voucher) => voucher.saleNoteId !== undefined).toArray();
+  const notes = await localDb.saleNotes.bulkGet(vouchers.map(({ saleNoteId }) => saleNoteId ?? ""));
+  return vouchers.flatMap(({ id }, i) => {
+    const note = notes[i];
+    return note && ofRegister(note) ? [{ id, note }] : [];
+  });
+}
+
 /**
- * Uploads the photos of issued notes, oldest first, and forgets each one once
- * the server has it. Stops at the first failure so the rest wait for the next sync.
+ * Uploads the photos of the notes a register issued, oldest first, and forgets each one once
+ * the server has it. One that the server refuses stays here and stops no other; any other failure
+ * ends the run. The photos of another register wait until it is activated again: the token decides
+ * whose they are.
  */
-export async function uploadPendingVouchers(upload: (id: string, blob: Blob) => Promise<void>): Promise<void> {
+export async function uploadPendingVouchers(
+  registerId: string,
+  upload: (id: string, blob: Blob) => Promise<void>,
+): Promise<void> {
+  const own = new Set((await unsentVouchers((note) => note.registerId === registerId)).map(({ id }) => id));
   const vouchers = await localDb.vouchers.orderBy("createdAt").toArray();
   const plan = planVoucherSync(vouchers);
   if (plan.discard.length > 0) await localDb.vouchers.bulkDelete(plan.discard);
+  let refused: unknown;
   for (const id of plan.upload) {
     const voucher = vouchers.find((v) => v.id === id);
-    if (!voucher) continue;
-    await upload(voucher.id, voucher.blob);
+    if (!voucher || !own.has(id)) continue;
+    try {
+      await upload(voucher.id, voucher.blob);
+    } catch (error) {
+      const status = apiErrorStatus(error);
+      if (status !== 400 && status !== 409) throw error;
+      refused ??= error;
+      continue;
+    }
     await localDb.vouchers.delete(voucher.id);
   }
+  if (refused) throw refused;
 }

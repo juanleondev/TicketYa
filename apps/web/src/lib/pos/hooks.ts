@@ -1,10 +1,11 @@
 "use client";
 
 import { useLiveQuery } from "dexie-react-hooks";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { getMeta, type LocalSyncStatus, localDb } from "../local-db";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { getMeta, localDb } from "../local-db";
 import { ProductSearchIndex } from "./search";
 import { getSyncState, resetSyncState, runSync, subscribeSyncState } from "./sync-engine";
+import { getUnsent, type Unsent } from "./unsent";
 
 const SYNC_INTERVAL_MS = 60_000;
 
@@ -26,18 +27,9 @@ export function useLogoDataUrl(): string | null {
   return useLiveQuery(async () => (await getMeta("logo"))?.dataUrl ?? null) ?? null;
 }
 
-export function usePendingCount(): number {
-  return useLiveQuery(() => localDb.saleNotes.where("syncStatus").equals("pending").count()) ?? 0;
-}
-
 /** Notes the server refused; they never reach the admin panel, so the header keeps showing them. */
 export function useRejectedCount(): number {
   return useLiveQuery(() => localDb.saleNotes.where("syncStatus").equals("rejected").count()) ?? 0;
-}
-
-/** Cash movements waiting in the outbox. */
-export function usePendingCashCount(): number {
-  return useLiveQuery(() => localDb.cashMovements.where("syncStatus").equals("pending").count()) ?? 0;
 }
 
 /** Cash movements the server refused; shown in the header like rejected notes. */
@@ -55,22 +47,32 @@ export function useDeactivated(): boolean | undefined {
   return useLiveQuery(async () => (await getMeta("deactivated")) === true);
 }
 
-/** What the current register still has to send (notes, movements and photos), and what the server refused. */
-export function useUnsentCounts(): { pending: number; rejected: number } | undefined {
+/** What the current register still has to send. */
+export function useUnsent(): Unsent | undefined {
+  return useLiveQuery(async () => {
+    const registerId = (await getMeta("device"))?.registerId;
+    return getUnsent((record) => record.registerId === registerId);
+  });
+}
+
+/** What another register left in this browser. It waits until that register is activated here again. */
+export function useOtherRegisterUnsent(): Unsent | undefined {
+  return useLiveQuery(async () => {
+    const registerId = (await getMeta("device"))?.registerId;
+    return getUnsent((record) => record.registerId !== registerId);
+  });
+}
+
+/** Notes and movements of the current register that the server refused. */
+export function useOwnRejectedCount(): number | undefined {
   return useLiveQuery(async () => {
     const registerId = (await getMeta("device"))?.registerId;
     const ofRegister = (record: { registerId: string }) => record.registerId === registerId;
-    const count = async (syncStatus: LocalSyncStatus) => {
-      const notes = await localDb.saleNotes.where("syncStatus").equals(syncStatus).filter(ofRegister).count();
-      const movements = await localDb.cashMovements.where("syncStatus").equals(syncStatus).filter(ofRegister).count();
-      return notes + movements;
-    };
-    const [pending, rejected, photos] = await Promise.all([
-      count("pending"),
-      count("rejected"),
-      localDb.vouchers.filter((voucher) => voucher.saleNoteId !== undefined).count(),
+    const [notes, movements] = await Promise.all([
+      localDb.saleNotes.where("syncStatus").equals("rejected").filter(ofRegister).count(),
+      localDb.cashMovements.where("syncStatus").equals("rejected").filter(ofRegister).count(),
     ]);
-    return { pending: pending + photos, rejected };
+    return notes + movements;
   });
 }
 
@@ -83,10 +85,42 @@ export function useLastSyncAt(): string | null {
   return useLiveQuery(async () => (await getMeta("lastSyncAt")) ?? null) ?? null;
 }
 
-/** Search index over the local catalog, rebuilt whenever the catalog changes. */
+/** Building the index blocks a tablet for a second or two, and a first download has dozens of pages. */
+const INDEX_PAUSE_MS = 5_000;
+
+/**
+ * Search index over the local catalog, rebuilt when the catalog changes: at once, except while a sync
+ * brings page after page. Then it waits a little between builds, and the end of the sync brings the rest.
+ */
 export function useCatalogIndex(): ProductSearchIndex | undefined {
-  const products = useLiveQuery(() => localDb.products.toArray());
-  return useMemo(() => (products ? new ProductSearchIndex(products) : undefined), [products]);
+  // Saved with the products of each page, also by another window.
+  const cursor = useLiveQuery(async () => (await getMeta("catalogCursor")) ?? null);
+  const { running } = useSyncState();
+  const [built, setBuilt] = useState<{ index: ProductSearchIndex; cursor: number | null; at: number }>();
+  const [error, setError] = useState<unknown>();
+
+  useEffect(() => {
+    if (cursor === undefined || built?.cursor === cursor) return;
+    let cancelled = false;
+    const build = async () => {
+      const [products, read] = await localDb.transaction("r", [localDb.products, localDb.meta], () =>
+        Promise.all([localDb.products.toArray(), getMeta("catalogCursor")]),
+      );
+      if (cancelled) return;
+      const index = new ProductSearchIndex(products);
+      setBuilt({ index, cursor: read ?? null, at: Date.now() });
+    };
+    const wait = running && built?.index.size ? Math.max(0, built.at + INDEX_PAUSE_MS - Date.now()) : 0;
+    const timer = window.setTimeout(() => void build().catch((cause) => !cancelled && setError(cause)), wait);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [cursor, running, built]);
+
+  // The error page can try again, an endless "loading" cannot. With an index, the sale in progress matters more.
+  if (error && !built) throw error;
+  return built?.index;
 }
 
 export function useSyncState() {

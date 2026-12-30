@@ -161,7 +161,7 @@ function Today() {
   const { api } = useWorkspace();
   const { data, error, refetch } = useQuery({
     // Asks which day it is each time, and again when it ends: the screen may stay open overnight.
-    queryKey: ["exchange-rate", "today"],
+    queryKey: ["exchange-rate-shown", "today"],
     queryFn: () => fetchRateOf(api, toLimaDateString(new Date())),
     refetchInterval: () => Date.parse(`${toLimaDateString(new Date())}T23:59:59-05:00`) + 2_000 - Date.now(),
   });
@@ -207,7 +207,7 @@ function RateDialog({ rate, onClose }: { rate: ExchangeRate | null; onClose: () 
   // The API says if it is in the future for one that exists: the clock of this computer may be behind.
   const valid = rate !== null || (isIsoDate(date) && date <= today);
   const lookup = useQuery({
-    queryKey: ["exchange-rate", date],
+    queryKey: ["exchange-rate-shown", date],
     queryFn: () => fetchRateOf(api, date),
     enabled: !rate && valid,
   });

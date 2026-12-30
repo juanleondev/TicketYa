@@ -1,7 +1,7 @@
 /** Facturas, boletas, credit notes and voids in SUNAT's XML (UBL 2.1; notices still use 2.0). */
 import { decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
+import { amountInWords } from "../../lib/amount-in-words";
 import type { Customer, IssueLine, IssueRequest, Issuer, VoidRequest } from "../request";
-import { amountInWords } from "./words";
 import { type Child, el, namespaces, text } from "./xml";
 
 /** Id of the signature inside the document. */

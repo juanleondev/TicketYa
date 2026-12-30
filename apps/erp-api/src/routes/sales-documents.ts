@@ -4,6 +4,11 @@ import { validate } from "../lib/validator";
 import { write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
+import {
+  addDeliveryRequestSchema,
+  type DeliveriesResponse,
+  type DeliveryResponse,
+} from "../schemas/document-deliveries";
 import { idParamSchema } from "../schemas/fields";
 import {
   issueCreditNoteRequestSchema,
@@ -11,13 +16,22 @@ import {
   type SalesDocumentResponse,
   type SalesDocumentsResponse,
   salesDocumentListQuerySchema,
+  searchSalesDocumentsRequestSchema,
 } from "../schemas/sales-documents";
 import { closeDocumentRequestSchema, type DocumentSendingResponse } from "../schemas/sunat-sending";
 import { closeDocument } from "../services/close-document";
 import { issueCreditNote } from "../services/credit-notes";
+import { addDelivery, listDeliveries } from "../services/document-deliveries";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
-import { getDocumentSending, retryDocument } from "../services/sunat-sending";
+import { getDocumentSending, getReceipt, getSentFile, retryDocument } from "../services/sunat-sending";
 import type { AppEnv } from "../types";
+
+const download = (contentType: string, fileName: string) => ({
+  "Content-Type": contentType,
+  "Content-Disposition": `attachment; filename="${fileName}"`,
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+});
 
 export const salesDocumentRoutes = new Hono<AppEnv>()
   .use(requireBranch)
@@ -27,6 +41,15 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
       c.get("tenantId"),
       c.get("branches"),
       c.req.valid("query"),
+    );
+    return c.json(body);
+  })
+  .post("/search", validate("json", searchSalesDocumentsRequestSchema), async (c) => {
+    const body: SalesDocumentsResponse = await listSalesDocuments(
+      c.get("db"),
+      c.get("tenantId"),
+      c.get("branches"),
+      c.req.valid("json"),
     );
     return c.json(body);
   })
@@ -55,11 +78,40 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
       return c.json(body, 201);
     },
   )
-  .get("/:id/sending", requireRole("sales"), validate("param", idParamSchema), async (c) => {
+  .get("/:id/deliveries", validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const deliveries = await listDeliveries(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    const body: DeliveriesResponse = { deliveries };
+    return c.json(body);
+  })
+  .post(
+    "/:id/deliveries",
+    requireRole("sales", "accountant"),
+    validate("param", idParamSchema),
+    validate("json", addDeliveryRequestSchema),
+    async (c) => {
+      const delivery = await write(c, (w) => addDelivery(w, c.req.valid("param").id, c.req.valid("json")), {
+        requireKey: true,
+      });
+      const body: DeliveryResponse = { delivery };
+      return c.json(body, 201);
+    },
+  )
+  .get("/:id/sending", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
     const body: DocumentSendingResponse = { sending };
     return c.json(body);
+  })
+  .get("/:id/sending/xml", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const { fileName, data } = await getSentFile(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    return c.body(data, 200, download("application/xml", fileName));
+  })
+  .get("/:id/sending/cdr", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const { fileName, data } = await getReceipt(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    return c.body(data, 200, download("application/zip", fileName));
   })
   .post("/:id/sending/retry", requireRole("sales"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");

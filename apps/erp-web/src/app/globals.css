@@ -146,3 +146,27 @@
     @apply tracking-tight;
   }
 }
+
+/* A document to print (`PrintJob`): out of sight on the screen, where it is only measured, and alone on the paper. */
+.print-job {
+  position: absolute;
+  top: 0;
+  left: -200vw;
+  visibility: hidden;
+  background: #fff;
+  color: #000;
+}
+
+@media print {
+  body:has(> .print-job) {
+    background: #fff;
+  }
+  body:has(> .print-job) > :not(.print-job) {
+    /* biome-ignore lint/complexity/noImportantStyles: it must beat every utility class on the page. */
+    display: none !important;
+  }
+  .print-job {
+    position: static;
+    visibility: visible;
+  }
+}
