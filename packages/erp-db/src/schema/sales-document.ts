@@ -68,7 +68,7 @@ export const salesDocument = pgTable(
     /** When the sale was made, which may be days before: a register without internet. */
     soldAt: instant("sold_at").notNull(),
     /** User id in TicketYa of who issued it; null when the system did. */
-    userId: text("user_id"),
+    issuedBy: text("issued_by"),
 
     issuerRuc: text("issuer_ruc").notNull(),
     issuerName: text("issuer_name").notNull(),
@@ -104,6 +104,7 @@ export const salesDocument = pgTable(
   (t) => [
     unique("sales_document_tenant_id_key").on(t.tenantId, t.id),
     uniqueIndex("sales_document_number_idx").on(t.tenantId, t.series, t.number),
+    index("sales_document_customer_idx").on(t.tenantId, t.customerId),
     index("sales_document_unresolved_idx")
       .on(t.tenantId, t.status, t.branchId)
       .where(

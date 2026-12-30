@@ -239,8 +239,9 @@ or a boleta: stock, number, document and lines in one transaction.
 - **Amounts** come from the price with IGV. The base of the document is its total without IGV, and each line gets
   its part of it: see `src/lib/igv.ts`. Do not round lines on their own.
 - `movesStock: false` is for goods that already left with something else, such as a guide. `soldAt` is for a sale
-  made earlier: the document has the date of today and keeps both.
-- A line without a product is free text: no stock, `needsReview` in the answer.
+  made earlier, which neither stock nor a deactivated product can stop: the document has the date of today and keeps both.
+- A line without a product is free text: with IGV, no stock, `needsReview` in the answer. A product in the unit
+  `ZZ` is a service and moves no stock either.
 - A branch with documents that are not resolved cannot be deactivated.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and

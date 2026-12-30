@@ -9,7 +9,7 @@ CREATE TABLE "sales_document" (
 	"issued_at" timestamp (3) with time zone NOT NULL,
 	"issue_date" date NOT NULL,
 	"sold_at" timestamp (3) with time zone NOT NULL,
-	"user_id" text,
+	"issued_by" text,
 	"issuer_ruc" text NOT NULL,
 	"issuer_name" text NOT NULL,
 	"issuer_address" text,
@@ -76,6 +76,7 @@ ALTER TABLE "sales_document_line" ADD CONSTRAINT "sales_document_line_tenant_id_
 ALTER TABLE "sales_document_line" ADD CONSTRAINT "sales_document_line_document_fk" FOREIGN KEY ("tenant_id","document_id") REFERENCES "public"."sales_document"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "sales_document_line" ADD CONSTRAINT "sales_document_line_product_fk" FOREIGN KEY ("tenant_id","product_id") REFERENCES "public"."product"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "sales_document_number_idx" ON "sales_document" USING btree ("tenant_id","series","number");--> statement-breakpoint
+CREATE INDEX "sales_document_customer_idx" ON "sales_document" USING btree ("tenant_id","customer_id");--> statement-breakpoint
 CREATE INDEX "sales_document_unresolved_idx" ON "sales_document" USING btree ("tenant_id","status","branch_id") WHERE "sales_document"."status" in ('pending', 'sending', 'processing', 'unknown', 'needs_fix', 'conflict');--> statement-breakpoint
 CREATE UNIQUE INDEX "sales_document_line_position_idx" ON "sales_document_line" USING btree ("tenant_id","document_id","position");--> statement-breakpoint
 CREATE INDEX "sales_document_line_product_idx" ON "sales_document_line" USING btree ("tenant_id","product_id");--> statement-breakpoint
@@ -88,13 +89,13 @@ CREATE FUNCTION erp_freeze_sales_document() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF (NEW.id, NEW.tenant_id, NEW.branch_id, NEW.type, NEW.series_id, NEW.series, NEW.number, NEW.issued_at,
-      NEW.issue_date, NEW.sold_at, NEW.user_id, NEW.issuer_ruc, NEW.issuer_name, NEW.issuer_address, NEW.issuer_ubigeo,
+      NEW.issue_date, NEW.sold_at, NEW.issued_by, NEW.issuer_ruc, NEW.issuer_name, NEW.issuer_address, NEW.issuer_ubigeo,
       NEW.establishment_code, NEW.customer_id, NEW.customer_doc_type, NEW.customer_doc_number, NEW.customer_name,
       NEW.customer_address, NEW.currency, NEW.exchange_rate, NEW.igv_percentage, NEW.taxed, NEW.exempt, NEW.unaffected,
       NEW.igv, NEW.total, NEW.moves_stock, NEW.created_at)
     IS DISTINCT FROM
      (OLD.id, OLD.tenant_id, OLD.branch_id, OLD.type, OLD.series_id, OLD.series, OLD.number, OLD.issued_at,
-      OLD.issue_date, OLD.sold_at, OLD.user_id, OLD.issuer_ruc, OLD.issuer_name, OLD.issuer_address, OLD.issuer_ubigeo,
+      OLD.issue_date, OLD.sold_at, OLD.issued_by, OLD.issuer_ruc, OLD.issuer_name, OLD.issuer_address, OLD.issuer_ubigeo,
       OLD.establishment_code, OLD.customer_id, OLD.customer_doc_type, OLD.customer_doc_number, OLD.customer_name,
       OLD.customer_address, OLD.currency, OLD.exchange_rate, OLD.igv_percentage, OLD.taxed, OLD.exempt, OLD.unaffected,
       OLD.igv, OLD.total, OLD.moves_stock, OLD.created_at)

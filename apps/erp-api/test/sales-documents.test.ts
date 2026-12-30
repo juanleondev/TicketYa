@@ -107,6 +107,12 @@ describe("numbering", () => {
   });
 });
 
+it("says when the rate of today is 0 %", async () => {
+  const { tenantId, issue } = await setUp();
+  await db.update(schema.igvRate).set({ percentage: "0" }).where(eq(schema.igvRate.tenantId, tenantId));
+  await expect(issue()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("es 0 %") });
+});
+
 describe("what is saved", () => {
   it("can always be sent to SUNAT, with the amounts of the document", async () => {
     const { customer, nail, seed, issue, saved } = await setUp();
@@ -193,6 +199,15 @@ describe("where the sale came from", () => {
     expect(shortages).toEqual([]);
     expect((await saved(document.id)).document.movesStock).toBe(false);
     expect(await db.$count(stockMovement, eq(stockMovement.tenantId, tenantId))).toBe(0);
+  });
+
+  it("nothing stops a sale that a register already made", async () => {
+    const { tenantId, as, nail, issue } = await setUp();
+    await db.update(schema.company).set({ allowNegativeStock: false }).where(eq(schema.company.tenantId, tenantId));
+    await expect(issue()).rejects.toMatchObject({ status: 409 });
+    await as((w) => updateProduct(w, ["owner"], nail, { active: false }));
+    const { shortages } = await issue({}, { soldAt: new Date("2026-01-02T15:00:00.000Z") });
+    expect(shortages).toMatchObject([{ productId: nail, balance: "-2.0000" }]);
   });
 
   it("an earlier sale keeps its date, and the document has the one of today", async () => {

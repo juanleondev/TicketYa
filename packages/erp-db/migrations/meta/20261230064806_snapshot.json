@@ -1,5 +1,5 @@
 {
-  "id": "e5dcc86d-3c72-4a4a-8ce8-ae3d3ab8ff85",
+  "id": "2652b9f7-a1cf-4f8f-879a-364602830fd3",
   "prevId": "aa419955-075b-4c96-8a9b-fee9cdb908ab",
   "version": "7",
   "dialect": "postgresql",
@@ -2539,8 +2539,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "user_id": {
-          "name": "user_id",
+        "issued_by": {
+          "name": "issued_by",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -2705,6 +2705,27 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "sales_document_customer_idx": {
+          "name": "sales_document_customer_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}

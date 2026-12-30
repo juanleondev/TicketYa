@@ -26,9 +26,14 @@ type LineAmounts = Pick<SalesDocumentLineRow, "igvType" | "value" | "igv" | "tot
 const ANONYMOUS_LIMIT = "700";
 /** Longest code SUNAT accepts in a line. */
 const MAX_CODE_LENGTH = 30;
+/** Unit of the products that are services, which have no stock. */
+const SERVICE_UNIT = "ZZ";
 
 export interface IssueOptions {
-  /** When the sale was made, if it was before: a register without internet. The document has today's date. */
+  /**
+   * When the sale was made, if it was before: a register without internet. The document has today's date.
+   * As the goods already left, neither missing stock nor a product deactivated since then stops it.
+   */
   soldAt?: Date;
   /** False when the goods already left with something else that moved the stock, such as a despatch guide. */
   movesStock?: boolean;
@@ -60,18 +65,20 @@ export async function issueSalesDocument(
     tx,
     tenantId,
     input.lines.flatMap(({ productId }) => productId ?? []),
-    { includeInactive: !movesStock },
+    { includeInactive: !movesStock || soldAt !== undefined },
   );
   const place = await holdActiveBranch(w, branchId);
 
   const issuedAt = new Date();
   const issueDate = toLimaDateString(issuedAt);
   const igvRate = await findIgvRate(tx, tenantId, issueDate);
-  if (!igvRate || decimal(igvRate.percentage).eq("0")) fail(409, "Falta la tasa de IGV de hoy. Regístrala primero.");
+  if (!igvRate) fail(409, "Falta la tasa de IGV de hoy. Regístrala primero.");
+  if (decimal(igvRate.percentage).eq("0")) fail(409, "La tasa de IGV de hoy es 0 %: con ella no se puede emitir.");
   const rate = await rateForOperation(tx, tenantId, { currency, date: issueDate });
 
   const copies = input.lines.map(({ productId, description, unit = "NIU", quantity, unitPrice }) => {
     const row = productId ? products.get(productId) : undefined;
+    if (productId && !row) throw new Error("A product was not held");
     const own = row
       ? {
           productId: row.id,
@@ -101,20 +108,17 @@ export async function issueSalesDocument(
   }
 
   const id = newId();
-  const toMove = movesStock ? copies.flatMap((line, index) => (line.productId ? [{ ...line, index }] : [])) : [];
+  const toMove = copies.flatMap(({ productId, unitSunatCode, quantity }, index) =>
+    movesStock && productId && unitSunatCode !== SERVICE_UNIT ? [{ productId, quantity, line: String(index + 1) }] : [],
+  );
   let shortages: IssueSalesDocumentResponse["shortages"] = [];
   if (toMove.length > 0) {
     const warehouseId = await defaultWarehouse(w, branchId);
     ({ shortages } = await moveStock(
       w,
       { type: "sales_document", id, occurredAt: soldAt ?? issuedAt },
-      toMove.map(({ index, productId, quantity }) => ({
-        line: String(index + 1),
-        productId: productId as string,
-        warehouseId,
-        reason: "sale",
-        quantity,
-      })),
+      toMove.map((line) => ({ ...line, warehouseId, reason: "sale" as const })),
+      { alreadyHappened: soldAt !== undefined },
     ));
   }
 
@@ -122,8 +126,8 @@ export async function issueSalesDocument(
   // `takeNumber` holds the company, so this is still the one of that RUC.
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
   if (!issuer) throw new Error("The company is missing");
-  // Only the main branch is at the fiscal address: another one must not print it as its own.
-  const address = place.address || place.establishmentCode !== "0000" ? place : issuer;
+  // Establishment 0000 is the fiscal address, and the copy its branch started with may be an old one.
+  const address = place.establishmentCode === "0000" && issuer.address ? issuer : place;
 
   const [document] = await tx
     .insert(salesDocument)
@@ -138,7 +142,7 @@ export async function issueSalesDocument(
       issuedAt,
       issueDate,
       soldAt: soldAt ?? issuedAt,
-      userId,
+      issuedBy: userId,
       issuerRuc: ruc,
       issuerName: issuer.legalName,
       issuerAddress: address.address,
@@ -274,7 +278,8 @@ export function toIssueRequest(document: SalesDocumentRow, lines: SalesDocumentL
     igvPercentage: document.igvPercentage,
     lines: lines.map((line) => ({
       code: line.code,
-      sunatCode: line.sunatCode,
+      // Nobody checks yet that it is in Catalog 25, and a wrong one uses up the number (R9). Saved, not sent.
+      sunatCode: null,
       description: line.description,
       unit: line.unitSunatCode,
       quantity: line.quantity,

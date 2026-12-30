@@ -19,7 +19,7 @@ const UNIT_CODES = Object.keys(SUNAT_UNITS) as (keyof typeof SUNAT_UNITS)[];
 
 const lineRequestSchema = z
   .strictObject({
-    /** Without one, the line is free text: it moves no stock and is marked for review. */
+    /** Without one, the line is free text: it has IGV, moves no stock and is marked for review. */
     productId: uuid.optional(),
     /** What the document prints. By default, the description of the product. */
     description: cleanText(500).optional(),

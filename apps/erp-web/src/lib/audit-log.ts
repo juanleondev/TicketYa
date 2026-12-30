@@ -1,4 +1,5 @@
 import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
+import { formatLimaDateTime } from "@ticketya/shared";
 
 /** Spanish names of what the audit log records. Whatever is missing here is shown as it comes. */
 export const ENTITIES: Record<string, string> = {
@@ -125,6 +126,7 @@ const isRow = (value: unknown): value is Record<string, unknown> =>
 function text(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "Sí" : "No";
+  if (typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value)) return formatLimaDateTime(value);
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 

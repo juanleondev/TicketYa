@@ -17,7 +17,7 @@ export const AUDIT_HIDDEN_FIELDS = [
   "taxCheckedAt",
   "seriesId",
   "customerId",
-  "userId",
+  "issuedBy",
 ];
 
 const filtersSchema = pageQuerySchema.extend({

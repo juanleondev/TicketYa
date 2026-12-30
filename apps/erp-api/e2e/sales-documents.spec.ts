@@ -167,10 +167,11 @@ test.describe("issue", () => {
     const { owner, main, north, nail, sale } = await setUp(newClient);
     const place = { address: "Jr. Norte 45", ubigeo: "150101" };
     expect((await owner.patch(`/api/v1/branches/${north.id}`, { data: place })).status()).toBe(200);
+    await owner.patch(`/api/v1/branches/${main.id}`, { data: { address: "Av. Antigua 9", ubigeo: "150103" } });
     await owner.patch("/api/v1/company", { data: { address: "Av. Fiscal 1", ubigeo: "150102" } });
     const first = await issued(owner, sale());
     const second = await issued(owner, sale({ branchId: north.id }));
-    // The main branch is at the fiscal address when it has none of its own.
+    // The main branch is at the fiscal address, the one the company has now.
     expect(first.document).toMatchObject({
       series: "B001",
       number: 1,
@@ -213,6 +214,17 @@ test.describe("issue", () => {
       "Una boleta en dólares necesita los datos del cliente.",
     ]);
   });
+});
+
+test("a service does not have stock", async ({ newClient }) => {
+  const { owner, sale } = await setUp(newClient);
+  const { units } = await (await owner.get("/api/v1/units")).json();
+  const own = units.find((row: { sunatCode: string }) => row.sunatCode === "ZZ");
+  const unit = own ?? (await post(owner, "units", { name: "Servicio", sunatCode: "ZZ" }));
+  const cut = await post(owner, "products", { name: "Corte", unitId: unit.id });
+  await owner.patch("/api/v1/company", { data: { allowNegativeStock: false } });
+  const lines = [{ productId: cut.id, quantity: "1", unitPrice: "5" }];
+  expect(await issued(owner, sale({ lines }))).toMatchObject({ shortages: [], document: { needsReview: false } });
 });
 
 test.describe("refuse", () => {
