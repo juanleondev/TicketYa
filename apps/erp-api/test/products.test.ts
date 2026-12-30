@@ -127,3 +127,24 @@ describe("the last cost", () => {
     expect(first?.lastCostPen).toBe(second?.lastCostPen);
   });
 });
+
+it("search stays fast with 12,500 products", async () => {
+  const { tenantId, unit } = await setUp();
+  await db.execute(sql`insert into brand (id, tenant_id, name)
+    select gen_random_uuid(), ${tenantId}, 'Marca ' || n from generate_series(1, 200) n`);
+  await db.execute(sql`insert into product (id, tenant_id, code, sku, name, unit_id, brand_id, search_text)
+    select gen_random_uuid(), ${tenantId}, n, 'ROD-' || n, 'Rodamiento rígido de bolas serie ' || n, ${unit.id},
+      (select id from brand where tenant_id = ${tenantId} and name = 'Marca ' || (n % 200 + 1)),
+      lpad(n::text, 6, '0') || ' rod ' || n || ' rod' || n || ' rodamiento rigido de bolas serie ' || n
+    from generate_series(1, 12500) n`);
+  await db.execute(sql`analyze product`);
+  const search = { page: 1, pageSize: 50, includeInactive: "false" } as const;
+  const queries = [{}, { q: "rodamiento" }, { q: "ROD-12499" }, { q: "bolas marca 77" }, { q: "nada" }, { page: 250 }];
+  for (const query of queries) {
+    const start = performance.now();
+    await listProducts(db, tenantId, ["sales"], { ...search, ...query });
+    const ms = performance.now() - start;
+    // Far above what it takes (tens of milliseconds), so a busy machine does not fail it.
+    expect(ms, JSON.stringify(query)).toBeLessThan(1000);
+  }
+});

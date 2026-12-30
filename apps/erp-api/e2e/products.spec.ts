@@ -197,8 +197,8 @@ test.describe("codes are unique among active products", () => {
         values.map((value) => owner.post(PATH, { data: { name: "X", unitId: unit.id, [field]: value } })),
       );
       expect(responses.map((response) => response.status()).sort()).toEqual([201, 409, 409, 409]);
-      const refused = responses.find((response) => response.status() === 409);
-      expect((await refused?.json()).error).toBe(message);
+      const bodies = await Promise.all(responses.map((response) => response.json()));
+      expect(bodies.filter(({ error }) => error === message)).toHaveLength(3);
       const first = (await list(owner)).products[0];
 
       const second = await add({ [field]: "AB-2" });
