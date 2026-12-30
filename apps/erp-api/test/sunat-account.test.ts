@@ -19,7 +19,6 @@ const db = useDb();
 const certificate = { data: Buffer.from(newPfx("clave-pfx")).toString("base64"), password: "clave-pfx" };
 const withoutRuc = { data: Buffer.from(newPfx("x", { unit: "SIN NUMERO" })).toString("base64"), password: "x" };
 const sol = { user: "USUARIO1", password: "clave-sol" };
-const guides = { clientId: "11111111-2222-3333-4444-555555555555", clientSecret: "clave-guias" };
 
 async function newTenant() {
   const { tenantId } = await createTenant(db);
@@ -53,7 +52,6 @@ describe("SUNAT account", () => {
       id: expect.any(String),
       login: { ruc: RUC, user: "USUARIO2", password: "otra" },
       certificate: first?.certificate,
-      guides: null,
     });
     await save(tenantId, {
       certificate: { ...certificate, data: Buffer.from(newPfx("clave-pfx")).toString("base64") },
@@ -61,22 +59,6 @@ describe("SUNAT account", () => {
     const third = await openSunatAccount(db, env, tenantId);
     expect(third?.login).toEqual(second?.login);
     expect(third?.certificate.privateKey).not.toEqual(second?.certificate.privateKey);
-  });
-
-  it("keeps the credentials of guides when the rest changes, but not for another RUC", async () => {
-    const tenantId = await newTenant();
-    await expect(save(tenantId, { guides })).rejects.toThrow("Registra tu certificado");
-    expect(await save(tenantId, { certificate, sol })).toMatchObject({ guides: null });
-    expect(await save(tenantId, { guides })).toMatchObject({ guides: { clientId: guides.clientId }, problem: null });
-    await save(tenantId, { sol });
-    await save(tenantId, { certificate, sol });
-    const account = await openSunatAccount(db, env, tenantId);
-    expect(account).toMatchObject({ guides, login: { user: "USUARIO1", password: "clave-sol" } });
-
-    await setRuc(tenantId, "20999999991");
-    await expect(save(tenantId, { guides })).rejects.toThrow("Cambiaste el RUC");
-    expect(await save(tenantId, { certificate: withoutRuc, sol })).toMatchObject({ guides: null });
-    expect((await openSunatAccount(db, env, tenantId))?.guides).toBeNull();
   });
 
   it("does not sign with the certificate of the previous RUC", async () => {
@@ -125,13 +107,12 @@ describe("SUNAT account", () => {
   it("leaves no secret in the database, not even in the audit log or the saved answers", async () => {
     const tenantId = await newTenant();
     await save(tenantId, { certificate, sol });
-    await save(tenantId, { sol, guides });
+    await save(tenantId, { sol });
     const accounts = await db.select().from(schema.sunatAccount).where(eq(schema.sunatAccount.tenantId, tenantId));
     const audit = await db.select().from(schema.auditLog).where(eq(schema.auditLog.tenantId, tenantId));
     expect(accounts).toHaveLength(2);
     const stored = accounts.map(({ secrets }) => secrets.toString("latin1")).join() + JSON.stringify(audit);
-    for (const secret of ["clave-sol", "clave-pfx", "clave-guias", "privateKey", "secrets"])
-      expect(stored).not.toContain(secret);
+    for (const secret of ["clave-sol", "clave-pfx", "privateKey", "secrets"]) expect(stored).not.toContain(secret);
   });
 
   it("does not leave a hash that would let someone guess the SOL password", async () => {

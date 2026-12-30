@@ -9,7 +9,7 @@ const passwordSchema = z
   .max(100)
   .regex(/^\P{Cc}+$/u);
 
-/** What is left out stays as it was. The first time the certificate and the SOL login are needed. */
+/** What is left out stays as it was. The first time both are needed. */
 export const saveSunatAccountRequestSchema = z
   .strictObject({
     certificate: z.strictObject({
@@ -29,17 +29,9 @@ export const saveSunatAccountRequestSchema = z
         .regex(/^[A-Za-z0-9]{3,20}$/),
       password: passwordSchema,
     }),
-    /** Only to send despatch guides. They are created in SUNAT's SOL menu, "Credenciales de API SUNAT". */
-    guides: z.strictObject({
-      clientId: z
-        .string()
-        .trim()
-        .regex(/^[A-Za-z0-9-]{8,100}$/),
-      clientSecret: z.string().trim().pipe(passwordSchema),
-    }),
   })
   .partial()
-  .refine(({ certificate, sol, guides }) => certificate || sol || guides);
+  .refine(({ certificate, sol }) => certificate || sol);
 export type SaveSunatAccountRequest = z.infer<typeof saveSunatAccountRequestSchema>;
 
 /** Never the certificate nor a password: once saved, nobody can read them. */
@@ -52,8 +44,6 @@ export const sunatAccountResponseSchema = z.object({
       /** False: the certificate does not show whose it is, and SUNAT may refuse it. */
       namesRuc: z.boolean(),
     }),
-    /** Null: there are none, or they cannot be read. */
-    guides: z.object({ clientId: z.string() }).nullable(),
     /** Why documents cannot be sent with it. `unreadable`: save the certificate and the SOL login again. */
     problem: z.enum(["expired", "ruc_changed", "unreadable"]).nullable(),
   }),

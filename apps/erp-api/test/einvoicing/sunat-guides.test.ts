@@ -87,17 +87,26 @@ describe("sending a guide", () => {
     ]);
   });
 
-  it("uses a token until just before it ends, or until SUNAT refuses it", async () => {
+  it("uses a token until just before it ends", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    const { provider, calls } = sunat(token, received, received, token, { status: 401, body: {} }, token, received);
+    const { provider, calls } = sunat(token, received, received, token, received);
     await provider.send(payload);
     vi.advanceTimersByTime(58 * 60_000);
     await provider.send(payload);
     expect(calls).toHaveLength(3);
     vi.advanceTimersByTime(60_000);
-    expect(await provider.send(payload)).toMatchObject({ kind: "account_blocked" });
     expect(await provider.send(payload)).toMatchObject({ kind: "received" });
-    expect(calls).toHaveLength(7);
+    expect(calls).toHaveLength(5);
+  });
+
+  it("logs in again once if SUNAT ends a token before its time", async () => {
+    const no = { status: 401, body: {} };
+    const { provider, calls } = sunat(token, received, no, token, received, no, token, no);
+    await provider.send(payload);
+    expect(await provider.send(payload)).toMatchObject({ kind: "received" });
+    expect(calls).toHaveLength(5);
+    expect(await provider.send(payload)).toMatchObject({ kind: "account_blocked" });
+    expect(calls).toHaveLength(8);
   });
 
   it.each<[string, Reply, object]>([
@@ -163,6 +172,16 @@ describe("sending a guide", () => {
       errors(422, ["2554", "Uno"], ["1033", "Ya registrado"]),
       { kind: "already_registered", invalid: false, issues: [{ code: "2554" }, { code: "1033" }] },
     ],
+    [
+      "several errors, the first of our table",
+      errors(422, ["4000", "Nota"], ["2554", "Uno"], ["1001", "Dos"]),
+      { kind: "not_reported", retryable: false, issues: [{ code: "4000" }, { code: "2554" }, { code: "1001" }] },
+    ],
+    [
+      "the certificate, among others",
+      errors(422, ["1001", "Uno"], ["2325", "Certificado"]),
+      { kind: "account_blocked" },
+    ],
     ["the certificate", errors(422, ["2325", "Certificado"]), { kind: "account_blocked" }],
     ["in process, without a ticket", errors(422, ["0140", "En proceso"]), { kind: "unknown" }],
   ])("understands %s", async (_, reply, expected) => {
@@ -225,10 +244,19 @@ describe("asking for a ticket", () => {
       { body: { codRespuesta: "99", error: failed("1033") } },
       { kind: "already_registered", invalid: false },
     ],
+    [
+      "99: SUNAT failed",
+      { body: { codRespuesta: "99", error: failed("0200") } },
+      { kind: "not_reported", retryable: true, issues: [{ code: "0200" }] },
+    ],
+    ["99: no such ticket", { body: { codRespuesta: "99", error: failed("127") } }, { kind: "not_found" }],
+    ["98 with zeros", { body: { codRespuesta: "0098" } }, { kind: "processing" }],
+    ["nothing", { body: {} }, { kind: "unknown" }],
     ["99 without a reason", { body: { codRespuesta: "99" } }, { kind: "unknown" }],
     ["a code it does not know", { body: { codRespuesta: "50", error: failed("1001") } }, { kind: "unknown" }],
     ["HTTP 404 of SUNAT", { status: 404, body: { cod: "404", msg: "No existe" } }, { kind: "not_found" }],
     ["HTTP 404 of someone else", { status: 404, body: "<html>" }, { kind: "unknown", issues: [{ code: "HTTP_404" }] }],
+    ["HTTP 422: no such ticket", errors(422, ["0127", "No existe"]), { kind: "not_found" }],
     ["HTTP 422", errors(422, ["1001", "Uno"]), { kind: "unknown", issues: [{ code: "1001" }] }],
     ["HTTP 401", { status: 401, body: {} }, { kind: "account_blocked" }],
     ["HTTP 500", { status: 500, body: "" }, { kind: "unknown", issues: [{ code: "HTTP_500" }] }],

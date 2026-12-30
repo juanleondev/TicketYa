@@ -126,20 +126,27 @@ export function guideErrors(body: object | null, status: number): Issue[] {
     const { numError, codError, cod, desError, msg } = entry as Record<string, unknown>;
     return guideIssue(numError ?? codError ?? cod, desError ?? msg, status);
   });
-  return list.length ? list : guideIssue(cod, msg, status);
+  // Outside the list, `cod` repeats the HTTP status, which is not one of SUNAT's codes.
+  return list.length ? list : guideIssue(Number(cod) === status ? null : cod, msg, status);
 }
 
-/** `cod` often repeats the HTTP status, which is not one of SUNAT's codes. */
 function guideIssue(cod: unknown, msg: unknown, status: number): Issue[] {
   const text = typeof cod === "string" || typeof cod === "number" ? String(cod).trim() : "";
-  const isCode = /^\d{1,4}$/.test(text) && Number(text) !== status && Number(text) !== 0;
+  const isCode = /^\d{1,4}$/.test(text) && Number(text) !== 0;
   const message = typeof msg === "string" ? msg.trim().slice(0, 500) : "";
   if (!isCode && !message) return [];
   return [{ code: isCode ? text.padStart(4, "0") : `HTTP_${status}`, message }];
 }
 
-/** SUNAT did not take the guide: its number is free, except when it says that it already had it. */
-export function guideSendFailure(failure: RestFailure): Exclude<GuideSendOutcome, { kind: "received" }> {
+export const isUnknownTicket = ({ code }: Issue) => code === "0127";
+
+type NotReceived = Exclude<GuideSendOutcome, { kind: "received" }>;
+
+/** The order of the table in docs/erp/einvoicing.md, for when SUNAT gives several codes at once. */
+const ORDER = ["already_registered", "account_blocked", "not_reported", "rejected", "unknown"];
+
+/** SUNAT gave no ticket, or the ticket ended without a CDR. */
+export function guideSendFailure(failure: RestFailure): NotReceived {
   if (failure.kind === "no_answer") return { kind: "unknown", issues: failure.issues };
   if (failure.kind === "no_token") {
     const { refused, issues } = failure;
@@ -147,14 +154,17 @@ export function guideSendFailure(failure: RestFailure): Exclude<GuideSendOutcome
   }
   const { status } = failure;
   const issues = failure.issues.length ? failure.issues : [issueOf({ kind: "http", status })];
-  // Of several, the one that says that SUNAT has it: the others are about a file that no longer matters.
-  const codes = issues.filter(({ code }) => /^\d{4}$/.test(code));
-  const main = codes.find(({ code }) => isRegistered(Number(code)) || isRegisteredInvalid(Number(code))) ?? codes[0];
-  if (main) {
-    const outcome = sendFailure({ kind: "fault", status, ...main });
+  const outcomes = issues.flatMap(({ code, message }): NotReceived[] => {
+    // From 4000 on they are observations, which stop nothing.
+    if (!/^[0-3]\d{3}$/.test(code)) return [];
+    const outcome = sendFailure({ kind: "fault", status, code, message });
     // "In process" says nothing without a ticket to ask for.
-    return outcome.kind === "processing" ? { kind: "unknown", issues } : { ...outcome, issues };
-  }
+    return [outcome.kind === "processing" ? { kind: "unknown", issues } : { ...outcome, issues }];
+  });
+  const rank = (outcome: NotReceived) =>
+    ORDER.indexOf(outcome.kind) - (outcome.kind === "not_reported" && outcome.retryable ? 0.5 : 0);
+  const [first] = outcomes.sort((a, b) => rank(a) - rank(b));
+  if (first) return first;
   if (status === 401 || status === 403) return { kind: "account_blocked", issues };
   // It answered that it does not take it, without saying why: the same file may go later.
   if (status >= 400 && status < 500 && status !== 408) return { kind: "not_reported", retryable: true, issues };
@@ -169,5 +179,6 @@ export function guideLookupFailure(failure: RestFailure): GuideTicketOutcome {
   if (failure.kind === "no_answer") return { kind: "unknown", issues };
   if (failure.status === 401 || failure.status === 403) return { kind: "account_blocked", issues };
   // Only if SUNAT itself says it: a 404 without its text may be of a proxy in front of it.
-  return { kind: failure.status === 404 && failure.issues.length ? "not_found" : "unknown", issues };
+  const isUnknown = issues.some(isUnknownTicket) || (failure.status === 404 && failure.issues.length > 0);
+  return { kind: isUnknown ? "not_found" : "unknown", issues };
 }

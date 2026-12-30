@@ -50,8 +50,11 @@ answer is 409 and nothing is read or saved.
 | PUT    | `/api/v1/company/logo`                            | owner      | `{ contentType, data }`: PNG or JPEG in base64, 256 KB at most.                                                                          |
 | DELETE | `/api/v1/company/logo`                            | owner      | Soft delete.                                                                                                                             |
 | GET    | `/api/v1/sunat-account`                           | owner      | SOL user, validity of the certificate and its `problem`. Never a secret. 404 without one.                                                |
-| PUT    | `/api/v1/sunat-account`                           | owner      | `{ certificate: { data, password }, sol: { user, password } }`, and `guides: { clientId, clientSecret }`. Later, only what changes.      |
+| PUT    | `/api/v1/sunat-account`                           | owner      | `{ certificate: { data, password }, sol: { user, password } }`: the PFX in base64, 64 KB at most. Later either one can go alone.         |
 | DELETE | `/api/v1/sunat-account`                           | owner      | Soft delete. Nothing can be sent until there is a new one.                                                                               |
+| GET    | `/api/v1/sunat-guide-account`                     | owner      | The `clientId` of the credentials of guides and its `problem`. Never the secret. 404 without them.                                       |
+| PUT    | `/api/v1/sunat-guide-account`                     | owner      | `{ clientId, clientSecret }`, from SUNAT's SOL menu. Replaces the ones before.                                                           |
+| DELETE | `/api/v1/sunat-guide-account`                     | owner      | Soft delete.                                                                                                                             |
 | GET    | `/api/v1/branches`                                | all        | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                                                      |
 | POST   | `/api/v1/branches`                                | owner      | Also creates its default warehouse and series.                                                                                           |
 | PATCH  | `/api/v1/branches/:id`                            | owner      | Partial. `storeId` links a TicketYa store, only one branch each. `active: false` answers 409 for the last active one.                    |
@@ -381,15 +384,15 @@ Issuing leaves the document `pending` and a message in the queue `ERP_SENDS`. `d
 
 ### Secrets of each business
 
-The certificate, its private key and the SOL password are encrypted (AES-256-GCM, `src/lib/secrets.ts`) before they reach
-the database, with the Worker secret `ERP_SECRETS_KEY`. Backups of the database do not have that key. Create one for each
+The certificate, its private key, the SOL password and the secret of the guides are encrypted (AES-256-GCM,
+`src/lib/secrets.ts`) before they reach the database, with the Worker secret `ERP_SECRETS_KEY`. Backups of the database do not have that key. Create one for each
 environment and set it by hand:
 
 ```sh
 openssl rand -base64 32 | npx wrangler secret put ERP_SECRETS_KEY --env <env>
 ```
 
-**Keep a copy somewhere safe**: if it is lost or changed, every business must save its certificate and SOL login again (`problem: "unreadable"`). Without it, saving
+**Keep a copy somewhere safe**: if it is lost or changed, every business must save its certificate, SOL login and credentials of guides again (`problem: "unreadable"`). Without it, saving
 answers 503. `pnpm dev`, the tests and the previews pass their own.
 
 ## Tests

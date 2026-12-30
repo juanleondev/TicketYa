@@ -41,6 +41,7 @@ export class GuideRest {
   }
 
   async call(method: "GET" | "POST", path: string, body?: object): Promise<RestAnswer> {
+    const before = this.token;
     const failure = await this.logIn();
     if (failure) return failure;
     const headers: Record<string, string> = {
@@ -52,7 +53,12 @@ export class GuideRest {
     const reply = await this.fetch(url, { method, headers, ...(body && { body: JSON.stringify(body) }) });
     if (!reply) return { kind: "no_answer", issues: [NO_ANSWER] };
     const { status } = reply;
-    if (status === 401) this.token = null;
+    if (status === 401) {
+      const reused = before !== null && before === this.token;
+      this.token = null;
+      // SUNAT may end a token before its time. If it is the login that is wrong, a new one will tell.
+      if (reused) return this.call(method, path, body);
+    }
     if (status === 200 && reply.body) return { kind: "result", status, body: reply.body };
     return { kind: "error", status, issues: guideErrors(reply.body, status) };
   }

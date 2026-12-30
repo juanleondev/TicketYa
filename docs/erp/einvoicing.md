@@ -446,7 +446,7 @@ Document fields, [Nubefact][nube-man], [Billme][billme-doc] and [FACTO][facto-do
 - Whether a rejected guide may reuse its number. The [programmer's manual][man] says yes, but it may describe the
   platform before 2022. Until tested, use a new number.
 - In SUNAT's service of guides: whether a guide that is sent twice gets a second ticket or an error, what it answers to
-  a ticket it does not know (we expect a 404 with its own text), which codes come in `error.numError`, and whether its CDR names the guide as `T001-1`.
+  a ticket it does not know (we expect a 404 with its own text, or 0127), which codes come in `error.numError`, and whether its CDR names the guide as `T001-1`.
 
 Rounding: amounts of a register sale come from TicketYa in céntimos and are not recomputed. The total
 of the document must equal what the customer paid, so IGV is taken **out of** that amount, never added on top.

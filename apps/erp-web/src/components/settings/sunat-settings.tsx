@@ -18,10 +18,11 @@ import { apiErrorStatus, InputError, parseResponse } from "@/lib/api";
 import { readBase64 } from "@/lib/files";
 import { text } from "@/lib/forms";
 import { describeProblem, expiresSoon, lastDay, needsBoth, type SunatAccount } from "@/lib/sunat-account";
+import { SunatGuideSettings } from "./sunat-guide-settings";
 
 const QUERY_KEY = ["sunat-account"];
 
-type Change = "certificate" | "sol" | "guides" | "both";
+type Change = "certificate" | "sol" | "both";
 
 export function SunatSettings() {
   const { api, company } = useWorkspace();
@@ -94,7 +95,7 @@ function Saved({
   onChange: (change: Change) => void;
   onRemove: () => void;
 }) {
-  const { certificate, solUser, guides } = account;
+  const { certificate, solUser } = account;
   const problem = describeProblem(account);
   const both = needsBoth(account);
   const soon = expiresSoon(certificate);
@@ -144,17 +145,7 @@ function Saved({
       >
         <p className="font-medium text-sm">{solUser}</p>
       </Section>
-      <Section
-        title="Credenciales de guías"
-        description="Solo para enviar guías de remisión. La clave no se vuelve a mostrar."
-        actions={both ? null : change("guides", guides ? "Cambiar credenciales" : "Registrar credenciales")}
-      >
-        {guides ? (
-          <p className="break-all font-medium text-sm">{guides.clientId}</p>
-        ) : (
-          <p className="text-muted-foreground text-sm">Todavía no las registras.</p>
-        )}
-      </Section>
+      <SunatGuideSettings />
       <div>
         <Button variant="ghost" size="lg" className="h-11 lg:h-9" onClick={onRemove}>
           Eliminar certificado y usuario SOL
@@ -168,15 +159,10 @@ const TITLES: Record<Change, string> = {
   both: "Registrar certificado y usuario SOL",
   certificate: "Cambiar certificado",
   sol: "Cambiar usuario SOL",
-  guides: "Credenciales de guías",
 };
 
 async function toRequest(change: Change, data: FormData): Promise<SaveSunatAccountRequest> {
   const request: SaveSunatAccountRequest = {};
-  if (change === "guides") {
-    request.guides = { clientId: text(data, "clientId"), clientSecret: text(data, "clientSecret") };
-    return request;
-  }
   if (change !== "sol") {
     const file = data.get("certificate") as File;
     if (file.size === 0) throw new InputError("El archivo está vacío. Elige otro.");
@@ -224,11 +210,9 @@ function AccountDialog({
     <FormDialog
       title={TITLES[change]}
       description={
-        change === "guides"
-          ? "Créalas en SUNAT con tu Clave SOL, en “Credenciales de API SUNAT”."
-          : account && change !== "both"
-            ? "Reemplaza al que tienes guardado."
-            : "Se guardan cifrados y nadie puede volver a verlos."
+        account && change !== "both"
+          ? "Reemplaza al que tienes guardado."
+          : "Se guardan cifrados y nadie puede volver a verlos."
       }
       submitLabel="Guardar"
       pending={save.isPending}
@@ -236,22 +220,7 @@ function AccountDialog({
       onClose={onClose}
       onSubmit={(data) => save.mutate(data)}
     >
-      {change === "guides" ? (
-        <>
-          <TextField
-            name="clientId"
-            label="ID"
-            hint="SUNAT lo llama client_id."
-            required
-            pattern="\s*[A-Za-z0-9\-]{8,100}\s*"
-            title="Solo letras, números y guiones."
-            autoCapitalize="none"
-            spellCheck={false}
-          />
-          <Secret name="clientSecret" label="Clave" hint="SUNAT la llama client_secret." required />
-        </>
-      ) : null}
-      {change === "sol" || change === "guides" ? null : (
+      {change === "sol" ? null : (
         <Group title="Certificado digital" shown={change === "both"}>
           <Field label="Archivo" htmlFor="certificate" hint="Termina en .pfx o .p12.">
             <Input
@@ -266,7 +235,7 @@ function AccountDialog({
           <Secret name="certificatePassword" label="Contraseña del certificado" hint="Vacía, si no tiene." />
         </Group>
       )}
-      {change === "certificate" || change === "guides" ? null : (
+      {change === "certificate" ? null : (
         <Group title="Usuario SOL" shown={change === "both"}>
           <TextField
             name="solUser"
@@ -316,7 +285,7 @@ function RemoveDialog({ onClose }: { onClose: () => void }) {
   return (
     <FormDialog
       title="Eliminar certificado y usuario SOL"
-      description="Se eliminan también las credenciales de guías. No podrás enviar comprobantes a SUNAT hasta que registres otros."
+      description="No podrás enviar comprobantes a SUNAT hasta que registres otros."
       submitLabel="Eliminar"
       destructive
       pending={remove.isPending}

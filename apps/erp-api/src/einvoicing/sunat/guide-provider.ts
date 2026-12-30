@@ -9,7 +9,15 @@ import { InvalidRequestError, type Payload, parseRequest } from "../provider";
 import { readCdr, unreadReceipt, zipPayload } from "./cdr";
 import { type GuideCredentials, type GuideEndpoints, GuideRest, type RestAnswer } from "./guide-rest";
 import { buildGuide } from "./guide-ubl";
-import { cdrOutcome, guideErrors, guideLookupFailure, guideSendFailure, isAccepted, UNREADABLE } from "./outcomes";
+import {
+  cdrOutcome,
+  guideErrors,
+  guideLookupFailure,
+  guideSendFailure,
+  isAccepted,
+  isUnknownTicket,
+  UNREADABLE,
+} from "./outcomes";
 import type { SunatAccount } from "./provider";
 import { sign } from "./sign";
 import { type Transport, toBase64 } from "./soap";
@@ -60,14 +68,15 @@ export class SunatGuideProvider implements GuideProvider {
 
 /** 0 it was processed, 98 it is waiting, 99 it has errors: with a CDR if SUNAT got to read the guide. */
 function readTicket({ status, body }: Extract<RestAnswer, { kind: "result" }>, payload: Payload): GuideTicketOutcome {
-  const code = textIn(body, "codRespuesta");
-  if (code === "98") return { kind: "processing" };
+  const code = Number(textIn(body, "codRespuesta") ?? -1);
+  if (code === 98) return { kind: "processing" };
   const content = textIn(body, "arcCdr");
   const cdr = readCdr(content, payload.fileName);
   const errors = guideErrors(body, status);
   // Both have to say that it is accepted: the goods leave because of this answer.
-  if (cdr && (code === "0" || !isAccepted(cdr.code))) return cdrOutcome(cdr, payload);
-  if (code === "99" && !content && errors.length) return guideSendFailure({ kind: "error", status, issues: errors });
+  if (cdr && (code === 0 || !isAccepted(cdr.code))) return cdrOutcome(cdr, payload);
+  if (code === 99 && !content && errors.some(isUnknownTicket)) return { kind: "not_found", issues: errors };
+  if (code === 99 && !content && errors.length) return guideSendFailure({ kind: "error", status, issues: errors });
   // Without its CDR we ask again: it is the proof, and it must be kept.
   const issues = [...errors, ...(cdr ? [cdr.issue] : []), UNREADABLE];
   return { kind: "unknown", issues, ...unreadReceipt(content, payload.fileName) };

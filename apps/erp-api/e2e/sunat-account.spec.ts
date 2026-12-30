@@ -8,7 +8,6 @@ const PASSWORD = "clave-ñ-pfx";
 const pfx = Buffer.from(newOpensslPfx(PASSWORD)).toString("base64");
 const certificate = { data: pfx, password: PASSWORD };
 const sol = { user: "USUARIO1", password: "clave & <sol>" };
-const guides = { clientId: "11111111-2222-3333-4444-555555555555", clientSecret: "secreto+/==" };
 
 type NewClient = Parameters<typeof createCompany>[0];
 async function newBusiness(newClient: NewClient) {
@@ -28,7 +27,6 @@ test("the owner saves, reads, changes and deletes it, and never gets a secret ba
     sunatAccount: {
       solUser: "USUARIO1",
       certificate: { validFrom: expect.any(String), validTo: expect.any(String), namesRuc: true },
-      guides: null,
       problem: null,
     },
   });
@@ -40,16 +38,9 @@ test("the owner saves, reads, changes and deletes it, and never gets a secret ba
   const { sunatAccount } = await (await owner.put(PATH, { data: { certificate: renewed } })).json();
   expect(sunatAccount).toMatchObject({ solUser: "USUARIO2", certificate: { validTo: "2036-01-01T00:00:00.000Z" } });
 
-  const withGuides = await (await owner.put(PATH, { data: { guides } })).json();
-  expect(withGuides).toEqual({ sunatAccount: { ...sunatAccount, guides: { clientId: guides.clientId } } });
-  expect(await (await owner.get(PATH)).json()).toEqual(withGuides);
-  expect(await (await owner.put(PATH, { data: { sol } })).json()).toMatchObject({
-    sunatAccount: { solUser: "USUARIO1", guides: { clientId: guides.clientId } },
-  });
-
   const log = await (await owner.get("/api/v1/audit-log")).text();
   expect(log).toContain("sunat_account.updated");
-  for (const secret of [sol.password, "clave & ", PASSWORD, "otra", guides.clientSecret, pfx.slice(0, 40)])
+  for (const secret of [sol.password, "clave & ", PASSWORD, "otra", pfx.slice(0, 40)])
     expect(log).not.toContain(secret);
 
   expect((await owner.delete(PATH)).status()).toBe(200);
@@ -91,10 +82,6 @@ test("rejects invalid data", async ({ newClient }) => {
     {},
     { certificate },
     { sol },
-    { guides },
-    { certificate, sol, guides: { clientId: "../../otro/ruta", clientSecret: "x" } },
-    { certificate, sol, guides: { clientId: guides.clientId, clientSecret: " " } },
-    { certificate, sol, guides: { clientId: guides.clientId } },
     { certificate, sol: { user: "MAL USUARIO", password: "x" } },
     { certificate, sol: { user: "USUARIO1", password: "" } },
     { certificate, sol: { user: "USUARIO1", password: "con\nsalto" } },
