@@ -125,3 +125,105 @@ test("the history shows how each boleta is going, and prints only those that can
   await expect(note(1)).toContainText("Aceptada");
   await expect(note(1).getByRole("button", { name: "Reimprimir nota" })).toBeVisible();
 });
+
+test("the customer gets a link to their boleta from the history", async ({ page }) => {
+  await stubPrint(page);
+  await signUpAndOnboard(page);
+  const { tenantId } = await (await page.request.get("/api/v1/admin/me")).json();
+  await setErp(page, tenantId, Date.now());
+  await page.reload();
+  await createSeller(page, "Rosa Seller");
+  await activateThisDevice(page);
+  await unlockPos(page, "Rosa Seller");
+  await page.route("**/document/print", (route) => route.fulfill({ json: { status: "refused", reason: "No aún" } }));
+  // Without connection to the server, the sale waits in the register.
+  await page.route("**/api/v1/pos/sale-notes", (route) => route.abort());
+  await addFreeItem(page, "Steel hinge", "11.80");
+  const payment = await openPayment(page);
+  await payment.getByText("Boleta", { exact: true }).click();
+  await payment.getByRole("button", { name: "Emitir nota de venta" }).click();
+  await expect(payment).toBeHidden();
+  await page.getByRole("navigation", { name: "Caja" }).getByRole("link", { name: "Historial" }).click();
+  await page.getByLabel("Estado").selectOption("Pendientes");
+  const url = "http://localhost:3001/d/abc";
+  const sellers: string[] = [];
+  const answers: object[] = [
+    { status: "unavailable" },
+    { status: "pending" },
+    { status: "ready", url },
+    { status: "refused", reason: "Este comprobante tiene una anulación en curso, así que no se entrega." },
+  ];
+  let connected = true;
+  await page.route("**/document/share", (route) => {
+    if (!connected) return route.abort("internetdisconnected");
+    sellers.push(route.request().postDataJSON().sellerId);
+    return route.fulfill({ json: answers.shift() });
+  });
+  const send = page.getByRole("main").getByRole("button", { name: "Enviar boleta" });
+  const dialog = page.getByRole("dialog", { name: "Boleta" });
+  const create = dialog.getByRole("button", { name: "Crear enlace" });
+  await send.click();
+  await expect(dialog).toContainText("cuenta como entregada");
+  expect(sellers).toEqual([]);
+
+  // While the note is being sent it can be closed, and then no link is asked for.
+  await page.unroute("**/api/v1/pos/sale-notes");
+  await page.route("**/api/v1/pos/sale-notes", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.abort();
+  });
+  await create.click();
+  await expect(dialog.getByRole("button", { name: "Creando…" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cerrar" }).first().click();
+  await expect(dialog).toBeHidden();
+  await page.waitForTimeout(4000);
+  expect(sellers).toEqual([]);
+  await send.click();
+
+  // Sent first. Its row leaves the list of pending ones, but not the dialog.
+  await page.unroute("**/api/v1/pos/sale-notes");
+  await create.click();
+  await expect(dialog.getByRole("status")).toContainText("El ERP no respondió.");
+  await expect(page.getByText("No hay notas con este estado.")).toBeVisible();
+  await create.click();
+  await expect(dialog.getByRole("status")).toContainText("Todavía no está lista.");
+  await create.click();
+  await expect(dialog.getByLabel("Enlace", { exact: true })).toHaveValue(url);
+  await expect(dialog.getByRole("button", { name: "Copiar enlace" })).toBeVisible();
+  await expect(create).toHaveCount(0);
+  expect(new Set(sellers).size).toBe(1);
+  await dialog.getByRole("button", { name: "Cerrar" }).first().click();
+  await expect(dialog).toBeHidden();
+
+  // They have it: Vender does not offer to print it any more.
+  const nav = page.getByRole("navigation", { name: "Caja" });
+  await nav.getByRole("link", { name: "Vender" }).click();
+  await expect(page.getByRole("searchbox", { name: "Buscar producto" })).toBeVisible();
+  await expect(page.getByRole("region", { name: /^Comprobante de la nota/ })).toHaveCount(0);
+  await nav.getByRole("link", { name: "Historial" }).click();
+
+  // The details keep their room beside the buttons, on a tablet held upright too.
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 768, height: 1024 });
+  const details = page.getByRole("main").getByRole("listitem").locator("> div").first();
+  expect((await details.boundingBox())?.width).toBeGreaterThanOrEqual(256);
+  if (size) await page.setViewportSize(size);
+
+  await page.getByLabel("Estado").selectOption("Todas");
+  connected = false;
+  await send.click();
+  await create.click();
+  await expect(dialog.getByRole("status")).toContainText("necesitas conexión");
+  connected = true;
+  await create.click();
+  await expect(dialog.getByRole("status")).toContainText("anulación en curso");
+  await expect(create).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cerrar" }).first().click();
+
+  // Who gives it is always known.
+  await page.reload();
+  await send.click();
+  await expect(dialog.getByRole("status")).toContainText("ingresa tu PIN");
+  await expect(create).toBeDisabled();
+  expect(sellers).toHaveLength(4);
+});

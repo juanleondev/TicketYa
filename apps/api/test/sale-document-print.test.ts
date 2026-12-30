@@ -187,6 +187,46 @@ describe("printing the document of a sale at its register", () => {
   });
 });
 
+describe("the customer's link, from the register", () => {
+  it("is asked for by who gives it, and only for a sale of the register that stands", async () => {
+    const [mine, other] = [await setup(), await setup()];
+    const id = await mine.sell();
+    const share = async (json: unknown = { sellerId: mine.userId }, device = mine.token, sale = id) => {
+      const path = `/v1/pos/sale-notes/${sale}/document/share`;
+      const response = await deviceFetch(device, path, { method: "POST", json });
+      return { status: response.status, body: await response.json() };
+    };
+    answer = () => ({ status: "ready", url: "https://erp.test/d/abc", token: "abc" });
+    expect(await share()).toEqual({ status: 200, body: { status: "ready", url: "https://erp.test/d/abc" } });
+    expect(shared).toEqual([{ tenantId: mine.tenantId, saleNoteId: id, userId: mine.userId }]);
+    answer = () => ({ status: "pending" });
+    expect(await share()).toEqual({ status: 200, body: { status: "pending" } });
+    answer = () => {
+      throw new Error("Network connection lost.");
+    };
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await share()).toEqual({ status: 200, body: { status: "unavailable" } });
+    log.mockRestore();
+    shared = [];
+
+    const { register } = await mine.client.json<{ register: { id: string } }>(
+      "/v1/admin/registers",
+      { method: "POST", json: { name: "Caja 2", series: "NV02", storeId: mine.bootstrap.store.id } },
+      201,
+    );
+    expect((await share(undefined, await activateDevice(mine.client, register.id))).status).toBe(404);
+    expect((await share(undefined, other.token)).status).toBe(404);
+    expect((await share({ sellerId: other.userId })).status).toBe(409);
+    expect((await share({})).status).toBe(400);
+    expect((await share({ sellerId: mine.userId, onlyCheck: true })).status).toBe(400);
+    expect((await share(undefined, "not-a-device")).status).toBe(401);
+    expect((await share(undefined, undefined, await mine.sell(null))).status).toBe(409);
+    await mine.client.json(`/v1/admin/sale-notes/${id}/void`, { method: "POST", json: { reason: "Error de prueba" } });
+    expect(await share()).toMatchObject({ status: 200, body: { status: "refused" } });
+    expect(shared).toEqual([]);
+  });
+});
+
 describe("the document of a sale in the panel", () => {
   const path = (id: string) => `/v1/admin/sale-notes/${id}/document/print`;
 

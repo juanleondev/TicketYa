@@ -22,6 +22,7 @@ import {
   posPrintDocumentRequestSchema,
   posSaleNotesRequestSchema,
   posSearchQuerySchema,
+  posShareDocumentRequestSchema,
   posVoucherInboxQuerySchema,
   voucherIdParamSchema,
   voucherUploadFormSchema,
@@ -41,7 +42,12 @@ import { getLiveSearchSettings, liveProducts, liveSearch } from "../services/liv
 import { listPaymentMethods } from "../services/payment-methods";
 import { listSynonyms } from "../services/products";
 import { saveLastSync } from "../services/registers";
-import { printSaleDocument, type SaleDocumentPrintResponse } from "../services/sale-document-print";
+import {
+  printSaleDocument,
+  type SaleDocumentPrintResponse,
+  type SaleDocumentShareResponse,
+  shareSaleDocument,
+} from "../services/sale-document-print";
 import { registerDocuments } from "../services/sale-documents";
 import { pushSaleNotes } from "../services/sale-notes";
 import { semanticSearch } from "../services/semantic";
@@ -117,6 +123,15 @@ export const posRoutes = new Hono<AppEnv>()
       saleNoteId: c.req.param("id"),
       userId: c.req.valid("json").sellerId,
       onlyCheck: c.req.valid("json").onlyCheck,
+    });
+    return c.json(body);
+  })
+  .post("/sale-notes/:id/document/share", validate("json", posShareDocumentRequestSchema), async (c) => {
+    const body: SaleDocumentShareResponse = await shareSaleDocument(c.env, c.get("db"), {
+      tenantId: c.get("tenantId"),
+      registerId: c.get("registerId"),
+      saleNoteId: c.req.param("id"),
+      userId: c.req.valid("json").sellerId,
     });
     return c.json(body);
   })

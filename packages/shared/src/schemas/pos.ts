@@ -138,6 +138,10 @@ export const posPrintDocumentRequestSchema = z.strictObject({
 });
 export type PosPrintDocumentRequest = z.infer<typeof posPrintDocumentRequestSchema>;
 
+/** `POST /pos/sale-notes/:id/document/share`: a link to it for the customer. */
+export const posShareDocumentRequestSchema = posPrintDocumentRequestSchema.pick({ sellerId: true });
+export type PosShareDocumentRequest = z.infer<typeof posShareDocumentRequestSchema>;
+
 /** `POST /pos/documents`: how the boletas and facturas of some sales of this register are going. */
 export const posDocumentsRequestSchema = z.strictObject({ saleNoteIds: z.array(z.uuid()).min(1).max(100) });
 export type PosDocumentsRequest = z.infer<typeof posDocumentsRequestSchema>;

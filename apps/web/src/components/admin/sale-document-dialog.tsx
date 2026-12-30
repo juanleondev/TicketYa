@@ -2,10 +2,11 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SaleNoteSummary } from "@ticketya/shared";
-import { Copy, Link, Printer, Share2 } from "lucide-react";
+import { Link, Printer } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
+import { DocumentLink } from "@/components/document-link";
 import { DocumentTicket } from "@/components/pos/document-ticket";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,7 +17,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
 import { buildDocumentTicket, type DocumentTicketData } from "@/lib/pos/document-ticket";
 import { DOCUMENT_NAMES, documentNumber } from "@/lib/sale-document";
@@ -173,7 +173,7 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
           </div>
         ) : null}
 
-        {link ? <CustomerLink url={link} title={`${name} ${number}`} /> : null}
+        {link ? <DocumentLink url={link} title={`${name} ${number}`} /> : null}
 
         <DialogFooter>
           <Button variant="outline" onClick={close} disabled={isGiving}>
@@ -207,49 +207,6 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
         />
       ) : null}
     </Dialog>
-  );
-}
-
-/** To send it: with the apps of the device when the browser can, or copied. */
-function CustomerLink({ url, title }: { url: string; title: string }) {
-  const field = useRef<HTMLInputElement>(null);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(url);
-      toast.success("Enlace copiado.");
-    } catch {
-      field.current?.select();
-      toast.error("El navegador no dejó copiarlo. Cópialo desde el recuadro.");
-    }
-  }
-  async function send() {
-    try {
-      await navigator.share({ title, url });
-    } catch (error) {
-      // Closing the list of apps without choosing one is not an error.
-      if (error instanceof DOMException && error.name === "AbortError") return;
-      toast.error("No se pudo enviar. Copia el enlace.");
-    }
-  }
-  return (
-    <section aria-label="Enlace para el cliente" className="grid gap-2 rounded-lg border p-3 text-sm">
-      <p className="text-muted-foreground">
-        Con este enlace el cliente descarga su comprobante sin tener una cuenta. Se desactiva desde el ERP.
-      </p>
-      <Input ref={field} readOnly value={url} aria-label="Enlace" onFocus={(event) => event.target.select()} />
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={() => void copy()}>
-          <Copy aria-hidden />
-          Copiar enlace
-        </Button>
-        {typeof navigator.share === "function" ? (
-          <Button variant="outline" size="sm" onClick={() => void send()}>
-            <Share2 aria-hidden />
-            Enviar
-          </Button>
-        ) : null}
-      </div>
-    </section>
   );
 }
 
