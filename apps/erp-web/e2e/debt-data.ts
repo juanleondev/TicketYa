@@ -70,6 +70,8 @@ export async function openShopWithCredit(tenant: Tenant) {
     const { db, close } = connect();
     try {
       await inTransaction(db, async (tx) => {
+        // The queue of the stack may be applying it too.
+        await tx.execute(`select id from sales_document where id = '${note.id}' for update`);
         const row = await tx.query.salesDocument.findFirst({ where: (table, { eq }) => eq(table.id, note.id) });
         const w = { tx, tenantId: tenant.id, userId: "ana", branches: systemBranches(), audit: async () => {} };
         await applyCreditNote(w, row as NonNullable<typeof row>);

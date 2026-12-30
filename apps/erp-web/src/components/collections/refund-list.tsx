@@ -49,7 +49,7 @@ const COLUMNS: Column<Refund>[] = [
 
 /** The money given back to customers, the last first. */
 export function RefundList() {
-  const { api, branch: current } = useWorkspace();
+  const { api, session, branch: current } = useWorkspace();
   const { place, branchFilter } = useDebtPlace();
   const branch = place === "all" ? null : current;
   const notice = useCollectionsNotice();
@@ -77,7 +77,9 @@ export function RefundList() {
       exportName={`devoluciones ${branch?.name ?? "todas las sucursales"}`.toLowerCase()}
       empty={{
         title: branch ? `Todavía no hay devoluciones en ${branch.name}` : "Todavía no hay devoluciones",
-        description: "Registra una desde «Por devolver».",
+        description: session.roles.includes("owner")
+          ? "Registra una desde «Por devolver»."
+          : "Aquí verás el dinero que el dueño devuelva a tus clientes.",
       }}
     />
   );

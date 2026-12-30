@@ -1,11 +1,12 @@
 "use client";
 
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { PendingRefund } from "@ticketya/erp-api/schemas/refunds";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
-import { parseResponse } from "@/lib/api";
+import { apiErrorMessage, parseResponse } from "@/lib/api";
 import { branchColumn } from "@/lib/branches";
 import { documentName } from "@/lib/collections";
 import { excelDate, formatDate } from "@/lib/dates";
@@ -31,8 +32,22 @@ export function PendingRefundList() {
   const { place, branchFilter } = useDebtPlace();
   const branch = place === "all" ? null : current;
   const notice = useCollectionsNotice();
+  const client = useQueryClient();
+  // Read again when it opens: the list may not show yet what was given back in a form whose answer was lost.
   // Here and not in its row, which goes away when someone else gives it back: the form must not look saved.
-  const [returning, setReturning] = useState<PendingRefund | null>(null);
+  const opening = useMutation({
+    mutationFn: async (creditId: string) => {
+      const query = { creditId, page: "1", pageSize: "1" };
+      return (await parseResponse(api.refunds.pending.$get({ query }))).pending[0] ?? null;
+    },
+    onSuccess: (credit) => (credit ? undefined : client.invalidateQueries({ queryKey: ["list"] })),
+  });
+  const { mutate: open, isPending } = opening;
+  const problem = opening.error
+    ? apiErrorMessage(opening.error)
+    : opening.data === null
+      ? "Este dinero ya se devolvió."
+      : null;
   const fetchPage = useCallback(
     async (query: ListQuery) => {
       const { pending, total } = await parseResponse(
@@ -50,17 +65,22 @@ export function PendingRefundList() {
     const action: Column<PendingRefund> = {
       header: "Acción",
       cell: (row) => (
-        <Button variant="outline" className="h-11 lg:h-8" onClick={() => setReturning(row)}>
+        <Button variant="outline" className="h-11 lg:h-8" disabled={isPending} onClick={() => open(row.creditId)}>
           Devolver
           <span className="sr-only"> {documentName(row.creditNote ?? row.sale)}</span>
         </Button>
       ),
     };
     return [...shown, action];
-  }, [branch, owner]);
+  }, [branch, owner, open, isPending]);
   if (notice) return notice;
   return (
     <>
+      {problem ? (
+        <p role="alert" className="mb-4 text-destructive text-sm">
+          {problem}
+        </p>
+      ) : null}
       <DataList
         queryKey={["pending-refunds", place]}
         fetchPage={fetchPage}
@@ -72,7 +92,7 @@ export function PendingRefundList() {
           description: "Aquí aparece lo que un cliente ya pagó cuando su venta se anula o recibe una nota de crédito.",
         }}
       />
-      {returning ? <RefundDialog credit={returning} onClose={() => setReturning(null)} /> : null}
+      {opening.data ? <RefundDialog credit={opening.data} onClose={opening.reset} /> : null}
     </>
   );
 }

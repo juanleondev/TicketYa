@@ -61,7 +61,7 @@ export const methodColumns = <Row extends Method>(): Column<Row>[] => [
   { header: "N.º de operación", excel: ({ reference }) => reference, width: 24 },
 ];
 
-/** `feminine`: una devolución anulada, un cobro anulado. */
+/** `feminine`: "devolución" needs "Anulada", and "cobro" needs "Anulado". */
 export const statusColumns = <Row extends Voidable & { voidReason: string | null }>(
   feminine = false,
 ): Column<Row>[] => {

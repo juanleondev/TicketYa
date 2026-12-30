@@ -93,10 +93,30 @@ test("a lost answer does not give it back twice, nor two people at once", async 
   await expect(form).toBeHidden();
   await expect(rowsOf(page)).toContainText("60.00");
 
+  // The answer is lost again and the form is closed: the next one starts from what is really left.
+  const lost = await openForm(page);
+  await lost.amount.fill("20");
+  await lost.method.selectOption({ label: "Efectivo" });
+  await page.route("**/api/v1/refunds**", async (route) => {
+    if (route.request().method() === "POST") await route.fetch();
+    await route.abort();
+  });
+  await lost.send.click();
+  await expect(lost.form.getByRole("alert")).toContainText("No hay conexión con el servidor");
+  await lost.form.getByRole("button", { name: "Cancelar" }).click();
+  await page.getByRole("button", { name: "Salir sin guardar" }).click();
+  await page.unroute("**/api/v1/refunds**");
+  // Whether the list could refresh or not.
+  await page.reload();
+  const { pending: left } = await tenant.read<{ pending: { creditId: string }[] }>("/api/v1/refunds/pending");
+  const other = { creditId: left[0]?.creditId, method: "cash" };
+  await expect(rowsOf(page)).toContainText("40.00");
+  await tenant.write("POST", "/api/v1/refunds", { ...other, amount: "10" });
+
   // Someone else gives the rest back meanwhile: the form stays, because this one was not saved.
   const again = await openForm(page);
-  const { pending } = await tenant.read<{ pending: { creditId: string }[] }>("/api/v1/refunds/pending");
-  await tenant.write("POST", "/api/v1/refunds", { creditId: pending[0]?.creditId, amount: "60", method: "cash" });
+  await expect(again.amount).toHaveValue("30.00");
+  await tenant.write("POST", "/api/v1/refunds", { ...other, amount: "30" });
   await again.method.selectOption({ label: "Tarjeta" });
   await again.send.click();
   await expect(again.form.getByRole("alert")).toContainText("Este dinero ya se devolvió.");
