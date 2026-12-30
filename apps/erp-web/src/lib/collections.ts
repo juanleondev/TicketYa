@@ -1,4 +1,4 @@
-import type { Collection, CollectionSummary, RecordCollectionRequest } from "@ticketya/erp-api/schemas/collections";
+import type { CollectionSummary, RecordCollectionRequest } from "@ticketya/erp-api/schemas/collections";
 import type { AgingResponse, StatementResponse } from "@ticketya/erp-api/schemas/receivables";
 import type { SalesDocumentSummary } from "@ticketya/erp-api/schemas/sales-documents";
 import type { Role } from "@ticketya/erp-api/session";
@@ -95,15 +95,11 @@ export type UnpaidDocument = Pick<
   SalesDocumentSummary,
   "id" | "branchId" | "type" | "series" | "number" | "currency"
 > & {
-  payment: Pick<SalesDocumentSummary["payment"], "balance">;
+  payment: Pick<NonNullable<SalesDocumentSummary["payment"]>, "balance">;
   nextDueDate: string | null;
 };
 
-export const documentName = ({
-  type,
-  series,
-  number,
-}: Pick<Collection["documents"][number], "type" | "series" | "number">) =>
+export const documentName = ({ type, series, number }: Pick<SalesDocumentSummary, "type" | "series" | "number">) =>
   `${type === "boleta" ? "Boleta" : "Factura"} ${series}-${number}`;
 
 /** A payment is of one branch and one currency: the documents of each, first the ones due before. */

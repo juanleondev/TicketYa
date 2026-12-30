@@ -248,7 +248,12 @@ export async function getCollection(
     .orderBy(asc(salesDocument.issueDate), asc(salesDocument.series), asc(salesDocument.number));
   return {
     ...toSummary(found),
-    documents: documents.map(({ debt, ...document }) => ({ ...document, balance: balanceOf(debt) })),
+    documents: documents.map(({ debt, type, ...document }) => ({
+      ...document,
+      // Only a sale has a receivable: a credit note never does.
+      type: type as Collection["documents"][number]["type"],
+      balance: balanceOf(debt),
+    })),
   };
 }
 

@@ -55,7 +55,9 @@ function useUnpaid(customerId: string) {
       parseResponse(api.branches.$get({ query: { includeInactive: "true" } })),
     ]);
     const { write } = branchScope(session);
-    return unpaidAccounts(documents)
+    // Credit notes have no payment.
+    const debts = documents.flatMap(({ payment, ...document }) => (payment ? [{ ...document, payment }] : []));
+    return unpaidAccounts(debts)
       .filter(({ branchId }) => write === "all" || write.includes(branchId))
       .map((account) => ({ ...account, branchName: branches.find(({ id }) => id === account.branchId)?.name ?? "" }));
   };

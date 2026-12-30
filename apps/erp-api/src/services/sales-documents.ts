@@ -2,6 +2,7 @@ import { type Database, newId, schema } from "@ticketya/erp-db";
 import { decimal, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { isValidRuc, toLimaDateString } from "@ticketya/shared";
 import { and, asc, desc, eq, gte, isNull, lte, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/request";
 import type { BranchAccess } from "../lib/branch-access";
@@ -12,6 +13,7 @@ import type { Write } from "../lib/write";
 import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
 import {
   ANONYMOUS_LIMIT,
+  type CreditNoteReason,
   type IssueSalesDocumentRequest,
   type IssueSalesDocumentResponse,
   type SalesDocument,
@@ -52,7 +54,10 @@ export type SalesDocumentLineRow = typeof salesDocumentLine.$inferSelect;
 export interface SavedDocument {
   document: SalesDocumentRow;
   lines: SalesDocumentLineRow[];
-  receivable: ReceivableRow;
+  /** What a credit note credits. Null in a sale. */
+  affected: SalesDocumentRow | null;
+  /** Null in a credit note. */
+  receivable: ReceivableRow | null;
   instalments: InstalmentRow[];
   payments: PaymentRow[];
 }
@@ -163,8 +168,6 @@ export async function issueSalesDocument(
   // `takeNumber` holds the company, so this is still the one of that RUC.
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
   if (!issuer) throw new Error("The company is missing");
-  // Establishment 0000 is the fiscal address, and the copy its branch started with may be an old one.
-  const address = place.establishmentCode === "0000" && issuer.address ? issuer : place;
 
   const [document] = await tx
     .insert(salesDocument)
@@ -181,10 +184,7 @@ export async function issueSalesDocument(
       soldAt: soldAt ?? issuedAt,
       issuedBy: userId,
       issuerRuc: ruc,
-      issuerName: issuer.legalName,
-      issuerAddress: address.address,
-      issuerUbigeo: address.ubigeo,
-      establishmentCode: place.establishmentCode,
+      ...issuerCopies(issuer, place),
       customerId: customer?.id,
       customerDocType: customer?.docType,
       customerDocNumber: customer?.docNumber,
@@ -213,10 +213,25 @@ export async function issueSalesDocument(
     .returning();
   lines.sort((a, b) => a.position - b.position);
 
-  const saved = { document, lines, ...(await createReceivable(w, document, input.payment, agreed)) };
+  const saved = { document, lines, affected: null, ...(await createReceivable(w, document, input.payment, agreed)) };
   assertSunatTakesIt(saved);
   await w.audit({ action: "sales_document.created", entity: "sales_document", entityId: id, after: document });
   return { document: toResponse(saved), shortages, notice: rate?.notice ?? null };
+}
+
+/** What a document prints of the company and of the branch that issues it. */
+export function issuerCopies(
+  issuer: typeof company.$inferSelect,
+  place: Pick<typeof schema.branch.$inferSelect, "address" | "ubigeo" | "establishmentCode">,
+) {
+  // Establishment 0000 is the fiscal address, and the copy its branch started with may be an old one.
+  const { address, ubigeo } = place.establishmentCode === "0000" && issuer.address ? issuer : place;
+  return {
+    issuerName: issuer.legalName,
+    issuerAddress: address,
+    issuerUbigeo: ubigeo,
+    establishmentCode: place.establishmentCode,
+  };
 }
 
 /** Locks the customer, whose debt may change. `late`: also one that was deleted, or stopped being one, since the sale. */
@@ -252,7 +267,7 @@ export async function defaultWarehouse(
 }
 
 /** Once it has a number it must be possible to send it, so what SUNAT would refuse stops here. */
-function assertSunatTakesIt(saved: SavedDocument) {
+export function assertSunatTakesIt(saved: SavedDocument) {
   try {
     parseRequest(issueRequestSchema, toIssueRequest(saved));
   } catch (error) {
@@ -275,7 +290,8 @@ export function toIssueRequest({
   document,
   lines,
   instalments,
-}: Pick<SavedDocument, "document" | "lines" | "instalments">): IssueRequestInput {
+  affected,
+}: Pick<SavedDocument, "document" | "lines" | "instalments" | "affected">): IssueRequestInput {
   const { customerDocType, customerDocNumber, customerName } = document;
   // Lima is always UTC-5: see `toLimaDateString`.
   const issueTime = new Date(document.issuedAt.getTime() - 5 * 3_600_000).toISOString().slice(11, 19);
@@ -328,6 +344,24 @@ export function toIssueRequest({
     guides: [],
   };
   if (document.type === "boleta") return { type: "boleta", ...common };
+  if (document.type !== "factura") {
+    const { reasonCode, reason } = document;
+    if (!affected || affected.id !== document.affectedId || !reasonCode || !reason) {
+      throw new Error("A credit note came without what it credits");
+    }
+    return {
+      type: "credit_note",
+      ...common,
+      affected: {
+        type: document.type === "factura_credit_note" ? "factura" : "boleta",
+        series: affected.series,
+        number: affected.number,
+      },
+      // The request checks that it is one it knows.
+      reasonCode: reasonCode as CreditNoteReason,
+      reason,
+    };
+  }
   const payment =
     document.paymentCondition === "credit"
       ? { kind: "credit" as const, instalments: instalments.map(({ amount, dueDate }) => ({ amount, dueDate })) }
@@ -338,8 +372,8 @@ export function toIssueRequest({
 /** What the list and the document share. */
 function toSummary(
   row: SalesDocumentRow,
-  debt: ReceivableRow,
-  needsReview: boolean,
+  { receivable: debt, affected }: Pick<SavedDocument, "receivable" | "affected">,
+  hasFreeText: boolean,
 ): Omit<SalesDocumentSummary, "nextDueDate"> {
   const { id, branchId, type, series, number, status, issueDate, currency, exchangeRate, igvPercentage } = row;
   const { taxed, exempt, unaffected, igv, total } = row;
@@ -372,14 +406,32 @@ function toSummary(
     unaffected,
     igv,
     total,
-    needsReview,
-    payment: { condition: row.paymentCondition, paid: debt.paid, balance: balanceOf(debt), dueDate: debt.dueDate },
+    // Who reviews the free text does it in the sale, not again in what credits it.
+    needsReview: hasFreeText && !affected,
+    credits:
+      affected && row.reasonCode && row.reason
+        ? {
+            id: affected.id,
+            series: affected.series,
+            number: affected.number,
+            reasonCode: row.reasonCode,
+            reason: row.reason,
+            returnsGoods: row.movesStock,
+          }
+        : null,
+    payment: debt && {
+      condition: row.paymentCondition,
+      paid: debt.paid,
+      balance: balanceOf(debt),
+      dueDate: debt.dueDate,
+    },
   };
 }
 
-function toResponse({ document, lines, receivable: debt, instalments, payments }: SavedDocument): SalesDocument {
-  const needsReview = lines.some((line) => line.productId === null);
-  const summary = toSummary(document, debt, needsReview);
+export function toResponse(saved: SavedDocument): SalesDocument {
+  const { document, lines, instalments, payments } = saved;
+  const hasFreeText = lines.some((line) => line.productId === null);
+  const summary = toSummary(document, saved, hasFreeText);
   // A voided collection keeps its payments and what undid them: neither is a payment any more.
   const undone = new Set(payments.map(({ reversesId }) => reversesId));
   return {
@@ -391,8 +443,10 @@ function toResponse({ document, lines, receivable: debt, instalments, payments }
       ubigeo: document.issuerUbigeo,
       establishmentCode: document.establishmentCode,
     },
-    lines: lines.map(({ id: _i, tenantId: _t, documentId: _d, createdAt: _c, updatedAt: _u, ...line }) => line),
-    payment: {
+    lines: lines.map(
+      ({ id: _i, tenantId: _t, documentId: _d, affectedLineId: _a, createdAt: _c, updatedAt: _u, ...line }) => line,
+    ),
+    payment: summary.payment && {
       ...summary.payment,
       instalments: instalments.map(({ amount, dueDate }) => ({ amount, dueDate })),
       payments: payments
@@ -408,6 +462,13 @@ function toResponse({ document, lines, receivable: debt, instalments, payments }
   };
 }
 
+const affected = alias(salesDocument, "affected");
+const withReceivable = and(
+  eq(receivable.tenantId, salesDocument.tenantId),
+  eq(receivable.documentId, salesDocument.id),
+);
+const withAffected = and(eq(affected.tenantId, salesDocument.tenantId), eq(affected.id, salesDocument.affectedId));
+
 /** All the rows of a document, or 404. Queues pass `systemBranches()`. */
 export async function readSalesDocument(
   db: Pick<Database, "select">,
@@ -416,21 +477,20 @@ export async function readSalesDocument(
   id: string,
 ): Promise<SavedDocument> {
   const [found] = await db
-    .select({ document: salesDocument, receivable })
+    .select({ document: salesDocument, receivable, affected })
     .from(salesDocument)
-    .innerJoin(
-      receivable,
-      and(eq(receivable.tenantId, salesDocument.tenantId), eq(receivable.documentId, salesDocument.id)),
-    )
+    .leftJoin(receivable, withReceivable)
+    .leftJoin(affected, withAffected)
     .where(and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, id), branches.where(salesDocument.branchId)));
   if (!found) fail(404, "Comprobante no encontrado.");
-  const receivableId = found.receivable.id;
   // One after the other: inside a transaction there is only one connection.
   const lines = await db
     .select()
     .from(salesDocumentLine)
     .where(and(eq(salesDocumentLine.tenantId, tenantId), eq(salesDocumentLine.documentId, id)))
     .orderBy(asc(salesDocumentLine.position));
+  if (!found.receivable) return { ...found, lines, instalments: [], payments: [] };
+  const receivableId = found.receivable.id;
   const instalments = await db
     .select()
     .from(receivableInstalment)
@@ -474,20 +534,25 @@ export async function listSalesDocuments(
     query.type ? eq(salesDocument.type, query.type) : undefined,
     query.status ? eq(salesDocument.status, query.status) : undefined,
     query.customerId ? eq(salesDocument.customerId, query.customerId) : undefined,
+    query.affectedId ? eq(salesDocument.affectedId, query.affectedId) : undefined,
     series ? eq(salesDocument.series, series) : undefined,
     number ? eq(salesDocument.number, Number(number)) : undefined,
     query.from ? gte(salesDocument.issueDate, query.from) : undefined,
     query.to ? lte(salesDocument.issueDate, query.to) : undefined,
     is(query.unpaid, isOwed),
-    is(query.needsReview, freeText),
+    is(query.needsReview, sql`(${salesDocument.affectedId} is null and ${freeText})`),
   );
-  const ofDocument = and(eq(receivable.tenantId, salesDocument.tenantId), eq(receivable.documentId, salesDocument.id));
   const [[count], rows] = await Promise.all([
-    db.select({ total: sql<number>`count(*)::int` }).from(salesDocument).innerJoin(receivable, ofDocument).where(where),
     db
-      .select({ document: salesDocument, receivable, needsReview: freeText, nextDueDate })
+      .select({ total: sql<number>`count(*)::int` })
       .from(salesDocument)
-      .innerJoin(receivable, ofDocument)
+      .leftJoin(receivable, withReceivable)
+      .where(where),
+    db
+      .select({ document: salesDocument, receivable, affected, freeText, nextDueDate })
+      .from(salesDocument)
+      .leftJoin(receivable, withReceivable)
+      .leftJoin(affected, withAffected)
       .where(where)
       .orderBy(desc(salesDocument.issuedAt), desc(salesDocument.id))
       .limit(pageSize)
@@ -498,7 +563,7 @@ export async function listSalesDocuments(
     pageSize,
     total: count?.total ?? 0,
     documents: rows.map((row) => ({
-      ...toSummary(row.document, row.receivable, row.needsReview),
+      ...toSummary(row.document, row, row.freeText),
       nextDueDate: row.nextDueDate,
     })),
   };

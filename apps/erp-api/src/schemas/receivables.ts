@@ -1,7 +1,7 @@
 import { limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
 import { daySchema } from "./fields";
-import { CURRENCIES, collectionMethodSchema, SALES_DOCUMENT_TYPES } from "./sales-documents";
+import { ALL_DOCUMENT_TYPES, CURRENCIES, collectionMethodSchema } from "./sales-documents";
 
 const uuid = z.uuid().toLowerCase();
 const customerSchema = z.object({ id: z.uuid(), name: z.string(), docNumber: z.string() });
@@ -19,7 +19,7 @@ export type StatementQuery = z.infer<typeof statementQuerySchema>;
 
 /** Voided collections are left out: they were a mistake, and `/collections` has them. */
 export const STATEMENT_KINDS = ["sale", "collection"] as const;
-const documentSchema = z.object({ type: z.enum(SALES_DOCUMENT_TYPES), series: z.string(), number: z.number() });
+const documentSchema = z.object({ type: z.enum(ALL_DOCUMENT_TYPES), series: z.string(), number: z.number() });
 
 export const statementEntrySchema = z.object({
   kind: z.enum(STATEMENT_KINDS),

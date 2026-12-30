@@ -40,9 +40,29 @@ export const SALES_DOCUMENT_STATUSES = [
   "superseded",
   "voided",
 ] as const;
+/** Those of a sale, and their credit notes. */
+export const ALL_DOCUMENT_TYPES = [...SALES_DOCUMENT_TYPES, "factura_credit_note", "boleta_credit_note"] as const;
+
+/**
+ * Why a credit note is issued: the codes of SUNAT's catalog 09 that the ERP can issue. The wrong RUC (02) is
+ * not one yet: it has a deadline in business days, which nothing checks. `credits` is all
+ * of the document, a quantity of some lines, or an amount of some lines. `goods` says if they may come
+ * back: whoever issues it always confirms it.
+ */
+export const CREDIT_NOTE_REASONS = {
+  "01": { name: "Anulación de la operación", credits: "all", goods: true },
+  "05": { name: "Descuento por ítem", credits: "amount", goods: false },
+  "06": { name: "Devolución total", credits: "all", goods: true },
+  "07": { name: "Devolución por ítem", credits: "quantity", goods: true },
+  "09": { name: "Disminución en el valor", credits: "amount", goods: false },
+} as const;
+export type CreditNoteReason = keyof typeof CREDIT_NOTE_REASONS;
+const REASON_CODES = Object.keys(CREDIT_NOTE_REASONS) as CreditNoteReason[];
+
 const PAYMENT_CONDITIONS = ["cash", "credit"] as const;
 const UNIT_CODES = Object.keys(SUNAT_UNITS) as (keyof typeof SUNAT_UNITS)[];
 
+const quantitySchema = positive(/^\d{1,7}(\.\d{1,4})?$/);
 const lineRequestSchema = z
   .strictObject({
     /** Without one, the line is free text: it has IGV, moves no stock and is marked for review. */
@@ -51,7 +71,7 @@ const lineRequestSchema = z
     description: cleanText(500).optional(),
     /** Only for free text; units by default. A product has its own. */
     unit: z.enum(UNIT_CODES).optional(),
-    quantity: positive(/^\d{1,7}(\.\d{1,4})?$/),
+    quantity: quantitySchema,
     /** With IGV and in the currency of the document, as text: `"12.50"`. */
     unitPrice: positive(/^\d{1,9}(\.\d{1,7})?$/),
   })
@@ -59,6 +79,11 @@ const lineRequestSchema = z
     if (!line.productId && !line.description) ctx.addIssue({ code: "custom", path: ["description"] });
     if (line.productId && line.unit) ctx.addIssue({ code: "custom", path: ["unit"] });
   });
+
+/** In a credit note, a line is named by its position in the document it credits. */
+const position = z.number().int().positive();
+const oncePerLine = (lines: { position: number }[]) =>
+  new Set(lines.map((line) => line.position)).size === lines.length;
 
 export const amountSchema = positive(/^\d{1,12}(\.\d{1,2})?$/);
 
@@ -138,7 +163,7 @@ export type SalesDocumentLine = z.infer<typeof salesDocumentLineSchema>;
 export const salesDocumentSchema = z.object({
   id: z.uuid(),
   branchId: z.uuid(),
-  type: z.enum(SALES_DOCUMENT_TYPES),
+  type: z.enum(ALL_DOCUMENT_TYPES),
   series: z.string(),
   number: z.number().int(),
   /** Where it is with SUNAT. The states are in docs/erp/einvoicing.md. */
@@ -175,25 +200,39 @@ export const salesDocumentSchema = z.object({
   /** It has free-text lines. */
   needsReview: z.boolean(),
   lines: z.array(salesDocumentLineSchema),
-  payment: z.object({
-    condition: z.enum(PAYMENT_CONDITIONS),
-    paid: z.string(),
-    /** What is still owed. */
-    balance: z.string(),
-    dueDate: limaDateSchema,
-    /** Of a credit sale. */
-    instalments: z.array(z.object({ amount: z.string(), dueDate: limaDateSchema })),
-    payments: z.array(
-      z.object({
-        method: collectionMethodSchema,
-        amount: z.string(),
-        reference: z.string().nullable(),
-        paidAt: isoDateTimeSchema,
-        /** The collection it came in, when it was not paid with the sale. */
-        collectionId: z.uuid().nullable(),
-      }),
-    ),
-  }),
+  /** Of a credit note: what it credits and why. Null in a sale. */
+  credits: z
+    .object({
+      id: z.uuid(),
+      series: z.string(),
+      number: z.number().int(),
+      reasonCode: z.string(),
+      reason: z.string(),
+      returnsGoods: z.boolean(),
+    })
+    .nullable(),
+  /** Of a sale. Null in a credit note, which is not paid. */
+  payment: z
+    .object({
+      condition: z.enum(PAYMENT_CONDITIONS),
+      paid: z.string(),
+      /** What is still owed. */
+      balance: z.string(),
+      dueDate: limaDateSchema,
+      /** Of a credit sale. */
+      instalments: z.array(z.object({ amount: z.string(), dueDate: limaDateSchema })),
+      payments: z.array(
+        z.object({
+          method: collectionMethodSchema,
+          amount: z.string(),
+          reference: z.string().nullable(),
+          paidAt: isoDateTimeSchema,
+          /** The collection it came in, when it was not paid with the sale. */
+          collectionId: z.uuid().nullable(),
+        }),
+      ),
+    })
+    .nullable(),
 });
 export type SalesDocument = z.infer<typeof salesDocumentSchema>;
 
@@ -206,6 +245,42 @@ export const issueSalesDocumentResponseSchema = z.object({
 });
 export type IssueSalesDocumentResponse = z.infer<typeof issueSalesDocumentResponseSchema>;
 
+const creditFields = {
+  /** What the customer reads in it. */
+  reason: cleanText(250),
+  /** Whether the goods come back to the warehouse. Never assumed: somebody must have said it. */
+  returnsGoods: z.boolean(),
+};
+const codesThat = <T extends string>(credits: T) =>
+  z.enum(REASON_CODES.filter((code) => CREDIT_NOTE_REASONS[code].credits === credits));
+export const issueCreditNoteRequestSchema = z
+  .discriminatedUnion("reasonCode", [
+    z.strictObject({ reasonCode: codesThat("all"), ...creditFields }),
+    z.strictObject({
+      reasonCode: codesThat("quantity"),
+      ...creditFields,
+      lines: z
+        .array(z.strictObject({ position, quantity: quantitySchema }))
+        .min(1)
+        .max(500)
+        .refine(oncePerLine),
+    }),
+    z.strictObject({
+      reasonCode: codesThat("amount"),
+      ...creditFields,
+      /** With IGV: how much less the line costs. */
+      lines: z
+        .array(z.strictObject({ position, amount: amountSchema }))
+        .min(1)
+        .max(500)
+        .refine(oncePerLine),
+    }),
+  ])
+  .refine(({ reasonCode, returnsGoods }) => !returnsGoods || CREDIT_NOTE_REASONS[reasonCode].goods, {
+    path: ["returnsGoods"],
+  });
+export type IssueCreditNoteRequest = z.infer<typeof issueCreditNoteRequestSchema>;
+
 export const salesDocumentResponseSchema = z.object({ document: salesDocumentSchema });
 export type SalesDocumentResponse = z.infer<typeof salesDocumentResponseSchema>;
 
@@ -213,9 +288,11 @@ const flag = z.enum(["true", "false"]).optional();
 export const salesDocumentListQuerySchema = pageQuerySchema
   .extend({
     branchId: uuid.optional(),
-    type: z.enum(SALES_DOCUMENT_TYPES).optional(),
+    type: z.enum(ALL_DOCUMENT_TYPES).optional(),
     status: z.enum(SALES_DOCUMENT_STATUSES).optional(),
     customerId: uuid.optional(),
+    /** The credit notes of a document. */
+    affectedId: uuid.optional(),
     /** `F001` or `F001-12`. To search by customer, find them first: names never go in a URL. */
     number: z
       .string()
@@ -226,7 +303,7 @@ export const salesDocumentListQuerySchema = pageQuerySchema
     /** Issue dates, both included. */
     from: daySchema.optional(),
     to: daySchema.optional(),
-    /** Whether something is still owed. */
+    /** Whether something is still owed. Credit notes are in neither. */
     unpaid: flag,
     needsReview: flag,
   })
@@ -237,7 +314,7 @@ export type SalesDocumentListQuery = z.infer<typeof salesDocumentListQuerySchema
 export const salesDocumentSummarySchema = salesDocumentSchema
   .omit({ lines: true, issuer: true, payment: true })
   .extend({
-    payment: salesDocumentSchema.shape.payment.omit({ instalments: true, payments: true }),
+    payment: salesDocumentSchema.shape.payment.unwrap().omit({ instalments: true, payments: true }).nullable(),
     /** Of the first instalment not paid whole, unlike `payment.dueDate`. Null when nothing is owed. */
     nextDueDate: limaDateSchema.nullable(),
   });
