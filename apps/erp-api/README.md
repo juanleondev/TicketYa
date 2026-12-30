@@ -155,6 +155,9 @@ The role says what someone does; the branch, where. Whatever is kept per branch 
 3. **Create** with `holdActiveBranch(w, branchId)`, `holdActiveWarehouse(w, id)` or `takeNumber(w, …)`,
    and **change** a row with `lockBranchRow(w, table, id)`. They check that the user writes there.
 
+The quantity in stock is the exception: everyone may know that another branch has it, to ask for a
+transfer. Its movements and costs are not.
+
 Forgetting it does not go unnoticed. `test/branch-access.test.ts` fails if an area neither has
 `requireBranch` nor is listed as shared by the company, or if a service uses a table with a branch
 without checking it. While running, a request that never checked one answers 500 and saves nothing.
@@ -194,6 +197,43 @@ the whole business: they pass `systemBranches()`.
   with `lock: "no key update"` before it.
 - The cost only goes to `COST_ROLES`. A new answer with products must build them with `getProduct` or
   `listProducts`, or leave the cost out.
+
+### Stock
+
+`src/services/stock.ts` is the only code that writes `stock_movement` (a ledger) and `stock_balance`
+(their sum, saved with them); a test checks it. For purchases, sales, transfers, adjustments and counts:
+
+```ts
+const { shortages } = await moveStock(w, { type: "sales_document", id }, [
+  { line: "1", productId, warehouseId, reason: "sale", quantity: "2" },
+]);
+await reverseStock(w, { type: "sales_document", id }); // when it is voided
+```
+
+- **Order of the locks**, the same everywhere so that nobody blocks anybody: the document being changed,
+  products (`holdProducts`), its customer or supplier, warehouses with their branch, balances, and last the
+  number (`takeNumber`). `moveStock` and `reverseStock` take products, warehouses and balances in that order.
+  Call one of them, once, with all the lines. A purchase holds its products with
+  `lock: "no key update"` before, because it also changes their cost.
+- **The quantity is positive** and the reason says if it goes in or out. Only `adjustment` and `count` may
+  be negative.
+- **A line moves stock once**: the second time answers 409. Undoing a document twice moves nothing the
+  second time; refusing a second void is up to the document. To undo only some lines, pass them:
+  `reverseStock(w, source, ["2"])`, which answers 409 if they were already undone. A line that must move again later, such as an
+  item linked to another product, needs another `line`.
+- **A partial return is not a reversal** but a document of its own, with `sale_return` or `purchase_return` and
+  the cost of the original movement. The ledger does not know how much was already returned, so its area
+  checks it. It also refuses to void a document with returns, or undoes them first: `reverseStock` gives back
+  all of the original, and those goods would come back twice.
+- **Below zero** is allowed with a warning (`shortages`) unless the company turned `allowNegativeStock`
+  off: then it answers 409. Counts, reversals and `alreadyHappened` (register sales) are never refused.
+- `alreadyHappened` and reversals also accept a product, a warehouse or a branch that was deactivated since
+  then. Everything else answers 409, except that what is left of a deactivated product can still be returned,
+  transferred, adjusted and counted.
+- A sale takes stock from the default warehouse of its own branch, never from another branch.
+- A movement keeps a copy of the unit and the cost. The cost only goes to `COST_ROLES`.
+- A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/schema/stock.ts`); it needs
+  no migration.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.

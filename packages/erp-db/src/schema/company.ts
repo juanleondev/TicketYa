@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, pgTable, text, unique } from "drizzle-orm/pg-core";
+import { boolean, check, pgTable, text, unique } from "drizzle-orm/pg-core";
 import { id, softDelete, timestamps } from "./columns";
 
 /** The business of a tenant (one RUC) and the root every other table points to. */
@@ -15,6 +15,8 @@ export const company = pgTable(
     address: text("address"),
     /** INEI code of the district, 6 digits. */
     ubigeo: text("ubigeo"),
+    /** Whether stock may go below zero, with a warning. Otherwise what would take it there is refused. */
+    allowNegativeStock: boolean("allow_negative_stock").notNull().default(true),
     ...timestamps,
     ...softDelete,
   },

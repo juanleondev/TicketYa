@@ -3,6 +3,7 @@ import type { Client } from "pg";
 /** Tables that change but have no soft delete, with the reason. Everything else is an entity or a ledger. */
 const NO_SOFT_DELETE: Record<string, string> = {
   idempotency_key: "written and completed inside one transaction, then never touched",
+  stock_balance: "the sum of its movements, which are a ledger",
 };
 
 /** Unique indexes of soft-deletable tables that also count deleted rows, because the value is never reused. */
