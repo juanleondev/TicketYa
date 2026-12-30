@@ -1,8 +1,10 @@
 import { env } from "cloudflare:workers";
+import { createDb } from "@ticketya/db";
 import type { ErpDeliveriesResponse, ErpDeliverySummary } from "@ticketya/shared";
 import { newId } from "@ticketya/shared";
 import { describe, expect, it, vi } from "vitest";
-import { activateDevice, createOnboardedOwner, deviceFetch, TestClient } from "./helpers";
+import { getDeliverySummary, listDeliveries } from "../src/services/erp-deliveries";
+import { activateDevice, countReads, createOnboardedOwner, deviceFetch, TestClient } from "./helpers";
 
 const HOUR = 3_600_000;
 const PATH = "/v1/admin/erp-deliveries";
@@ -99,9 +101,7 @@ describe("undelivered sales", () => {
     expect(deliveries[0]?.publishedAt).not.toBeNull();
     expect(await summary()).toEqual({ enabled: true, pending: 3, review: 0, attention: 1 });
 
-    await env.DB.prepare("UPDATE domain_event SET created_at = ? WHERE id = ?")
-      .bind(Date.now() - 25 * HOUR, sent.eventId)
-      .run();
+    await env.DB.prepare("UPDATE domain_event SET delivery_attempts = 4 WHERE id = ?").bind(sent.eventId).run();
     expect((await summary()).attention).toBe(2);
   });
 
@@ -151,7 +151,7 @@ describe("sales from before the ERP", () => {
     const late = await sell(2 * HOUR);
     await post("decide", { ids: [late.eventId], send: false, from: "review" });
     await voidSale(late.id);
-    await vi.waitFor(async () => expect((await event(late.id, "sale_note.voided"))?.delivery_hold).toBe("skipped"));
+    await vi.waitFor(async () => expect((await event(late.id, "sale_note.voided"))?.delivery_hold).toBe("left_out"));
     expect((await list("review")).total).toBe(0);
     expect((await list("skipped")).deliveries.map(({ kind, canSend }) => ({ kind, canSend }))).toEqual([
       { kind: "void", canSend: false },
@@ -161,7 +161,7 @@ describe("sales from before the ERP", () => {
 
     // A list loaded before that decision does not undo it.
     await post("decide", { ids: [late.eventId], send: true, from: "review" }, 409);
-    expect((await event(late.id))?.delivery_hold).toBe("skipped");
+    expect((await event(late.id))?.delivery_hold).toBe("left_out");
     await post("decide", { ids: [late.eventId], send: true, from: "skipped" });
     for (const type of ["sale_note.issued", "sale_note.voided"]) {
       await vi.waitFor(async () => expect((await event(late.id, type))?.published_at).toBeTypeOf("number"));
@@ -192,26 +192,43 @@ describe("sales from before the ERP", () => {
   });
 
   it.each([true, false])("can still be decided if the ERP was disabled and enabled again (send: %s)", async (send) => {
-    const { enable, sell, event, post } = await setup();
+    const { enable, sell, event, list, post } = await setup();
     const late = await sell(2 * HOUR);
     await enable(null);
     await new Promise((resolve) => setTimeout(resolve, 5));
     await enable(0);
     await post("decide", { ids: [late.eventId], send, from: "review" });
-    expect((await event(late.id))?.delivery_hold).toBe(send ? null : "skipped");
+    expect((await event(late.id))?.delivery_hold).toBe(send ? null : "left_out");
+    if (send) return;
+    // And that decision can still be changed.
+    expect((await list("skipped")).deliveries).toMatchObject([{ id: late.eventId, canSend: true }]);
+    await post("decide", { ids: [late.eventId], send: true, from: "skipped" });
   });
 
-  it("counts them without reading the whole history", async () => {
-    const { tenantId, sell } = await setup();
-    await sell(2 * HOUR);
-    for (const hold of ["review", "skipped"]) {
-      const { results } = await env.DB.prepare(
-        "EXPLAIN QUERY PLAN SELECT count(*) FROM domain_event WHERE tenant_id = ? AND type IN (?, ?) AND delivery_hold = ? AND created_at >= ?",
-      )
-        .bind(tenantId, "sale_note.issued", "sale_note.voided", hold, 0)
-        .all<{ detail: string }>();
-      expect(results[0]?.detail).toContain("domain_event_hold_idx");
+  it("reads the ones held, not the history of the business", async () => {
+    const { tenantId, enable, sell, event, post } = await setup(null);
+    const old = await sell();
+    await env.DB.prepare(
+      `INSERT INTO domain_event (id, tenant_id, type, aggregate_id, payload, created_at, delivery_hold)
+       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+       SELECT 'old' || i || ?1, ?1, 'sale_note.issued', ?2, '{}', 1, 'skipped' FROM n`,
+    )
+      .bind(tenantId, old.id)
+      .run();
+    await enable(HOUR);
+    const [first, second] = [await sell(2 * HOUR), await sell(2 * HOUR)];
+    for (const { id } of [first, second]) {
+      await vi.waitFor(async () => expect((await event(id))?.delivery_hold).toBe("review"));
     }
+    await post("decide", { ids: [first.eventId], send: false, from: "review" });
+    const { DB, reads } = countReads(env.DB);
+    const db = createDb(DB);
+    expect(await getDeliverySummary(db, tenantId)).toMatchObject({ review: 1 });
+    for (const view of ["review", "skipped"] as const) {
+      expect((await listDeliveries(db, tenantId, { view, page: 1, pageSize: 50 })).total).toBe(1);
+    }
+    expect(reads()).toBeGreaterThan(0);
+    expect(reads()).toBeLessThan(100);
   });
 
   it("applies only one of two opposite decisions made at once", async () => {
@@ -221,7 +238,7 @@ describe("sales from before the ERP", () => {
       client.fetch(`${PATH}/decide`, { method: "POST", json: { ids: [late.eventId], send, from: "review" } });
     const [send, skip] = await Promise.all([decide(true), decide(false)]);
     expect([send.status, skip.status].sort()).toEqual([200, 409]);
-    expect((await event(late.id))?.delivery_hold).toBe(send.status === 200 ? null : "skipped");
+    expect((await event(late.id))?.delivery_hold).toBe(send.status === 200 ? null : "left_out");
   });
 });
 

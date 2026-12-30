@@ -167,7 +167,8 @@ Rules:
   days needs a date per store first. A sale received later but issued earlier is shown for someone to
   decide, never skipped in silence: it may have been offline, or that clock may be wrong.
   While it waits for that decision, its voids and links wait with it. In `domain_event`,
-  `delivery_hold` is `skipped` for the first kind and `review` for the second.
+  `delivery_hold` is `skipped` for the first kind and `review` for the second. It becomes
+  `left_out` if they decide not to send it, which they can change.
   A branch is enabled **before** its opening count starts, so that no sale falls in between.
 - Voids and links of a sale left out for good are not sent, except the void of a sale the ERP
   issued a document for later: that void says so, and is applied to the document at once

@@ -7,7 +7,7 @@ import {
   type ErpDeliveryView,
   newId,
 } from "@ticketya/shared";
-import { and, asc, count, desc, eq, exists, gte, inArray, isNotNull, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, or, type SQL, sql } from "drizzle-orm";
 import { fail } from "../lib/errors";
 import { filterOnly } from "../lib/sql";
 import { ISSUED, undelivered, VOIDED } from "./erp-delivery";
@@ -15,7 +15,8 @@ import { storeLabel } from "./stores";
 
 const { auditLog, domainEvent, saleNote, store, tenantSettings } = schema;
 
-const DAY_MS = 24 * 3_600_000;
+/** Queued this many times without a receipt: with the backoff of the publisher, almost a day. */
+const LATE_ATTEMPTS = 4;
 const NO_LONGER_PENDING = "Estas ventas ya cambiaron. Actualiza la lista.";
 
 async function findEnabledAt(db: Database, tenantId: string): Promise<Date | null> {
@@ -32,17 +33,21 @@ async function requireErp(db: Database, tenantId: string): Promise<Date> {
 
 const isPending = and(undelivered, isNotNull(domainEvent.nextDeliveryAt));
 
-/** Needs a join with `sale_note`. What was received before the ERP was enabled is history, not a decision. */
+/** The history of before the ERP is not shown, except its sales voided after, whose goods may have come back. */
 function viewCondition(tenantId: string, view: ErpDeliveryView, enabledAt: Date): SQL | undefined {
-  const ofTenant = and(eq(domainEvent.tenantId, tenantId), inArray(domainEvent.type, [ISSUED, VOIDED]));
+  const tenant = eq(domainEvent.tenantId, tenantId);
+  const ofTenant = and(tenant, inArray(domainEvent.type, [ISSUED, VOIDED]));
   if (view === "pending") return and(ofTenant, isPending);
   if (view === "review") return and(ofTenant, eq(domainEvent.deliveryHold, "review"));
-  return and(
-    ofTenant,
-    eq(domainEvent.deliveryHold, "skipped"),
-    // Also true of the sales below; it keeps the history out of what is read.
-    gte(domainEvent.createdAt, enabledAt),
-    or(eq(domainEvent.type, VOIDED), gte(saleNote.receivedAt, enabledAt)),
+  // The tenant goes in each part so that SQLite looks each one up in the index.
+  return or(
+    and(tenant, eq(domainEvent.deliveryHold, "left_out")),
+    and(
+      tenant,
+      eq(domainEvent.deliveryHold, "skipped"),
+      eq(domainEvent.type, VOIDED),
+      gte(domainEvent.createdAt, enabledAt),
+    ),
   );
 }
 
@@ -53,7 +58,7 @@ export async function getDeliverySummary(db: Database, tenantId: string): Promis
     db
       .select({
         total: count(),
-        late: sql<number>`coalesce(sum(${domainEvent.deliveryError} is not null or ${domainEvent.createdAt} < ${Date.now() - DAY_MS}), 0)`,
+        late: sql<number>`coalesce(sum(${domainEvent.deliveryError} is not null or ${domainEvent.deliveryAttempts} >= ${LATE_ATTEMPTS}), 0)`,
       })
       .from(domainEvent)
       .where(and(ofTenant, isPending)),
@@ -195,23 +200,13 @@ export async function decideDeliveries(
   userId: string,
   { ids: requested, send, from }: DecideErpDeliveriesRequest,
 ): Promise<number> {
-  const enabledAt = await requireErp(db, tenantId);
+  await requireErp(db, tenantId);
   const ids = [...new Set(requested)];
   await requireEvents(db, tenantId, ids);
   const decidable = and(
     filterOnly(domainEvent.tenantId, tenantId),
     eq(domainEvent.type, ISSUED),
-    eq(domainEvent.deliveryHold, from),
-    // The history is skipped too, and is not for sending. Those in review are not checked: they would
-    // be stuck if the ERP was disabled and enabled again.
-    from === "skipped"
-      ? exists(
-          db
-            .select({ one: sql`1` })
-            .from(saleNote)
-            .where(and(eq(saleNote.id, domainEvent.aggregateId), gte(saleNote.receivedAt, enabledAt))),
-        )
-      : undefined,
+    eq(domainEvent.deliveryHold, from === "review" ? "review" : "left_out"),
   );
   const [first, ...rest] = audit(db, userId, send ? "erp_send" : "erp_skip", ids, decidable);
   if (!first) return 0;
@@ -224,7 +219,7 @@ export async function decideDeliveries(
     ...rest,
     db
       .update(domainEvent)
-      .set(send ? { deliveryHold: null, nextDeliveryAt: new Date() } : { deliveryHold: "skipped" })
+      .set(send ? { deliveryHold: null, nextDeliveryAt: new Date() } : { deliveryHold: "left_out" })
       .where(and(inArray(domainEvent.id, ids), decidable))
       .returning({ id: domainEvent.id }),
     // A void left out with its sale goes out with it too: it is classified again.
@@ -235,7 +230,7 @@ export async function decideDeliveries(
         and(
           eq(domainEvent.tenantId, tenantId),
           eq(domainEvent.type, VOIDED),
-          eq(domainEvent.deliveryHold, "skipped"),
+          eq(domainEvent.deliveryHold, "left_out"),
           inArray(domainEvent.aggregateId, decided),
         ),
       ),

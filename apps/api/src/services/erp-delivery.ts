@@ -109,7 +109,10 @@ async function classify(db: Database, tenantId: string, enabledAt: Date): Promis
         eq(issue.aggregateId, domainEvent.aggregateId),
         eq(issue.type, ISSUED),
         // Classified, and not waiting for a decision.
-        or(eq(issue.deliveryHold, "skipped"), and(isNull(issue.deliveryHold), isNotNull(issue.nextDeliveryAt))),
+        or(
+          inArray(issue.deliveryHold, ["left_out", "skipped"]),
+          and(isNull(issue.deliveryHold), isNotNull(issue.nextDeliveryAt)),
+        ),
       ),
     );
 }

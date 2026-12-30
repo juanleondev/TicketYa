@@ -637,7 +637,7 @@ export const erpDeliverySummarySchema = z.object({
   enabled: z.boolean(),
   pending: z.number().int().nonnegative(),
   review: z.number().int().nonnegative(),
-  /** Those in review, failing, or not confirmed by the ERP after a day. */
+  /** Those in review, failing, or not confirmed by the ERP after almost a day of attempts. */
   attention: z.number().int().nonnegative(),
 });
 export type ErpDeliverySummary = z.infer<typeof erpDeliverySummarySchema>;

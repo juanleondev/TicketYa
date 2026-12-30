@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
+import { adminApi, apiErrorMessage, apiErrorStatus, parseResponse } from "@/lib/api";
 import { EmptyState, ErrorState, LoadingRows, PageHeader } from "./common";
 import { ERP_DELIVERIES_KEY, useErpDeliverySummary } from "./queries";
 
@@ -30,7 +30,7 @@ const VIEWS: Record<ErpDeliveryView, { label: string; help: string; empty: strin
   pending: {
     label: "Por entregar",
     help: "TicketYa las envía solo y vuelve a intentar hasta que el ERP confirme que las recibió.",
-    empty: "El ERP ya tiene todas tus ventas",
+    empty: "No hay ventas por entregar",
   },
   review: {
     label: "Por decidir",
@@ -109,7 +109,11 @@ export function ErpDeliveriesSection() {
       toast.success(send ? `Se está enviando al ERP: ${sales}.` : `No se enviará al ERP: ${sales}.`);
       setConfirming(false);
     },
-    onError: (error) => toast.error(apiErrorMessage(error, "No se pudo guardar tu decisión.")),
+    onError: (error) => {
+      toast.error(apiErrorMessage(error, "No se pudo guardar tu decisión."));
+      // Someone else decided first: trying again would fail too.
+      if (apiErrorStatus(error) === 409) setConfirming(false);
+    },
     onSettled: refresh,
   });
   const confirmSend = (sales: ErpDelivery[]) => {
