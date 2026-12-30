@@ -31,6 +31,7 @@ import { runSync } from "@/lib/pos/sync-engine";
 import { cn } from "@/lib/utils";
 import { CashDaySummaryCard } from "./cash-day-summary";
 import { CashMovementDialog, emptyCashMovementForm, repaymentForm } from "./cash-movement-dialog";
+import { OtherRegisterNotice } from "./other-register-notice";
 import { PinLock } from "./pin-lock";
 import { usePosSession } from "./pos-context";
 import { usePrintCashMovement } from "./print-provider";
@@ -178,6 +179,8 @@ function CashScreen({ bootstrap, seller }: { bootstrap: Bootstrap; seller: Local
           Registrar movimiento
         </Button>
       </div>
+
+      <OtherRegisterNotice className="lg:col-span-2" />
 
       <div className="grid content-start gap-4">
         {summary ? (
