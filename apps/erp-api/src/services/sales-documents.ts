@@ -328,8 +328,23 @@ export function toIssueRequest({
 const balanceOf = ({ amount, paid }: Pick<ReceivableRow, "amount" | "paid">) =>
   toAmount(decimal(amount).minus(decimal(paid)));
 
+/** Payments go to the instalments in order. */
+function nextDueDate({ paid }: Pick<ReceivableRow, "paid">, instalments: InstalmentRow[]): string | null {
+  let upTo = decimal("0");
+  for (const { amount, dueDate } of instalments) {
+    upTo = upTo.plus(decimal(amount));
+    if (upTo.gt(paid)) return dueDate;
+  }
+  return null;
+}
+
 /** What the list and the document share. */
-function toSummary(row: SalesDocumentRow, debt: ReceivableRow, needsReview: boolean): SalesDocumentSummary {
+function toSummary(
+  row: SalesDocumentRow,
+  debt: ReceivableRow,
+  nextDueDate: string | null,
+  needsReview: boolean,
+): SalesDocumentSummary {
   const { id, branchId, type, series, number, status, issueDate, currency, exchangeRate, igvPercentage } = row;
   const { taxed, exempt, unaffected, igv, total } = row;
   const { customerId, customerDocType, customerDocNumber, customerName } = row;
@@ -363,13 +378,19 @@ function toSummary(row: SalesDocumentRow, debt: ReceivableRow, needsReview: bool
     igv,
     total,
     needsReview,
-    payment: { condition: row.paymentCondition, paid: debt.paid, balance: balanceOf(debt), dueDate: debt.dueDate },
+    payment: {
+      condition: row.paymentCondition,
+      paid: debt.paid,
+      balance: balanceOf(debt),
+      dueDate: debt.dueDate,
+      nextDueDate,
+    },
   };
 }
 
 function toResponse({ document, lines, receivable: debt, instalments, payments }: SavedDocument): SalesDocument {
   const needsReview = lines.some((line) => line.productId === null);
-  const summary = toSummary(document, debt, needsReview);
+  const summary = toSummary(document, debt, nextDueDate(debt, instalments), needsReview);
   return {
     ...summary,
     issuer: {
@@ -447,16 +468,20 @@ export async function listSalesDocuments(
     .split(" ")
     .filter(Boolean);
   // As it is now and as it was when it was issued. `strpos`, not `like`: nothing to escape.
-  const customerText = sql`concat_ws(' ', ${party.searchText}, lower(${salesDocument.customerName}), ${salesDocument.customerDocNumber})`;
+  const customerText = sql`concat_ws(' ', ${party.searchText}, regexp_replace(lower(normalize(${salesDocument.customerName}, NFD)), '[\\u0300-\\u036f.''’]', '', 'g'), ${salesDocument.customerDocNumber})`;
   const [, qSeries, qNumber] = query.q?.toUpperCase().match(/^(?:([FB][0-9A-Z]{3})-?)?0*(\d{1,8})?$/) ?? [];
   const numbered = and(
     qSeries ? eq(salesDocument.series, qSeries) : undefined,
     qNumber ? eq(salesDocument.number, Number(qNumber)) : undefined,
   );
+  // A few digits are a number: they would also be inside of many documents of customers.
+  const onlyNumber = /^\d{1,4}$/.test(query.q ?? "");
   const found = query.q
     ? or(
         numbered,
-        words.length > 0 ? and(...words.map((word) => sql`strpos(${customerText}, ${word}) > 0`)) : sql`false`,
+        words.length > 0 && !onlyNumber
+          ? and(...words.map((word) => sql`strpos(${customerText}, ${word}) > 0`))
+          : sql`false`,
       )
     : undefined;
   const is = (value: "true" | "false" | undefined, condition: SQL) =>
@@ -479,6 +504,13 @@ export async function listSalesDocuments(
   const ofDocument = and(eq(receivable.tenantId, salesDocument.tenantId), eq(receivable.documentId, salesDocument.id));
   const ofCustomer = and(eq(party.tenantId, salesDocument.tenantId), eq(party.id, salesDocument.customerId));
   const valid = sql`filter (where ${notInArray(salesDocument.status, [...INVALID_STATUSES])})`;
+  // The same as `nextDueDate`.
+  const nextDue = sql<string | null>`(select min(due_date)::text from (
+    select ${receivableInstalment.dueDate} as due_date,
+      sum(${receivableInstalment.amount}) over (order by ${receivableInstalment.position}) as up_to
+    from ${receivableInstalment}
+    where ${receivableInstalment.tenantId} = ${receivable.tenantId} and ${receivableInstalment.receivableId} = ${receivable.id}
+  ) as instalments where up_to > ${receivable.paid})`;
   const [sums, rows] = await Promise.all([
     db
       .select({
@@ -486,7 +518,7 @@ export async function listSalesDocuments(
         all: sql<number>`count(*)::int`,
         documents: sql<number>`count(*) ${valid}::int`,
         total: sql<string>`coalesce(sum(${salesDocument.total}) ${valid}, 0)::text`,
-        balance: sql<string>`coalesce(sum(${receivable.amount} - ${receivable.paid}) ${valid}, 0)::text`,
+        balance: sql<string>`sum(${receivable.amount} - ${receivable.paid})::text`,
       })
       .from(salesDocument)
       .innerJoin(receivable, ofDocument)
@@ -495,7 +527,7 @@ export async function listSalesDocuments(
       .groupBy(salesDocument.currency)
       .orderBy(salesDocument.currency),
     db
-      .select({ document: salesDocument, receivable, needsReview: freeText })
+      .select({ document: salesDocument, receivable, needsReview: freeText, nextDueDate: nextDue })
       .from(salesDocument)
       .innerJoin(receivable, ofDocument)
       .leftJoin(party, ofCustomer)
@@ -508,14 +540,12 @@ export async function listSalesDocuments(
     page,
     pageSize,
     total: sums.reduce((total, { all }) => total + all, 0),
-    totals: sums
-      .filter(({ documents }) => documents > 0)
-      .map(({ currency, documents, total, balance }) => ({
-        currency,
-        documents,
-        total: toAmount(decimal(total)),
-        balance: toAmount(decimal(balance)),
-      })),
-    documents: rows.map((row) => toSummary(row.document, row.receivable, row.needsReview)),
+    totals: sums.map(({ currency, documents, total, balance }) => ({
+      currency,
+      documents,
+      total: toAmount(decimal(total)),
+      balance: toAmount(decimal(balance)),
+    })),
+    documents: rows.map((row) => toSummary(row.document, row.receivable, row.nextDueDate, row.needsReview)),
   };
 }

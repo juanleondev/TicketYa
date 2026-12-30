@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SalesDocumentSummary, SalesDocumentsResponse } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime, toLimaExcelSerial } from "@ticketya/shared";
 import { PlusIcon } from "lucide-react";
@@ -23,7 +23,7 @@ import { canIssue, DOCUMENT_TYPES } from "@/lib/sales-document";
 import { cn } from "@/lib/utils";
 import { StatusBadge } from "./status-badge";
 import { useIssuing } from "./use-issuing";
-import { nameOfUser, useUserNames } from "./user-names";
+import { nameOfUser, USER_NAMES, useUserNames } from "./user-names";
 
 const PAYMENT_FILTER = { true: "Por cobrar", false: "Pagados" };
 
@@ -89,8 +89,8 @@ const columnsOf = (
       cell: (row) => (
         <>
           {paymentStatus(row)}
-          {!isInvalid(row.status) && Number(row.payment.balance) > 0 ? (
-            <span className="block text-muted-foreground">Vence {formatDate(row.payment.dueDate)}</span>
+          {row.payment.nextDueDate ? (
+            <span className="block text-muted-foreground">Vence {formatDate(row.payment.nextDueDate)}</span>
           ) : null}
         </>
       ),
@@ -147,6 +147,7 @@ export function SalesHome() {
 function SalesList() {
   const { api, company, branches, branch, branchFilter, allBranches } = useWorkspace();
   const users = useUserNames();
+  const queryClient = useQueryClient();
   // With the closed ones, whose documents are still here.
   const places = useQuery({ ...placesQuery(api), enabled: allBranches });
   const columns = useMemo(
@@ -171,6 +172,12 @@ function SalesList() {
     },
     [api, branchFilter],
   );
+  // Those of now: the names may have arrived after the button was drawn.
+  const excelColumns = useCallback(() => {
+    const names = queryClient.getQueryData<typeof users>(USER_NAMES) ?? users;
+    const known = queryClient.getQueryData(placesQuery(api).queryKey)?.branches ?? branches;
+    return columnsOf(names, allBranches ? Object.fromEntries(known.map(({ id, name }) => [id, name])) : null);
+  }, [api, queryClient, users, branches, allBranches]);
   if (!company) {
     return <EmptyState title="Todavía no hay ventas" description="Primero registra tu empresa en Configuración." />;
   }
@@ -195,6 +202,7 @@ function SalesList() {
         issuedBy: { label: "Vendedor", options: users },
       }}
       dates
+      excelColumns={excelColumns}
       exportName={`ventas ${branch?.name ?? "todas las sucursales"}`}
       empty={{ title: "Todavía no hay ventas", description: "Aquí verás las facturas y boletas que emitas." }}
     />

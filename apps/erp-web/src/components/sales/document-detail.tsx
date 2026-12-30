@@ -13,7 +13,7 @@ import { placesQuery } from "@/components/inventory/places";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatMoney, formatQuantity } from "@/lib/amounts";
+import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/amounts";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { documentNumber, isInvalid, isMoving, paymentStatus } from "@/lib/document-status";
@@ -35,8 +35,9 @@ export function DocumentDetail({ id }: { id: string }) {
     queryKey: ["sales-document", id.toLowerCase()],
     queryFn: async () => (await parseResponse(api["sales-documents"][":id"].$get({ param: { id } }))).document,
     enabled: isId,
-    // SUNAT answers a moment after it is issued.
-    refetchInterval: ({ state }) => (state.data && isMoving(state.data.status) ? 10_000 : false),
+    // SUNAT answers a moment after it is issued. Not forever: the database sleeps while nobody asks it.
+    refetchInterval: ({ state }) =>
+      state.data && isMoving(state.data.status) && state.dataUpdateCount < 20 ? 10_000 : false,
   });
   return (
     <>
@@ -208,7 +209,9 @@ function Lines({ document, money }: { document: SalesDocument; money: (amount: s
               {formatQuantity(line.quantity)}
               <span className="block text-muted-foreground">{line.unitName}</span>
             </TableCell>
-            <TableCell className="text-right tabular-nums">{money(line.unitPrice)}</TableCell>
+            <TableCell className="text-right tabular-nums">
+              {formatUnitPrice(line.unitPrice, document.currency)}
+            </TableCell>
             <TableCell className="text-right font-medium tabular-nums">{money(line.total)}</TableCell>
           </TableRow>
         ))}

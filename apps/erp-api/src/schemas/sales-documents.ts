@@ -38,7 +38,7 @@ export const SALES_DOCUMENT_STATUSES = [
   "superseded",
   "voided",
 ] as const;
-/** They have no value for SUNAT: their totals count for nothing. */
+/** They have no value for SUNAT, so they are not sales. What was owed stays owed until something replaces or reverses it. */
 export const INVALID_STATUSES = [
   "rejected",
   "expired",
@@ -188,7 +188,10 @@ export const salesDocumentSchema = z.object({
     paid: z.string(),
     /** What is still owed. */
     balance: z.string(),
+    /** The last day to pay it all. */
     dueDate: limaDateSchema,
+    /** Of the first instalment that is not paid in full. Null when nothing is owed. */
+    nextDueDate: limaDateSchema.nullable(),
     /** Of a credit sale. */
     instalments: z.array(z.object({ amount: z.string(), dueDate: limaDateSchema })),
     payments: z.array(
@@ -257,7 +260,7 @@ export const salesDocumentSummarySchema = salesDocumentSchema
 export type SalesDocumentSummary = z.infer<typeof salesDocumentSummarySchema>;
 export const salesDocumentsResponseSchema = pageInfoSchema.extend({
   documents: z.array(salesDocumentSummarySchema),
-  /** Of every page, by currency. Without those in `INVALID_STATUSES`. */
+  /** Of every page, by currency. `documents` and `total` leave out those in `INVALID_STATUSES`. */
   totals: z.array(
     z.object({ currency: z.enum(CURRENCIES), documents: z.number().int(), total: z.string(), balance: z.string() }),
   ),

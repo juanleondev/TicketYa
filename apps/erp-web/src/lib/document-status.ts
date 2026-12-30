@@ -18,7 +18,7 @@ export const DOCUMENT_STATUSES: Record<DocumentStatus, string> = {
   voided: "Anulado",
 };
 
-/** It has no value for SUNAT, so it does not count in the totals. */
+/** It has no value for SUNAT, so it is not a sale. What is owed stays owed until something replaces or reverses it. */
 export const isInvalid = (status: DocumentStatus) => INVALID_STATUSES.some((invalid) => invalid === status);
 
 /** It changes on its own, so a screen that shows it asks again. */
@@ -32,8 +32,7 @@ export function statusTone(status: DocumentStatus): "good" | "bad" | "waiting" |
   return status === "voided" || status === "cancelled" || status === "superseded" ? "over" : "bad";
 }
 
-export function paymentStatus({ payment, status }: Pick<SalesDocumentSummary, "payment" | "status">): string {
-  if (isInvalid(status)) return "—";
+export function paymentStatus({ payment }: Pick<SalesDocumentSummary, "payment">): string {
   if (Number(payment.balance) === 0) return "Pagado";
   return Number(payment.paid) === 0 ? "Por cobrar" : "Pagado en parte";
 }

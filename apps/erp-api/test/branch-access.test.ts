@@ -42,7 +42,7 @@ const SHARED_BY_THE_COMPANY: Record<string, string> = {
   "sunat-sending": "the pause of the whole business, owners only",
   stores: "owners only",
   units: "product catalog",
-  users: "owners only",
+  users: "everyone reads the names, to say who did something; the rest is for owners only",
   warehouses: "their names are needed to say where there is stock; only the owner changes them",
 };
 
