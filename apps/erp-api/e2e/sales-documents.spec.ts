@@ -588,7 +588,7 @@ test.describe("read", () => {
     expect(all.total).toBe(3);
     const { lines: _lines, issuer: _issuer, payment, ...summary } = third;
     const { instalments: _instalments, payments: _payments, ...debt } = payment;
-    expect(all.documents[0]).toEqual({ ...summary, status: "accepted", payment: debt });
+    expect(all.documents[0]).toEqual({ ...summary, status: "accepted", payment: debt, nextDueDate: debt.dueDate });
     const today = inDays(0);
     const cases: [string, { id: string }[]][] = [
       ["", [third, second, first]],

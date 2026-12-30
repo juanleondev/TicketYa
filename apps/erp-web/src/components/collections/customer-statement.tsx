@@ -89,10 +89,10 @@ function Statement({ customerId }: { customerId: string }) {
   if (status === 404 || (status === 400 && !chosen)) {
     return <EmptyState title="No encontramos este cliente" description="Puede que el enlace esté incompleto." />;
   }
-  // Not only when this period has something: the debt may be older.
-  const register = query.data?.totals.length ? (
+  // By its totals of today: the debt may be older than this period.
+  const register = query.data ? (
     <div className="contents print:hidden">
-      <RegisterPayment customer={query.data.customer} />
+      <RegisterPayment customer={query.data.customer} owes={query.data.totals.length > 0} />
     </div>
   ) : null;
   return (

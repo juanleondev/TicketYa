@@ -62,6 +62,11 @@ test("a payment for two documents, the oldest first, and the owner voids it", as
   await page.getByRole("button", { name: "Anular cobro" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Motivo").fill("Era de otro cliente");
+  await page.route("**/api/v1/collections/**", (route) => route.abort());
+  await dialog.getByRole("button", { name: "Anular cobro" }).click();
+  await expect(page.getByText("No se pudo cargar la información")).toBeAttached();
+  await expect(dialog.getByLabel("Motivo")).toHaveValue("Era de otro cliente");
+  await page.unroute("**/api/v1/collections/**");
   await dialog.getByRole("button", { name: "Anular cobro" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText("Motivo: Era de otro cliente.")).toBeVisible();
@@ -90,6 +95,11 @@ test("a lost answer does not register it twice, and one refused can be corrected
   );
   await send.click();
   await expect(form.getByRole("alert")).toContainText("No hay conexión con el servidor");
+  // Corrected before sending it again: it is still the same payment.
+  await received.fill("41");
+  await send.click();
+  await expect(form.getByRole("alert")).toContainText("Este cobro ya se registró");
+  await received.fill("40");
   await send.click();
   await expect(form).toBeHidden();
   const total = page.getByRole("region", { name: "Soles" }).getByRole("row").last();
@@ -103,7 +113,15 @@ test("a lost answer does not register it twice, and one refused can be corrected
   await again.send.click();
   await expect(again.form.getByRole("alert")).toContainText("F001-1 debe S/ 10.00");
   await again.received.fill("10");
+  // And now for everything: the form stays, because this one was not saved.
+  await collect(id, document.id, "10");
   await again.send.click();
+  await expect(again.form.getByRole("alert")).toContainText("F001-1 ya está pagado.");
+  // Not by its role: what is behind the form is hidden from it.
+  await expect(page.locator('section[aria-label="Soles"] tr').last()).toContainText(/100\.00.*0\.00/);
+  await expect(again.form).toBeVisible();
+  await again.form.getByRole("button", { name: "Cancelar" }).click();
+  await page.getByRole("button", { name: "Salir sin guardar" }).click();
   await expect(again.form).toBeHidden();
   await expect(total).toContainText(/100\.00.*0\.00/);
   await expect(page.getByRole("button", { name: "Registrar cobro" })).toHaveCount(0);
@@ -118,8 +136,9 @@ test("one payment for each currency, and the debt of a closed branch can still b
   await accept(await sell(id, "300", { branchId: north.id }));
   await page.goto(`/collections/debts/${id}`);
   await page.getByLabel("Sucursal", { exact: true }).selectOption({ label: "Todas las sucursales" });
-  await expect(page.getByRole("button", { name: "Registrar cobro" })).toBeDisabled();
-  await expect(page.getByText("Estás viendo todas las sucursales. Elige una para registrar algo.")).toBeVisible();
+  const all = await openForm(page);
+  await expect(all.form.getByLabel("Qué deuda paga").getByRole("option")).toHaveCount(3);
+  await all.form.getByRole("button", { name: "Cancelar" }).click();
   await page.getByLabel("Sucursal", { exact: true }).selectOption({ label: "Centro" });
   await tenant.write("PATCH", `/api/v1/branches/${north.id}`, { active: false });
   await page.reload();

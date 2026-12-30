@@ -46,7 +46,9 @@ function Detail({ id }: { id: string }) {
   if (status === 404 || status === 400) {
     return <EmptyState title="No encontramos este cobro" description="Puede que el enlace esté incompleto." />;
   }
-  if (error) return <ErrorState error={error} onRetry={refetch} />;
+  // With something on the screen it stays, and so does the form to void it.
+  const failure = error ? <ErrorState error={error} onRetry={refetch} /> : null;
+  if (!data && failure) return failure;
   if (!data) return <Skeleton className="h-64 w-full" role="status" aria-label="Cargando" />;
   const { customer, currency, total, method, reference, receivedDate, branchName, documents, voidedAt } = data;
   return (
@@ -69,6 +71,7 @@ function Detail({ id }: { id: string }) {
         }
       />
       <div className="grid gap-4">
+        {failure}
         {voidedAt ? (
           <Notice title={`Anulado el ${formatLimaDateTime(voidedAt)}`}>
             <p>Motivo: {data.voidReason}. Sus comprobantes volvieron a deber este monto.</p>

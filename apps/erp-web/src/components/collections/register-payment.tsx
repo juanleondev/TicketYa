@@ -1,18 +1,19 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { branchScope } from "@ticketya/erp-api/session";
 import { toLimaDateString } from "@ticketya/shared";
 import { HandCoinsIcon, Loader2Icon } from "lucide-react";
 import { useState } from "react";
 import { AmountInput } from "@/components/form/amount-input";
 import { DateInput } from "@/components/form/date-input";
 import { Field, FormDialog, TextField } from "@/components/form/fields";
-import { useSave } from "@/components/form/save-dialog";
+import { newKey, useSave } from "@/components/form/save-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { formatMoney } from "@/lib/amounts";
-import { apiErrorMessage, InputError, parseResponse } from "@/lib/api";
+import { apiErrorMessage, apiErrorStatus, InputError, parseResponse } from "@/lib/api";
 import {
   COLLECTION_METHODS,
   type CollectionMethod,
@@ -28,7 +29,6 @@ import {
 import { formatDate } from "@/lib/dates";
 import { fetchAllRows } from "@/lib/list";
 import { canIssue } from "@/lib/sales-document";
-import { useSaveKey } from "@/lib/save-key";
 import { useDebtPlace } from "./collections-notice";
 
 interface Customer {
@@ -39,7 +39,7 @@ type Accounts = Awaited<ReturnType<ReturnType<typeof useUnpaid>>>;
 
 /** What the customer owes now, by branch and currency. */
 function useUnpaid(customerId: string) {
-  const { api } = useWorkspace();
+  const { api, session } = useWorkspace();
   const { branchFilter } = useDebtPlace();
   return async () => {
     const [documents, { branches }] = await Promise.all([
@@ -54,31 +54,44 @@ function useUnpaid(customerId: string) {
       ),
       parseResponse(api.branches.$get({ query: { includeInactive: "true" } })),
     ]);
-    return unpaidAccounts(documents).map((account) => ({
-      ...account,
-      branchName: branches.find(({ id }) => id === account.branchId)?.name ?? "",
-    }));
+    const { write } = branchScope(session);
+    return unpaidAccounts(documents)
+      .filter(({ branchId }) => write === "all" || write.includes(branchId))
+      .map((account) => ({ ...account, branchName: branches.find(({ id }) => id === account.branchId)?.name ?? "" }));
   };
 }
 
-/** Opens the form with what is owed at that moment. */
-export function RegisterPayment({ customer }: { customer: Customer }) {
-  const { session, readOnly } = useWorkspace();
-  const unpaid = useMutation({ mutationFn: useUnpaid(customer.id) });
+/**
+ * Opens the form with what is owed at that moment. Without debts (`owes`) there is no button, but a form that was
+ * open stays: what it could not save must not look saved.
+ */
+export function RegisterPayment({ customer, owes }: { customer: Customer; owes: boolean }) {
+  const { session, readOnly: reason, allBranches } = useWorkspace();
+  // The form asks which branch, and only here is the debt of a closed one seen.
+  const readOnly = allBranches ? null : reason;
+  const client = useQueryClient();
+  const unpaid = useMutation({
+    mutationFn: useUnpaid(customer.id),
+    // Someone else was paid meanwhile: the screen still shows the debt.
+    onSuccess: (accounts) => (accounts.length ? undefined : client.invalidateQueries({ queryKey: ["list"] })),
+  });
   if (!canIssue(session.roles)) return null;
   const nothing = unpaid.data?.length === 0;
-  const notice = readOnly ?? (unpaid.error ? apiErrorMessage(unpaid.error) : nothing ? "Ya no debe nada." : null);
+  const notice =
+    readOnly ?? (unpaid.error ? apiErrorMessage(unpaid.error) : nothing ? "No debe nada en tus sucursales." : null);
   return (
     <>
-      <Button
-        size="lg"
-        className="h-11 lg:h-9"
-        disabled={readOnly !== null || unpaid.isPending}
-        onClick={() => unpaid.mutate()}
-      >
-        {unpaid.isPending ? <Loader2Icon className="animate-spin" aria-hidden /> : <HandCoinsIcon />} Registrar cobro
-      </Button>
-      {notice ? (
+      {owes ? (
+        <Button
+          size="lg"
+          className="h-11 lg:h-9"
+          disabled={readOnly !== null || unpaid.isPending}
+          onClick={() => unpaid.mutate()}
+        >
+          {unpaid.isPending ? <Loader2Icon className="animate-spin" aria-hidden /> : <HandCoinsIcon />} Registrar cobro
+        </Button>
+      ) : null}
+      {notice && (owes || nothing) ? (
         <p role={readOnly ? undefined : "alert"} className="w-full max-w-xs text-muted-foreground text-xs">
           {notice}
         </p>
@@ -96,10 +109,7 @@ const errorProps = (id: string, error: string | undefined) => ({
   "aria-describedby": error ? `${id}-error` : undefined,
 });
 
-/**
- * `accounts` stays as it was when it opened: if an answer is lost, sending the same again must be the same
- * request, though part of the debt already shows as paid.
- */
+/** `accounts` stays as it was when it opened: after a lost answer, the same can be sent again to get it. */
 function PaymentDialog({
   customer,
   accounts,
@@ -121,11 +131,19 @@ function PaymentDialog({
   const { currency, documents } = account;
   const { errors: found, request } = checkCollection(typed, { customerId: customer.id, currency, documents, today });
   const errors = checked ? found : {};
-  const saveKey = useSaveKey();
+  // One for the whole form: if an answer was lost, sending it again with a correction must not be another payment.
+  const [options] = useState(newKey);
   const save = useSave(async () => {
     setChecked(true);
     if (!request) throw new InputError("Revisa lo que está marcado.");
-    return parseResponse(api.collections.$post({ json: request }, saveKey(request)));
+    try {
+      return await parseResponse(api.collections.$post({ json: request }, options));
+    } catch (error) {
+      if (apiErrorStatus(error) !== 422) throw error;
+      throw new InputError("Este cobro ya se registró con lo que escribiste antes. Cierra esta ventana y revísalo.", {
+        cause: error,
+      });
+    }
   }, onClose);
   const several = new Set(accounts.map(({ branchId }) => branchId)).size > 1;
 
@@ -210,14 +228,14 @@ function PaymentDialog({
         <p className="text-muted-foreground text-xs">Empezamos por el que vence primero. Puedes cambiarlo.</p>
         <ul className="grid divide-y rounded-lg border">
           {documents.map((document) => {
-            const { id, payment } = document;
+            const { id, payment, nextDueDate } = document;
             const error = errors[id];
             return (
               <li key={id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
                 <label htmlFor={id} className="text-sm">
                   <span className="block font-medium">{documentName(document)}</span>
                   <span className="block text-muted-foreground text-xs tabular-nums">
-                    {`Vence el ${formatDate(payment.dueDate)} · Debe ${formatMoney(payment.balance, currency)}`}
+                    {`Vence el ${formatDate(nextDueDate ?? "")} · Debe ${formatMoney(payment.balance, currency)}`}
                   </span>
                 </label>
                 <AmountInput

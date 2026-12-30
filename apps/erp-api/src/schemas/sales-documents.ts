@@ -236,7 +236,11 @@ export type SalesDocumentListQuery = z.infer<typeof salesDocumentListQuerySchema
 /** A row of the list: the document without its lines, issuer or payments. */
 export const salesDocumentSummarySchema = salesDocumentSchema
   .omit({ lines: true, issuer: true, payment: true })
-  .extend({ payment: salesDocumentSchema.shape.payment.omit({ instalments: true, payments: true }) });
+  .extend({
+    payment: salesDocumentSchema.shape.payment.omit({ instalments: true, payments: true }),
+    /** Of the first instalment not paid whole, unlike `payment.dueDate`. Null when nothing is owed. */
+    nextDueDate: limaDateSchema.nullable(),
+  });
 export type SalesDocumentSummary = z.infer<typeof salesDocumentSummarySchema>;
 export const salesDocumentsResponseSchema = pageInfoSchema.extend({ documents: z.array(salesDocumentSummarySchema) });
 export type SalesDocumentsResponse = z.infer<typeof salesDocumentsResponseSchema>;

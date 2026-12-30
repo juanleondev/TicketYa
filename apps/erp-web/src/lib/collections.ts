@@ -95,7 +95,8 @@ export type UnpaidDocument = Pick<
   SalesDocumentSummary,
   "id" | "branchId" | "type" | "series" | "number" | "currency"
 > & {
-  payment: Pick<SalesDocumentSummary["payment"], "balance" | "dueDate">;
+  payment: Pick<SalesDocumentSummary["payment"], "balance">;
+  nextDueDate: string | null;
 };
 
 export const documentName = ({
@@ -110,7 +111,9 @@ export function unpaidAccounts<T extends UnpaidDocument>(documents: readonly T[]
   const accounts = new Map<string, { branchId: string; currency: Currency; documents: T[] }>();
   const sorted = [...documents].sort(
     (a, b) =>
-      a.payment.dueDate.localeCompare(b.payment.dueDate) || a.series.localeCompare(b.series) || a.number - b.number,
+      (a.nextDueDate ?? "").localeCompare(b.nextDueDate ?? "") ||
+      a.series.localeCompare(b.series) ||
+      a.number - b.number,
   );
   for (const document of sorted) {
     const { branchId, currency } = document;
@@ -171,7 +174,8 @@ export function checkCollection(
     else if (decimal(amount).gt("0")) paid.push({ documentId: id, amount });
   }
   const total = parseAmount(received, "amount", currency);
-  if (!total || decimal(total).eq("0")) errors.received = "Escribe cuánto recibiste.";
+  if (!total && received) errors.received = "Escribe un monto válido, como 120.50.";
+  else if (!total || decimal(total).eq("0")) errors.received = "Escribe cuánto recibiste.";
   else if (decimal(total).gt(owedOf(documents))) {
     errors.received = `Es más de lo que debe: ${formatMoney(owedOf(documents), currency)}.`;
   } else if (Object.keys(errors).length === 0 && !decimal(totalOf(amounts, currency)).eq(total)) {

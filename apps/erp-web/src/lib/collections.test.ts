@@ -76,7 +76,8 @@ test("the warehouse does not see debts", () => {
 
 const debt = (id: string, balance: string, dueDate: string, more: Partial<UnpaidDocument> = {}): UnpaidDocument => ({
   ...{ id, branchId: "a", type: "factura", series: "F001", number: Number(id), currency: "PEN" },
-  payment: { balance, dueDate },
+  payment: { balance },
+  nextDueDate: dueDate,
   ...more,
 });
 
@@ -131,6 +132,7 @@ test("sends a payment only when everything adds up", () => {
   expect(errors({ receivedDate: "2026-03-06" })).toEqual(["receivedDate"]);
   expect(errors({ receivedDate: "ayer" })).toEqual(["receivedDate"]);
   expect(errors({ received: "0", amounts: {} })).toEqual(["received"]);
+  expect(check({ received: "120,50", amounts: {} }).errors.received).toContain("válido");
   expect(errors({ received: "500" })).toEqual(["received"]);
   // The two amounts no longer match.
   expect(errors({ received: "119" })).toEqual(["received"]);

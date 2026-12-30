@@ -32,6 +32,7 @@ import {
   isOwed,
   type PaymentRow,
   type ReceivableRow,
+  settled,
 } from "./receivables";
 import { moveStock } from "./stock";
 
@@ -335,7 +336,11 @@ export function toIssueRequest({
 }
 
 /** What the list and the document share. */
-function toSummary(row: SalesDocumentRow, debt: ReceivableRow, needsReview: boolean): SalesDocumentSummary {
+function toSummary(
+  row: SalesDocumentRow,
+  debt: ReceivableRow,
+  needsReview: boolean,
+): Omit<SalesDocumentSummary, "nextDueDate"> {
   const { id, branchId, type, series, number, status, issueDate, currency, exchangeRate, igvPercentage } = row;
   const { taxed, exempt, unaffected, igv, total } = row;
   const { customerId, customerDocType, customerDocNumber, customerName } = row;
@@ -453,6 +458,14 @@ export async function listSalesDocuments(
   const freeText = sql<boolean>`exists (select 1 from ${salesDocumentLine}
     where ${salesDocumentLine.tenantId} = ${salesDocument.tenantId}
       and ${salesDocumentLine.documentId} = ${salesDocument.id} and ${salesDocumentLine.productId} is null)`;
+  // What is paid is taken from the first instalments.
+  const nextDueDate = sql<string | null>`(select min(due.due_date) from (
+    select ${receivableInstalment.dueDate}, sum(${receivableInstalment.amount})
+      over (order by ${receivableInstalment.position}) as until
+    from ${receivableInstalment}
+    where ${receivableInstalment.tenantId} = ${receivable.tenantId}
+      and ${receivableInstalment.receivableId} = ${receivable.id}
+  ) due where due.until > ${settled})`;
   const is = (value: "true" | "false" | undefined, condition: SQL) =>
     value && (value === "true" ? condition : sql`not (${condition})`);
   const where = and(
@@ -472,7 +485,7 @@ export async function listSalesDocuments(
   const [[count], rows] = await Promise.all([
     db.select({ total: sql<number>`count(*)::int` }).from(salesDocument).innerJoin(receivable, ofDocument).where(where),
     db
-      .select({ document: salesDocument, receivable, needsReview: freeText })
+      .select({ document: salesDocument, receivable, needsReview: freeText, nextDueDate })
       .from(salesDocument)
       .innerJoin(receivable, ofDocument)
       .where(where)
@@ -484,6 +497,9 @@ export async function listSalesDocuments(
     page,
     pageSize,
     total: count?.total ?? 0,
-    documents: rows.map((row) => toSummary(row.document, row.receivable, row.needsReview)),
+    documents: rows.map((row) => ({
+      ...toSummary(row.document, row.receivable, row.needsReview),
+      nextDueDate: row.nextDueDate,
+    })),
   };
 }
