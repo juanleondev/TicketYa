@@ -7,6 +7,7 @@ import { requireSession } from "./middleware/session";
 import { auditLogRoutes } from "./routes/audit-log";
 import { authRoutes } from "./routes/auth";
 import { branchRoutes } from "./routes/branches";
+import { collectionRoutes } from "./routes/collections";
 import { companyRoutes } from "./routes/company";
 import { documentSeriesRoutes } from "./routes/document-series";
 import { exchangeRateRoutes } from "./routes/exchange-rates";
@@ -40,6 +41,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/audit-log", auditLogRoutes)
   .route("/v1/branches", branchRoutes)
   .route("/v1/brands", brandRoutes)
+  .route("/v1/collections", collectionRoutes)
   .route("/v1/company", companyRoutes)
   .route("/v1/document-series", documentSeriesRoutes)
   .route("/v1/exchange-rates", exchangeRateRoutes)

@@ -152,8 +152,15 @@
     {
       "idx": 21,
       "version": "7",
-      "when": 1798621833453,
-      "tag": "20261230091033_credit_notes",
+      "when": 1798620892512,
+      "tag": "20261230085452_collections",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798622603082,
+      "tag": "20261230092323_credit_notes",
       "breakpoints": true
     }
   ]
