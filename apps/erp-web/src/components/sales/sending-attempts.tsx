@@ -8,13 +8,16 @@ type Attempt = DocumentSending["attempts"][number];
 export function SendingAttempts({
   label,
   attempts,
+  empty,
   explain,
 }: {
   label: string;
   attempts: Attempt[];
+  /** What to say without any. */
+  empty: string;
   explain: (attempt: Attempt) => { action: string; result: string };
 }) {
-  if (attempts.length === 0) return <p className="text-muted-foreground">Todavía no se envía.</p>;
+  if (attempts.length === 0) return <p className="text-muted-foreground">{empty}</p>;
   return (
     <ol aria-label={label} className="grid gap-3">
       {attempts.map((attempt) => {

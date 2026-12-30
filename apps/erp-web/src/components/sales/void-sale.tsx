@@ -25,23 +25,29 @@ import {
   whyNotVoid,
 } from "@/lib/sales-void";
 import { useSaveKey } from "@/lib/save-key";
+import { creditNotesQuery, isSale } from "./credit-notes";
 import { deliveriesQuery } from "./deliveries";
 import { documentMovementsQuery } from "./document-movements";
 import { FIRST_SEND_MS } from "./document-sending";
 import { SendingAttempts } from "./sending-attempts";
 import { readsSending } from "./use-sending";
 
+/** Why it cannot be voided any more, or null. Undefined while it is not known. */
+function useWhyNot(document: SalesDocument): string | null | undefined {
+  const { api } = useWorkspace();
+  const deliveries = useQuery(deliveriesQuery(api, document.id)).data;
+  const notes = useQuery({ ...creditNotesQuery(api, document.id), enabled: isSale(document) }).data;
+  if (!deliveries || !notes) return undefined;
+  return whyNotVoid(document, { delivered: deliveries.length > 0, notes }, toLimaDateString(new Date()));
+}
+
 /** Asks SUNAT to void a factura or a boleta that the customer never got. Nothing where it cannot be. */
 export function VoidSale({ document }: { document: SalesDocument }) {
   const { api, session } = useWorkspace();
-  const deliveries = useQuery(deliveriesQuery(api, document.id));
+  const whyNot = useWhyNot(document);
   const [open, setOpen] = useState(false);
   const moves = useQuery(documentMovementsQuery(api, document.id));
-  const offered =
-    mayVoid(session, document) &&
-    deliveries.data !== undefined &&
-    moves.data !== undefined &&
-    whyNotVoid(document, deliveries.data.length > 0, toLimaDateString(new Date())) === null;
+  const offered = mayVoid(session, document) && moves.data !== undefined && whyNot === null;
   return (
     <>
       {offered ? (
@@ -59,10 +65,8 @@ export function VoidSale({ document }: { document: SalesDocument }) {
 
 /** Until when it can be voided, or why not, for whoever could do it. */
 export function VoidLimit({ document }: { document: SalesDocument }) {
-  const { api } = useWorkspace();
-  const { data } = useQuery(deliveriesQuery(api, document.id));
-  if (!data) return "—";
-  const reason = whyNotVoid(document, data.length > 0, toLimaDateString(new Date()));
+  const reason = useWhyNot(document);
+  if (reason === undefined) return "—";
   if (!reason) return `Hasta el ${lastDayToVoid(document.issueDate)}`;
   return (
     <>
@@ -211,6 +215,7 @@ export function VoidProgress({ document, asked }: { document: SalesDocument; ask
           <SendingAttempts
             label="Historial de la anulación"
             attempts={query.data.attempts}
+            empty="Todavía no se envía."
             explain={describeVoidAttempt}
           />
         ) : query.isError ? (

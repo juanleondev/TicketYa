@@ -47,13 +47,14 @@ describe("pushSaleNotes", () => {
     expect(events).toEqual({ n: 1 });
   });
 
-  it("rejects a different note reusing the same series and number", async () => {
+  it("keeps apart a different note reusing the same series and number", async () => {
     const { tenantId, buildNote } = await setup();
     await pushSaleNotes(db, tenantId, [buildNote(7)]);
     const duplicate = buildNote(7);
     expect(await pushSaleNotes(db, tenantId, [duplicate])).toEqual({
       accepted: [],
-      rejected: [{ id: duplicate.id, reason: REJECTION.duplicateNumber }],
+      rejected: [],
+      held: [{ id: duplicate.id, discarded: false }],
     });
   });
 

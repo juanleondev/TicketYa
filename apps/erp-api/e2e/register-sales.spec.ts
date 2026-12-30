@@ -88,7 +88,16 @@ async function setUp(config: FullConfig, business: Business) {
   const issue = (id: string, data: object = {}) =>
     owner.erp.post(`/api/v1/register-sales/${id}/document`, { data, headers: { "Idempotency-Key": randomUUID() } });
   const retry = (id: string) => owner.erp.post(`/api/v1/register-sales/${id}/retry`);
+  /** What the owner does in "Ítems sin catálogo". */
+  const linkItem = async (note: string, productId: string | null) => {
+    const [item] = await sql(`SELECT id FROM sale_note_item WHERE sale_note_id = '${note}' AND is_unlisted = 1`);
+    const path = `/api/v1/admin/unlisted-items/${item?.[0]}/reconcile`;
+    expect((await owner.pos.post(path, { data: { productId } })).status()).toBe(200);
+  };
   return {
+    copy,
+    product,
+    linkItem,
     read,
     sales,
     retry,
@@ -160,6 +169,31 @@ test("a sale of a store without a branch is kept, and takes its stock after link
     payments: [{ kind: "cash", amount: "774.80" }],
   });
   expect((await retry(waiting.id)).status()).toBe(409);
+});
+
+test("linking a free-text item takes its stock, and removing the link gives it back", async ({ newBusiness }, {
+  config,
+}) => {
+  const { copy, product, linkItem, read, sales, sell, movements, unconfirmed, actions, link } = await setUp(
+    config,
+    await newBusiness(),
+  );
+  await link();
+  const note = await sell(1);
+  await expect.poll(movements, soon).toEqual(["sale -1.0000 = -1.0000"]);
+  await expect.poll(async () => (await sales("?needsReview=true")).length, soon).toBe(1);
+
+  await linkItem(note, copy);
+  await expect.poll(movements, soon).toEqual(["sale -1.0000 = -2.0000", "sale -1.0000 = -1.0000"]);
+  expect(await sales("?needsReview=true")).toEqual([]);
+  const [sale] = await sales();
+  const [, line] = (await read(`/api/v1/register-sales/${sale.id}`)).sale.items;
+  expect(line).toMatchObject({ description: "Broca", problem: null, productId: product.id });
+
+  await linkItem(note, null);
+  await expect.poll(async () => (await movements())[0], soon).toBe("sale 1.0000 = -1.0000");
+  await expect.poll(unconfirmed, soon).toBe(0);
+  expect((await actions()).filter((action: string) => action === "register_sale.item_linked")).toHaveLength(2);
 });
 
 test("a sale too big for the queue arrives whole", async ({ newBusiness }, { config }) => {

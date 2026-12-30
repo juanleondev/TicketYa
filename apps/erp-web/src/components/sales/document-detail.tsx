@@ -11,6 +11,7 @@ import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { Section } from "@/components/form/fields";
 import { placesQuery } from "@/components/inventory/places";
 import { useWorkspace } from "@/components/shell/workspace";
+import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/amounts";
@@ -20,8 +21,10 @@ import { documentNumber, isInvalid, isMoving, paymentStatus } from "@/lib/docume
 import { DOC_TYPES } from "@/lib/parties";
 import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
-import { mayVoid } from "@/lib/sales-void";
+import { hasOpenVoid, mayVoid } from "@/lib/sales-void";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
+import { cn } from "@/lib/utils";
+import { CreditNotes, canCredit, isCreditable, isSale, useAnswered } from "./credit-notes";
 import { FirstDelivery } from "./deliveries";
 import { documentMovementsQuery } from "./document-movements";
 import { DocumentSending } from "./document-sending";
@@ -76,6 +79,8 @@ function Detail({ document }: { document: SalesDocument }) {
   const users = useUserNames();
   const places = useQuery(placesQuery(api));
   const { customer, currency, credits, payment } = document;
+  // Until then a credit note has moved no stock.
+  useAnswered(credits && isMoving(document.status) ? 1 : 0);
   const money = (amount: string) => formatMoney(amount, currency);
   return (
     <>
@@ -85,6 +90,14 @@ function Detail({ document }: { document: SalesDocument }) {
         actions={
           <>
             <StatusBadge status={document.status} />
+            {isCreditable(document) && !hasOpenVoid(document) && canCredit(session.roles) ? (
+              <Link
+                href={`/sales/${document.id}/credit-note`}
+                className={cn(buttonVariants({ variant: "outline", size: "lg", className: "h-11 lg:h-9" }))}
+              >
+                Nota de crédito
+              </Link>
+            ) : null}
             <PrintDocument document={document} />
             <VoidSale document={document} />
           </>
@@ -99,6 +112,7 @@ function Detail({ document }: { document: SalesDocument }) {
             // Another request starts again: nothing of the one before.
             <VoidProgress key={document.void.requestedAt} document={document} asked={document.void} />
           ) : null}
+          {isSale(document) ? <CreditNotes document={document} /> : null}
           <DocumentSending document={document} />
           <StockMoves document={document} />
         </div>

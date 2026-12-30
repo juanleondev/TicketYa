@@ -3,6 +3,7 @@ import { branchScope, type Session } from "@ticketya/erp-api/session";
 import { canVoidOn, VOID_DAYS } from "@ticketya/erp-api/voiding";
 import { formatMoney } from "./amounts";
 import { formatDate } from "./dates";
+import { isInvalid } from "./document-status";
 import type { Sending } from "./sunat-attention";
 
 type VoidStatus = SalesVoid["status"];
@@ -27,12 +28,16 @@ export function mayVoid(session: Session, document: SalesDocument): boolean {
   );
 }
 
-type Sale = Pick<SalesDocument, "issueDate" | "payment">;
-
 /** Why it can only be credited. Null while it can be voided. */
-export function whyNotVoid({ issueDate, payment }: Sale, delivered: boolean, today: string): string | null {
+export function whyNotVoid(
+  { issueDate }: Pick<SalesDocument, "issueDate">,
+  /** Whether the customer got it, and its credit notes. */
+  { delivered, notes }: { delivered: boolean; notes: Pick<SalesDocument, "status">[] },
+  today: string,
+): string | null {
   if (delivered) return "Ya se imprimió para el cliente";
-  if (payment && (Number(payment.credited) > 0 || Number(payment.toReturn) > 0)) return "Tiene una nota de crédito";
+  // Also those that SUNAT has not answered yet.
+  if (notes.some(({ status }) => !isInvalid(status))) return "Tiene una nota de crédito";
   return canVoidOn(today, issueDate) ? null : `Ya pasaron ${VOID_DAYS} días`;
 }
 
@@ -73,7 +78,7 @@ export function describeVoid(status: VoidStatus, sending: Sending | undefined): 
   }
   if (status === "late") {
     return {
-      title: "La anulación no llegó a SUNAT dentro del plazo",
+      title: "No se anuló",
       help: `${STILL_VALID} Puedes emitir una nota de crédito.`,
     };
   }

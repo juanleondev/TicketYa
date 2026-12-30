@@ -75,5 +75,9 @@ describe("describeAttempt", () => {
   it("in a conflict, what SUNAT accepted is not this document", () => {
     const { result } = describeAttempt({ kind: "lookup", outcome: "accepted" }, "conflict");
     expect(result).toBe("SUNAT tiene otro comprobante con este número");
+    // Nor once it was replaced, but there a rejection may be its own.
+    const replaced = (outcome: string) => describeAttempt({ kind: "lookup", outcome }, "superseded").result;
+    expect(replaced("accepted")).toBe("SUNAT tiene otro comprobante con este número");
+    expect(replaced("rejected")).toBe("SUNAT lo tiene rechazado");
   });
 });

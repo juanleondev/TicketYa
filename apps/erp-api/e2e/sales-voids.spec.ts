@@ -106,6 +106,7 @@ for (const type of ["factura", "boleta"]) {
     // It is over: neither again, nor a credit note.
     expect((await ask(owner, id)).status()).toBe(409);
     expect((await send(owner, `sales-documents/${id}/credit-notes`, NOTE)).status()).toBe(409);
+    expect((await owner.get(`${PATH}/${id}/creditable`)).status()).toBe(409);
     expect((await owner.post(`${PATH}/${id}/void/sending/retry`)).status()).toBe(409);
   });
 }

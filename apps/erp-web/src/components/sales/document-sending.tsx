@@ -90,6 +90,7 @@ function History({ document, sending, mayRetry }: { document: SalesDocument; sen
       <SendingAttempts
         label="Historial de envíos"
         attempts={attempts}
+        empty={isUnsettled(status) ? "Todavía no se envía." : "No se envió a SUNAT."}
         explain={(attempt) => describeAttempt(attempt, status)}
       />
       <div className="flex flex-wrap items-start gap-2">

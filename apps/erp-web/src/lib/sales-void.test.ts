@@ -14,7 +14,6 @@ const sale = (more: object = {}) =>
   ({
     issueDate: "2026-12-20",
     currency: "PEN",
-    lines: [],
     guides: [],
     payment,
     ...more,
@@ -22,12 +21,14 @@ const sale = (more: object = {}) =>
 
 describe("whyNotVoid", () => {
   it("lets it until the last day, unless the customer has it or it was credited", () => {
-    expect(whyNotVoid(sale(), false, "2026-12-27")).toBeNull();
+    const why = (today: string, more: Partial<Parameters<typeof whyNotVoid>[1]> = {}) =>
+      whyNotVoid(sale(), { delivered: false, notes: [], ...more }, today);
+    expect(why("2026-12-27")).toBeNull();
     expect(lastDayToVoid("2026-12-27")).toBe("03/01/2027");
-    expect(whyNotVoid(sale(), false, "2026-12-28")).toBe("Ya pasaron 7 días");
-    expect(whyNotVoid(sale(), true, "2026-12-20")).toBe("Ya se imprimió para el cliente");
-    const credited = sale({ payment: { ...payment, credited: "10.00" } });
-    expect(whyNotVoid(credited, false, "2026-12-20")).toBe("Tiene una nota de crédito");
+    expect(why("2026-12-28")).toBe("Ya pasaron 7 días");
+    expect(why("2026-12-20", { delivered: true })).toBe("Ya se imprimió para el cliente");
+    expect(why("2026-12-20", { notes: [{ status: "pending" }] })).toBe("Tiene una nota de crédito");
+    expect(why("2026-12-20", { notes: [{ status: "rejected" }] })).toBeNull();
   });
 });
 

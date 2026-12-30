@@ -59,6 +59,7 @@ test("asks to void a factura, and follows it until SUNAT does it", async ({ page
   await expect(progress(page)).toContainText("Motivo: Error en el RUC");
   await expect(ask(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Imprimir/ })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Nota de crédito" })).toHaveCount(0);
   await expect(page.getByText("Aceptado", { exact: true })).toBeVisible();
   await expect(history(page)).toContainText("SUNAT la recibió y la está revisando", SENT);
   await goOn(page).click();
@@ -135,6 +136,14 @@ test("not when the customer has it, after the last day, or for who may not", asy
   await accept(old);
   await page.goto(`/sales/${old.id}`);
   await expect(main(page)).toContainText("Ya pasaron 7 días");
+  await expect(ask(page)).toHaveCount(0);
+
+  const credited = await accepted();
+  await tenant.write("POST", `/api/v1/sales-documents/${credited}/credit-notes`, {
+    ...{ reasonCode: "06", reason: "Devolvió todo", returnsGoods: true },
+  });
+  await page.goto(`/sales/${credited}`);
+  await expect(main(page)).toContainText("Tiene una nota de crédito");
   await expect(ask(page)).toHaveCount(0);
 
   const asked = await accepted();

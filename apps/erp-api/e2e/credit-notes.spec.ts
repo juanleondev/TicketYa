@@ -230,6 +230,48 @@ test("credits a part, until nothing is left", async ({ newClient }) => {
   expect(await notesOf(id)).toHaveLength(4);
 });
 
+test("what a new note could take, and the stock it would change", async ({ request, newClient }) => {
+  const { tenantId, owner, nail, issue, accepted } = await setUp(newClient, {
+    creditLimit: "1000",
+    paymentTermDays: 30,
+  });
+  const read = async (id: string, client = owner) => client.get(`${PATH}/${id}/creditable`);
+  const { id } = await accepted({ payment: { condition: "credit" } });
+  const { movements } = await (await owner.get(`/api/v1/stock/movements?productId=${nail.id}`)).json();
+  const { warehouseId } = movements[0];
+  expect(await (await read(id)).json()).toEqual({
+    untouched: true,
+    pending: "0.00",
+    lines: [
+      { position: 1, quantity: "3.0000", total: "30.00", stock: { warehouseId, quantity: "-3.0000" } },
+      { position: 2, quantity: "1.0000", total: "50.00", stock: null },
+    ],
+  });
+
+  const waiting = await created(credit(owner, id, { ...SOME, lines: [{ position: 1, quantity: "2" }] }));
+  // Nothing came back yet, but it can no longer be taken.
+  await answer(waiting.id, "processing");
+  const after = { untouched: false, lines: [{ quantity: "1.0000", total: "10.00" }, { quantity: "1.0000" }] };
+  expect(await (await read(id)).json()).toMatchObject({ ...after, pending: "20.00" });
+  await answer(waiting.id, "rejected");
+  expect(await (await read(id)).json()).toMatchObject({ untouched: true, pending: "0.00" });
+
+  const waitingSale = await issue();
+  await answer(waitingSale.id, "processing");
+  expect(await errorOf(await read(waitingSale.id))).toEqual([
+    409,
+    "Solo puedes emitir una nota de crédito de un comprobante que SUNAT aceptó.",
+  ]);
+  expect(await errorOf(await read(waiting.id))).toEqual([409, "Una nota de crédito no se puede acreditar."]);
+  expect(await errorOf(await read(UNKNOWN))).toEqual([404, "Comprobante no encontrado."]);
+  expect((await read("x")).status()).toBe(400);
+  expect((await read(id, request)).status()).toBe(401);
+  for (const role of ["sales", "warehouse", "accountant"] as const) {
+    expect((await read(id, await newClient(tenantId, role))).status(), role).toBe(403);
+  }
+  expect((await read(id, await newClient(newTenantId(), "owner"))).status()).toBe(404);
+});
+
 test("a boleta has its own series, and no discounts after the sale", async ({ newClient }) => {
   const { owner, accepted } = await setUp(newClient);
   const { id } = await accepted({ type: "boleta", customerId: null });
