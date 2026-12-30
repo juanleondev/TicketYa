@@ -1,4 +1,5 @@
 import type { SalesDocument } from "@ticketya/erp-api/schemas/sales-documents";
+import { toLimaDateString } from "@ticketya/shared";
 import { type DocumentStatus, documentNumber, isMoving } from "./document-status";
 
 type Type = SalesDocument["type"];
@@ -43,5 +44,9 @@ export const qrText = (document: SalesDocument, hash: string) =>
 export const fileName = (document: SalesDocument) =>
   `${document.issuer.ruc}-${TYPE_CODES[document.type]}-${documentNumber(document)}`;
 
-/** Nobody should be given one that is not valid, or that SUNAT may never take as it is. */
-export const isPrintable = (status: DocumentStatus) => status === "accepted" || isMoving(status);
+/**
+ * Nobody should be given one that is not valid, or that SUNAT may never take. `lastDay`: the last one on which SUNAT takes
+ * it, when it is known.
+ */
+export const isPrintable = (status: DocumentStatus, lastDay?: string, today = toLimaDateString(new Date())) =>
+  status === "accepted" || (isMoving(status) && (!lastDay || lastDay >= today));

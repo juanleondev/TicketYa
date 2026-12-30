@@ -13,7 +13,7 @@ import { documentNumber } from "@/lib/document-status";
 import { fileName, isPrintable } from "@/lib/printed-document";
 import { type Paper, PrintedDocument } from "./printed-document";
 import { readsSending, useSending } from "./use-sending";
-import { nameOfUser, useUserNames } from "./user-names";
+import { useUserNames } from "./user-names";
 
 /** Prints a document, or saves it as a PDF from the same dialog of the browser. */
 export function PrintDocument({ document }: { document: SalesDocument }) {
@@ -24,7 +24,7 @@ export function PrintDocument({ document }: { document: SalesDocument }) {
   const sending = useSending(document);
   const [paper, setPaper] = useState<Paper | null>(null);
 
-  if (!readsSending(session.roles) || !isPrintable(document.status)) return null;
+  if (!readsSending(session.roles) || !isPrintable(document.status, sending.data?.lastDay)) return null;
   // Without the digest of its signature, the paper would lack what SUNAT requires.
   const hash = sending.data?.hash;
   if (!hash) {
@@ -55,7 +55,7 @@ export function PrintDocument({ document }: { document: SalesDocument }) {
             paper={paper}
             logo={logo.data}
             phone={places.data?.branches.find(({ id }) => id === document.branchId)?.phone}
-            seller={document.issuedBy ? nameOfUser(users, document.issuedBy) : null}
+            seller={(document.issuedBy && users[document.issuedBy]) || null}
           />
         </PrintJob>
       ) : null}
@@ -68,7 +68,11 @@ const a4 = (number: string) =>
   `@page { size: A4; margin: 12mm; @bottom-right { content: "${number} · Página " counter(page) " de " counter(pages); font: 8pt sans-serif } }`;
 const PX_PER_MM = 96 / 25.4;
 
-/** Puts it alone on the paper (`.print-job` in globals.css), opens the dialog, and goes away once it closes. */
+/**
+ * Puts it alone on the paper (`.print-job` in globals.css) and opens the dialog. It goes away when they touch the page
+ * again, not on `afterprint`: iPads fire that with the dialog still open, and draw the page again for the paper. Some
+ * browsers never fire it.
+ */
 function PrintJob({
   name,
   number,
@@ -103,14 +107,18 @@ function PrintJob({
       window.document.head.appendChild(page);
       title = window.document.title;
       window.document.title = name;
-      // Not after `print()`: on Android it returns before the paper is ready.
-      window.addEventListener("afterprint", finish);
-      window.print();
+      try {
+        window.print();
+      } finally {
+        window.addEventListener("pointerdown", finish, true);
+        window.addEventListener("keydown", finish, true);
+      }
     };
     print();
     return () => {
       cancelled = true;
-      window.removeEventListener("afterprint", finish);
+      window.removeEventListener("pointerdown", finish, true);
+      window.removeEventListener("keydown", finish, true);
       page.remove();
       if (title !== null) window.document.title = title;
     };

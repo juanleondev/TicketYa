@@ -226,13 +226,19 @@ test("printed in A4 and in 80 mm, alone on the paper and only while it is worth 
   await expect(paper.locator("svg")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1 })).toBeHidden();
 
+  // It stays while the dialog may still need it, and goes away with the next touch.
   await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect(paper).toHaveCount(1);
+  await page.keyboard.press("Escape");
   await expect(paper).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page).not.toHaveTitle(/B001-1/);
   await page.emulateMedia({ media: null });
   await page.getByRole("button", { name: "Imprimir en 80 mm" }).click();
   await expect(printed).toHaveAttribute("data-printed", /size: 80mm \d{3}mm; margin: 0/);
+  await page.evaluate(() => document.body.removeAttribute("data-printed"));
+  await page.getByRole("button", { name: "Imprimir en 80 mm" }).click();
+  await expect(printed).toHaveAttribute("data-printed", /size: 80mm/);
 
   await page.goto(`/sales/${await issueFor(tenant, "rejected")}`);
   await expect(page.getByText("No es válido y su número")).toBeVisible({ timeout: 20_000 });

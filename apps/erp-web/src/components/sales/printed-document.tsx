@@ -6,7 +6,7 @@ import { QrCode } from "@/components/qr-code";
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/amounts";
 import { formatDate } from "@/lib/dates";
 import { documentNumber } from "@/lib/document-status";
-import { DOC_TYPES } from "@/lib/parties";
+import { DOC_TYPES, formatAddress } from "@/lib/parties";
 import { CONDITIONS } from "@/lib/payment";
 import { PRINTED_TYPES, qrText } from "@/lib/printed-document";
 
@@ -56,8 +56,8 @@ function Sheet(props: Props) {
         <tbody>
           {document.lines.map((line) => (
             <tr key={line.position} className="break-inside-avoid border-neutral-300 border-b align-top tabular-nums">
-              <td className="min-w-[20mm] break-words py-1.5 pr-3">{line.code ?? "—"}</td>
-              <td className="w-full break-words py-1.5 pr-3">{line.description}</td>
+              <td className="min-w-[20mm] wrap-anywhere py-1.5 pr-3">{line.code ?? "—"}</td>
+              <td className="w-full wrap-anywhere py-1.5 pr-3">{line.description}</td>
               <td className="py-1.5 pr-3 text-right">{formatQuantity(line.quantity)}</td>
               <td className="whitespace-nowrap py-1.5 pr-3">{line.unitName}</td>
               <td className="whitespace-nowrap py-1.5 pr-3 text-right">{formatUnitPrice(line.unitPrice, currency)}</td>
@@ -100,8 +100,8 @@ function Ticket(props: Props) {
       <Rule />
       <ul className="grid gap-1 tabular-nums">
         {document.lines.map((line) => (
-          <li key={line.position}>
-            <p className="break-words">{line.description}</p>
+          <li key={line.position} className="min-w-0">
+            <p className="wrap-anywhere">{line.description}</p>
             <p className="flex justify-between gap-2">
               <span>
                 {formatQuantity(line.quantity)} {line.unitName} × {formatUnitPrice(line.unitPrice, currency)}
@@ -131,14 +131,17 @@ const Logo = ({ src, className }: { src?: string; className: string }) =>
   // biome-ignore lint/performance/noImgElement: a data URL, there is nothing to optimize.
   src ? <img src={src} alt="" className={`object-contain ${className}`} /> : null;
 
-const Issuer = ({ document: { issuer }, phone, withRuc = false }: Props & { withRuc?: boolean }) => (
-  <div className="min-w-0 break-words">
-    <p className="font-bold text-[1.2em]">{issuer.name}</p>
-    {withRuc ? <p className="tabular-nums">RUC {issuer.ruc}</p> : null}
-    {issuer.address ? <p>{issuer.address}</p> : null}
-    {phone ? <p>Tel. {phone}</p> : null}
-  </div>
-);
+function Issuer({ document: { issuer }, phone, withRuc = false }: Props & { withRuc?: boolean }) {
+  const address = formatAddress(issuer);
+  return (
+    <div className="min-w-0 wrap-anywhere">
+      <p className="font-bold text-[1.2em]">{issuer.name}</p>
+      {withRuc ? <p className="tabular-nums">RUC {issuer.ruc}</p> : null}
+      {address ? <p>{address}</p> : null}
+      {phone ? <p>Tel. {phone}</p> : null}
+    </div>
+  );
+}
 
 const Title = ({ document }: { document: SalesDocument }) => (
   <>
@@ -153,7 +156,7 @@ const Facts = ({ rows, className }: { rows: Fact[]; className: string }) => (
     {rows.map(([label, value]) => (
       <Fragment key={label}>
         <dt className="font-semibold">{label}</dt>
-        <dd className="min-w-0 break-words">{value}</dd>
+        <dd className="min-w-0 wrap-anywhere">{value}</dd>
       </Fragment>
     ))}
   </dl>

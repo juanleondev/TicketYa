@@ -30,4 +30,7 @@ test("only what may be given to a customer is printed", () => {
     expect(isPrintable(status)).toBe(true);
   for (const status of ["rejected", "needs_fix", "conflict", "voided", "expired", "cancelled", "superseded"] as const)
     expect(isPrintable(status)).toBe(false);
+  expect(isPrintable("pending", "2026-12-30", "2026-12-30")).toBe(true);
+  expect(isPrintable("pending", "2026-12-29", "2026-12-30")).toBe(false);
+  expect(isPrintable("accepted", "2026-12-29", "2026-12-30")).toBe(true);
 });
