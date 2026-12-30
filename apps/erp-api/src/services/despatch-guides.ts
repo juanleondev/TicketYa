@@ -265,7 +265,7 @@ function addressOf(issuer: typeof company.$inferSelect, place: Branch) {
 export async function saveTransferGuide(
   w: Write,
   transfer: typeof stockTransfer.$inferSelect,
-  lines: { productId: string; quantity: string }[],
+  lines: { productId: string; productName: string; quantity: string }[],
   input: TransferGuideRequest,
 ): Promise<DespatchGuide> {
   const { tx, tenantId } = w;
@@ -294,10 +294,10 @@ export async function saveTransferGuide(
     transfer,
     destination,
     movesStock: false,
-    lines: lines.map(({ productId, quantity }) => {
+    lines: lines.map(({ productId, productName, quantity }) => {
       const row = products.get(productId);
       if (!row) throw new Error("A product was not held");
-      return copyOf(row, quantity);
+      return copyOf(row, quantity, productName);
     }),
   });
   return toResponse(saved);
@@ -320,7 +320,8 @@ const standingGuidesOf = ({ tx, tenantId }: Write, transferId: string) =>
 /** When its transfer is cancelled. One that SUNAT may have has to be voided there first. */
 export async function cancelGuideOf(w: Write, transferId: string): Promise<void> {
   for (const guide of await standingGuidesOf(w, transferId)) {
-    if (guide.status !== "pending" || guide.sendTries > 0) {
+    // The sending leaves it in these two only when SUNAT cannot have it.
+    if (guide.status !== "pending" && guide.status !== "needs_fix") {
       fail(409, `SUNAT puede tener la guía ${guide.series}-${guide.number} de este traslado. Anúlala primero.`);
     }
     await w.tx

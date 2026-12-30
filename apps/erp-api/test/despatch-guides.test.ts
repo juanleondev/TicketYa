@@ -225,13 +225,16 @@ describe("of a transfer", () => {
 
   it("is not cancelled while SUNAT may have its guide", async () => {
     const { as, transfer, row } = await onTheRoad();
-    for (const state of [{ status: "unknown" }, { status: "accepted" }, { status: "pending", sendTries: 1 }] as const) {
+    for (const state of [{ status: "unknown" }, { status: "accepted" }] as const) {
       await db.update(despatchGuide).set(state).where(row);
       await expect(as((w) => cancelTransfer(w, transfer.id, { reason: "No salió" }))).rejects.toMatchObject({
         status: 409,
         message: "SUNAT puede tener la guía T001-1 de este traslado. Anúlala primero.",
       });
     }
+    // It was never reported.
+    await db.update(despatchGuide).set({ status: "needs_fix", sendTries: 1 }).where(row);
+    await as((w) => cancelTransfer(w, transfer.id, { reason: "No salió" }));
   });
 
   it("gets another guide when SUNAT refused the first one", async () => {
