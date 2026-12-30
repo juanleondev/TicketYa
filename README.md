@@ -6,20 +6,22 @@ exported to Excel and, eventually, sent to the customer's ERP.
 
 See [docs/STACK.md](docs/STACK.md) for the architecture and decisions.
 The MVP endpoint contract and code ownership live in
-[docs/mvp-contract.md](docs/mvp-contract.md).
+[docs/mvp-contract.md](docs/mvp-contract.md). The ERP that connects to it is
+described in [docs/ERP.md](docs/ERP.md).
 
 ## Repository layout
 
-| Path              | What it is                                                                                                                           |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `apps/web`        | Next.js app (admin panel + POS PWA) deployed to Workers with OpenNext. Proxies `/api/*` to the API Worker through a service binding. |
-| `apps/api`        | Hono API Worker: Better Auth, admin and POS routes, connector ingest, Queue consumer, Cron Triggers and Excel exports.               |
-| `apps/agent`      | Store-side agent that reads an on-premise SQL Server and pushes catalog changes. Compiled to a Windows `.exe` with Bun.              |
-| `packages/db`     | Drizzle schema for D1 and SQL migrations (including the FTS5 product index).                                                         |
-| `packages/shared` | Zod schemas, money helpers (integer céntimos), PIN hashing, IDs and the sync protocol.                                               |
-| `packages/search` | Text normalization shared by local (browser) and server search.                                                                      |
-| `packages/erp-db` | Postgres schema, migrations and seed of the ERP. See [its README](packages/erp-db/README.md).                                        |
-| `packages/config` | Shared `tsconfig` bases.                                                                                                             |
+| Path                 | What it is                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/web`           | Next.js app (admin panel + POS PWA) deployed to Workers with OpenNext. Proxies `/api/*` to the API Worker through a service binding. |
+| `apps/api`           | Hono API Worker: Better Auth, admin and POS routes, connector ingest, Queue consumer, Cron Triggers and Excel exports.               |
+| `apps/agent`         | Store-side agent that reads an on-premise SQL Server and pushes catalog changes. Compiled to a Windows `.exe` with Bun.              |
+| `packages/db`        | Drizzle schema for D1 and SQL migrations (including the FTS5 product index).                                                         |
+| `packages/shared`    | Zod schemas, money helpers (integer céntimos), PIN hashing, IDs and the sync protocol.                                               |
+| `packages/search`    | Text normalization shared by local (browser) and server search.                                                                      |
+| `packages/contracts` | Versioned messages between TicketYa and the ERP, with samples for the tests of both.                                                 |
+| `packages/erp-db`    | Postgres schema, migrations and seed of the ERP. See [its README](packages/erp-db/README.md).                                        |
+| `packages/config`    | Shared `tsconfig` bases.                                                                                                             |
 
 > **Next.js is pinned to `~16.4.6`.** Next 16.5 adds a dynamic `require()` of
 > `functions-config-manifest.json` that `@opennextjs/cloudflare` 1.20 does not
