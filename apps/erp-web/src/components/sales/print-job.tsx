@@ -1,9 +1,6 @@
-"use client";
-
 import { type ReactNode, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-
-export type Paper = "a4" | "80mm";
+import type { Paper } from "./printed-document";
 
 /** Loose sheets say which document they belong to. */
 const a4 = (number: string) =>

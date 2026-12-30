@@ -6,7 +6,6 @@ import { PrinterIcon, ReceiptTextIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { logoQuery } from "@/components/company-logo";
 import { placesQuery } from "@/components/inventory/places";
-import { type Paper, PrintJob } from "@/components/printing/print-job";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { apiErrorMessage, parseResponse } from "@/lib/api";
@@ -14,7 +13,8 @@ import { documentNumber } from "@/lib/document-status";
 import { fileName, isPrintable } from "@/lib/printed-document";
 import { hasOpenVoid } from "@/lib/sales-void";
 import { deliveriesQuery } from "./deliveries";
-import { PrintedDocument } from "./printed-document";
+import { PrintJob } from "./print-job";
+import { type Paper, PrintedDocument } from "./printed-document";
 import { readsSending, useSending } from "./use-sending";
 import { useUserNames } from "./user-names";
 

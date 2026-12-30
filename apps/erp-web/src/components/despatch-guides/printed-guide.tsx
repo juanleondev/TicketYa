@@ -1,8 +1,8 @@
 import type { DespatchGuide } from "@ticketya/erp-api/schemas/despatch-guides";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { type Fact, Facts, Issuer, Logo, Rule } from "@/components/printing/parts";
-import type { Paper } from "@/components/printing/print-job";
 import { QrCode } from "@/components/qr-code";
+import type { Paper } from "@/components/sales/printed-document";
 import { formatQuantity } from "@/lib/amounts";
 import { formatDate } from "@/lib/dates";
 import { documentNumber } from "@/lib/document-status";

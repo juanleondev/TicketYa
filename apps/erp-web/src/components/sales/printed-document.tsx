@@ -1,8 +1,7 @@
 import { amountInWords } from "@ticketya/erp-api/amount-in-words";
-import type { SalesDocument } from "@ticketya/erp-api/schemas/sales-documents";
+import type { PrintableDocument } from "@ticketya/erp-api/schemas/document-links";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { type Fact, Facts, Issuer, Logo, Rule } from "@/components/printing/parts";
-import type { Paper } from "@/components/printing/print-job";
 import { QrCode } from "@/components/qr-code";
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/amounts";
 import { formatDate } from "@/lib/dates";
@@ -11,8 +10,9 @@ import { DOC_TYPES } from "@/lib/parties";
 import { CONDITIONS } from "@/lib/payment";
 import { PRINTED_TYPES, qrText } from "@/lib/printed-document";
 
+export type Paper = "a4" | "80mm";
 interface Props {
-  document: SalesDocument;
+  document: PrintableDocument;
   /** Digest of the signature of the file that SUNAT has. */
   hash: string;
   logo?: string;
@@ -125,7 +125,7 @@ function Ticket(props: Props) {
   );
 }
 
-const Title = ({ document }: { document: SalesDocument }) => (
+const Title = ({ document }: { document: PrintableDocument }) => (
   <>
     <p className="my-1 font-bold text-[1.15em] uppercase">{PRINTED_TYPES[document.type]}</p>
     <p className="font-bold text-[1.15em] tabular-nums">{documentNumber(document)}</p>
@@ -148,7 +148,7 @@ function factsOf({ document, seller }: Props): Fact[] {
   ];
 }
 
-function Totals({ document, className = "" }: { document: SalesDocument; className?: string }) {
+function Totals({ document, className = "" }: { document: PrintableDocument; className?: string }) {
   const rows: Fact[] = [
     ["Gravado", document.taxed],
     ["Exonerado", document.exempt],
@@ -173,9 +173,11 @@ function Totals({ document, className = "" }: { document: SalesDocument; classNa
   );
 }
 
-const Words = ({ document }: { document: SalesDocument }) => <p>{amountInWords(document.total, document.currency)}</p>;
+const Words = ({ document }: { document: PrintableDocument }) => (
+  <p>{amountInWords(document.total, document.currency)}</p>
+);
 
-function Instalments({ document: { payment, currency } }: { document: SalesDocument }) {
+function Instalments({ document: { payment, currency } }: { document: PrintableDocument }) {
   if (!payment || payment.instalments.length === 0) return null;
   return (
     <div className="mt-2 tabular-nums">

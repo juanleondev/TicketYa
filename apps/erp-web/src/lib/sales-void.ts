@@ -35,7 +35,7 @@ export function whyNotVoid(
   { delivered, notes }: { delivered: boolean; notes: Pick<SalesDocument, "status">[] },
   today: string,
 ): string | null {
-  if (delivered) return "Ya se imprimió para el cliente";
+  if (delivered) return "Ya se entregó al cliente";
   // Also those that SUNAT has not answered yet.
   if (notes.some(({ status }) => !isInvalid(status))) return "Tiene una nota de crédito";
   return canVoidOn(today, issueDate) ? null : `Ya pasaron ${VOID_DAYS} días`;

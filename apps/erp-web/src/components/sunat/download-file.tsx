@@ -3,7 +3,7 @@ import type { ClientResponse } from "hono/client";
 import { DownloadIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiErrorMessage, parseResponse } from "@/lib/api";
-import { saveFile } from "@/lib/files";
+import { saveResponse } from "@/lib/files";
 
 /** Saves a file that the API gives, with the name it says. */
 export function DownloadFile({
@@ -21,10 +21,7 @@ export function DownloadFile({
       const response = await read();
       // Throws what the API says.
       if (!response.ok) await parseResponse(response);
-      saveFile(
-        /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1] ?? name,
-        await response.blob(),
-      );
+      await saveResponse(response, name);
     },
   });
   return (
