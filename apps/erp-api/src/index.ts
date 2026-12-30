@@ -5,7 +5,12 @@ import { loadExchangeRate } from "./services/exchange-rates";
 import type { Bindings } from "./types";
 
 // Compile-time check that `Bindings` matches the wrangler-generated `Env`.
-export type _BindingsMatchWrangler = Env extends Omit<Bindings, "ERP_DEV_SESSIONS" | "ERP_LOOKUP_TOKEN"> ? true : never;
+export type _BindingsMatchWrangler = Env extends Omit<
+  Bindings,
+  "ERP_DEV_SESSIONS" | "ERP_LOOKUP_TOKEN" | "ERP_SERVICE_SECRET" | "TICKETYA"
+> & { TICKETYA: unknown }
+  ? true
+  : never;
 const _bindingsMatchWrangler: _BindingsMatchWrangler = true;
 void _bindingsMatchWrangler;
 
