@@ -12,7 +12,6 @@
 <cbc:IssueTime>10:15:00</cbc:IssueTime>
 <cbc:InvoiceTypeCode listID="1001">01</cbc:InvoiceTypeCode>
 <cbc:Note languageLocaleID="1000">SON TRESCIENTOS SEIS CON 20/100 SOLES</cbc:Note>
-<cbc:Note languageLocaleID="1002">TRANSFERENCIA GRATUITA DE UN BIEN Y/O SERVICIO PRESTADO GRATUITAMENTE</cbc:Note>
 <cbc:Note languageLocaleID="2006">Operación sujeta al Sistema de Pago de Obligaciones Tributarias</cbc:Note>
 <cbc:DocumentCurrencyCode>PEN</cbc:DocumentCurrencyCode>
 <cac:DespatchDocumentReference>

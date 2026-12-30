@@ -48,6 +48,28 @@ describe("documents", () => {
     ["the series of a boleta", factura({ series: "B001" }), ["series"]],
     ["a boleta in dollars without customer", boleta({ currency: "USD" }), ["customer"]],
     ["a credit note with another letter", creditNote({ series: "BC01" }), ["series"]],
+    [
+      "a later discount on a boleta",
+      creditNote({ series: "BC01", affected: { type: "boleta", series: "B001", number: 1 }, reasonCode: "04" }),
+      ["reasonCode"],
+    ],
+    [
+      "a small taxed line without IGV",
+      boleta({
+        lines: [drill, { ...drill, quantity: "1", unitValue: "5", unitPrice: "5", value: "5.00", igv: "0.00" }],
+        totals: { ...totals, taxed: "105.00", total: "123.00" },
+      }),
+      ["lines.1.igv"],
+    ],
+    [
+      "instalments that include the detraction",
+      factura({
+        payment: { kind: "credit", instalments: [{ amount: "106.21", dueDate: "2027-01-30" }] },
+        detraction: { goodsCode: "019", percentage: "10", amount: "11.80", bankAccount: "00-000" },
+      }),
+      ["payment.instalments"],
+    ],
+    ["a name of one character", boleta({ customer: { ...person, name: "." } }), ["customer.name"]],
     ["a wrong RUC", factura({ customer: { ...person, idType: "ruc" } }), ["customer.idNumber"]],
     ["a wrong product code", factura({ lines: [{ ...drill, sunatCode: "123" }] }), ["lines.0.sunatCode"]],
     ["a day that does not exist", factura({ issueDate: "2026-02-30" }), ["issueDate"]],
@@ -104,6 +126,11 @@ describe("documents", () => {
     );
     expect(lines[0]?.description).toBe("Cable de 10 m\ufffd");
   });
+
+  it("cuts an address that the settings accept but SUNAT does not", () => {
+    const issuer = { ...factura().issuer, address: `${"A".repeat(199)} ${"B".repeat(100)}` };
+    expect(parseRequest(issueRequestSchema, factura({ issuer })).issuer.address).toBe("A".repeat(199));
+  });
 });
 
 describe("voids", () => {
@@ -121,5 +148,12 @@ describe("voids", () => {
     expect(isValid({ ...request, documents: [{ ...item, series: "B001" }] })).toBe(false);
     expect(isValid({ ...request, noticeDate: "2026-12-28" })).toBe(false);
     expect(isValid({ ...request, documents: [] })).toBe(false);
+  });
+
+  it("refuses a boleta whose totals do not add up", () => {
+    const request = voidBoletas();
+    if (request.type !== "boleta") throw new Error("Wrong sample");
+    const documents = request.documents.map((item) => ({ ...item, totals: { ...item.totals, total: "999.00" } }));
+    expect(isValid({ ...request, documents })).toBe(false);
   });
 });

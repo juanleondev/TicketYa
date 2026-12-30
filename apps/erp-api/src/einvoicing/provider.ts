@@ -37,7 +37,7 @@ export type Receipt = { fileName: string; zip: Uint8Array };
 export type SendOutcome =
   | { kind: "accepted"; registered: Registered; observations: Issue[]; receipt: Receipt | null }
   /** SUNAT has it and has not answered yet. */
-  | { kind: "processing"; ticket?: string }
+  | { kind: "processing" }
   /** SUNAT said no and the number is used up. */
   | { kind: "rejected"; issues: Issue[]; receipt: Receipt | null }
   /** SUNAT does not have it. The same number can be sent again. */
@@ -62,8 +62,11 @@ export type VoidOutcome =
   /** Nothing was voided. Unless `retryable`, the notice must be corrected first. */
   | { kind: "not_reported"; retryable: boolean; issues: Issue[]; receipt: Receipt | null }
   | { kind: "account_blocked"; issues: Issue[] }
-  /** SUNAT already had a void of this document, or this same notice. */
-  | { kind: "already_registered"; issues: Issue[] }
+  /**
+   * `document`: SUNAT already has a void of one of the documents. `notice`: it has a notice with this
+   * number, which is this one only if it was sent before. It says nothing about the documents.
+   */
+  | { kind: "already_registered"; what: "document" | "notice"; issues: Issue[] }
   /** SUNAT does not show the document as voided, at least not yet. */
   | { kind: "not_found" }
   | { kind: "unknown"; issues: Issue[] };

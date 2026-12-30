@@ -121,12 +121,15 @@ function documentLines(request: IssueRequest): string {
   const discount = (item: IssueLine) => {
     if (decimal(item.discount).eq("0")) return null;
     const base = sum([item.value, item.discount]);
+    const factor = decimal(item.discount).div(base).toFixed(5);
+    // SUNAT compares it with the amount. It is optional, and 5 decimals are not enough for large lines.
+    const exact = base.times(decimal(factor)).minus(decimal(item.discount)).abs().lt("0.5");
     return el(
       "cac:AllowanceCharge",
       text("cbc:ChargeIndicator", "false"),
       // Catalog 53: a discount that lowers what is taxed.
       text("cbc:AllowanceChargeReasonCode", "00"),
-      text("cbc:MultiplierFactorNumeric", decimal(item.discount).div(base).toFixed(5)),
+      exact && text("cbc:MultiplierFactorNumeric", factor),
       text("cbc:Amount", item.discount, money),
       text("cbc:BaseAmount", toAmount(base), money),
     );
@@ -262,7 +265,8 @@ export function buildDocument(request: IssueRequest): Unsigned {
     !isNote && text("cbc:InvoiceTypeCode", TYPE_CODES[request.type], { listID: hasDetraction ? "1001" : "0101" }),
     // Catalog 52.
     note("1000", amountInWords(totals.total, currency)),
-    !decimal(totals.free).eq("0") &&
+    // Only when nothing in the document is charged.
+    request.lines.every((line) => line.igvTreatment === "free") &&
       note("1002", "TRANSFERENCIA GRATUITA DE UN BIEN Y/O SERVICIO PRESTADO GRATUITAMENTE"),
     hasDetraction && note("2006", "Operación sujeta al Sistema de Pago de Obligaciones Tributarias"),
     text("cbc:DocumentCurrencyCode", currency),
@@ -339,16 +343,17 @@ export function buildVoid(request: VoidRequest): Unsigned {
             text("sac:VoidReasonDescription", item.reason),
           ),
         )
-      : request.documents.map((item, index) => summaryLine(item, index))),
+      : request.documents.map((item, index) => summaryLine(item, request.currency, index))),
   );
   return { fileName: `${issuer.ruc}-${id}`, root, xml };
 }
 
 type VoidedBoleta = Extract<VoidRequest, { type: "boleta" }>["documents"][number];
 
-function summaryLine({ series, number, customer, currency, totals }: VoidedBoleta, index: number): string {
+function summaryLine({ series, number, customer, totals }: VoidedBoleta, currency: string, index: number): string {
   const money = { currencyID: currency };
-  const id = customerId(customer);
+  // Here SUNAT's guide writes a hyphen as the type of a customer who gave no document.
+  const id = customer ? customerId(customer) : { type: "-", number: "-" };
   // Catalog 11.
   const paid = (code: string, value: string) =>
     !decimal(value).eq("0") &&

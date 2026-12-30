@@ -43,6 +43,28 @@ describe("XML", () => {
     expect(xml).not.toContain("AllowanceCharge");
   });
 
+  it("says that it is a free transfer only when nothing is charged", () => {
+    const line = { ...drill, igvTreatment: "free", unitPrice: "50", igv: "0.00" } as const;
+    const totals = { taxed: "0.00", exempt: "0.00", unaffected: "0.00", free: "100.00", igv: "0.00", total: "0.00" };
+    expect(build(boleta({ lines: [line], totals })).xml).toContain(`languageLocaleID="1002"`);
+    expect(build(fullFactura()).xml).not.toContain(`languageLocaleID="1002"`);
+  });
+
+  it("leaves out the factor of a discount when 5 decimals cannot reproduce it", () => {
+    const line = {
+      ...drill,
+      quantity: "1",
+      unitValue: "400000",
+      unitPrice: "470818.11",
+      discount: "1001.60",
+      value: "398998.40",
+      igv: "71819.71",
+    };
+    const totals = { ...factura().totals, taxed: "398998.40", igv: "71819.71", total: "470818.11" };
+    expect(build(factura({ lines: [line], totals })).xml).not.toContain("MultiplierFactorNumeric");
+    expect(build(fullFactura()).xml).toContain("<cbc:MultiplierFactorNumeric>0.10000<");
+  });
+
   it("names the customer of a boleta", () => {
     expect(build(boleta({ customer: person })).xml).toContain(`<cbc:ID schemeID="1">00000001</cbc:ID>`);
   });

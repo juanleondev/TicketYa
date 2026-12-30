@@ -41,7 +41,7 @@
 <cbc:ID>B001-1</cbc:ID>
 <cac:AccountingCustomerParty>
 <cbc:CustomerAssignedAccountID>-</cbc:CustomerAssignedAccountID>
-<cbc:AdditionalAccountID>0</cbc:AdditionalAccountID>
+<cbc:AdditionalAccountID>-</cbc:AdditionalAccountID>
 </cac:AccountingCustomerParty>
 <cac:Status>
 <cbc:ConditionCode>3</cbc:ConditionCode>

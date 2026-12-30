@@ -70,10 +70,10 @@ This is **our reading**. D3 proves it against the beta service.
 | Fault about the user, password, permissions or certificate | `account_blocked`                                                                          |
 | Fault that says the service is unavailable                 | `not_reported`, retryable                                                                  |
 | Ticket in process (98)                                     | `processing`                                                                               |
-| Timeout, cut connection, HTTP 5xx or an unreadable answer  | `unknown`: ask `getStatusCdr` before any resend                                            |
+| Timeout, cut connection, HTTP 5xx or an unreadable answer  | `unknown`: ask `getStatusCdr` before any resend, except for boletas (section 4)            |
 
 - **Boletas go one by one** (`boletaChannel: "individual"`), so their deadline is 5 days (R2). The daily summary is
-  only for voiding them, or as a last resort on days 6 and 7.
+  only for voiding them, or as a last resort on days 6 and 7 (not built).
 - The adapter saves the signed XML **before** sending, and a resend uses that same file. So here we do know the hash
   beforehand, and compare it with the one in the CDR to know if a document is ours.
 - **Boletas cannot be looked up**: the manual limits the service to series that start with F ([official][man], annex 2).
@@ -83,6 +83,9 @@ This is **our reading**. D3 proves it against the beta service.
 
 Both systems can send for the same RUC during the change only if **each has its own series**, so they can never issue the
 same number. The new system must not reuse the current ones.
+
+Void notices share one count per day and RUC (`RA-20261230-1`), whatever the series. While both systems work, the new one
+must number its own from a range that the current one does not reach, e.g. from 50001.
 
 ### If the owner ever wants a provider
 
@@ -208,7 +211,8 @@ fake adapter that can produce every outcome.
 - **`registered` often carries only the hash**, or nothing: SUNAT's receipt does not repeat the total. When it is empty,
   the proof that the document is ours is that we had already sent that number.
 - **SUNAT accepts or refuses a void notice as a whole**, up to 500 documents of one day. One document per notice keeps a
-  wrong one from stopping the others.
+  wrong one from stopping the others. A void's `already_registered` says `what` SUNAT had: a void of the document, or just a
+  notice with that number, which may be another system's and proves nothing.
 
 A number belongs to one document forever. When a daily summary is rejected, its boletas are `not_reported`, **not**
 `rejected` (R3).
@@ -312,15 +316,16 @@ means "already registered": taking one of those for a rejection issues a second 
 | `not_reported`, retryable                                         | Resend the same payload, unless the provider retries by itself.                                                     |
 | `not_reported`, not retryable                                     | `needs_fix`                                                                                                         |
 | `not_found`                                                       | Wait at least 5 minutes from the last attempt, because it may still be on its way, ask again, and only then resend. |
-| It fails too                                                      | Stay `unknown`                                                                                                      |
+| It fails too, for a factura or its notes                          | Stay `unknown`                                                                                                      |
+| `unknown`, for a boleta or its notes                              | SUNAT cannot be asked: wait 5 minutes and send the same file again                                                  |
 
 **After a correction, or after a person resumes the tenant, send once without obeying an earlier error**: only an answer that
 SUNAT has the document stops that send. Otherwise the provider's stored error would block it
 forever.
 
-`registered` is ours when every value given matches ours, and the total and the date (for guides, the recipient and the
-date) were given. A boleta without a customer matches one without a customer. Compare the hash only if an earlier answer
-gave it or we signed the document ourselves, as section 1 decides. Two equal anonymous boletas, or two guides of one day, would
+`registered` is ours when it has the hash of a file we signed. Without a hash, when every value given matches ours, and the
+total and the date (for guides, the recipient and the date) were given, or we had already sent that number. A boleta without a customer matches one without a customer. A different hash
+is always another document. Two equal anonymous boletas, or two guides of one day, would
 still match, so "already registered" on a number **we never sent before** is always a `conflict`.
 
 **Never take a new number automatically**: that is how a sale ends up with two facturas. Only a person does it, from

@@ -17,25 +17,27 @@ const ubigeoSchema = z.string().regex(/^\d{6}$/);
 const numberSchema = z.number().int().min(1).max(99_999_999);
 const seriesSchema = z.string().regex(/^[FB][0-9A-Z]{3}$/);
 
-/** Text for the XML: characters it cannot carry are removed, and any run of spaces becomes one. */
-const textSchema = (max: number) =>
+/** Characters that XML cannot carry are removed, and any run of spaces becomes one. */
+const clean = (value: string) =>
+  value
+    .toWellFormed()
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: XML 1.0 does not allow them.
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+const textSchema = (max: number, min = 1) => z.string().transform(clean).pipe(z.string().min(min).max(max));
+/** For addresses and reasons, which other screens accept longer than SUNAT: the rest is cut off. */
+const cutTextSchema = (max: number) =>
   z
     .string()
-    .transform((value) =>
-      value
-        .toWellFormed()
-        // biome-ignore lint/suspicious/noControlCharactersInRegex: XML 1.0 does not allow them.
-        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "")
-        .replace(/\s+/g, " ")
-        .trim(),
-    )
-    .pipe(z.string().min(1).max(max));
+    .transform((value) => clean(clean(value).slice(0, max)))
+    .pipe(z.string().min(1));
 
 const issuerSchema = z.object({
   ruc: rucSchema,
   legalName: textSchema(1500),
   tradeName: textSchema(1500).nullable(),
-  address: textSchema(200).nullable(),
+  address: cutTextSchema(200).nullable(),
   ubigeo: ubigeoSchema.nullable(),
   /** Code of the branch in the company's RUC. `0000` is the fiscal address. */
   establishmentCode: z.string().regex(/^\d{4}$/),
@@ -52,8 +54,9 @@ const customerSchema = z
   .object({
     idType: z.enum(["ruc", "dni", "ce", "passport"]),
     idNumber: z.string(),
-    name: textSchema(1500),
-    address: textSchema(200).nullable(),
+    /** SUNAT refuses shorter names. */
+    name: textSchema(1500, 3),
+    address: cutTextSchema(200).nullable(),
   })
   .refine((customer) => ID_FORMATS[customer.idType].test(customer.idNumber), { path: ["idNumber"] });
 
@@ -84,6 +87,8 @@ const lineSchema = z
   .superRefine((line, ctx) => {
     const wrong = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
     if (decimal(line.quantity).eq("0")) wrong("quantity", "Must be positive");
+    // Below the tolerance, a forgotten IGV would go unnoticed here, but not at SUNAT.
+    if (line.igvTreatment === "taxed" && decimal(line.igv).eq("0")) wrong("igv", "Taxed lines have IGV");
     if (line.igvTreatment !== "taxed" && !decimal(line.igv).eq("0")) wrong("igv", "Only taxed lines have IGV");
     if (line.igvTreatment === "free" && !decimal(line.discount).eq("0")) wrong("discount", "Free lines have none");
     if (!near(decimal(line.quantity).times(decimal(line.unitValue)).minus(decimal(line.discount)), line.value)) {
@@ -105,6 +110,9 @@ const totalsSchema = z.object({
   /** What the customer pays. */
   total: amountSchema,
 });
+
+const addsUp = (totals: z.output<typeof totalsSchema>) =>
+  sum([totals.taxed, totals.exempt, totals.unaffected, totals.igv]).eq(totals.total);
 
 const affectedSchema = z.object({
   type: z.enum(["factura", "boleta"]),
@@ -137,7 +145,7 @@ const facturaSchema = z.object({
     z.object({ kind: z.literal("cash") }),
     z.object({
       kind: z.literal("credit"),
-      /** What is still owed: they add up to the total, less what was paid at once or is a detraction. */
+      /** What is still owed to the company: the total, less what was paid at once and the detraction. */
       instalments: z
         .array(z.object({ amount: amountSchema, dueDate: z.iso.date() }))
         .min(1)
@@ -165,7 +173,7 @@ const creditNoteSchema = z.object({
   affected: affectedSchema,
   /** SUNAT's catalog 09. Exports (11), IVAP (12) and new payment dates (13) need more fields. */
   reasonCode: z.enum(["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"]),
-  reason: textSchema(500),
+  reason: cutTextSchema(500),
 });
 
 /** A document to issue. Amounts are checked against each other, never computed or rounded here. */
@@ -181,9 +189,7 @@ export const issueRequestSchema = z
       if (!valueIn(treatment).eq(totals[treatment])) wrong(["totals", treatment], "Is not the sum of its lines");
     }
     if (!sum(lines.map((line) => line.igv)).eq(totals.igv)) wrong(["totals", "igv"], "Is not the sum of the lines");
-    if (!sum([totals.taxed, totals.exempt, totals.unaffected, totals.igv]).eq(totals.total)) {
-      wrong(["totals", "total"], "Is not the sum of the other totals");
-    }
+    if (!addsUp(totals)) wrong(["totals", "total"], "Is not the sum of the other totals");
     const igvOf = (value: string) => decimal(value).times(decimal(request.igvPercentage)).div("100");
     if (!near(igvOf(totals.taxed), totals.igv)) wrong(["totals", "igv"], "Does not match the percentage");
     for (const [index, line] of lines.entries()) {
@@ -198,6 +204,15 @@ export const issueRequestSchema = z
       wrong(["affected", "series"], `Must start with ${letter}`);
     if (!request.series.startsWith(letter)) wrong(["series"], `Must start with ${letter}`);
 
+    // Discounts and gifts after the sale (R16).
+    if (
+      request.type === "credit_note" &&
+      original.type === "boleta" &&
+      ["04", "05", "08"].includes(request.reasonCode)
+    ) {
+      wrong(["reasonCode"], "Not allowed for a boleta");
+    }
+
     if (original.type === "factura" && customer?.idType !== "ruc") wrong(["customer"], "Needs a RUC");
     if (request.type === "boleta" && !customer) {
       if (request.currency !== "PEN") wrong(["customer"], "Required in dollars");
@@ -206,8 +221,10 @@ export const issueRequestSchema = z
 
     if (request.type === "factura" && request.payment.kind === "credit") {
       const { instalments } = request.payment;
-      if (sum(instalments.map((instalment) => instalment.amount)).gt(totals.total)) {
-        wrong(["payment", "instalments"], "Add up to more than the total");
+      // The detraction is in soles: in dollars it cannot be compared here.
+      const detraction = request.currency === "PEN" ? (request.detraction?.amount ?? "0") : "0";
+      if (sum([...instalments.map((instalment) => instalment.amount), detraction]).gt(totals.total)) {
+        wrong(["payment", "instalments"], "Add up to more than the total less the detraction");
       }
       for (const [index, { amount, dueDate }] of instalments.entries()) {
         if (decimal(amount).eq("0")) wrong(["payment", "instalments", index, "amount"], "Must be positive");
@@ -234,13 +251,14 @@ export const voidRequestSchema = z
       type: z.literal("factura"),
       ...noticeFields,
       documents: z
-        .array(z.object({ series: seriesSchema, number: numberSchema, reason: textSchema(100) }))
+        .array(z.object({ series: seriesSchema, number: numberSchema, reason: cutTextSchema(100) }))
         .min(1)
         .max(500),
     }),
     z.object({
       type: z.literal("boleta"),
       ...noticeFields,
+      currency: z.enum(["PEN", "USD"]),
       /** Exactly what the boletas said. */
       documents: z
         .array(
@@ -248,8 +266,7 @@ export const voidRequestSchema = z
             series: seriesSchema,
             number: numberSchema,
             customer: customerSchema.nullable(),
-            currency: z.enum(["PEN", "USD"]),
-            totals: totalsSchema,
+            totals: totalsSchema.refine(addsUp, { path: ["total"], error: "Is not the sum of the other totals" }),
           }),
         )
         .min(1)
