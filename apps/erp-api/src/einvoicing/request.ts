@@ -10,11 +10,11 @@ const ANONYMOUS_LIMIT = "700";
 /** A number written wrong stops there: the checks between amounts would fail on it. */
 const numeric = (format: RegExp) => z.string().regex(format, { abort: true });
 const amountSchema = numeric(/^\d{1,12}\.\d{2}$/);
-const unitAmountSchema = numeric(/^\d{1,12}(\.\d{1,10})?$/);
+export const unitAmountSchema = numeric(/^\d{1,12}(\.\d{1,10})?$/);
 const percentageSchema = numeric(/^\d{1,2}(\.\d{1,2})?$/);
-const rucSchema = z.string().regex(/^\d{11}$/);
-const ubigeoSchema = z.string().regex(/^\d{6}$/);
-const numberSchema = z.number().int().min(1).max(99_999_999);
+export const rucSchema = z.string().regex(/^\d{11}$/);
+export const ubigeoSchema = z.string().regex(/^\d{6}$/);
+export const numberSchema = z.number().int().min(1).max(99_999_999);
 const seriesSchema = z.string().regex(/^[FB][0-9A-Z]{3}$/);
 
 /** Characters that XML cannot carry are removed, and any run of spaces becomes one. */
@@ -25,15 +25,15 @@ const clean = (value: string) =>
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "")
     .replace(/\s+/g, " ")
     .trim();
-const textSchema = (max: number, min = 1) => z.string().transform(clean).pipe(z.string().min(min).max(max));
+export const textSchema = (max: number, min = 1) => z.string().transform(clean).pipe(z.string().min(min).max(max));
 /** For addresses and reasons, which other screens accept longer than SUNAT: the rest is cut off. */
-const cutTextSchema = (max: number) =>
+export const cutTextSchema = (max: number) =>
   z
     .string()
     .transform((value) => clean(clean(value).slice(0, max)))
     .pipe(z.string().min(1));
 
-const issuerSchema = z.object({
+export const issuerSchema = z.object({
   ruc: rucSchema,
   legalName: textSchema(1500),
   tradeName: textSchema(1500).nullable(),
@@ -50,7 +50,7 @@ const ID_FORMATS = {
   passport: /^[A-Z0-9]{4,12}$/,
 } as const;
 
-const customerSchema = z
+export const customerSchema = z
   .object({
     idType: z.enum(["ruc", "dni", "ce", "passport"]),
     idNumber: z.string(),

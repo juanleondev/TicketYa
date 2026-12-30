@@ -28,7 +28,7 @@ run fails with a clear log and the rate is typed by hand.
 
 - A cron trigger runs at 7:00, 9:00 and 12:00 in Lima. It asks SUNAT first and touches the database
   only with an answer. Running again only follows a correction of SUNAT.
-- **Typed by hand** when the source is late: `PUT /api/v1/exchange-rates/:date`, by the owner or the
+- **Typed by hand** when the source is late, in Configuración > Tipo de cambio: `PUT /api/v1/exchange-rates/:date`, by the owner or the
   accountant. It keeps who did it, and a later load never replaces it. Nor does it fill in
   a day whose rate someone deleted.
 - **Weekends and holidays.** SUNAT's file seems to repeat the last rate on those days
