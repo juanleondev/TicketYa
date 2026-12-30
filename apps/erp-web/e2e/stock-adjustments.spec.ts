@@ -139,7 +139,7 @@ test("keeps each branch apart, and lets only the owner and the warehouse adjust"
   await page.goto(`${PATH}/new?from=${adjustment.id}`);
   await expect(page.getByText("Ese ajuste es de otra sucursal")).toBeVisible();
 
-  await tenant.signInAt([center.id], "seller");
+  await tenant.signInAt([center.id], "sales");
   await page.goto(PATH);
   await expect(page.getByRole("row", { name: /Rotura en Centro/ })).toBeVisible();
   await expect(page.getByRole("link", { name: "Nuevo ajuste" })).toBeHidden();
