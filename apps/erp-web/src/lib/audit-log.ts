@@ -66,6 +66,7 @@ const VERBS: Record<string, string> = {
   resumed: "Reanudó",
   credited: "Acreditó",
   settled: "Descontó el stock",
+  closed: "Cerró",
   delivered: "Imprimió",
   invoiced: "Emitió el comprobante",
   item_linked: "Concilió un ítem",
@@ -74,6 +75,9 @@ const VERBS: Record<string, string> = {
 };
 
 const FIELDS: Record<string, string> = {
+  checkedInSunat: "Revisado en el portal de SUNAT",
+  goods: "Productos",
+  returnedAt: "Volvieron al almacén",
   ruc: "RUC",
   legalName: "Razón social",
   name: "Nombre",
@@ -267,6 +271,7 @@ const VALUES: Record<string, Record<string, string>> = {
     despatch_guide: "Guía de remisión",
   },
   reasonCode: Object.fromEntries(Object.entries(CREDIT_NOTE_REASONS).map(([code, { name }]) => [code, name])),
+  goods: { never_left: "No llegaron a salir", returned: "Volvieron" },
   reason: { sale: "Venta", branch_transfer: "Traslado entre sucursales", other: "Otro" },
   weightUnit: { KGM: "Kilogramos", TNE: "Toneladas" },
   documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },

@@ -156,6 +156,7 @@ for this machine.
 | GET    | `/api/v1/sales-documents/:id/sending/xml`         | sales      | The signed file that SUNAT has, or else the last one sent. 404 before the first.                                                         |
 | GET    | `/api/v1/sales-documents/:id/sending/cdr`         | sales      | The answer with which SUNAT accepted or rejected it, the zip as it came. 404 without.                                                    |
 | POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
+| POST   | `/api/v1/sales-documents/:id/close`               | owner      | `{ as, reason, checkedInSunat, goods, returnedAt }`: settles what the sending cannot. Goods and debt come back.                          |
 | GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, how many of each reason, and whether any is being sent.                       |
 | GET    | `/api/v1/sunat-attention/days`                    | all        | Issued against accepted, by day. `branchId`, `from`, `to`; `page` and `pageSize`.                                                        |
 | GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
@@ -362,7 +363,7 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
 or a boleta: stock, number, document, lines and receivable in one transaction. `readSalesDocument` loads all of it.
 
 - **It is born `pending`**, and that is the queue of the sending: nothing calls SUNAT inside the transaction.
-  After that, only the sending, the voids and the credit notes change `status`. The states are in
+  After that, only the sending, the voids, the credit notes and the owner who closes it change `status`. The states are in
   [einvoicing.md](../../docs/erp/einvoicing.md#4-provider-neutral-interface-d3-d4-d6).
 - **It is never edited or deleted.** A trigger refuses to change any other column, and its lines are a ledger.
   A new column that must not change goes in that trigger too.
@@ -429,8 +430,13 @@ types, `affected_id`, a reason and an explanation, so it is numbered, frozen, re
 - **What was already paid is not a debt**: it goes to `to_return`, money of the customer. `customer_refund` says when it was
   given back (`services/refunds.ts`), and `GET /refunds/pending` what is left. A collection of a document with money to return cannot be voided.
 - **A sale that was cancelled**, with a document that SUNAT never took or that was voided, goes through `undoSale`,
-  once, with its own row in `receivable_credit`. Refuse it before if the sale has credit notes. A rejected document is
-  not a cancelled sale: if the sale stands, another document replaces it and nothing comes back.
+  once, with its own row in `receivable_credit`. Refuse it before if the sale has credit notes. `closeDocument` calls it.
+- **A document that SUNAT will never accept is closed by hand** (`src/services/close-document.ts`), also when the sale
+  stands: its goods and its debt come back, and then the sale is issued again as a new one. The document that replaces
+  another without moving anything twice is not built. So what was paid for the first one stays as money to
+  give back, and until the second one exists the stock has goods that already left: issue it at once.
+  What left with a guide does not come back here. The document of a register sale cannot be closed yet, because the
+  sale would stay linked to it, and one that was given to the customer cannot be `cancelled`.
 - **It never credits more than the document has**, by line, counting its other notes that are accepted or not
   resolved yet. The document stays locked while it checks.
 - `CREDIT_NOTE_REASONS` has the codes that can be issued, what each one credits and if the goods may come back.

@@ -20,7 +20,8 @@ import {
   searchSalesDocumentsRequestSchema,
   voidSalesDocumentRequestSchema,
 } from "../schemas/sales-documents";
-import type { DocumentSendingResponse } from "../schemas/sunat-sending";
+import { closeDocumentRequestSchema, type DocumentSendingResponse } from "../schemas/sunat-sending";
+import { closeDocument } from "../services/close-document";
 import { issueCreditNote } from "../services/credit-notes";
 import { addDelivery, listDeliveries } from "../services/document-deliveries";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
@@ -154,4 +155,17 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
     const body: DocumentSendingResponse = { sending };
     return c.json(body, 202);
-  });
+  })
+  .post(
+    "/:id/close",
+    requireRole("owner"),
+    validate("param", idParamSchema),
+    validate("json", closeDocumentRequestSchema),
+    async (c) => {
+      const { id } = c.req.valid("param");
+      await write(c, (w) => closeDocument(w, id, c.req.valid("json")));
+      const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+      const body: DocumentSendingResponse = { sending };
+      return c.json(body);
+    },
+  );

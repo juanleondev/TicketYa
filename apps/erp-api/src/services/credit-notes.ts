@@ -205,9 +205,9 @@ export async function applyCreditNote(w: SystemWrite, note: SalesDocumentRow): P
 }
 
 /**
- * Undoes a sale that does not stand and whose document has no validity (SUNAT never took it, or it was voided):
- * its goods come back, nothing more is owed, and what was paid is money to give back. If the sale stands, its
- * document is replaced instead, and the goods and the debt stay as they are. Call it with the document locked,
+ * Undoes a sale whose document has no validity (SUNAT never took it, or it was voided):
+ * its goods come back, nothing more is owed, and what was paid is money to give back. A
+ * sale that stands goes through it too: it is issued again as a new one. Call it with the document locked,
  * in the transaction that changes its status, and before locking products, customers or stock. The second time,
  * or with a credit note, it does nothing. `backAt`: when the goods were back, now by default. `neverMoved`: they never
  * left the shelf. Both are for who counted them meanwhile: see "Counts" in the README.
@@ -244,7 +244,8 @@ export async function undoSale(
     tx,
     tenantId,
     moved.map(({ productId }) => productId),
-    { includeInactive: true },
+    // `reverseStock` asks for the same: raising it after the customer could deadlock.
+    { includeInactive: true, lock: neverMoved ? "no key update" : "share" },
   );
   await creditReceivable(w, sale, sale.id);
   await reverseStock(w, { ...source, occurredAt: backAt }, undefined, { neverMoved });
