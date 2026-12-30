@@ -4,7 +4,7 @@ import { createBranch } from "../src/services/branches";
 import { addDelivery } from "../src/services/document-deliveries";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { issueSalesDocument } from "../src/services/sales-documents";
-import { dispatchDocument } from "../src/services/sunat-sending";
+import { dispatchJob } from "../src/services/sunat-sending";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
 const db = useDb();
@@ -24,7 +24,7 @@ it("after the last day of SUNAT, only what it accepted is given to the customer"
   const input = { branchId, type: "boleta" as const, customerId: null, currency: "PEN" as const, lines, payment };
   const issue = async () => (await as((w) => issueSalesDocument(w, input))).document.id;
   const [waiting, accepted] = [await issue(), await issue()];
-  await dispatchDocument(db, env, { tenantId, documentId: accepted }, { provider: new FakeProvider() });
+  await dispatchJob(db, env, { tenantId, documentId: accepted }, { provider: new FakeProvider() });
   const give = (id: string) => as((w) => addDelivery(w, id, { method: "a4" }));
 
   // The fifth day, until midnight in Lima.

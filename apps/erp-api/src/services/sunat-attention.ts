@@ -152,5 +152,5 @@ async function lastIssues(db: Database, tenantId: string, ids: string[]): Promis
       ),
     )
     .orderBy(sunatAttempt.documentId, desc(sunatAttempt.id));
-  return new Map(rows.map((row) => [row.documentId, row.issues]));
+  return new Map(rows.flatMap(({ documentId, issues }) => (documentId ? [[documentId, issues]] : [])));
 }

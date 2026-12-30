@@ -6,17 +6,15 @@ import { toLimaDateString } from "@ticketya/shared";
 import { HandCoinsIcon, Loader2Icon } from "lucide-react";
 import { useState } from "react";
 import { AmountInput } from "@/components/form/amount-input";
-import { DateInput } from "@/components/form/date-input";
-import { Field, FormDialog, TextField } from "@/components/form/fields";
+import { Field, FormDialog } from "@/components/form/fields";
 import { newKey, useSave } from "@/components/form/save-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { formatMoney } from "@/lib/amounts";
-import { apiErrorMessage, apiErrorStatus, InputError, parseResponse } from "@/lib/api";
+import { apiErrorMessage, InputError, parseResponse } from "@/lib/api";
 import {
   COLLECTION_METHODS,
-  type CollectionMethod,
   CURRENCY_NAMES,
   checkCollection,
   documentName,
@@ -30,6 +28,7 @@ import { formatDate } from "@/lib/dates";
 import { fetchAllRows } from "@/lib/list";
 import { canIssue } from "@/lib/sales-document";
 import { useDebtPlace } from "./collections-notice";
+import { errorProps, MoneyFields, onlyOnce } from "./money-fields";
 
 interface Customer {
   id: string;
@@ -105,12 +104,6 @@ export function RegisterPayment({ customer, owes }: { customer: Customer; owes: 
   );
 }
 
-const errorProps = (id: string, error: string | undefined) => ({
-  id,
-  "aria-invalid": Boolean(error),
-  "aria-describedby": error ? `${id}-error` : undefined,
-});
-
 /** `accounts` stays as it was when it opened: after a lost answer, the same can be sent again to get it. */
 function PaymentDialog({
   customer,
@@ -138,14 +131,10 @@ function PaymentDialog({
   const save = useSave(async () => {
     setChecked(true);
     if (!request) throw new InputError("Revisa lo que está marcado.");
-    try {
-      return await parseResponse(api.collections.$post({ json: request }, options));
-    } catch (error) {
-      if (apiErrorStatus(error) !== 422) throw error;
-      throw new InputError("Este cobro ya se registró con lo que escribiste antes. Cierra esta ventana y revísalo.", {
-        cause: error,
-      });
-    }
+    return onlyOnce(
+      parseResponse(api.collections.$post({ json: request }, options)),
+      "Este cobro ya se registró con lo que escribiste antes. Cierra esta ventana y revísalo.",
+    );
   }, onClose);
   const several = new Set(accounts.map(({ branchId }) => branchId)).size > 1;
 
@@ -172,59 +161,22 @@ function PaymentDialog({
           </NativeSelect>
         </Field>
       ) : null}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field
-          label="Monto recibido"
-          htmlFor="received"
-          error={errors.received}
-          hint={`Debe ${formatMoney(owedOf(documents), currency)}.`}
-        >
-          <AmountInput
-            {...errorProps("received", errors.received)}
-            className="h-11 lg:h-9"
-            currency={currency}
-            value={typed.received}
-            readOnly={save.pending}
-            onChange={(received) => change({ received, amounts: spreadPayment(received, documents, currency) })}
-          />
-        </Field>
-        <Field label="Fecha del cobro" htmlFor="receivedDate" error={errors.receivedDate}>
-          <DateInput
-            {...errorProps("receivedDate", errors.receivedDate)}
-            className="w-full"
-            value={typed.receivedDate}
-            readOnly={save.pending}
-            onChange={(receivedDate) => change({ receivedDate })}
-          />
-        </Field>
-        <Field label="Medio de pago" htmlFor="method" error={errors.method}>
-          <NativeSelect
-            {...errorProps("method", errors.method)}
-            className="w-full"
-            value={typed.method}
-            disabled={save.pending}
-            onChange={(event) => change({ method: event.target.value as CollectionMethod })}
-          >
-            <option value="" disabled>
-              Elige uno
-            </option>
-            {Object.entries(COLLECTION_METHODS).map(([method, name]) => (
-              <option key={method} value={method}>
-                {name}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-        {typed.method === "cash" ? null : (
-          <TextField
-            name="reference"
-            label="N.º de operación (opcional)"
-            maxLength={100}
-            value={typed.reference}
-            onChange={(event) => change({ reference: event.target.value })}
-          />
-        )}
-      </div>
+      <MoneyFields
+        currency={currency}
+        value={{ ...typed, amount: typed.received, date: typed.receivedDate }}
+        errors={{ amount: errors.received, date: errors.receivedDate, method: errors.method }}
+        labels={{ amount: "Monto recibido", date: "Fecha del cobro" }}
+        hint={`Debe ${formatMoney(owedOf(documents), currency)}.`}
+        methods={COLLECTION_METHODS}
+        readOnly={save.pending}
+        onChange={({ amount, date, ...values }) =>
+          change({
+            ...values,
+            ...(date === undefined ? {} : { receivedDate: date }),
+            ...(amount === undefined ? {} : { received: amount, amounts: spreadPayment(amount, documents, currency) }),
+          })
+        }
+      />
       <fieldset className="grid gap-2">
         <legend className="mb-1 font-medium text-sm">Comprobantes que paga</legend>
         <p className="text-muted-foreground text-xs">Empezamos por el que vence primero. Puedes cambiarlo.</p>
