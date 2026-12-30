@@ -54,8 +54,9 @@ export function PartyDetail({ kind, id }: { kind: PartyKind; id: string }) {
     if ([400, 404].includes(apiErrorStatus(query.error) ?? 0)) {
       return <EmptyState title={`No encontramos este ${one}`} description="Puede que el enlace esté incompleto." />;
     }
-    if (query.isError) return <ErrorState error={query.error} onRetry={query.refetch} />;
     if (!query.data) {
+      // Only without data: a refresh that fails must not close the form that is open over it.
+      if (query.isError) return <ErrorState error={query.error} onRetry={query.refetch} />;
       return (
         <div className="grid gap-3" role="status" aria-label="Cargando">
           <Skeleton className="h-8 w-72 max-w-full" />

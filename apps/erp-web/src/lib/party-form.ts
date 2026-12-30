@@ -55,7 +55,7 @@ export function valuesOf(party: Party | null, kind: PartyKind): PartyValues {
   };
 }
 
-const cleanNumber = (docNumber: string) => docNumber.replace(/[\s-]/g, "").toUpperCase();
+export const cleanNumber = (docNumber: string) => docNumber.replace(/[\s-]/g, "").toUpperCase();
 
 export const sameDocument = (
   a: Pick<Party, "docType" | "docNumber">,
@@ -71,28 +71,53 @@ export function documentToLookUp({ docType, docNumber }: PartyValues): LookupPar
 export const isWrongRuc = (values: PartyValues) =>
   values.docType === "ruc" && cleanNumber(values.docNumber).length >= 11 && !documentToLookUp(values);
 
-const FILLED = ["name", "address", "ubigeo"] as const;
+type Place = Pick<PartyValues, "address" | "ubigeo">;
+const placeOf = (from: { address: string | null; ubigeo: string | null }): Place => ({
+  address: from.address ?? "",
+  ubigeo: from.ubigeo,
+});
+const samePlace = (a: Place, b: Place) => a.address === b.address && a.ubigeo === b.ubigeo;
+const NOWHERE: Place = { address: "", ubigeo: null };
 
-/** Fills in what is empty or came from a previous lookup, never what the user typed. */
+/**
+ * Fills in what is empty or came from a previous lookup, never what the user typed. The address and
+ * its district go together: one from each side would be a place that does not exist.
+ */
 export function fillIn(values: PartyValues, before: FoundDocument | null, found: FoundDocument): PartyValues {
-  const next = { ...values, tax: taxOf(found) };
-  for (const field of FILLED) {
-    if (!values[field] || values[field] === before?.[field]) Object.assign(next, { [field]: found[field] ?? "" });
-  }
-  return { ...next, ubigeo: next.ubigeo || null };
+  const place = placeOf(values);
+  const free = samePlace(place, NOWHERE) || (before !== null && samePlace(place, placeOf(before)));
+  return {
+    ...values,
+    ...(free && placeOf(found)),
+    name: !values.name || values.name === before?.name ? found.name : values.name,
+    tax: taxOf(found),
+  };
 }
 
-/** With another document, what the lookup said about the previous one goes away. */
+/**
+ * With another document, what the lookup said about the previous one goes away. Back to the one of
+ * the party being edited, what is missing is again what it had.
+ */
 export function changeDocument(
   values: PartyValues,
   document: Partial<Pick<PartyValues, "docType" | "docNumber">>,
   before: FoundDocument | null,
+  opened: Party | null,
 ): PartyValues {
   const next = { ...values, ...document };
   if (sameDocument(next, { docType: values.docType, docNumber: cleanNumber(values.docNumber) })) return next;
-  const blank = { name: "", address: "", ubigeo: null, taxStatus: null, taxCondition: null, taxCheckedAt: null };
-  return before ? { ...fillIn(next, before, blank), tax: null } : { ...next, tax: null };
+  const cleared = before ? fillIn(next, before, NOTHING) : next;
+  const back = opened && sameDocument(next, opened) ? fillIn(cleared, null, opened) : cleared;
+  return { ...back, tax: null };
 }
+const NOTHING: FoundDocument = {
+  name: "",
+  address: null,
+  ubigeo: null,
+  taxStatus: null,
+  taxCondition: null,
+  taxCheckedAt: null,
+};
 
 /** Everything the lookup found, also over what was typed. */
 export const takeFound = (values: PartyValues, found: FoundDocument): PartyValues => ({
@@ -154,8 +179,14 @@ export function changesOf(party: Party, request: CreatePartyRequest): UpdatePart
   const { docType, docNumber, paymentTermDays, creditLimit, ...rest } = request;
   const credit = { paymentTermDays, creditLimit };
   if (sameDocument(request, party)) return changesFrom<object>(party, defined({ ...rest, ...credit }));
-  // The API forgets the credit with the document: what the form shows is what must stay.
-  return { ...changesFrom<object>(party, defined(rest)), ...defined(credit), document: { docType, docNumber } };
+  // The API forgets the credit and the status in SUNAT with the document: what the form has, although
+  // it is the same as before, is what must stay.
+  const { taxStatus, taxCondition, taxCheckedAt } = request;
+  return {
+    ...changesFrom<object>(party, defined(rest)),
+    ...defined({ ...credit, taxStatus, taxCondition, taxCheckedAt }),
+    document: { docType, docNumber },
+  };
 }
 
 const defined = <T extends object>(values: T) =>

@@ -80,7 +80,7 @@ export function SaveButton({ pending, children }: { pending: boolean; children: 
   );
 }
 
-/** A dialog that cannot be closed while it is saving. Mount it to open it. */
+/** A dialog that a press outside does not close, nor anything while it is saving. Mount it to open it. */
 export function FormDialog({
   title,
   description,
@@ -103,7 +103,7 @@ export function FormDialog({
   children?: ReactNode;
 }) {
   return (
-    <Dialog open onOpenChange={(open) => (open || pending ? undefined : onClose())}>
+    <Dialog open onOpenChange={(open) => (open || pending ? undefined : onClose())} disablePointerDismissal>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <form
           className="grid gap-4"

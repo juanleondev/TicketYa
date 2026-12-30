@@ -2,7 +2,7 @@
 
 import { Combobox } from "@base-ui/react/combobox";
 import { findDistrict, formatDistrict, searchDistricts } from "@ticketya/shared/ubigeo";
-import { type ComponentProps, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useMemo, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 
 interface DistrictInputProps extends Omit<ComponentProps<"input">, "value" | "onChange" | "onBlur" | "defaultValue"> {
@@ -19,7 +19,13 @@ const labelOf = (code: string) => {
   return district ? formatDistrict(district) : code;
 };
 
-/** A district, found by any of its names: "miraf lima". The form gets its code (ubigeo), also as `name` in a `FormData`. */
+const NOT_CHOSEN = "Elige el distrito de la lista.";
+
+/**
+ * A district, found by any of its names: "miraf lima". The form gets its code (ubigeo), also as
+ * `name` in a `FormData`. Text that is not a district stays there and makes the field invalid:
+ * dropping it would save the form without a district, or with the previous one.
+ */
 export function DistrictInput({
   value,
   defaultValue = null,
@@ -33,63 +39,108 @@ export function DistrictInput({
   ...props
 }: DistrictInputProps) {
   const [own, setOwn] = useState(defaultValue);
-  const change = (code: string | null) => {
-    setOwn(code);
-    onChange?.(code);
-  };
-  const [text, setText] = useState("");
+  const code = (value === undefined ? own : value) || null;
+  // What is being typed, until it is one of the list.
+  const [typed, setTyped] = useState<string | null>(null);
+  const [left, setLeft] = useState(false);
+  const [open, setOpen] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const highlighted = useRef<string | undefined>(undefined);
-  const found = useMemo(() => searchDistricts(text, 30).map(({ code }) => code), [text]);
+  const found = useMemo(() => (typed === null ? [] : searchDistricts(typed, 30).map((item) => item.code)), [typed]);
+
+  const choose = (next: string | null) => {
+    setTyped(null);
+    setOwn(next);
+    onChange?.(next);
+  };
+  useEffect(() => {
+    input.current?.setCustomValidity(typed === null ? "" : NOT_CHOSEN);
+  }, [typed]);
+  const wrong = left && typed !== null;
+
   return (
-    <Combobox.Root<string>
-      name={name}
-      value={(value === undefined ? own : value) || null}
-      onValueChange={change}
-      onInputValueChange={setText}
-      items={found}
-      filteredItems={found}
-      itemToStringLabel={labelOf}
-      autoHighlight
-      onItemHighlighted={(code) => {
-        highlighted.current = code;
-      }}
-      openOnInputClick={false}
-      disabled={disabled}
-      readOnly={readOnly}
-    >
-      <Combobox.Input
-        placeholder="Escribe el distrito"
-        autoComplete="off"
-        {...props}
-        render={<Input className={className} />}
-        onFocus={(event) => event.currentTarget.select()}
-        onKeyDown={(event) => {
-          // Leaving with Tab takes the highlighted one, as Enter does, instead of dropping what was typed.
-          if (event.key === "Tab" && !event.shiftKey && highlighted.current) change(highlighted.current);
-          onKeyDown?.(event);
+    <div>
+      <Combobox.Root<string>
+        name={name}
+        value={code}
+        onValueChange={(next, { reason }) => {
+          if (reason === "item-press") choose(next);
         }}
-        onBlur={onBlur}
-      />
-      <Combobox.Portal>
-        <Combobox.Positioner sideOffset={4} className="z-50 w-(--anchor-width) min-w-64">
-          <Combobox.Popup className="max-h-72 overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground text-sm shadow-md ring-1 ring-foreground/10">
-            <Combobox.Empty className="px-2 py-2 text-muted-foreground empty:hidden">
-              {text.trim() ? "Ningún distrito se llama así." : null}
-            </Combobox.Empty>
-            <Combobox.List>
-              {(code: string) => (
-                <Combobox.Item
-                  key={code}
-                  value={code}
-                  className="flex min-h-9 cursor-default items-center rounded-md px-2 py-1 outline-none data-highlighted:bg-secondary data-highlighted:text-secondary-foreground"
-                >
-                  {labelOf(code)}
-                </Combobox.Item>
-              )}
-            </Combobox.List>
-          </Combobox.Popup>
-        </Combobox.Positioner>
-      </Combobox.Portal>
-    </Combobox.Root>
+        inputValue={typed ?? (code ? labelOf(code) : "")}
+        onInputValueChange={(text, { reason }) => {
+          // Base UI also writes here on its own, such as the previous district on leaving the field.
+          if (reason !== "input-change" && reason !== "input-clear") return;
+          setLeft(false);
+          if (text.trim()) setTyped(text);
+          else choose(null);
+        }}
+        open={open && typed !== null}
+        onOpenChange={setOpen}
+        items={found}
+        filteredItems={found}
+        itemToStringLabel={labelOf}
+        autoHighlight
+        onItemHighlighted={(item) => {
+          highlighted.current = item;
+        }}
+        openOnInputClick={false}
+        disabled={disabled}
+        readOnly={readOnly}
+      >
+        <Combobox.Input
+          placeholder="Escribe el distrito"
+          autoComplete="off"
+          {...props}
+          ref={input}
+          render={<Input className={className} />}
+          aria-invalid={wrong || props["aria-invalid"]}
+          onFocus={(event) => event.currentTarget.select()}
+          onKeyDown={(event) => {
+            onKeyDown?.(event);
+            // Leaving with Tab takes the highlighted one, as Enter does.
+            if (event.key === "Tab" && !event.shiftKey && typed !== null && highlighted.current) {
+              choose(highlighted.current);
+            }
+            if (event.key !== "Escape") return;
+            // Base UI would delete the district. First back to it, then the key is for the dialog.
+            event.preventBaseUIHandler();
+            if (typed === null) return;
+            event.stopPropagation();
+            setTyped(null);
+          }}
+          onBlur={() => {
+            setLeft(true);
+            // Only one is called like that: there is nothing to choose.
+            if (typed !== null && found.length === 1 && found[0]) choose(found[0]);
+            onBlur?.();
+          }}
+        />
+        <Combobox.Portal>
+          <Combobox.Positioner sideOffset={4} className="z-50 w-(--anchor-width) min-w-64">
+            <Combobox.Popup className="max-h-72 overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground text-sm shadow-md ring-1 ring-foreground/10">
+              <Combobox.Empty className="px-2 py-2 text-muted-foreground empty:hidden">
+                {found.length === 0 ? "Ningún distrito se llama así." : null}
+              </Combobox.Empty>
+              <Combobox.List>
+                {(item: string) => (
+                  <Combobox.Item
+                    key={item}
+                    value={item}
+                    className="flex min-h-9 cursor-default items-center rounded-md px-2 py-1 outline-none data-highlighted:bg-secondary data-highlighted:text-secondary-foreground"
+                  >
+                    {labelOf(item)}
+                  </Combobox.Item>
+                )}
+              </Combobox.List>
+            </Combobox.Popup>
+          </Combobox.Positioner>
+        </Combobox.Portal>
+      </Combobox.Root>
+      {wrong ? (
+        <p role="alert" className="mt-1.5 text-destructive text-xs">
+          {NOT_CHOSEN}
+        </p>
+      ) : null}
+    </div>
   );
 }

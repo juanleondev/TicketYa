@@ -17,12 +17,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { parseResponse } from "@/lib/api";
+import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { CURRENCIES, canSetCredit, DOC_TYPES, PARTY_KINDS, type PartyKind } from "@/lib/parties";
 import {
   changeDocument,
   changesOf,
   check,
+  cleanNumber,
   documentToLookUp,
   fillIn,
   isWrongRuc,
@@ -39,6 +40,8 @@ type TextName = Exclude<
   { [Name in keyof PartyValues]: PartyValues[Name] extends string ? Name : never }[keyof PartyValues],
   "docType" | "supplierCurrency"
 >;
+
+const WRONG = "[aria-invalid=true], input:invalid";
 
 /**
  * Registers a customer or a supplier, or edits one. Mount it to open it, over any screen: a purchase
@@ -64,17 +67,27 @@ export function PartyDialog({
   const [opened] = useState(party);
   const [initial] = useState(() => valuesOf(party, kind));
   const [values, setValues] = useState(initial);
-  const [errors, setErrors] = useState<PartyErrors>({});
+  // Nothing is marked as wrong before the first attempt to save. Each one looks for what is.
+  const [attempts, setAttempts] = useState(0);
   const [leaving, setLeaving] = useState(false);
   const keyOf = useSaveKey();
   const credit = canSetCredit(session.roles);
   const { one } = PARTY_KINDS[kind];
+  const checked = check(values, credit);
+  const errors: PartyErrors = (attempts > 0 && checked.errors) || {};
   const changed = JSON.stringify(values) !== JSON.stringify(initial);
 
   const toLookUp = opened && sameDocument(values, opened) ? null : documentToLookUp(values);
   const lookup = useQuery({
     queryKey: ["party-lookup", toLookUp],
-    queryFn: () => parseResponse(api.parties.lookup.$post({ json: toLookUp as NonNullable<typeof toLookUp> })),
+    queryFn: () =>
+      parseResponse(
+        api.parties.lookup.$post(
+          { json: toLookUp as NonNullable<typeof toLookUp> },
+          // Guardar waits for it, but not forever.
+          { init: { signal: AbortSignal.timeout(8_000) } },
+        ),
+      ),
     enabled: toLookUp !== null,
     // Each one may cost money, and the user can go on without it.
     retry: false,
@@ -83,6 +96,7 @@ export function PartyDialog({
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: 0,
   });
+  const looking = toLookUp !== null && lookup.isFetching;
   const result = toLookUp ? lookup.data : undefined;
   // What the lookup wrote in the form, to know it from what the user typed.
   const filled = useRef<FoundDocument | null>(null);
@@ -102,23 +116,28 @@ export function PartyDialog({
         await parseResponse(api.parties[":id"].$patch({ param: { id: opened.id }, json: changes }, keyOf(changes)))
       ).party;
     },
-    onSuccess: saved,
+    onSuccess: refresh,
+    onError: (error) => {
+      // Someone else deleted it: the page behind must say so.
+      if (opened && apiErrorStatus(error) === 404) refresh(opened);
+    },
   });
   const addRole = useMutation({
     mutationFn: async (registered: Party) => {
       const json = kind === "customer" ? { isCustomer: true } : { isSupplier: true };
       return (await parseResponse(api.parties[":id"].$patch({ param: { id: registered.id }, json }))).party;
     },
-    onSuccess: saved,
+    onSuccess: refresh,
   });
   const pending = save.isPending || addRole.isPending;
 
-  function saved(current: Party) {
+  function refresh(current: Party) {
     client.removeQueries({ queryKey: ["list"], type: "inactive" });
     client.invalidateQueries({ queryKey: ["list"] });
     client.invalidateQueries({ queryKey: ["party", current.id] });
-    onDone(current);
   }
+  // Not in the mutations: `onDone` may open another page, and the user may have left already.
+  const done = { onSuccess: onDone };
 
   // Closing the tab or reloading would lose it. Leaving through the screen is asked below.
   useEffect(() => {
@@ -130,16 +149,14 @@ export function PartyDialog({
 
   function set(next: Partial<PartyValues>) {
     setValues((current) => ({ ...current, ...next }));
-    setErrors((current) => Object.fromEntries(Object.entries(current).filter(([name]) => !(name in next))));
     setLeaving(false);
     save.reset();
     addRole.reset();
   }
 
   function setDocument(document: Partial<Pick<PartyValues, "docType" | "docNumber">>) {
-    const before = filled.current;
-    const next = changeDocument(values, document, before);
-    if (next.tax === null) filled.current = null;
+    const next = changeDocument(values, document, filled.current, opened);
+    if (!sameDocument(next, { ...values, docNumber: cleanNumber(values.docNumber) })) filled.current = null;
     set(next);
   }
 
@@ -147,19 +164,24 @@ export function PartyDialog({
     event.preventDefault();
     // The events of React go through portals: the form behind must not be sent too.
     event.stopPropagation();
-    if (pending || result?.status === "registered") return;
-    const checked = check(values, credit);
-    setErrors(checked.errors ?? {});
-    if (checked.request) save.mutate(checked.request);
+    if (pending || looking || result?.status === "registered") return;
+    setAttempts((count) => count + 1);
+    // The district is wrong on its own while it is not one of the list.
+    if (checked.request && !form.current?.querySelector(WRONG)) save.mutate(checked.request, done);
   }
   // The first one that is wrong, once it is marked.
   useEffect(() => {
-    if (Object.keys(errors).length > 0) form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
-  }, [errors]);
+    if (attempts > 0) form.current?.querySelector<HTMLElement>(WRONG)?.focus();
+  }, [attempts]);
+  // The fields and the button are disabled while it saves, which takes the focus away.
+  useEffect(() => {
+    if (save.isError) form.current?.querySelector<HTMLElement>("[type=submit]")?.focus();
+  }, [save.isError]);
 
   const close = () => {
     if (pending) return;
-    if (changed && !leaving) setLeaving(true);
+    // Only its button discards: the first press may have gone unnoticed.
+    if (changed) setLeaving(true);
     else onClose();
   };
 
@@ -222,7 +244,7 @@ export function PartyDialog({
                 ) : (
                   <LookupNotice
                     docType={values.docType}
-                    loading={toLookUp !== null && lookup.isFetching}
+                    loading={looking}
                     failed={toLookUp !== null && lookup.isError}
                     result={result}
                     name={values.name}
@@ -232,14 +254,14 @@ export function PartyDialog({
                       set(takeFound(values, found));
                     }}
                     onUse={opened ? null : onDone}
-                    onAddRole={() => result?.status === "registered" && addRole.mutate(result.party)}
+                    onAddRole={() => result?.status === "registered" && addRole.mutate(result.party, done)}
                   />
                 )}
               </div>
               {text("name", values.docType === "ruc" ? "Razón social" : "Nombre completo", { maxLength: 200 })}
               {text("tradeName", "Nombre comercial", { maxLength: 200 })}
               {text("address", "Dirección fiscal", { maxLength: 300 })}
-              <Field label="Distrito" htmlFor={`${id}-ubigeo`} error={errors.ubigeo}>
+              <Field label="Distrito" htmlFor={`${id}-ubigeo`}>
                 <DistrictInput
                   {...control("ubigeo")}
                   value={values.ubigeo}
@@ -324,6 +346,7 @@ export function PartyDialog({
                 variant="outline"
                 size="lg"
                 className="h-11 lg:h-9"
+                autoFocus
                 onClick={() => setLeaving(false)}
               >
                 Seguir editando
@@ -344,7 +367,7 @@ export function PartyDialog({
               >
                 Cancelar
               </Button>
-              {result?.status === "registered" ? null : <SaveButton pending={pending}>Guardar</SaveButton>}
+              {result?.status === "registered" ? null : <SaveButton pending={pending || looking}>Guardar</SaveButton>}
             </DialogFooter>
           )}
         </form>

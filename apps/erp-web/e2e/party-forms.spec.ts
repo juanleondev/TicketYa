@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { PartyResponse } from "@ticketya/erp-api/schemas/parties";
 import { isValidRuc } from "@ticketya/shared";
-import { COMPANY, expect, type Tenant, test } from "./helpers";
+import { COMPANY, comeBack, expect, type Tenant, test } from "./helpers";
 
 /** A valid RUC. The lookup of development chooses its answer by the last three digits given here. */
 function ruc(digits: string) {
@@ -175,6 +175,104 @@ test("says what is wrong in each field, and saves nothing", async ({ page }) => 
   expect(sent).toBe(0);
 });
 
+test("marks a field until it is right, and leaves the cursor where it is", async ({ page }) => {
+  const dialog = await openNew(page);
+  await dialog.getByLabel("Correo").fill("luz@");
+  await dialog.getByLabel("Límite de crédito").fill("3,45");
+  // The name is still empty: Enter is also how many people search.
+  await dialog.getByLabel("Número", { exact: true }).fill(DOWN);
+  await expect(dialog.getByText("No pudimos consultar a SUNAT.")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByLabel("Razón social")).toBeFocused();
+  await dialog.getByLabel("Correo").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("correo.pe");
+  await expect(dialog.getByLabel("Correo")).toHaveValue("luz@correo.pe");
+  await expect(dialog.getByLabel("Límite de crédito")).toHaveValue("3,45");
+  await expect(dialog.getByRole("alert").filter({ hasText: "Revisa el correo" })).toHaveCount(0);
+  await dialog.getByLabel("Número", { exact: true }).fill(FOUND);
+  await expect(dialog.getByRole("alert").filter({ hasText: "Escribe el nombre" })).toHaveCount(0);
+});
+
+test("a district that was typed is never lost in silence", async ({ page, tenant }) => {
+  const id = await register(tenant, {
+    docType: "ruc",
+    docNumber: FOUND,
+    name: "Con Distrito S.A.C.",
+    ubigeo: "040101",
+    isCustomer: true,
+  });
+  await page.goto(`/customers/${id}`);
+  await page.getByRole("button", { name: "Editar" }).click();
+  const dialog = dialogOf(page);
+  const district = dialog.getByLabel("Distrito");
+  await district.click();
+  await page.keyboard.type("mirafloers");
+  await expect(page.getByText("Ningún distrito se llama así.")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  await expect(dialog.getByText("Elige el distrito de la lista.")).toBeVisible();
+  await expect(district).toHaveValue("mirafloers");
+  // Escape goes back to the one it had, and the next one is for the dialog.
+  await district.press("Escape");
+  await expect(district).toHaveValue("Arequipa, Arequipa, Arequipa");
+  await district.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Editar" }).click();
+  await district.click();
+  await page.keyboard.type("santiago de surco");
+  // Only one is called like that.
+  await expect(page.getByRole("option")).toHaveCount(1);
+  // By its type: with the list open, the rest is hidden from screen readers and from roles.
+  await page.locator("button[type=submit]").click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(async () => (await read(tenant, id)).ubigeo).toBe("150140");
+});
+
+test("a page that cannot refresh keeps the form that is open", async ({ page, tenant }) => {
+  const id = await register(tenant, { docType: "ruc", docNumber: FOUND, name: "Abierta S.A.C.", isCustomer: true });
+  await page.clock.install();
+  await page.goto(`/customers/${id}`);
+  await page.getByRole("button", { name: "Editar" }).click();
+  await dialogOf(page).getByLabel("Teléfono").fill("999");
+  await page.route(`**/api/v1/parties/${id}`, (route) => route.fulfill({ status: 401, json: { error: "No" } }));
+  const refreshed = page.waitForResponse(`**/api/v1/parties/${id}`);
+  await comeBack(page);
+  await refreshed;
+  await expect(dialogOf(page).getByLabel("Teléfono")).toHaveValue("999");
+});
+
+test("says that someone else deleted the customer", async ({ page, tenant }) => {
+  const id = await register(tenant, { docType: "ruc", docNumber: FOUND, name: "Se Va S.A.C.", isCustomer: true });
+  await page.goto(`/customers/${id}`);
+  await page.getByRole("button", { name: "Editar" }).click();
+  await dialogOf(page).getByLabel("Teléfono").fill("999");
+  await tenant.write("DELETE", `/api/v1/parties/${id}`);
+  await dialogOf(page).getByRole("button", { name: "Guardar" }).click();
+  await expect(alert(page, "Está eliminado")).toBeVisible();
+});
+
+test("an answer that arrives after leaving the page does not open another one", async ({ page }) => {
+  await page.goto("/suppliers");
+  await page.getByRole("link", { name: "Clientes" }).click();
+  await page.getByRole("button", { name: "Nuevo cliente" }).click();
+  const dialog = dialogOf(page);
+  await dialog.getByLabel("Número", { exact: true }).fill(FOUND);
+  await expect(dialog.getByLabel("Razón social")).toHaveValue("EMPRESA DE PRUEBA 123 S.A.C.");
+  let answered = false;
+  await page.route("**/api/v1/parties", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+    answered = true;
+  });
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  await page.goBack();
+  await expect(heading(page, "Proveedores")).toBeVisible();
+  await expect.poll(() => answered).toBe(true);
+  await page.waitForTimeout(1000);
+  await expect(page).toHaveURL(/\/suppliers$/);
+});
+
 test("keeps what was typed when saving fails, and saves it once on retry", async ({ page, tenant }) => {
   const dialog = await openNew(page);
   await page.keyboard.type(FOUND);
@@ -201,7 +299,10 @@ test("asks before discarding what was typed", async ({ page }) => {
   await page.getByRole("button", { name: "Nuevo cliente" }).click();
   await dialog.getByLabel("Razón social").fill("A medias");
   await page.keyboard.press("Escape");
-  await expect(alert(page, "¿Descartas lo que escribiste?")).toBeVisible();
+  await expect(alert(page, "¿Descartas lo que escribiste?")).toBeInViewport();
+  // Holding it down does not discard.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Seguir editando" }).click();
   await expect(dialog.getByLabel("Razón social")).toHaveValue("A medias");
   await page.mouse.click(5, 5);
@@ -250,6 +351,25 @@ test("changes the document, and says when another one has it", async ({ page, te
   await expect(page.getByText(`RUC ${MISSING}`)).toBeVisible();
   // What the form showed is what stays.
   expect(await read(tenant, id)).toMatchObject({ docNumber: MISSING, paymentTermDays: 15, creditLimit: "100.00" });
+});
+
+test("another RUC keeps the status that SUNAT reports for it", async ({ page, tenant }) => {
+  const id = await register(tenant, {
+    docType: "ruc",
+    docNumber: CLOSED,
+    name: "Con Estado S.A.C.",
+    isCustomer: true,
+    taxStatus: "ACTIVO",
+    taxCondition: "HABIDO",
+    taxCheckedAt: "2026-12-01T15:00:00.000Z",
+  });
+  await page.goto(`/customers/${id}`);
+  await page.getByRole("button", { name: "Editar" }).click();
+  await dialogOf(page).getByLabel("Número", { exact: true }).fill(FOUND);
+  await expect(dialogOf(page).getByText("SUNAT lo tiene como")).toBeVisible();
+  await dialogOf(page).getByRole("button", { name: "Guardar" }).click();
+  await expect(page.getByText(`RUC ${FOUND}`)).toBeVisible();
+  expect(await read(tenant, id)).toMatchObject({ taxStatus: "ACTIVO", taxCondition: "HABIDO" });
 });
 
 test("sellers register customers, but do not set their credit", async ({ page, tenant }) => {

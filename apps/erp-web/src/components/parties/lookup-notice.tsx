@@ -52,6 +52,8 @@ export function LookupNotice({
     const { party } = result;
     const has = kind === "customer" ? party.isCustomer : party.isSupplier;
     const { one, plural } = PARTY_KINDS[kind];
+    // Suppliers need a RUC.
+    const canAdd = kind === "customer" || party.docType === "ruc";
     const other = PARTY_KINDS[kind === "customer" ? "supplier" : "customer"].one;
     return (
       <Notice warning>
@@ -60,8 +62,10 @@ export function LookupNotice({
           ? "Ya tiene este documento. No puede haber dos con el mismo."
           : has
             ? `Ya está en tus ${plural.toLowerCase()}.`
-            : `Ya está registrado como ${other}. Puedes agregarlo también como ${one}, con los mismos datos.`}
-        {onUse ? (
+            : !canAdd
+              ? `Ya está registrado como ${other}.`
+              : `Ya está registrado como ${other}. Puedes agregarlo también como ${one}, con los mismos datos.`}
+        {onUse && (has || canAdd) ? (
           <Button
             type="button"
             variant="outline"

@@ -66,11 +66,27 @@ describe("lookup", () => {
     expect(takeFound(values, found).name).toBe("EMPRESA S.A.C.");
   });
 
+  it("never mixes an address that was typed with the district of another", () => {
+    const values = fillIn({ ...blank, address: "Jr. Bolívar 5, Arequipa" }, null, found);
+    expect(values).toMatchObject({ name: "EMPRESA S.A.C.", address: "Jr. Bolívar 5, Arequipa", ubigeo: null });
+  });
+
+  it("gives back what a party had with its own document", () => {
+    const own = { ...party, address: "Av. Arequipa 1", ubigeo: "040101" };
+    const other = changeDocument(valuesOf(own, "customer"), { docNumber: "20999999027" }, null, own);
+    const back = changeDocument(takeFound(other, found), { docNumber: own.docNumber }, found, own);
+    expect(back).toEqual(valuesOf(own, "customer"));
+  });
+
   it("forgets it all with another document, except what was typed", () => {
-    const first = { ...fillIn({ ...blank, docNumber: "20999999019" }, null, found), address: "Jr. Mío 2" };
+    const first = {
+      ...fillIn({ ...blank, docNumber: "20999999019" }, null, found),
+      address: "Jr. Mío 2",
+      ubigeo: null,
+    };
     // Only a space: the same document.
-    expect(changeDocument(first, { docNumber: "20999999019 " }, found).name).toBe("EMPRESA S.A.C.");
-    const next = changeDocument(first, { docNumber: "2099999901" }, found);
+    expect(changeDocument(first, { docNumber: "20999999019 " }, found, null).name).toBe("EMPRESA S.A.C.");
+    const next = changeDocument(first, { docNumber: "2099999901" }, found, null);
     expect(next).toMatchObject({ name: "", address: "Jr. Mío 2", ubigeo: null, tax: null });
   });
 });
@@ -110,5 +126,8 @@ describe("changesOf", () => {
     const document = { docType: "ruc", docNumber: "20999999027" };
     expect(changesOf(party, request(next))).toEqual({ document, paymentTermDays: 30, creditLimit: "5000.00" });
     expect(changesOf(party, request(next, false))).toEqual({ document });
+    // The new one has the same status as the previous one: it must be sent too.
+    const tax = { taxStatus: "ACTIVO", taxCondition: "HABIDO", taxCheckedAt: "2026-12-30T10:00:00.000Z" };
+    expect(changesOf(party, request({ ...next, tax }, false))).toEqual({ document, ...tax });
   });
 });
