@@ -145,8 +145,15 @@
     {
       "idx": 20,
       "version": "7",
-      "when": 1798620209262,
-      "tag": "20261230084329_credit_notes",
+      "when": 1798620032716,
+      "tag": "20261230084032_stock_transfers",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798621833453,
+      "tag": "20261230091033_credit_notes",
       "breakpoints": true
     }
   ]

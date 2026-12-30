@@ -3,6 +3,7 @@ import { type Decimal, decimal, sum, toAmount, toQuantity, toUnitPrice } from "@
 import { toLimaDateString } from "@ticketya/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { lockBranchRow } from "../lib/branch-access";
+import { totalsOf } from "../lib/document-amounts";
 import { fail } from "../lib/errors";
 import { splitIgv, withoutIgv } from "../lib/igv";
 import type { Write } from "../lib/write";
@@ -20,7 +21,6 @@ import {
   type SalesDocumentLineRow,
   type SalesDocumentRow,
   toResponse,
-  totalsOf,
 } from "./sales-documents";
 
 const { company, salesDocument, salesDocumentLine, UNRESOLVED_STATUSES } = schema;

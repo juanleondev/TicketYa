@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/app.ts",
+    "./document-amounts": "./src/lib/document-amounts.ts",
     "./schemas/*": "./src/schemas/*.ts",
     "./session": "./src/lib/session.ts"
   },

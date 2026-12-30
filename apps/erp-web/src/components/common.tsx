@@ -1,6 +1,7 @@
 "use client";
 
-import { InboxIcon } from "lucide-react";
+import { ArrowLeftIcon, InboxIcon, TriangleAlertIcon } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -85,5 +86,46 @@ export function ComingSoon({ title, description }: { title: string; description:
       <PageHeader title={title} description={description} />
       <EmptyState title="Todavía no está disponible" description="Estamos construyendo esta sección." />
     </>
+  );
+}
+
+/** To the list a page belongs to. */
+export function BackLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <Link
+      href={href}
+      className="mb-3 inline-flex items-center gap-1 text-muted-foreground text-sm underline-offset-4 hover:text-foreground hover:underline"
+    >
+      <ArrowLeftIcon className="size-4" aria-hidden /> {children}
+    </Link>
+  );
+}
+
+export function Notice({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Alert className="border-warning/40 bg-warning/10">
+      <TriangleAlertIcon className="text-warning!" />
+      <AlertTitle className="text-warning">{title}</AlertTitle>
+      <AlertDescription>{children}</AlertDescription>
+    </Alert>
+  );
+}
+
+/** A titled block of `Item`s, in the page of a customer, a product… */
+export function ItemSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border bg-card p-4 shadow-sm">
+      <h2 className="font-medium">{title}</h2>
+      <dl className="mt-3 grid gap-3 text-sm">{children}</dl>
+    </section>
+  );
+}
+
+export function Item({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="wrap-anywhere">{children || "—"}</dd>
+    </div>
   );
 }
