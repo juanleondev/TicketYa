@@ -1,12 +1,12 @@
 import { schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, sum, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
-import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import { holdActiveWarehouse } from "./branches";
 import { holdProducts } from "./products";
 
-const { company, stockBalance, stockMovement, warehouse } = schema;
+const { branch, company, stockBalance, stockMovement, warehouse } = schema;
 export type StockMovementRow = typeof stockMovement.$inferSelect;
 /** The `w` of a write. Queues have no user and pass `userId: null` and `systemBranches()`. */
 type Hold = Pick<Write, "tx" | "tenantId" | "branches"> & { userId: string | null };
@@ -14,6 +14,7 @@ type Hold = Pick<Write, "tx" | "tenantId" | "branches"> & { userId: string | nul
 /** The document that moves stock. */
 export interface StockSource {
   type: schema.StockSourceType;
+  /** As its row has it, not as a request sent it. */
   id: string;
   /** When the goods moved, if it was not now. */
   occurredAt?: Date;
@@ -64,7 +65,7 @@ const onConflict = conflicts({
   stock_movement_reverses_idx: ALREADY_REVERSED,
 });
 
-/** Rows per query, far from the 65,535 parameters Postgres accepts: a count can have every product. */
+/** Rows per query, far from the 65,535 parameters Postgres accepts: a count can have thousands of lines. */
 const CHUNK = 1000;
 function* chunks<T>(rows: readonly T[]): Generator<T[]> {
   for (let i = 0; i < rows.length; i += CHUNK) yield rows.slice(i, i + CHUNK);
@@ -205,10 +206,22 @@ const show = (value: Decimal) => value.toFixed();
 /** What the other warehouses have, also those of branches the seller cannot read: everyone may know where there is stock. */
 async function stockElsewhere({ tx, tenantId }: Hold, productId: string, warehouseId: string): Promise<Decimal> {
   const rows = await tx
-    .select({ id: stockBalance.warehouseId, quantity: stockBalance.quantity })
+    .select({ quantity: stockBalance.quantity })
     .from(stockBalance)
-    .where(and(eq(stockBalance.tenantId, tenantId), eq(stockBalance.productId, productId)));
-  return sum(rows.filter((row) => row.id !== warehouseId && !row.quantity.startsWith("-")).map((row) => row.quantity));
+    .innerJoin(warehouse, and(eq(warehouse.tenantId, tenantId), eq(warehouse.id, stockBalance.warehouseId)))
+    .innerJoin(branch, and(eq(branch.tenantId, tenantId), eq(branch.id, warehouse.branchId)))
+    .where(
+      and(
+        eq(stockBalance.tenantId, tenantId),
+        eq(stockBalance.productId, productId),
+        ne(stockBalance.warehouseId, warehouseId),
+        gt(stockBalance.quantity, "0"),
+        // Nothing leaves a closed one.
+        eq(warehouse.active, true),
+        eq(branch.active, true),
+      ),
+    );
+  return sum(rows.map((row) => row.quantity));
 }
 
 /**
@@ -242,7 +255,8 @@ export async function moveStock(
     tx,
     tenantId,
     lines.map((line) => line.productId),
-    { includeInactive: alreadyHappened },
+    // Refused below, where it says why each one moves.
+    { includeInactive: true },
   );
   const warehouses = await holdWarehouses(
     hold,
@@ -258,6 +272,11 @@ export async function moveStock(
   const entries = lines.map(({ line, productId, warehouseId, reason, quantity, unitCost }): Entry => {
     const row = products.get(productId);
     if (!row) throw new Error("A product was not held");
+    // What is left of a deactivated one can still be returned, transferred, adjusted and counted.
+    if (!alreadyHappened && (reason === "sale" || reason === "purchase")) {
+      if (row.deletedAt) fail(404, "Producto no encontrado.");
+      if (!row.active) fail(409, `El producto "${row.name}" está desactivado.`);
+    }
     const cost = unitCost === undefined ? row.lastCostPen : unitCost;
     return {
       productId,
@@ -285,8 +304,8 @@ export async function moveStock(
 /**
  * Undoes what a document moved, when it is voided, or only some of its `lines`: the opposite movements, in
  * the same warehouses and with the same cost. Both stay. Lock the document first. What was already undone
- * is left alone, and it answers 409 when nothing is left. It does nothing for a document that moved no
- * stock. It knows nothing of returns made with another document: see "Stock" in the README. It may leave stock below zero, which it says in
+ * is left alone, so a second void moves nothing: it is the document that refuses it. For `lines` already
+ * undone it answers 409. It knows nothing of returns made with another document: see "Stock" in the README. It may leave stock below zero, which it says in
  * `shortages`: a voided purchase that was already sold.
  */
 export async function reverseStock(hold: Hold, source: StockSource, lines?: readonly string[]): Promise<StockResult> {
@@ -318,20 +337,18 @@ export async function reverseStock(hold: Hold, source: StockSource, lines?: read
   );
   const balances = await lockBalances(hold, originals);
   // Read after the locks: another request may have undone them while this one waited.
-  const undone = await tx
-    .select({ id: stockMovement.reversesId })
-    .from(stockMovement)
-    .where(
-      and(
-        eq(stockMovement.tenantId, tenantId),
-        eq(stockMovement.sourceType, source.type),
-        eq(stockMovement.sourceId, source.id),
-        isNotNull(stockMovement.reversesId),
-      ),
+  const undone: { id: string | null }[] = [];
+  for (const part of chunks(originals.map((row) => row.id))) {
+    undone.push(
+      ...(await tx
+        .select({ id: stockMovement.reversesId })
+        .from(stockMovement)
+        .where(and(eq(stockMovement.tenantId, tenantId), inArray(stockMovement.reversesId, part)))),
     );
+  }
   const done = new Set(undone.map((row) => row.id));
   const pending = originals.filter((row) => !done.has(row.id));
-  if (pending.length === 0) fail(409, ALREADY_REVERSED);
+  if (lines && pending.length === 0) fail(409, ALREADY_REVERSED);
   const entries = pending.map(
     ({ id, productId, warehouseId, reason, sourceLine, quantity, unitCost, unitName, unitSunatCode }): Entry => ({
       productId,

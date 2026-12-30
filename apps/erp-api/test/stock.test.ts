@@ -246,6 +246,25 @@ describe("selling without stock", () => {
   });
 });
 
+describe("a deactivated product", () => {
+  it("is not sold or bought, but what is left of it can move", async () => {
+    const { a, as, north, line, document, move, buy, left } = await setUp();
+    await buy("9");
+    await as((w) => updateProduct(w, ["owner"], a, { active: false }));
+    const refused = { status: 409, message: 'El producto "Clavo" está desactivado.' };
+    await expect(move(document(), [line("sale", "1")])).rejects.toMatchObject(refused);
+    await expect(buy("1")).rejects.toMatchObject(refused);
+    await move(document("credit_note"), [line("sale_return", "1")]);
+    await move(document("transfer"), [
+      line("transfer_out", "4"),
+      line("transfer_in", "4", { warehouseId: north.warehouseId }),
+    ]);
+    await move(document("adjustment"), [line("adjustment", "-5")]);
+    await move(document("stock_count"), [line("count", "-1")]);
+    expect([await left(), await left(a, north.warehouseId)]).toEqual(["0.0000", "4.0000"]);
+  });
+});
+
 describe("reverseStock", () => {
   it("gives the stock back to the original warehouse and keeps both movements", async () => {
     const { a, as, north, line, document, move, buy, left, history, verify } = await setUp();
@@ -277,12 +296,8 @@ describe("reverseStock", () => {
     const sale = document();
     await move(sale, [line("sale", "3")]);
     const undo = () => as((w) => reverseStock(w, sale));
-    const results = await Promise.allSettled([undo(), undo(), undo()]);
-    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
-    await expect(undo()).rejects.toMatchObject({
-      status: 409,
-      message: "El stock de este documento ya se devolvió.",
-    });
+    const results = await Promise.all([undo(), undo(), undo()]);
+    expect(results.map(({ movements }) => movements.length).sort()).toEqual([0, 0, 1]);
     // Nor does the document move it again.
     await expect(move(sale, [line("sale", "3")])).rejects.toMatchObject({ status: 409 });
     expect(await left()).toBe("10.0000");
@@ -295,9 +310,12 @@ describe("reverseStock", () => {
     await move(sale, [line("sale", "3"), line("sale", "4", { line: "2", productId: b })]);
     await as((w) => reverseStock(w, sale, ["1"]));
     expect([await left(), await left(b)]).toEqual(["0.0000", "-4.0000"]);
-    await expect(as((w) => reverseStock(w, sale, ["1"]))).rejects.toMatchObject({ status: 409 });
+    await expect(as((w) => reverseStock(w, sale, ["1"]))).rejects.toMatchObject({
+      status: 409,
+      message: "El stock de este documento ya se devolvió.",
+    });
     expect((await as((w) => reverseStock(w, sale))).movements).toMatchObject([{ productId: b, balance: "0.0000" }]);
-    await expect(as((w) => reverseStock(w, sale))).rejects.toMatchObject({ status: 409 });
+    expect(await as((w) => reverseStock(w, sale))).toEqual({ movements: [], shortages: [] });
     await verify();
   });
 
@@ -328,7 +346,8 @@ describe("a warehouse or a branch closed since then", () => {
   }
 
   it.each(closings)("%s: takes a late sale and a void, and nothing else", async (what) => {
-    const { a, as, close, place, there, line, document, move, buy, left, verify } = await withClosing(what);
+    const { tenantId, main, a, as, close, place, there, line, document, move, buy, left, verify } =
+      await withClosing(what);
     const sale = document();
     await buy("5", there);
     await move(sale, [line("sale", "5", there)]);
@@ -338,6 +357,17 @@ describe("a warehouse or a branch closed since then", () => {
     expect(await left(a, place)).toBe("-1.0000");
     await as((w) => reverseStock(w, sale));
     expect(await left(a, place)).toBe("4.0000");
+    // To close its branch, someone has to open it and empty it.
+    if (what === "warehouse") {
+      await expect(as((w) => updateBranch(w, main.id, { active: false }))).rejects.toMatchObject({
+        message: 'El almacén "Depósito" está desactivado y todavía tiene stock. Reactívalo y déjalo en cero primero.',
+      });
+    }
+    // Nobody is told to ask for that stock.
+    await db.update(company).set({ allowNegativeStock: false }).where(eq(company.tenantId, tenantId));
+    await expect(move(document(), [line("sale", "1")])).rejects.toMatchObject({
+      message: expect.not.stringContaining("traslado"),
+    });
     // Still only for who may write there.
     const branches = new BranchAccess({ read: "all", write: [] });
     const late = [line("sale", "1", there)];

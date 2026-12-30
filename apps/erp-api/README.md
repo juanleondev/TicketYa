@@ -216,8 +216,9 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
   `lock: "no key update"` before, because it also changes their cost.
 - **The quantity is positive** and the reason says if it goes in or out. Only `adjustment` and `count` may
   be negative.
-- **A line moves stock once**: the second time answers 409, and so does undoing a document twice. To undo
-  only some lines, pass them: `reverseStock(w, source, ["2"])`. A line that must move again later, such as an
+- **A line moves stock once**: the second time answers 409. Undoing a document twice moves nothing the
+  second time; refusing a second void is up to the document. To undo only some lines, pass them:
+  `reverseStock(w, source, ["2"])`, which answers 409 if they were already undone. A line that must move again later, such as an
   item linked to another product, needs another `line`.
 - **A partial return is not a reversal** but a document of its own, with `sale_return` or `purchase_return` and
   the cost of the original movement. The ledger does not know how much was already returned, so its area
@@ -226,7 +227,8 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
 - **Below zero** is allowed with a warning (`shortages`) unless the company turned `allowNegativeStock`
   off: then it answers 409. Counts, reversals and `alreadyHappened` (register sales) are never refused.
 - `alreadyHappened` and reversals also accept a product, a warehouse or a branch that was deactivated since
-  then. Everything else answers 409.
+  then. Everything else answers 409, except that what is left of a deactivated product can still be returned,
+  transferred, adjusted and counted.
 - A sale takes stock from the default warehouse of its own branch, never from another branch.
 - A movement keeps a copy of the unit and the cost. The cost only goes to `COST_ROLES`.
 - A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/schema/stock.ts`); it needs

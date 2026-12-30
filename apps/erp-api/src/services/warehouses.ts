@@ -21,14 +21,17 @@ export type WarehouseBlocker = (tx: Transaction, tenantId: string, warehouseId: 
 export const warehouseBlockers: WarehouseBlocker[] = [
   async (tx, tenantId, id) => {
     const [found] = await tx
-      .select({ name: warehouse.name })
+      .select({ name: warehouse.name, active: warehouse.active })
       .from(stockBalance)
       .innerJoin(warehouse, and(eq(warehouse.tenantId, tenantId), eq(warehouse.id, stockBalance.warehouseId)))
       .where(and(eq(stockBalance.tenantId, tenantId), eq(warehouse.id, id), ne(stockBalance.quantity, "0")))
       .limit(1);
-    return found
-      ? `El almacén "${found.name}" todavía tiene stock. Trasládalo o ajústalo a cero antes de desactivarlo.`
-      : null;
+    if (!found) return null;
+    const { name, active } = found;
+    return active
+      ? `El almacén "${name}" todavía tiene stock. Trasládalo o ajústalo a cero antes de desactivarlo.`
+      : // A void or a late sale moved its stock after it was closed.
+        `El almacén "${name}" está desactivado y todavía tiene stock. Reactívalo y déjalo en cero primero.`;
   },
 ];
 
