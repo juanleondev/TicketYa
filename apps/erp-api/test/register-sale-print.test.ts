@@ -27,8 +27,8 @@ async function setUp() {
   const base = await setUpSales(db);
   const { tenantId, drill, sale, receive, saved } = base;
   const sunat = new FakeProvider();
-  const print = async (message: SaleMessage, business = tenantId) => {
-    const request = { tenantId: business, saleNoteId: message.data.saleNoteId, userId: SELLER };
+  const print = async (message: SaleMessage, business = tenantId, preview = false) => {
+    const request = { tenantId: business, saleNoteId: message.data.saleNoteId, userId: SELLER, preview };
     const answer = await printRegisterDocument(db, request);
     expect(printDocumentAnswerSchema.parse(answer)).toEqual(answer);
     return answer;
@@ -95,6 +95,16 @@ it("gives everything the paper needs, and saves once that the customer got it", 
     .from(auditLog)
     .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_document.delivered")));
   expect(audited).toMatchObject([{ userId: SELLER, entityId: documentId }]);
+});
+
+it("a preview gives the same paper without counting it as given", async () => {
+  const { tenantId, print, ready, deliveries } = await setUp();
+  const { message, documentId } = await ready();
+  const seen = await print(message, tenantId, true);
+  expect(seen).toMatchObject({ status: "ready" });
+  expect(await deliveries(documentId)).toEqual([]);
+  expect(await print(message)).toEqual(seen);
+  expect(await deliveries(documentId)).toHaveLength(1);
 });
 
 it("two first prints at once save one delivery", async () => {

@@ -6,6 +6,7 @@ import {
   expectNoteSynced,
   openAdminSection,
   openPayment,
+  printCalls,
   setErp,
   signUpAndOnboard,
   sql,
@@ -149,6 +150,18 @@ test("a business that stops having the ERP keeps its sales and sells as before",
   await expect(page.getByText("Empieza en")).toHaveCount(0);
 });
 
+const PAPER = {
+  ...{ id: "0197f0e0-0000-7000-8000-000000000001", type: "boleta", series: "B001", number: 7 },
+  issuedAt: "2026-12-30T15:04:00.000Z",
+  issuer: { ruc: "20123456789", name: "Prueba S.A.C.", address: "Av. Uno 1" },
+  customer: null,
+  lines: [{ description: "Steel hinge", quantity: "1.0000", unitName: "Unidad", unitPrice: "12", total: "12.00" }],
+  ...{ taxed: "10.17", exempt: "0.00", unaffected: "0.00", igvPercentage: "18.00", igv: "1.83", total: "12.00" },
+  words: "SON DOCE CON 00/100 SOLES",
+  hash: "abc=",
+  qrText: "20123456789|03|B001|7|1.83|12.00|2026-12-30|0|-|abc=",
+};
+
 test("the panel shows the number and the state that the ERP gave each document", async ({ page }) => {
   const tenantId = await setup(page, "Rosa Seller");
   await activateThisDevice(page);
@@ -199,9 +212,42 @@ test("the panel shows the number and the state that the ERP gave each document",
   await expect(detail.getByRole("region", { name: "Comprobante" })).toContainText("Falta el nombre del cliente.");
   await detail.getByRole("button", { name: "Cerrar" }).first().click();
 
-  // Voided here: the document is still valid until the ERP says otherwise.
+  // The paper: seen first, and given only when it is printed. What the ERP answers is made up.
+  const asked: { preview: boolean }[] = [];
+  let answer: object = { status: "pending" };
+  await page.route("**/api/v1/admin/sale-notes/*/document/print", async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ json: answer });
+  });
   await page.getByLabel("Boleta o factura").selectOption("Aceptadas");
-  await expect(row(2)).toHaveCount(0);
+  await row(1).getByRole("button", { name: "Ver detalle" }).click();
+  await detail.getByRole("button", { name: "Ver o imprimir" }).click();
+  const paper = page.getByRole("dialog", { name: "Boleta B001-00000007" });
+  await expect(paper).toContainText("Todavía no está listo");
+  await expect(paper.getByRole("button", { name: "Imprimir" })).toBeDisabled();
+  answer = { status: "ready", document: PAPER };
+  await expect(paper).toContainText("SON DOCE CON 00/100 SOLES");
+  await expect(paper.getByRole("img", { name: "Código QR del comprobante" })).toBeVisible();
+  expect(asked.every(({ preview }) => preview)).toBe(true);
+  expect(await printCalls(page)).toBe(0);
+  await paper.getByRole("button", { name: "Imprimir" }).click();
+  await expect.poll(() => printCalls(page)).toBe(1);
+  expect(asked.at(-1)).toEqual({ preview: false });
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".pos-print-area")).toContainText("B001-7");
+  await expect(paper).toBeHidden();
+  await page.emulateMedia({ media: "screen" });
+  // Voided meanwhile in the ERP.
+  answer = { status: "refused", reason: "Este comprobante tiene una anulación en curso, así que no se entrega." };
+  await paper.getByRole("button", { name: "Imprimir" }).click();
+  await expect(paper.getByRole("status")).toContainText("anulación en curso");
+  await expect(paper.getByRole("button", { name: "Imprimir" })).toBeDisabled();
+  expect(await printCalls(page)).toBe(1);
+  await paper.getByRole("button", { name: "Cerrar" }).first().click();
+  await expect(page.locator(".pos-print-area")).toHaveCount(0);
+  await detail.getByRole("button", { name: "Cerrar" }).first().click();
+
+  // Voided here: the document is still valid until the ERP says otherwise.
   await row(1).getByRole("button", { name: "Ver detalle" }).click();
   await detail.getByRole("button", { name: "Anular nota" }).click();
   await detail.getByLabel("Motivo de la anulación").fill("El cliente se arrepintió");

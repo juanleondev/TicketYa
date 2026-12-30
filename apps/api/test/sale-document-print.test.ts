@@ -165,3 +165,37 @@ describe("printing the document of a sale at its register", () => {
     expect(asked).toEqual([]);
   });
 });
+
+describe("the document of a sale in the panel", () => {
+  const path = (id: string) => `/v1/admin/sale-notes/${id}/document/print`;
+
+  it("is shown without giving it, and given by who prints it", async () => {
+    const { client, tenantId, userId, sell } = await setup();
+    const id = await sell();
+    expect(await client.json(path(id), { method: "POST", json: { preview: true } })).toEqual({
+      status: "ready",
+      document,
+    });
+    expect(await client.json(path(id), { method: "POST", json: {} })).toMatchObject({ status: "ready" });
+    const request = { tenantId, saleNoteId: id, userId };
+    expect(asked).toEqual([{ ...request, preview: true }, request]);
+  });
+
+  it("is only of its own business, and refused when the sale is void", async () => {
+    const [mine, other] = [await setup(), await setup()];
+    const id = await mine.sell();
+    await other.client.json(path(id), { method: "POST", json: {} }, 404);
+    await mine.client.json(path(id), { method: "POST", json: { preview: "yes" } }, 400);
+    await mine.client.json(`/v1/admin/sale-notes/${id}/void`, { method: "POST", json: { reason: "Error de prueba" } });
+    expect(await mine.client.json(path(id), { method: "POST", json: { preview: true } })).toMatchObject({
+      status: "refused",
+    });
+    const anonymous = await exports.default.fetch(`https://app.test/api${path(id)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+      body: "{}",
+    });
+    expect(anonymous.status).toBe(401);
+    expect(asked).toEqual([]);
+  });
+});

@@ -9,6 +9,7 @@ import type {
   UnlistedItemsResponse,
 } from "@ticketya/shared";
 import {
+  adminPrintDocumentRequestSchema,
   createExportRequestSchema,
   discardHeldSaleNoteRequestSchema,
   heldSaleNotesQuerySchema,
@@ -28,6 +29,7 @@ import {
   listHeldSaleNotes,
   recordHeldSaleNote,
 } from "../../services/held-sale-notes";
+import { printSaleDocument, type SaleDocumentPrintResponse } from "../../services/sale-document-print";
 import { getSaleNoteDetail, listSaleNotes, voidSaleNote } from "../../services/sale-notes";
 import { listUnlistedItems, reconcileItem } from "../../services/unlisted-items";
 import { getVoucherFile } from "../../services/vouchers";
@@ -42,6 +44,15 @@ export const adminSaleNoteRoutes = new Hono<AppEnv>()
     const body: SaleNoteDetailResponse = {
       saleNote: await getSaleNoteDetail(c.get("db"), c.get("tenantId"), c.req.param("id")),
     };
+    return c.json(body);
+  })
+  .post("/:id/document/print", validate("json", adminPrintDocumentRequestSchema), async (c) => {
+    const body: SaleDocumentPrintResponse = await printSaleDocument(c.env, c.get("db"), {
+      tenantId: c.get("tenantId"),
+      saleNoteId: c.req.param("id"),
+      userId: c.get("userId"),
+      preview: c.req.valid("json").preview,
+    });
     return c.json(body);
   })
   .post("/:id/void", validate("json", voidSaleNoteRequestSchema), async (c) => {

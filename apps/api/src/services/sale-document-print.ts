@@ -20,19 +20,41 @@ const HELD = {
 const PRINT_TIMEOUT_MS = 5000;
 
 /** `unavailable`: the ERP did not answer in time. It may have saved that the customer got it, so ask again. */
-export type PosPrintDocumentResponse = PrintDocumentAnswer | { status: "unavailable" };
+export type SaleDocumentPrintResponse = PrintDocumentAnswer | { status: "unavailable" };
 
-/** The boleta or factura of a sale, only for the register that made it. The ERP keeps when it was given. */
+interface PrintRequest {
+  tenantId: string;
+  saleNoteId: string;
+  /** Who gives it to the customer. */
+  userId: string;
+  /** Only when this register made the sale. Without it, any of the business: for its panel. */
+  registerId?: string;
+  /** Only to look at it, without giving it. */
+  preview?: boolean;
+}
+
+/** The boleta or factura of a sale. The ERP keeps when it was given. */
 export async function printSaleDocument(
   env: Pick<Bindings, "INGEST_QUEUE" | "ERP_CATALOG" | "ERP_SERVICE_SECRET">,
   db: Database,
-  { tenantId, registerId, saleNoteId, sellerId }: Record<"tenantId" | "registerId" | "saleNoteId" | "sellerId", string>,
-): Promise<PosPrintDocumentResponse> {
+  { tenantId, registerId, saleNoteId, userId, preview }: PrintRequest,
+): Promise<SaleDocumentPrintResponse> {
   const [note] = await db
     .select({ status: saleNote.status, requestedDocument: saleNote.requestedDocument })
     .from(saleNote)
-    .where(and(eq(saleNote.tenantId, tenantId), eq(saleNote.registerId, registerId), eq(saleNote.id, saleNoteId)));
-  if (!note) fail(404, "Esta nota no es de esta caja, o todavía no se sincroniza.");
+    .where(
+      and(
+        eq(saleNote.tenantId, tenantId),
+        eq(saleNote.id, saleNoteId),
+        registerId === undefined ? undefined : eq(saleNote.registerId, registerId),
+      ),
+    );
+  if (!note) {
+    fail(
+      404,
+      registerId ? "Esta nota no es de esta caja, o todavía no se sincroniza." : "Nota de venta no encontrada.",
+    );
+  }
   if (!note.requestedDocument) fail(409, "En esta venta no se pidió boleta ni factura.");
   if (note.status === "voided") {
     return { status: "refused", reason: "Esta venta está anulada, así que su comprobante no se entrega." };
@@ -40,7 +62,7 @@ export async function printSaleDocument(
   const [seller] = await db
     .select({ id: member.id })
     .from(member)
-    .where(and(eq(member.organizationId, tenantId), eq(member.userId, sellerId)));
+    .where(and(eq(member.organizationId, tenantId), eq(member.userId, userId)));
   // Not a 403: the register takes it as being deactivated.
   if (!seller) fail(409, "Este vendedor ya no es del negocio. Otro vendedor tiene que imprimirlo.");
   if (!(await isErpAvailable(env, db, tenantId))) return { status: "unavailable" };
@@ -56,7 +78,11 @@ export async function printSaleDocument(
     );
   if (event?.hold) return { status: "refused", reason: HELD[event.hold] };
   try {
-    return await printErpDocument({ env }, { tenantId, saleNoteId, userId: sellerId }, PRINT_TIMEOUT_MS);
+    return await printErpDocument(
+      { env },
+      { tenantId, saleNoteId, userId, ...(preview && { preview }) },
+      PRINT_TIMEOUT_MS,
+    );
   } catch (error) {
     console.error("The ERP did not give a document to print", { tenantId, saleNoteId, error });
     return { status: "unavailable" };
