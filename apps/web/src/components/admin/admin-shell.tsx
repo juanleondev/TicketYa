@@ -88,7 +88,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }, [status, router]);
 
   if (session.isPending || !signedIn || me.isPending || needsOnboarding || status === 401) {
-    if (me.isError && status !== 401 && status !== 403) {
+    if (signedIn && me.isError && status !== 401 && status !== 403) {
       return (
         <div className="mx-auto max-w-5xl p-6">
           <ErrorState error={me.error} onRetry={() => me.refetch()} />
