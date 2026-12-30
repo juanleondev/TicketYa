@@ -89,7 +89,9 @@ export class SunatProvider implements EInvoicingProvider {
       const issues = [issue, cdr?.issue ?? UNREADABLE];
       return { kind: "unknown", issues, ...unreadReceipt(content, fileNameOf(ref)) };
     }
-    // SUNAT answered that it has no CDR to give.
+    // It has no CDR only if it answers with the same state. Any other code means that it could not give it.
+    const again = statusOf(second.xml);
+    if (again.code !== code) return { kind: "unknown", issues: [issue, again.issue] };
     if (kind === "rejected") return { kind, issues: [issue], receipt: null };
     const registered = { total: null, customerId: null, issueDate: null, hash: null };
     return { kind, registered, observations: [], receipt: null };
@@ -122,7 +124,7 @@ export class SunatProvider implements EInvoicingProvider {
     // Without its CDR we ask again: it is the proof, and it must be kept.
     const content = textOf(answer.xml, "content");
     const cdr = readCdr(content);
-    if (cdr) return voidCdrOutcome(cdr);
+    if (cdr) return voidCdrOutcome(cdr, code === 0);
     if (!content && code !== 0 && code !== 99) return ticketFailure(issue);
     return { kind: "unknown", issues: [issue, UNREADABLE], ...unreadReceipt(content, `ticket-${ticket}`) };
   }

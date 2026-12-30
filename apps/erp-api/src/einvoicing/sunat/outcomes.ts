@@ -13,10 +13,12 @@ const anyOf = (...rules: (number | ((code: number) => boolean))[]) => {
   return (code: number) => rules.some((rule) => (typeof rule === "number" ? rule === code : rule(code)));
 };
 
-const isUnavailable = anyOf(100, 109, 110, between(130, 138), 200, 201, 250, 251, 253, 303, 304);
-/** Login, permissions, and the certificate when it comes as a fault. */
-const isCertificate = anyOf(2107, between(2325, 2328));
-const isAccount = anyOf(between(101, 106), between(111, 113), 154, isCertificate);
+/** Not 0136, 0137 nor 0253: there SUNAT may have the document, and only its answer got lost. */
+const isUnavailable = anyOf(100, 109, 110, between(130, 135), 138, 200, 201, 250, 251, 303, 304);
+/** Login, permissions, and the company's own problems when they come as a fault. */
+/** The company is not active, not found at its address or not allowed to issue, or its certificate is wrong. */
+const isCompany = anyOf(between(2010, 2012), 2104, 2107, between(2325, 2328));
+const isAccount = anyOf(between(101, 106), between(111, 113), 154, isCompany);
 const isRegistered = anyOf(402, 1033, 1084, 2109, 2223, 2282, 2403, 2657);
 const isRegisteredInvalid = anyOf(1032, 2987);
 /** 0403 and 0404: a note of a document that SUNAT does not have, or rejected. */
@@ -47,7 +49,7 @@ const codeOf = (failure: Failure) => (failure.kind === "fault" && failure.code ?
 const statusOf = (failure: Failure) => (failure.kind !== "no_answer" && codeOf(failure) === -1 ? failure.status : 0);
 const isBlocked = (failure: Failure) => [401, 403].includes(statusOf(failure)) || isAccount(codeOf(failure));
 const isTryLater = (failure: Failure) => statusOf(failure) === 429 || isUnavailable(codeOf(failure));
-const accountProblem = (code: number) => (isCertificate(code) ? { accountProblem: true as const } : {});
+const accountProblem = (code: number) => (isCompany(code) ? { accountProblem: true as const } : {});
 
 /** A lookup that failed says nothing about the document. */
 export function lookupFailure(failure: Failure): { kind: "account_blocked" | "unknown"; issues: Issue[] } {
@@ -81,7 +83,7 @@ export function cdrOutcome(cdr: Cdr, payload?: Payload): SendOutcome {
   if (isRejected(code) && !isRegistered(code) && !isRegisteredInvalid(code)) {
     return { kind: "rejected", issues: [issue, ...observations], receipt, ...accountProblem(code) };
   }
-  return sendFailure({ kind: "fault", status: 200, ...issue });
+  return { ...sendFailure({ kind: "fault", status: 200, ...issue }), receipt };
 }
 
 /** `sendSummary` answered without a ticket. */
@@ -97,17 +99,19 @@ export function voidFailure(failure: Failure): VoidOutcome {
 export const ticketFailure = (issue: Issue): VoidOutcome =>
   /^\d{1,4}$/.test(issue.code) ? voidCode(Number(issue.code), [issue], null) : { kind: "unknown", issues: [issue] };
 
-/** The CDR of a notice. */
-export function voidCdrOutcome({ code, issue, observations, receipt }: Cdr): VoidOutcome {
+/** The CDR of a notice. `done`: the ticket says that it was processed without errors. */
+export function voidCdrOutcome({ code, issue, observations, receipt }: Cdr, done: boolean): VoidOutcome {
+  if (isAccepted(code) && !done) return { kind: "unknown", issues: [issue, ...observations], receipt };
   return isAccepted(code) ? { kind: "voided", receipt } : voidCode(code, [issue, ...observations], receipt);
 }
 
 function voidCode(code: number, issues: Issue[], receipt: Cdr["receipt"] | null): VoidOutcome {
-  if (isVoidedDocument(code)) return { kind: "already_registered", what: "document", issues };
-  if (isRepeatedNotice(code)) return { kind: "already_registered", what: "notice", issues };
+  const kept = receipt ? { receipt } : {};
+  if (isVoidedDocument(code)) return { kind: "already_registered", what: "document", issues, ...kept };
+  if (isRepeatedNotice(code)) return { kind: "already_registered", what: "notice", issues, ...kept };
   if (isRefused(code)) return { kind: "refused", issues, receipt };
   if (isWrongFile(code) || isRejected(code)) {
     return { kind: "not_reported", retryable: false, issues, receipt, ...accountProblem(code) };
   }
-  return { kind: "unknown", issues };
+  return { kind: "unknown", issues, ...kept };
 }

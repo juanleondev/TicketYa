@@ -87,7 +87,11 @@ describe("sendBill", () => {
       { kind: "rejected", issues: [{ code: "2017", message: 'Descripción de "F001-1"' }] },
     ],
     ["CDR 2325: certificate", bill(cdr("2325")), { kind: "rejected", accountProblem: true }],
-    ["CDR 2109: sent before", bill(cdr("2109")), { kind: "already_registered", invalid: false }],
+    ["CDR 2109: sent before", bill(cdr("2109")), { kind: "already_registered", invalid: false, receipt: {} }],
+    ["CDR 2011: the company", bill(cdr("2011")), { kind: "rejected", accountProblem: true }],
+    ["CDR with a code it does not know", bill(cdr("0999")), { kind: "unknown", receipt: {} }],
+    ["2011: the company", fault("2011"), { kind: "account_blocked" }],
+    ["0253: CDR lost", fault("0253"), { kind: "unknown" }],
     ["CDR 2987: voided", bill(cdr("2987")), { kind: "already_registered", invalid: true }],
     ["CDR 1001", bill(cdr("1001")), { kind: "not_reported", retryable: false }],
     ["CDR with a padded number", bill(cdr("0", { id: "F001-00000001" })), { kind: "accepted" }],
@@ -147,8 +151,8 @@ describe("sendBill", () => {
 describe("lookups", () => {
   const state = (code: string) =>
     result("getStatus", `<status><statusCode>${code}</statusCode><statusMessage>Estado</statusMessage></status>`);
-  const withCdr = (content: string) =>
-    result("getStatusCdr", `<statusCdr><content>${content}</content><statusCode>0004</statusCode></statusCdr>`);
+  const withCdr = (content: string, code = "0004") =>
+    result("getStatusCdr", `<statusCdr><content>${content}</content><statusCode>${code}</statusCode></statusCdr>`);
 
   it("asks by number", async () => {
     const { provider, calls } = sunat(state("0011"));
@@ -167,14 +171,15 @@ describe("lookups", () => {
     ],
     [
       "accepted, and SUNAT has no CDR",
-      [state("0001"), withCdr("")],
+      [state("0001"), withCdr("", "0001")],
       { kind: "accepted", registered: { hash: null }, receipt: null },
     ],
+    ["accepted, but SUNAT could not give the CDR", [state("0001"), withCdr("", "0125")], { kind: "unknown" }],
     ["accepted, but its CDR did not come", [state("0001"), new Error("timeout")], { kind: "unknown" }],
     ["accepted, with the CDR of another", [state("0001"), withCdr(cdr("0", { id: "F001-9" }))], { kind: "unknown" }],
     ["accepted, and then a wrong login", [state("0001"), fault("0102")], { kind: "account_blocked" }],
     ["rejected", [state("0002"), withCdr(cdr("2017"))], { kind: "rejected", issues: [{ code: "2017" }] }],
-    ["rejected, and SUNAT has no CDR", [state("0002"), withCdr("")], { kind: "rejected", receipt: null }],
+    ["rejected, and SUNAT has no CDR", [state("0002"), withCdr("", "0002")], { kind: "rejected", receipt: null }],
     ["a state and a CDR that disagree", [state("0001"), withCdr(cdr("2017"))], { kind: "unknown" }],
     ["voided", [state("0003")], { kind: "voided" }],
     ["a RUC it does not know", [state("0008")], { kind: "unknown", issues: [{ code: "0008" }] }],
@@ -244,6 +249,7 @@ describe("voids", () => {
     ["voided boleta", ticket("99", noticeCdr("2987")), { kind: "already_registered", what: "document" }],
     ["certificate", ticket("99", noticeCdr("2325")), { kind: "not_reported", accountProblem: true }],
     ["an error as its state", ticket("0306"), { kind: "not_reported", retryable: false }],
+    ["errors, but a CDR that accepts", ticket("99", noticeCdr("0")), { kind: "unknown", receipt: {} }],
     ["errors without a CDR", ticket("99"), { kind: "unknown" }],
     ["unknown ticket", fault("0127"), { kind: "unknown" }],
     ["service down", fault("0109"), { kind: "unknown" }],

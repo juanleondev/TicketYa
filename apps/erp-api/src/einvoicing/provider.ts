@@ -34,27 +34,30 @@ export type Registered = {
 /** SUNAT's signed answer (CDR), as it came. It must be kept. */
 export type Receipt = { fileName: string; zip: Uint8Array };
 
+/** Signed answers that settle nothing, or that we could not read. Keep them as well. */
+type Kept = { receipt?: Receipt };
+
 /**
- * `accountProblem` comes with an answer about one document whose cause is the certificate: it stands,
- * but the next ones would fail too. Stop sending for the company, as with `account_blocked`.
+ * `accountProblem` comes with an answer about one document whose cause is the company or its certificate:
+ * it stands, but the next ones would fail too. Stop sending for the company, as with `account_blocked`.
  */
 export type SendOutcome =
   | { kind: "accepted"; registered: Registered; observations: Issue[]; receipt: Receipt | null }
   /** SUNAT has it and has not answered yet. */
-  | { kind: "processing" }
-  /** SUNAT said no and the number is used up. `accountProblem`: see below. */
+  | ({ kind: "processing" } & Kept)
+  /** SUNAT said no and the number is used up. */
   | { kind: "rejected"; issues: Issue[]; receipt: Receipt | null; accountProblem?: true }
   /** SUNAT does not have it. The same number can be sent again. */
-  | { kind: "not_reported"; retryable: boolean; issues: Issue[] }
+  | ({ kind: "not_reported"; retryable: boolean; issues: Issue[] } & Kept)
   /** Login, permissions or certificate: every other document would fail too. */
-  | { kind: "account_blocked"; issues: Issue[] }
+  | ({ kind: "account_blocked"; issues: Issue[] } & Kept)
   /**
    * SUNAT has a document under this number: this file, if it was sent before, or another one.
    * `invalid`: and it counts as rejected or voided.
    */
-  | { kind: "already_registered"; invalid: boolean; issues: Issue[] }
-  /** It may have arrived: ask before sending again. `receipt`: SUNAT did answer, but we cannot read it. Keep it. */
-  | { kind: "unknown"; issues: Issue[]; receipt?: Receipt };
+  | ({ kind: "already_registered"; invalid: boolean; issues: Issue[] } & Kept)
+  /** It may have arrived: ask before sending again. */
+  | ({ kind: "unknown"; issues: Issue[] } & Kept);
 
 export type StatusOutcome = SendOutcome | { kind: "not_found" } | { kind: "voided" };
 
@@ -70,10 +73,10 @@ export type VoidOutcome =
    * `document`: SUNAT already has a void of one of the documents. `notice`: it has a notice with this
    * number, which is this one only if it was sent before. It says nothing about the documents.
    */
-  | { kind: "already_registered"; what: "document" | "notice"; issues: Issue[] }
+  | ({ kind: "already_registered"; what: "document" | "notice"; issues: Issue[] } & Kept)
   /** SUNAT does not show the document as voided, at least not yet. */
   | { kind: "not_found" }
-  | { kind: "unknown"; issues: Issue[]; receipt?: Receipt };
+  | ({ kind: "unknown"; issues: Issue[] } & Kept);
 
 export interface EInvoicingProvider {
   /** How boletas reach SUNAT decides their deadline: 5 days one by one, 7 in a summary. */
