@@ -3,6 +3,8 @@ import { encodeDevSession } from "../src/lib/dev-session";
 import { COMPANY, comeBack, expect, type Tenant, test } from "./helpers";
 
 const SECTIONS = ["Ventas", "Compras", "Inventario", "Guías", "Clientes", "Proveedores", "Configuración"];
+/** Sections that open on one of their screens. */
+const TITLES: Partial<Record<string, string>> = { Inventario: "Productos" };
 
 test("goes through the whole menu with the company always in sight", async ({ page, tenant }) => {
   await tenant.write("POST", "/api/v1/company", COMPANY);
@@ -12,7 +14,7 @@ test("goes through the whole menu with the company always in sight", async ({ pa
   for (const section of SECTIONS) {
     const link = menu.getByRole("link", { name: section, exact: true });
     await link.click();
-    await expect(page.getByRole("heading", { level: 1, name: section })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: TITLES[section] ?? section })).toBeVisible();
     await expect(link).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("banner")).toContainText(`${COMPANY.legalName}RUC ${COMPANY.ruc}`);
   }
