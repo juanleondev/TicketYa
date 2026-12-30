@@ -110,7 +110,7 @@ describe("POS device routes", () => {
     expect(saleNote.payments).toEqual([expect.objectContaining({ paymentMethodName: "Efectivo", amount: 5490 })]);
   });
 
-  it("rejects a duplicate series and number, foreign sellers, products and registers", async () => {
+  it("holds a duplicate series and number, and rejects foreign sellers, products and registers", async () => {
     const setup = await setupDevice();
     const { push, buildNote } = setup;
     await push([buildNote(7)]);
@@ -125,8 +125,8 @@ describe("POS device routes", () => {
 
     const result = await push([duplicate, foreignSeller, foreignProduct, otherRegister]);
     expect(result.accepted).toEqual([]);
+    expect(result.held).toEqual([duplicate.id]);
     expect(result.rejected).toEqual([
-      { id: duplicate.id, reason: REJECTION.duplicateNumber },
       { id: foreignSeller.id, reason: REJECTION.unknownSeller },
       { id: foreignProduct.id, reason: REJECTION.unknownProduct },
       { id: otherRegister.id, reason: REJECTION.wrongRegister },

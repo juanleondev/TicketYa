@@ -1,12 +1,12 @@
 import { type Database, schema } from "@ticketya/db";
 import { type AdminRegister, type CreateRegisterRequest, newId, type RequestedDocument } from "@ticketya/shared";
-import { and, asc, eq, exists, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, exists, isNull, lt, or, sql } from "drizzle-orm";
 import { fail, isUniqueViolation } from "../lib/errors";
 import { sha256Hex } from "../lib/hash";
 import { randomToken } from "../lib/tokens";
 import { requireErp } from "./erp-deliveries";
 
-const { auditLog, register, store } = schema;
+const { auditLog, register, saleNote, store } = schema;
 
 function selectRegisters(db: Database) {
   return db
@@ -19,6 +19,7 @@ function selectRegisters(db: Database) {
       lastNumber: register.lastNumber,
       active: register.active,
       deviceTokenHash: register.deviceTokenHash,
+      lastSyncAt: register.lastSyncAt,
       defaultDocument: register.defaultDocument,
       createdAt: register.createdAt,
     })
@@ -28,8 +29,13 @@ function selectRegisters(db: Database) {
 
 type RegisterRow = Awaited<ReturnType<typeof selectRegisters>>[number];
 
-function toAdminRegister({ deviceTokenHash, createdAt, ...row }: RegisterRow): AdminRegister {
-  return { ...row, hasDevice: deviceTokenHash !== null, createdAt: createdAt.toISOString() };
+function toAdminRegister({ deviceTokenHash, lastSyncAt, createdAt, ...row }: RegisterRow): AdminRegister {
+  return {
+    ...row,
+    hasDevice: deviceTokenHash !== null,
+    lastSyncAt: lastSyncAt?.toISOString() ?? null,
+    createdAt: createdAt.toISOString(),
+  };
 }
 
 export async function listRegisters(db: Database, tenantId: string): Promise<AdminRegister[]> {
@@ -60,7 +66,12 @@ export async function createRegister(
     where: and(eq(register.tenantId, tenantId), eq(register.series, input.series)),
     columns: { id: true },
   });
-  if (used) fail(409, `La serie ${input.series} ya está en uso.`);
+  // Also the one that recorded sales of repeated number have, which is of no register.
+  const inNotes = await db.query.saleNote.findFirst({
+    where: and(eq(saleNote.tenantId, tenantId), eq(saleNote.series, input.series)),
+    columns: { id: true },
+  });
+  if (used || inNotes) fail(409, `La serie ${input.series} ya está en uso.`);
 
   const id = newId();
   const now = new Date();
@@ -78,6 +89,7 @@ export async function createRegister(
             series: sql<string>`${input.series}`.as("series"),
             lastNumber: sql<number>`0`.as("last_number"),
             deviceTokenHash: sql<null>`null`.as("device_token_hash"),
+            lastSyncAt: sql<null>`null`.as("last_sync_at"),
             active: sql<boolean>`1`.as("active"),
             defaultDocument: sql<null>`null`.as("default_document"),
             createdAt: sql<Date>`${now.getTime()}`.as("created_at"),
@@ -175,6 +187,23 @@ export async function setRegisterDefaultDocument(
   return getRegister(db, tenantId, id);
 }
 
+const SYNC_TIME_STEP_MS = 5 * 60_000;
+
+/** Saves when the register last synced. Not on every sync: there is one a minute, and D1 bills each write. */
+export async function saveLastSync(db: Database, tenantId: string, id: string, now = new Date()): Promise<void> {
+  const before = new Date(now.getTime() - SYNC_TIME_STEP_MS);
+  await db
+    .update(register)
+    .set({ lastSyncAt: now })
+    .where(
+      and(
+        eq(register.tenantId, tenantId),
+        eq(register.id, id),
+        or(isNull(register.lastSyncAt), lt(register.lastSyncAt, before)),
+      ),
+    );
+}
+
 /** Issues a new device token (returned once) and replaces any previous one. */
 export async function activateRegister(
   db: Database,
@@ -189,7 +218,7 @@ export async function activateRegister(
   await db.batch([
     db
       .update(register)
-      .set({ deviceTokenHash: await sha256Hex(deviceToken) })
+      .set({ deviceTokenHash: await sha256Hex(deviceToken), lastSyncAt: null })
       .where(and(eq(register.tenantId, tenantId), eq(register.id, id))),
     db.insert(auditLog).values({
       id: newId(),

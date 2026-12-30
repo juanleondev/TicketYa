@@ -76,7 +76,8 @@ export interface CashDayInput {
 /**
  * Expected cash of one register on one Lima day, from what this device
  * recorded: cash sales + ingresos − salidas. Rejected notes and movements
- * never reached the server, so they do not count.
+ * never reached the server, so they do not count. Nor does a held note until
+ * an administrator records it, as in the panel.
  */
 export function summarizeCashDay({
   day,
@@ -87,7 +88,10 @@ export function summarizeCashDay({
 }: CashDayInput): CashDaySummary {
   const cashMethods = new Set(paymentMethods.filter((method) => method.kind === "cash").map((method) => method.id));
   const counts = (record: { registerId: string; syncStatus: LocalSaleNote["syncStatus"] }, at: string) =>
-    record.registerId === registerId && record.syncStatus !== "rejected" && toLimaDateString(at) === day;
+    record.registerId === registerId &&
+    record.syncStatus !== "rejected" &&
+    record.syncStatus !== "held" &&
+    toLimaDateString(at) === day;
 
   let cashSales = 0;
   for (const note of saleNotes) {

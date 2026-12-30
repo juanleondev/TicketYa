@@ -9,7 +9,7 @@ import {
   processOutbox,
 } from "./outbox";
 
-type Status = "pending" | "synced" | "rejected";
+type Status = "pending" | "synced" | "rejected" | "held";
 
 /** In-memory outbox with the same semantics as the Dexie store. */
 function memoryStore(noteIds: string[], options: { orphanSeqs?: number[]; registerOf?: (id: string) => string } = {}) {
@@ -38,6 +38,9 @@ function memoryStore(noteIds: string[], options: { orphanSeqs?: number[]; regist
     async markRejected(seq, id, reason) {
       Object.assign(notes.get(id) ?? {}, { status: "rejected", reason });
       outbox.delete(seq);
+    },
+    async markHeld(id) {
+      Object.assign(notes.get(id) ?? {}, { status: "held" });
     },
     async markFailed(seqs) {
       for (const seq of seqs) {
@@ -122,6 +125,24 @@ describe("processOutbox", () => {
     expect(outbox.size).toBe(0);
   });
 
+  it("asks again on each run about a note that the server keeps apart, until it is decided", async () => {
+    const { store, notes, outbox } = memoryStore(ids(2));
+    const push = vi.fn(
+      async (batch: SaleNoteInput[]): Promise<PosSaleNotesResponse> => ({
+        accepted: batch.map((note) => note.id).filter((id) => id !== "note-2"),
+        rejected: [],
+        held: ["note-2"],
+      }),
+    );
+    expect(await processOutbox(store, push)).toEqual({ synced: 1, rejected: 0, failed: 0 });
+    expect(notes.get("note-2")?.status).toBe("held");
+    expect([...outbox.values()]).toEqual([{ noteId: "note-2", attempts: 0 }]);
+
+    await processOutbox(store, acceptAll);
+    expect(notes.get("note-2")?.status).toBe("synced");
+    expect(outbox.size).toBe(0);
+  });
+
   it("does not retry unanswered notes in the same run", async () => {
     const { store, outbox } = memoryStore(ids(2));
     const push = vi.fn(async () => ({ accepted: ["note-1"], rejected: [] }));
@@ -182,6 +203,9 @@ describe("processOutbox with cash movements", () => {
       async markRejected(seq, id) {
         status.set(id, "rejected");
         outbox.delete(seq);
+      },
+      async markHeld(id) {
+        status.set(id, "held");
       },
       async markFailed() {},
       async drop(seqs) {

@@ -32,6 +32,11 @@ export function useRejectedCount(): number {
   return useLiveQuery(() => localDb.saleNotes.where("syncStatus").equals("rejected").count()) ?? 0;
 }
 
+/** Notes the server keeps apart until an administrator decides, because their number is repeated. */
+export function useHeldCount(): number {
+  return useLiveQuery(() => localDb.saleNotes.where("syncStatus").equals("held").count()) ?? 0;
+}
+
 /** Cash movements the server refused; shown in the header like rejected notes. */
 export function useRejectedCashCount(): number {
   return useLiveQuery(() => localDb.cashMovements.where("syncStatus").equals("rejected").count()) ?? 0;

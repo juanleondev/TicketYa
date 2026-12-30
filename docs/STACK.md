@@ -156,6 +156,11 @@ number locally, so two offline registers can never collide. The server
 validates `(tenant_id, series, number)` uniqueness and the device stores
 `last_issued_number` durably in Dexie.
 
+One register activated in a second device does repeat numbers, if the first
+one had sales to send. The server keeps such a sale whole and apart
+(`held_sale_note`): it counts nowhere until an administrator records it, with a
+new number, or discards it in "Ventas por revisar".
+
 ## 6. Key flows
 
 ### Catalog sync — SQL Server (agent)

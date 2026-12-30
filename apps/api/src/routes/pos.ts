@@ -36,6 +36,7 @@ import { deliverSales } from "../services/erp-delivery";
 import { getLiveSearchSettings, liveProducts, liveSearch } from "../services/live-search";
 import { listPaymentMethods } from "../services/payment-methods";
 import { listSynonyms } from "../services/products";
+import { saveLastSync } from "../services/registers";
 import { pushSaleNotes } from "../services/sale-notes";
 import { semanticSearch } from "../services/semantic";
 import { listPosSellers } from "../services/team";
@@ -69,6 +70,8 @@ export const posRoutes = new Hono<AppEnv>()
       ],
     );
     if (!settings || !store || !register) fail(404, "El negocio aún no está configurado.");
+    // The register asks for this once it has sent everything it had.
+    c.executionCtx.waitUntil(saveLastSync(db, tenantId, c.get("registerId")));
     const { defaultDocument, ...posRegister } = register;
     const body: PosBootstrapResponse = {
       settings: toTicketSettings(settings),

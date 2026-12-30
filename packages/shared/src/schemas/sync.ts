@@ -12,6 +12,11 @@ export const syncPushResponseSchema = z.object({
   /** Includes notes that were already stored, so retries are safe. */
   accepted: z.array(z.string()),
   rejected: z.array(z.object({ id: z.string(), reason: z.string() })),
+  /**
+   * Sale notes stored apart because another one has their number. An administrator decides; until then
+   * each push answers the same. Never for cash movements.
+   */
+  held: z.array(z.string()).optional(),
 });
 export type SyncPushResponse = z.infer<typeof syncPushResponseSchema>;
 

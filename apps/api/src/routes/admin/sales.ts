@@ -1,6 +1,8 @@
 import type {
   ExportBatchResponse,
   ExportsResponse,
+  HeldSaleNotesResponse,
+  HeldSaleNotesSummary,
   ReconcileItemResponse,
   SaleNoteDetailResponse,
   SaleNotesResponse,
@@ -8,6 +10,8 @@ import type {
 } from "@ticketya/shared";
 import {
   createExportRequestSchema,
+  discardHeldSaleNoteRequestSchema,
+  heldSaleNotesQuerySchema,
   reconcileItemRequestSchema,
   saleNotesQuerySchema,
   unlistedItemsQuerySchema,
@@ -18,6 +22,12 @@ import { Hono } from "hono";
 import { validate } from "../../lib/validator";
 import { deliverSales } from "../../services/erp-delivery";
 import { createExport, getExportFile, listExports } from "../../services/exports";
+import {
+  discardHeldSaleNote,
+  getHeldSummary,
+  listHeldSaleNotes,
+  recordHeldSaleNote,
+} from "../../services/held-sale-notes";
 import { getSaleNoteDetail, listSaleNotes, voidSaleNote } from "../../services/sale-notes";
 import { listUnlistedItems, reconcileItem } from "../../services/unlisted-items";
 import { getVoucherFile } from "../../services/vouchers";
@@ -44,6 +54,31 @@ export const adminSaleNoteRoutes = new Hono<AppEnv>()
     );
     c.executionCtx.waitUntil(deliverSales(c.env, c.get("db"), c.get("tenantId")));
     const body: SaleNoteDetailResponse = { saleNote };
+    return c.json(body);
+  });
+
+/** Sales with a repeated number, kept apart until an administrator records or discards them. */
+export const heldSaleNoteRoutes = new Hono<AppEnv>()
+  .get("/summary", async (c) => {
+    const body: HeldSaleNotesSummary = await getHeldSummary(c.get("db"), c.get("tenantId"));
+    return c.json(body);
+  })
+  .get("/", validate("query", heldSaleNotesQuerySchema), async (c) => {
+    const body: HeldSaleNotesResponse = await listHeldSaleNotes(c.get("db"), c.get("tenantId"), c.req.valid("query"));
+    return c.json(body);
+  })
+  .post("/:id/record", async (c) => {
+    await recordHeldSaleNote(c.get("db"), c.get("tenantId"), c.get("userId"), c.req.param("id"));
+    c.executionCtx.waitUntil(deliverSales(c.env, c.get("db"), c.get("tenantId")));
+    const body: SaleNoteDetailResponse = {
+      saleNote: await getSaleNoteDetail(c.get("db"), c.get("tenantId"), c.req.param("id")),
+    };
+    return c.json(body);
+  })
+  .post("/:id/discard", validate("json", discardHeldSaleNoteRequestSchema), async (c) => {
+    const { reason } = c.req.valid("json");
+    await discardHeldSaleNote(c.get("db"), c.get("tenantId"), c.get("userId"), c.req.param("id"), reason);
+    const body: HeldSaleNotesSummary = await getHeldSummary(c.get("db"), c.get("tenantId"));
     return c.json(body);
   });
 

@@ -24,10 +24,11 @@ const STATUS: Record<LocalSaleNote["syncStatus"], { label: string; icon: typeof 
   pending: { label: "Pendiente", icon: Clock, className: "bg-warning/15 text-warning" },
   synced: { label: "Sincronizada", icon: CircleCheck, className: "bg-success/10 text-success" },
   rejected: { label: "Rechazada", icon: CircleAlert, className: "bg-destructive/10 text-destructive" },
+  held: { label: "Por revisar", icon: CircleAlert, className: "bg-warning/15 text-warning" },
 };
 
 function parseFilter(value: string | null): StatusFilter {
-  return value === "pending" || value === "synced" || value === "rejected" ? value : "all";
+  return value !== null && Object.hasOwn(STATUS, value) ? (value as LocalSaleNote["syncStatus"]) : "all";
 }
 
 /**
@@ -93,6 +94,7 @@ export function HistoryList() {
             <NativeSelectOption value="pending">Pendientes</NativeSelectOption>
             <NativeSelectOption value="synced">Sincronizadas</NativeSelectOption>
             <NativeSelectOption value="rejected">Rechazadas</NativeSelectOption>
+            <NativeSelectOption value="held">Por revisar</NativeSelectOption>
           </NativeSelect>
         </div>
       </div>
@@ -153,6 +155,12 @@ function HistoryRow({ note, onReprint }: { note: LocalSaleNote; onReprint: () =>
         {note.syncStatus === "rejected" && note.rejectReason && (
           <p className="text-destructive text-sm" role="note">
             Motivo: {note.rejectReason}
+          </p>
+        )}
+        {note.syncStatus === "held" && (
+          <p className="text-sm text-warning" role="note">
+            Otra venta ya tiene este número. Está guardada en el panel, en Ventas por revisar, y no suma en los totales
+            hasta que un administrador la registre.
           </p>
         )}
       </div>

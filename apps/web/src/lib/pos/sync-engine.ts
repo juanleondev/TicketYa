@@ -140,6 +140,16 @@ function dexieOutboxStore<L extends SyncedRecord, T extends OutboxRecord>(
         await localDb.outbox.delete(seq);
       });
     },
+    async markHeld(id) {
+      await table
+        .where("id")
+        .equals(id)
+        .filter((record) => record.syncStatus !== "synced" && record.syncStatus !== "held")
+        .modify((record) => {
+          record.syncStatus = "held";
+          delete record.rejectReason;
+        });
+    },
     async markFailed(seqs) {
       await localDb.outbox
         .where("seq")
