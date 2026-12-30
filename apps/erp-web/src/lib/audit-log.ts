@@ -23,6 +23,7 @@ export const ENTITIES: Record<string, string> = {
   sales_document: "Comprobante de venta",
   sunat_account: "Conexión con SUNAT",
   sunat_pause: "Pausa del envío a SUNAT",
+  supplier_credit_note: "Nota de crédito de proveedor",
   unit: "Unidad",
   user_access: "Acceso de usuario",
 };
@@ -108,6 +109,8 @@ const FIELDS: Record<string, string> = {
   number: "Número",
   issueDate: "Fecha de emisión",
   receivedDate: "Fecha de ingreso",
+  returnedDate: "Fecha de devolución",
+  purchase: "Compra",
   currency: "Moneda",
   exchangeRate: "Tipo de cambio",
   discount: "Descuento",
@@ -203,12 +206,12 @@ export type BranchNames = Readonly<Record<string, string>>;
 const isRow = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** A product of a purchase. */
+/** A product of a purchase or of its credit note. */
 interface Line {
   productName: string;
-  igvType: string | null;
+  igvType?: string | null;
   quantity: string;
-  unitCost: string | null;
+  unitCost?: string | null;
 }
 const isLine = (value: unknown): value is Line => isRow(value) && "productName" in value && "quantity" in value;
 /** `2.5000` -> `2.5`. */

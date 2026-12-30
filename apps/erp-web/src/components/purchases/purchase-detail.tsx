@@ -3,10 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Purchase } from "@ticketya/erp-api/schemas/purchases";
 import { formatLimaDateTime } from "@ticketya/shared";
-import { ArrowLeftIcon } from "lucide-react";
 import Link from "next/link";
-import { EmptyState, ErrorState, PageHeader } from "@/components/common";
-import { Item, Notice, Section } from "@/components/detail";
+import { BackLink, EmptyState, ErrorState, Item, ItemSection, Notice, PageHeader } from "@/components/common";
 import { placesQuery } from "@/components/inventory/places";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -32,12 +30,7 @@ export function PurchaseDetail({ id }: { id: string }) {
   if (!allowed) return <NoPurchases />;
   return (
     <>
-      <Link
-        href="/purchases"
-        className="mb-3 inline-flex items-center gap-1 text-muted-foreground text-sm underline-offset-4 hover:text-foreground hover:underline"
-      >
-        <ArrowLeftIcon className="size-4" aria-hidden /> Compras
-      </Link>
+      <BackLink href="/purchases">Compras</BackLink>
       {content()}
     </>
   );
@@ -93,7 +86,7 @@ function PurchaseData({ purchase }: { purchase: Purchase }) {
           </Notice>
         ) : null}
         <div className="grid items-start gap-4 md:grid-cols-2">
-          <Section title="Documento">
+          <ItemSection title="Documento">
             <Item label="Estado">
               <PurchaseStatus status={purchase.status} />
             </Item>
@@ -112,8 +105,8 @@ function PurchaseData({ purchase }: { purchase: Purchase }) {
               <Place purchase={purchase} />
             </Item>
             {purchase.registeredAt ? <Item label="Registrada">{formatLimaDateTime(purchase.registeredAt)}</Item> : null}
-          </Section>
-          <Section title="Pago">
+          </ItemSection>
+          <ItemSection title="Pago">
             <Item label="Condición">{formatTerm(purchase.paymentTermDays)}</Item>
             <Item label="Moneda">
               {CURRENCIES[currency]}
@@ -129,7 +122,7 @@ function PurchaseData({ purchase }: { purchase: Purchase }) {
                 </Item>
               </>
             ) : null}
-          </Section>
+          </ItemSection>
         </div>
         <Lines purchase={purchase} />
       </div>
