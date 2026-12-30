@@ -160,7 +160,7 @@ tenant has an active Susii or ERP connector, the store's own system confirms wha
 With the ERP, the product view shows the stock of the register's own branch and, below, that
 of the other branches (see [docs/ERP.md](docs/ERP.md)).
 
-Differences between the source and the copy are sent to the ingest queue. Tenants
+Differences between Susii and the copy are sent to the ingest queue. Tenants
 without a live source add products with one tap, without the product view.
 
 ### Other businesses

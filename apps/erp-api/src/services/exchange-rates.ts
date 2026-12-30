@@ -116,8 +116,18 @@ async function lockRate({ tx, tenantId }: Write, date: string): Promise<RateRow 
   return row;
 }
 
-/** Types or corrects the rate of a day. It wins over the loaded one, and the audit log keeps both. */
-export async function saveRate(w: Write, date: string, input: SaveExchangeRateRequest): Promise<ExchangeRate> {
+type Values = Pick<RateRow, "buy" | "sell">;
+const same = (a: Values, b: Values) => decimal(a.buy).eq(decimal(b.buy)) && decimal(a.sell).eq(decimal(b.sell));
+
+/**
+ * Types or corrects the rate of a day. It wins over the loaded one, and the audit log keeps both.
+ * With the numbers it already has, it stays as it was: one of SUNAT goes on following its corrections.
+ */
+export async function saveRate(
+  w: Write,
+  date: string,
+  { replaces, ...input }: SaveExchangeRateRequest,
+): Promise<ExchangeRate> {
   if (isFuture(date)) fail(400, "No puedes registrar el tipo de cambio de un día futuro.");
   const { tx, tenantId, userId, audit } = w;
   const values = { ...input, source: "manual" as const, enteredBy: userId };
@@ -127,12 +137,29 @@ export async function saveRate(w: Write, date: string, input: SaveExchangeRateRe
     .onConflictDoNothing()
     .returning();
   if (created) {
+    if (replaces) fail(409, `Alguien eliminó el tipo de cambio del ${display(date)}. Revisa y guarda otra vez.`);
     await audit({ action: "exchange_rate.created", entity: "exchange_rate", entityId: created.id, after: created });
     return toRate(created);
   }
   const before = await lockRate(w, date);
   // Someone deleted it between both queries.
   if (!before) fail(409, "Otra persona cambió este tipo de cambio. Inténtalo de nuevo.");
+  if (same(before, input)) {
+    await audit({
+      action: "exchange_rate.updated",
+      entity: "exchange_rate",
+      entityId: before.id,
+      before,
+      after: before,
+    });
+    return toRate(before);
+  }
+  if (replaces !== undefined && !(replaces && same(before, replaces))) {
+    fail(
+      409,
+      `El ${display(date)} ya tiene otro tipo de cambio: compra ${before.buy}, venta ${before.sell}. Revisa y guarda otra vez.`,
+    );
+  }
   const [after] = await tx.update(exchangeRate).set(values).where(eq(exchangeRate.id, before.id)).returning();
   if (!after) throw new Error("The exchange rate was not updated");
   await audit({ action: "exchange_rate.updated", entity: "exchange_rate", entityId: after.id, before, after });
@@ -153,8 +180,6 @@ export async function deleteRate(w: Write, date: string): Promise<void> {
 /** The published rate for one business, unless a person already decided about that day. */
 async function loadTenantRate(tx: Transaction, tenantId: string, published: PublishedRate): Promise<void> {
   const ofDay = and(eq(exchangeRate.tenantId, tenantId), eq(exchangeRate.date, published.date));
-  const same = (row: RateRow) =>
-    decimal(row.buy).eq(decimal(published.buy)) && decimal(row.sell).eq(decimal(published.sell));
   const audit = (action: string, after: RateRow, before?: RateRow) =>
     recordAudit(tx, { tenantId, userId: null }, { action, entity: "exchange_rate", entityId: after.id, before, after });
 
@@ -162,7 +187,7 @@ async function loadTenantRate(tx: Transaction, tenantId: string, published: Publ
   const current = rows.find((row) => !row.deletedAt);
   if (current) {
     // Typed by someone, or nothing new.
-    if (current.source === "manual" || same(current)) return;
+    if (current.source === "manual" || same(current, published)) return;
     const [after] = await tx.update(exchangeRate).set(published).where(eq(exchangeRate.id, current.id)).returning();
     if (after) await audit("exchange_rate.reloaded", after, current);
     return;

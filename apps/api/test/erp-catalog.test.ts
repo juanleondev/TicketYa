@@ -625,18 +625,28 @@ describe("opening a product at a register", () => {
     expect(products[0]).toMatchObject({ stock: null, otherBranches: [{ name: "Principal" }, { name: "Almacén" }] });
   });
 
-  it("gives the price of now, and refreshes the copy of every register", async () => {
-    const { idOf, open, main, copy } = await twoStores();
+  it("gives the price of now, and leaves the copy to the sync that the ERP already asked for", async () => {
+    const { idOf, open, main, copy, runs } = await twoStores();
     const id = await idOf(HAMMER);
+    const before = await runs();
     put(HAMMER, { salePrice: 2790 });
     expect((await open(main, id)).products).toMatchObject([{ price: 2790 }]);
-    await deliver();
-    expect((await copy()).get(HAMMER)?.price).toBe(2790);
-    // No longer for sale: the source answered, and does not have it.
+    // Another run would hide that a sync failed, and the full copy that repairs it.
+    expect(sent).toEqual([]);
+    expect(await runs()).toEqual(before);
+    expect((await copy()).get(HAMMER)?.price).toBe(2500);
+    // No longer for sale, or without a price: the source answered.
     put(HAMMER, { active: false });
     expect(await open(main, id)).toEqual({ available: true, products: [] });
-    await deliver();
-    expect((await copy()).get(HAMMER)?.active).toBe(false);
+    put(HAMMER, { salePrice: 0 });
+    expect(await open(main, id)).toEqual({ available: true, products: [], skipped: 1 });
+  });
+
+  it("does not say that there is none when the ERP does not know", async () => {
+    const { idOf, open, main } = await twoStores();
+    const { products } = await open(main, await idOf(SAW));
+    expect(products[0]).toMatchObject({ stock: null });
+    expect(products[0]).not.toHaveProperty("otherBranches");
   });
 
   it("keeps selling with the copy when the ERP fails, is slow or answers something else", async () => {
@@ -658,7 +668,12 @@ describe("opening a product at a register", () => {
   it("is never searched by text, and says so to the register", async () => {
     const { main } = await twoStores();
     const bootstrap = (await (await deviceFetch(main, "/v1/pos/bootstrap")).json()) as PosBootstrapResponse;
-    expect(bootstrap.liveSearch).toMatchObject({ source: "el ERP", timeoutMs: 1500, searchable: false });
+    expect(bootstrap.liveSearch).toMatchObject({
+      source: "el ERP",
+      timeoutMs: 1500,
+      searchable: false,
+      copySyncedAt: null,
+    });
     const search = await deviceFetch(main, "/v1/pos/live-search?q=martillo");
     expect(await search.json()).toEqual({ available: false, products: [] });
     expect(looked).toEqual([]);
@@ -688,5 +703,10 @@ describe("opening a product at a register", () => {
     const found = await findElsewhere(env, db, mine.tenantId, await mine.idOf(HAMMER), () => {});
     expect(found).toMatchObject([{ name: "Martillo", stock: 17.5, match: "same" }]);
     expect(JSON.stringify(found)).not.toMatch(/Almacén|otherBranches/);
+    // What a branch owes does not hide what another one has.
+    put(HAMMER, { stock: partner.stock.map((branch, index) => ({ ...branch, quantity: index === 0 ? 5 : -5 })) });
+    expect(await findElsewhere(env, db, mine.tenantId, await mine.idOf(HAMMER), () => {})).toMatchObject([
+      { stock: 5 },
+    ]);
   });
 });

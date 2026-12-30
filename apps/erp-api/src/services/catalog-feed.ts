@@ -9,6 +9,7 @@ import type {
 import { type Database, schema } from "@ticketya/erp-db";
 import { toCents } from "@ticketya/shared";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { isServiceUnit } from "../schemas/product-catalogs";
 import { paddedCode } from "./products";
 
 const { branch, brand, product, productFamily, stockBalance, unit, warehouse } = schema;
@@ -119,7 +120,7 @@ export async function lookupCatalog(
 ): Promise<CatalogLookupV1> {
   const [rows, balances] = await Promise.all([
     db
-      .select(fields)
+      .select({ ...fields, unitCode: unit.sunatCode })
       .from(product)
       .innerJoin(unit, ofUnit)
       .leftJoin(productFamily, ofFamily)
@@ -132,7 +133,8 @@ export async function lookupCatalog(
         branchName: branch.name,
         storeId: branch.storeId,
         productId: stockBalance.productId,
-        quantity: sql<string>`coalesce(sum(${stockBalance.quantity}), 0)`,
+        // Nothing leaves a closed warehouse.
+        quantity: sql<string>`coalesce(sum(${stockBalance.quantity}) filter (where ${warehouse.active}), 0)`,
       })
       .from(branch)
       .leftJoin(warehouse, and(eq(warehouse.tenantId, branch.tenantId), eq(warehouse.branchId, branch.id)))
@@ -151,8 +153,10 @@ export async function lookupCatalog(
   const branches = new Map(balances.map((balance) => [balance.branchId, balance]));
   const quantities = new Map(balances.map((row) => [`${row.branchId}:${row.productId}`, Number(row.quantity)]));
   return {
-    products: rows.map((row) =>
-      toCatalogProduct(
+    products: rows.map(({ unitCode, ...row }) => {
+      const known = !isServiceUnit(unitCode) && balances.some(({ productId }) => productId === row.row.id);
+      if (!known) return toCatalogProduct(row, []);
+      return toCatalogProduct(
         row,
         [...branches.values()].map(({ branchId, branchName, storeId }) => ({
           branchId,
@@ -160,7 +164,7 @@ export async function lookupCatalog(
           storeId,
           quantity: quantities.get(`${branchId}:${row.row.id}`) ?? 0,
         })),
-      ),
-    ),
+      );
+    }),
   };
 }

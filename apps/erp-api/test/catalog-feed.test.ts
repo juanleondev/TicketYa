@@ -7,7 +7,7 @@ import { app } from "../src/app";
 import { DEV_SESSION_HEADER } from "../src/lib/session";
 import { createBranch, updateBranch } from "../src/services/branches";
 import { listCatalogChanges, lookupCatalog } from "../src/services/catalog-feed";
-import { createProduct, deleteProduct, recordLastCost, updateProduct } from "../src/services/products";
+import { createProduct, deleteProduct, recordLastCosts, updateProduct } from "../src/services/products";
 import { moveStock } from "../src/services/stock";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
@@ -51,7 +51,9 @@ describe("catalog changes", () => {
       familyId: family?.id,
       brandId: brand?.id,
     });
-    await writeAs(db, tenantId, (w) => recordLastCost(w, product.id, { pen: "987.6543210", usd: "263.1" }));
+    await writeAs(db, tenantId, (w) =>
+      recordLastCosts(w, new Map([[product.id, { pen: "987.6543210", usd: "263.1" }]])),
+    );
 
     const page = await changes();
     expect(page).toMatchObject({ hasMore: false });
@@ -111,7 +113,7 @@ describe("catalog changes", () => {
     const { tenantId, add, changes } = await setup();
     const product = await add("Broca");
     const { cursor } = await changes();
-    await writeAs(db, tenantId, (w) => recordLastCost(w, product.id, { pen: "3.21", usd: null }));
+    await writeAs(db, tenantId, (w) => recordLastCosts(w, new Map([[product.id, { pen: "3.21", usd: null }]])));
     await writeAs(db, tenantId, (w) => updateProduct(w, ["owner"], product.id, { minPrice: "10.00" }));
     expect((await changes(cursor)).products).toEqual([]);
   });
@@ -309,11 +311,35 @@ describe("catalog lookup", () => {
     expect(JSON.stringify(products)).not.toMatch(/987|cost/i);
   });
 
+  it("does not say 0 for a service, or for what never had stock, nor counts a closed warehouse", async () => {
+    const { tenantId, add, main, place, move, lookup } = await withBranches();
+    const [service] = await db.insert(schema.unit).values({ tenantId, name: "Servicio", sunatCode: "ZZ" }).returning();
+    const [install, fresh, nail] = [
+      await add("Instalación", { unitId: service?.id }),
+      await add("Nuevo"),
+      await add("Clavo"),
+    ];
+    const [closed] = await db
+      .insert(schema.warehouse)
+      .values({ tenantId, branchId: main.id, name: "Cerrado" })
+      .returning();
+    await move(nail.id, await place(main.id), "2");
+    await move(nail.id, closed?.id ?? "", "3");
+    await db
+      .update(schema.warehouse)
+      .set({ active: false })
+      .where(eq(schema.warehouse.id, closed?.id ?? ""));
+    const stock = new Map((await lookup(install.id, fresh.id, nail.id)).map((item) => [item.name, item.stock]));
+    expect([stock.get("Instalación"), stock.get("Nuevo")]).toEqual([[], []]);
+    expect(stock.get("Clavo")?.map(({ quantity }) => quantity)).toEqual([2, 0]);
+  });
+
   it("leaves out closed branches, and what is not of the business", async () => {
-    const { tenantId, add, north, lookup } = await withBranches();
+    const { tenantId, add, main, north, place, move, lookup } = await withBranches();
     const other = await withBranches();
     const [nail, foreign] = [await add("Clavo"), await other.add("Ajeno")];
     await writeAs(db, tenantId, (w) => updateBranch(w, north.id, { active: false }));
+    await move(nail.id, await place(main.id), "1");
     const products = await lookup(nail.id, foreign.id, randomUUID());
     expect(products.map(({ name }) => name)).toEqual(["Clavo"]);
     expect(products[0]?.stock.map(({ branchName }) => branchName)).toEqual(["Principal"]);

@@ -167,7 +167,8 @@ Rules:
   days needs a date per store first. A sale received later but issued earlier is shown for someone to
   decide, never skipped in silence: it may have been offline, or that clock may be wrong.
   While it waits for that decision, its voids and links wait with it. In `domain_event`,
-  `delivery_hold` is `skipped` for the first kind and `review` for the second.
+  `delivery_hold` is `skipped` for the first kind and `review` for the second. It becomes
+  `left_out` if they decide not to send it, which they can change.
   A branch is enabled **before** its opening count starts, so that no sale falls in between.
 - Voids and links of a sale left out for good are not sent, except the void of a sale the ERP
   issued a document for later: that void says so, and is applied to the document at once
@@ -198,7 +199,8 @@ Rules:
   `live-search.ts`), with the time limit and the fallback of Susii: 1.5 seconds, then the saved price with
   the stock unconfirmed. The register shows the stock of its own branch, the one linked to its store, and
   the other active branches below. Searching by text never asks the ERP. The stock is not in the copy, so a
-  movement of stock wakes nobody.
+  movement of stock wakes nobody. It is shown as unknown, not as 0, for services and for products that
+  never had a movement.
 - A business that shares its catalog shows the others only its total stock, never its branches.
 - A business has **one** source of its catalog. Choosing the ERP in Catálogo pauses the previous source
   only once the ERP has answered with everything, and its products are soft-deleted when that copy ends.

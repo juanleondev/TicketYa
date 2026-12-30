@@ -102,7 +102,7 @@ export async function lookupCode(
   index: ProductSearchIndex,
   settings: LiveSettings,
   online: boolean,
-): Promise<{ product: Product; live?: { stock: number | null } } | null> {
+): Promise<{ product: Product; live?: Pick<LiveProduct, "stock" | "otherBranches"> } | null> {
   const local = index.findExact(code);
   if (settings && (local || isSearchable(settings)) && online && !health.isDown()) {
     const request = local ? requestProducts([local.id]) : requestSearch(code.trim());
@@ -110,7 +110,7 @@ export async function lookupCode(
     health.report(answer !== null);
     const products = answer?.products;
     const found = local ? products?.find((item) => item.id === local.id) : findByCode(products ?? [], code);
-    if (found) return { product: toProduct(found), live: { stock: found.stock } };
+    if (found) return { product: toProduct(found), live: { stock: found.stock, otherBranches: found.otherBranches } };
   }
   return local ? { product: local } : null;
 }

@@ -40,7 +40,10 @@ export const catalogProductSchema = z.object({
   salePriceUsd: centsSchema.nullable(),
   /** False when the product is no longer sold or was soft-deleted. */
   active: z.boolean(),
-  /** Every active branch, also with 0. Only in `catalog.lookup`: in `catalog.changes` it is empty, and stock is not a change. */
+  /**
+   * Every active branch, also with 0. Empty when it is not known: for services, for a product that never had
+   * a movement, and always in `catalog.changes`, because a movement of stock is not a change of the product.
+   */
   stock: z.array(branchStockSchema),
   /** Last change of the product or its price. */
   updatedAt: timestampSchema,

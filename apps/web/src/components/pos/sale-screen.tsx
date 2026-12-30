@@ -156,7 +156,10 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       addToCart(found.product, found.live !== undefined);
       const stock = found.live?.stock ?? null;
       if (stock !== null && stock <= 0) {
-        toast.warning(`${found.product.name}: sin stock en ${liveSettings?.source}.`);
+        const others = found.live?.otherBranches;
+        const place = others ? "tu sucursal" : liveSettings?.source;
+        const elsewhere = others?.some((branch) => branch.stock > 0) ? " Otra sucursal sí tiene." : "";
+        toast.warning(`${found.product.name}: sin stock en ${place}.${elsewhere}`);
       }
     } else {
       toast.error(`No se encontró el código ${code}.`);
