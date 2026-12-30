@@ -13,38 +13,39 @@ const code = (format: RegExp) =>
     .transform((value) => value.replace(/[\s-]/g, "").toUpperCase())
     .pipe(z.string().regex(format));
 
+export const plateSchema = code(/^(?!0+$)[A-Z0-9]{6,8}$/);
+export const driverSchema = z.strictObject({
+  idType: z.enum(["dni", "ce", "passport"]),
+  idNumber: code(/^[A-Z0-9]{4,12}$/),
+  firstNames: cleanText(250),
+  lastNames: cleanText(250),
+  licence: code(/^(?!0+$)[A-Z0-9]{9,10}$/),
+});
+export const isDniRight = ({ idType, idNumber = "" }: { idType?: string; idNumber?: string }) =>
+  idType !== "dni" || /^\d{8}$/.test(idNumber);
+export const carrierSchema = z.strictObject({
+  ruc: z
+    .string()
+    .trim()
+    .regex(/^\d{11}$/),
+  name: cleanText(250),
+  /** Its registration at the Ministry of Transport. */
+  mtcNumber: code(/^[A-Z0-9]{1,20}$/)
+    .nullable()
+    .default(null),
+});
+
 export const guideTransportSchema = z.discriminatedUnion("kind", [
   /** In vehicles of the company. */
   z.strictObject({
     kind: z.literal("private"),
-    plate: code(/^(?!0+$)[A-Z0-9]{6,8}$/),
-    driver: z
-      .strictObject({
-        idType: z.enum(["dni", "ce", "passport"]),
-        idNumber: code(/^[A-Z0-9]{4,12}$/),
-        firstNames: cleanText(250),
-        lastNames: cleanText(250),
-        licence: code(/^(?!0+$)[A-Z0-9]{9,10}$/),
-      })
-      .refine(({ idType, idNumber }) => idType !== "dni" || /^\d{8}$/.test(idNumber), { path: ["idNumber"] }),
+    plate: plateSchema,
+    driver: driverSchema.refine(isDniRight, { path: ["idNumber"] }),
   }),
   /** In a car or a motorcycle: SUNAT does not ask for the vehicle or the driver. */
   z.strictObject({ kind: z.literal("private_light") }),
   /** Another company takes the goods. */
-  z.strictObject({
-    kind: z.literal("public"),
-    carrier: z.strictObject({
-      ruc: z
-        .string()
-        .trim()
-        .regex(/^\d{11}$/),
-      name: cleanText(250),
-      /** Its registration at the Ministry of Transport. */
-      mtcNumber: code(/^[A-Z0-9]{1,20}$/)
-        .nullable()
-        .default(null),
-    }),
-  }),
+  z.strictObject({ kind: z.literal("public"), carrier: carrierSchema }),
 ]);
 
 const reasonSchema = z.discriminatedUnion("kind", [

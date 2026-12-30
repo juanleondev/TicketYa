@@ -3,6 +3,7 @@ import { CREDIT_NOTE_REASONS } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { formatDate } from "./dates";
 import { DOCUMENT_STATUSES } from "./document-status";
+import { DOC_TYPES } from "./parties";
 import { IGV_TYPES } from "./products";
 import { describeRoles } from "./users";
 
@@ -27,6 +28,8 @@ export const ENTITIES: Record<string, string> = {
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
+  carrier: "Transportista",
+  driver: "Chofer",
   receivable: "Cuenta por cobrar",
   register_sale: "Venta de caja",
   sales_document: "Comprobante de venta",
@@ -36,6 +39,7 @@ export const ENTITIES: Record<string, string> = {
   supplier_credit_note: "Nota de crédito de proveedor",
   unit: "Unidad",
   user_access: "Acceso de usuario",
+  vehicle: "Vehículo",
 };
 
 const VERBS: Record<string, string> = {
@@ -71,6 +75,14 @@ const FIELDS: Record<string, string> = {
   ubigeo: "Ubigeo",
   allowNegativeStock: "Vender sin stock",
   phone: "Teléfono",
+  mtcNumber: "Registro del MTC",
+  idType: "Tipo de documento",
+  idNumber: "Número de documento",
+  firstNames: "Nombres",
+  lastNames: "Apellidos",
+  licence: "Licencia",
+  plate: "Placa",
+  description: "Descripción",
   establishmentCode: "Código de establecimiento",
   storeId: "Tienda de TicketYa",
   active: "En uso",
@@ -227,6 +239,10 @@ const FIELDS: Record<string, string> = {
 /** Spanish names of the values of a field. */
 const VALUES: Record<string, Record<string, string>> = {
   igvType: IGV_TYPES,
+  docType: DOC_TYPES,
+  customerDocType: DOC_TYPES,
+  recipientDocType: DOC_TYPES,
+  idType: DOC_TYPES,
   type: {
     factura: "Factura",
     boleta: "Boleta",
