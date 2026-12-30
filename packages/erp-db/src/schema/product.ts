@@ -17,7 +17,8 @@ import { brand, productFamily, productGroup, unit } from "./product-catalogs";
 import { tenantId } from "./tenant";
 
 /**
- * What the business buys and sells, the same in every branch. Deactivated, not deleted, once it was
+ * What the business buys and sells, the same in every branch. A new column that the registers must get
+ * also goes in the trigger `erp_mark_change` (migration `catalog_changes`). Deactivated, not deleted, once it was
  * used. Text lengths are those of the catalog message to TicketYa (`@ticketya/contracts`).
  */
 export const product = pgTable(

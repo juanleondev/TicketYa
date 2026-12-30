@@ -103,6 +103,10 @@ export const salesDocument = pgTable(
     /** False when the goods left with something else, such as a despatch guide. */
     movesStock: boolean("moves_stock").notNull(),
     status: text("status", { enum: SALES_DOCUMENT_STATUSES }).notNull().default("pending"),
+    /** When the sending looks at it next, or until when a worker holds it. Null once there is nothing left to do. */
+    sendNextAt: instant("send_next_at").defaultNow(),
+    /** Times in a row that it could not be settled: each one waits longer. */
+    sendTries: integer("send_tries").notNull().default(0),
     ...timestamps,
   },
   (t) => [
@@ -110,6 +114,7 @@ export const salesDocument = pgTable(
     uniqueIndex("sales_document_number_idx").on(t.tenantId, t.series, t.number),
     index("sales_document_issued_idx").on(t.tenantId, t.issuedAt, t.id),
     index("sales_document_customer_idx").on(t.tenantId, t.customerId),
+    index("sales_document_send_idx").on(t.sendNextAt).where(sql`${t.sendNextAt} is not null`),
     index("sales_document_unresolved_idx")
       .on(t.tenantId, t.status, t.branchId)
       .where(

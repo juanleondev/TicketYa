@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { PartyResponse } from "@ticketya/erp-api/schemas/parties";
 import { isValidRuc } from "@ticketya/shared";
-import { COMPANY, comeBack, expect, type Tenant, test } from "./helpers";
+import { COMPANY, comeBack, expect, leaveUnsaved, type Tenant, test } from "./helpers";
 
 /** A valid RUC. The lookup of development chooses its answer by the last three digits given here. */
 function ruc(digits: string) {
@@ -332,7 +332,8 @@ test("an answer that arrives after leaving the page does not open another one", 
     answered = true;
   });
   await dialog.getByRole("button", { name: "Guardar" }).click();
-  await page.goBack();
+  await page.evaluate(() => history.back());
+  await leaveUnsaved(page);
   await expect(heading(page, "Proveedores")).toBeVisible();
   await expect.poll(() => answered).toBe(true);
   await page.waitForTimeout(1000);

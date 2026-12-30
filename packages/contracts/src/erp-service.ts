@@ -32,4 +32,6 @@ export interface ErpService {
   /** Ends the ERP session and the TicketYa session it came from. */
   signOut(secret: string, token: string): Promise<void>;
   listMembers(secret: string, tenantId: string): Promise<ErpMember[]>;
+  /** Something of the catalog changed: TicketYa asks for it soon. If this call is lost, the nightly copy brings it. */
+  catalogChanged(secret: string, tenantId: string): Promise<void>;
 }

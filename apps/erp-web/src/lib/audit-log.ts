@@ -19,6 +19,8 @@ export const ENTITIES: Record<string, string> = {
   brand: "Marca",
   receivable: "Cuenta por cobrar",
   sales_document: "Comprobante de venta",
+  sunat_account: "Certificado y usuario SOL",
+  sunat_pause: "Pausa del envío a SUNAT",
   unit: "Unidad",
   user_access: "Acceso de usuario",
 };
@@ -30,6 +32,9 @@ const VERBS: Record<string, string> = {
   restored: "Recuperó",
   loaded: "Cargó",
   reloaded: "Volvió a cargar",
+  sent: "Envió a SUNAT",
+  retried: "Reintentó el envío",
+  resumed: "Reanudó",
 };
 
 const FIELDS: Record<string, string> = {
@@ -116,6 +121,14 @@ const FIELDS: Record<string, string> = {
   amount: "Importe",
   paid: "Pagado",
   dueDate: "Vence",
+  solUser: "Usuario SOL",
+  namesRuc: "El certificado indica el RUC",
+  validTo: "Vigente hasta",
+  newPassword: "Nueva contraseña",
+  newCertificate: "Nuevo certificado",
+  issues: "Respuesta de SUNAT",
+  resumedAt: "Reanudado",
+  resumedBy: "Reanudado por",
 };
 
 /** Spanish names of the values of a field. */

@@ -21,7 +21,7 @@ export const cleanText = (max: number) =>
 export const optionalText = (max: number) => z.string().trim().min(1).max(max).nullable();
 /** INEI code of a district. The first two digits are the department, 01 to 25. */
 export const ubigeoSchema = z.string().regex(/^(0[1-9]|1\d|2[0-5])\d{4}$/);
-/** A Lima day to compare with. Postgres and our time helpers fail with the first and last years of the calendar. */
+/** A Lima day for a filter. Postgres and our time helpers fail with the first and last years of the calendar. */
 export const daySchema = limaDateSchema.refine((day) => day >= "1900" && day <= "2100-12-31");
 export const idParamSchema = z.object({ id: z.uuid().toLowerCase() });
 
