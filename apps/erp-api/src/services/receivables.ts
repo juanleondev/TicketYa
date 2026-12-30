@@ -19,6 +19,8 @@ const addDays = (day: string, days: number) => new Date(Date.parse(day) + days *
 /** What is still owed. */
 export const balanceOf = ({ amount, paid }: Pick<ReceivableRow, "amount" | "paid">) =>
   toAmount(decimal(amount).minus(decimal(paid)));
+/** For a query: the part of its amount that does not have to be paid any more. */
+export const settled = sql`${receivable.paid}`;
 /** Condition for the ones that still owe something. */
 export const isOwed = lt(receivable.paid, receivable.amount);
 
