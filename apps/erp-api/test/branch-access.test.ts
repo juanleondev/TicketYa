@@ -32,7 +32,7 @@ const SHARED_BY_THE_COMPANY: Record<string, string> = {
   brands: "product catalog",
   carriers: "saved to fill in guides, in any branch",
   company: "one per business",
-  drivers: "the same",
+  drivers: "saved to fill in guides, in any branch",
   "exchange-rates": "one per day",
   "igv-rates": "one per business",
   me: "the session",

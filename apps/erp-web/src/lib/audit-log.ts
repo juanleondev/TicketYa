@@ -3,6 +3,7 @@ import { CREDIT_NOTE_REASONS } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { formatDate } from "./dates";
 import { DOCUMENT_STATUSES } from "./document-status";
+import { DOC_TYPES } from "./parties";
 import { IGV_TYPES } from "./products";
 import { describeRoles } from "./users";
 
@@ -233,6 +234,10 @@ const FIELDS: Record<string, string> = {
 /** Spanish names of the values of a field. */
 const VALUES: Record<string, Record<string, string>> = {
   igvType: IGV_TYPES,
+  docType: DOC_TYPES,
+  customerDocType: DOC_TYPES,
+  recipientDocType: DOC_TYPES,
+  idType: DOC_TYPES,
   type: {
     factura: "Factura",
     boleta: "Boleta",

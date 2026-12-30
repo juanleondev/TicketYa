@@ -143,6 +143,12 @@ test("a carrier needs a RUC that exists", async ({ newClient }) => {
   expect(await errorOf(await owner.post(carriers.path, { data: wrong }))).toEqual(error);
   const row = await add(owner, carriers, carriers.typed);
   expect(await errorOf(await owner.patch(`${carriers.path}/${row.id}`, { data: { ruc: wrong.ruc } }))).toEqual(error);
+  // The test company has a RUC that does not exist.
+  await owner.patch("/api/v1/company", { data: { ruc: "20999999990" } });
+  expect(await errorOf(await owner.post(carriers.path, { data: { ruc: "20999999990", name: "X" } }))).toEqual([
+    409,
+    "El transportista no puede ser tu propia empresa. Elige transporte privado.",
+  ]);
   // Leaving out its registration does not clear it; null does.
   const url = `${carriers.path}/${row.id}`;
   expect((await (await owner.patch(url, { data: { name: "Y" } })).json()).carrier.mtcNumber).toBe("151234CNP");

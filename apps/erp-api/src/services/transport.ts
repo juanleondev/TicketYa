@@ -1,9 +1,11 @@
 import { schema } from "@ticketya/erp-db";
 import { isValidRuc } from "@ticketya/shared";
+import { eq } from "drizzle-orm";
 import { fail } from "../lib/errors";
+import type { Write } from "../lib/write";
 import { catalogOf } from "./product-catalogs";
 
-const { carrier, driver, vehicle } = schema;
+const { carrier, company, driver, vehicle } = schema;
 /** A guide has its own copy, so they can always be deleted. */
 const neverUsed = { inUse: "", isUsed: async () => false };
 
@@ -17,18 +19,21 @@ const carrierCatalog = catalogOf({
 });
 
 /** Now, and not when the guide is issued. */
-function assertRuc(ruc: string | undefined) {
-  if (ruc !== undefined && !isValidRuc(ruc)) fail(409, "El RUC del transportista no existe. Revísalo.");
+async function assertRuc({ tx, tenantId }: Write, ruc: string | undefined) {
+  if (ruc === undefined) return;
+  if (!isValidRuc(ruc)) fail(409, "El RUC del transportista no existe. Revísalo.");
+  const [own] = await tx.select({ ruc: company.ruc }).from(company).where(eq(company.tenantId, tenantId));
+  if (own?.ruc === ruc) fail(409, "El transportista no puede ser tu propia empresa. Elige transporte privado.");
 }
 
 export const carriers: typeof carrierCatalog = {
   ...carrierCatalog,
   async create(w, values) {
-    assertRuc(values.ruc);
+    await assertRuc(w, values.ruc);
     return carrierCatalog.create(w, values);
   },
   async update(w, id, values) {
-    assertRuc(values.ruc);
+    await assertRuc(w, values.ruc);
     return carrierCatalog.update(w, id, values);
   },
 };
