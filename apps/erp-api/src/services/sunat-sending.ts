@@ -72,9 +72,11 @@ export async function dispatch<Provider, Facts extends BaseFacts, Outcome extend
   { tenantId, id }: { tenantId: string; id: string },
   { redelivered = false, now = () => new Date() }: Omit<DispatchOptions, "provider"> = {},
 ): Promise<Date | null> {
+  // Before opening it: if the owner saves another one meanwhile, `take` finds that it changed.
+  const accountId = await currentAccountId(db, tenantId);
   const account = await openSunatAccount(db, env, tenantId);
   const provider = kind.connect(env, account, fakeStore(db, tenantId));
-  const run: Run<Provider, Facts, Outcome> = { db, kind, tenantId, id, provider, account, now, redelivered };
+  const run: Run<Provider, Facts, Outcome> = { db, kind, tenantId, id, provider, accountId, account, now, redelivered };
 
   let wanted: "send" | "lookup" | null = null;
   let lease: Date | null = null;
@@ -98,6 +100,8 @@ type Run<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome> = {
   id: string;
   /** Null: this business cannot send now. */
   provider: Provider | null;
+  /** The one saved when it started, even if it cannot be used. */
+  accountId: string | null;
   account: { id: string; login: { ruc: string } } | null;
   now: () => Date;
   redelivered: boolean;
@@ -146,15 +150,15 @@ function take<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
       await auditStatus(tx, run, row.status, status);
     }
     const facts = await kind.load(tx, tenantId, id);
+    if (run.accountId !== (await currentAccountId(tx, tenantId))) {
+      // The owner has just saved another one: start again with the new one.
+      await update(tx, run, { status, sendNextAt: now });
+      return { retryAt: now };
+    }
     if (!provider || (account && account.login.ruc !== facts.issuerRuc)) {
       // No message: the scheduled run or whoever saves the certificate looks at it again.
       await update(tx, run, { status, sendNextAt: new Date(now.getTime() + NOT_READY_MS) });
       return { retryAt: null };
-    }
-    if (account && account.id !== (await currentAccountId(tx, tenantId))) {
-      // The owner has just replaced it: start again with the new one.
-      await update(tx, run, { status, sendNextAt: now });
-      return { retryAt: now };
     }
 
     const past = toPast(await attemptsOf(tx, run));
@@ -298,7 +302,8 @@ function settle<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
       else if (isWaiting(status)) next = "later";
     }
     const before = on.progress.status;
-    if (before !== status) await auditStatus(tx, run, before, status, attemptId);
+    // Without `answer`, this was already done and only the confirmation got lost.
+    if (answer && before !== status) await auditStatus(tx, run, before, status, attemptId);
     if (next === "send" || next === "lookup") {
       await update(tx, run, { status });
       return { next };
