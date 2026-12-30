@@ -604,6 +604,7 @@ test("imports the rows of an Excel file, all or none", async ({ newClient }) => 
   const { id } = await started(stock);
   const send = (client: APIRequestContext, rows: object[], key?: string) =>
     post(client, `stock-counts/${id}/import`, { rows }, key);
+  const again = async (row: object) => (await send(owner, [row])).json();
   const wrong = await send(owner, [
     { code: nail.code, quantity: "90" },
     { code: "no-existe", quantity: "1" },
@@ -633,11 +634,42 @@ test("imports the rows of an Excel file, all or none", async ({ newClient }) => 
     const response = await send(owner, rows, key);
     expect(await response.json()).toEqual({ saved: 3, problems: [] });
   }
-  expect((await (await send(owner, [{ code: "7750000000017", quantity: "5" }])).json()).saved).toBe(1);
-  expect((await (await send(owner, [{ code: "a-77", quantity: "6" }])).json()).saved).toBe(1);
+  // What someone already counted is only replaced on purpose.
+  const barcode = { code: "7750000000017", quantity: "5" };
+  expect(await (await send(owner, [barcode])).json()).toEqual({
+    saved: 0,
+    problems: [{ row: 0, code: barcode.code, problem: "already_counted", counted: "4.0000" }],
+  });
+  expect((await again({ ...barcode, replaces: "4" })).saved).toBe(1);
+  // Someone else counted it since it was shown.
+  expect((await again({ code: "a-77", quantity: "6", replaces: "4" })).problems).toMatchObject([{ counted: "5.0000" }]);
+  expect((await again({ code: "a-77", quantity: "6", replaces: "5" })).saved).toBe(1);
+  // What came in after counting may have been there already: every one of them is said.
+  const old = new Date().toISOString();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await stock.buy(nail.id, "1");
+  await stock.buy(pipe.id, "1");
+  const late = [
+    { code: nail.code, quantity: "88", replaces: "90" },
+    { code: "a-77", quantity: "7", replaces: "6" },
+    { code: pipe.code, quantity: "9", replaces: "10.5" },
+  ];
+  const refused = await post(owner, `stock-counts/${id}/import`, { rows: late, countedAt: old, codeType: "any" });
+  expect(
+    (await refused.json()).problems.map((row: { row: number; problem: string }) => [row.row, row.problem]),
+  ).toEqual([
+    [0, "count_again"],
+    [2, "count_again"],
+  ]);
+  // The same quantity keeps its time.
+  const timeOf = async () => (await linesOf(owner, id, "q=COD-1"))[0].countedAt;
+  const time = await timeOf();
+  expect(await again({ code: "a-77", quantity: "6.0" })).toEqual({ saved: 0, problems: [] });
+  expect(await timeOf()).toBe(time);
   expect((await apply(owner, id)).status()).toBe(200);
   const left = [nail, elbow, pipe].map((product) => stock.balance(product.id, from.id));
-  expect(await Promise.all(left)).toEqual(["90.0000", "6.0000", "10.5000"]);
+  // With what was bought after counting them.
+  expect(await Promise.all(left)).toEqual(["91.0000", "6.0000", "11.5000"]);
 
   expect(await errorOf(await send(owner, rows))).toEqual([409, "El conteo 1 ya fue aplicado."]);
   expect((await send(await newClient(tenantId, "sales"), rows)).status()).toBe(403);
@@ -691,7 +723,7 @@ test("an imported code is never saved on another product", async ({ newClient })
   const zero = { warehouseId: from.id, reason: "Se vendió", lines: [{ productId: old.id, quantity: "-5" }] };
   expect((await post(owner, "stock-adjustments", zero)).status()).toBe(201);
   // As Excel may have it: with a space that does not break and one nobody sees.
-  expect(await send(["\u00a0lla-1\u200b"])).toEqual({ saved: 1, problems: [] });
+  expect(await send(["\u00a0lla-1\u200b"])).toEqual({ saved: 0, problems: [] });
 });
 
 test("imports more rows than fit in one part, all of the same moment", async ({ newClient }) => {
