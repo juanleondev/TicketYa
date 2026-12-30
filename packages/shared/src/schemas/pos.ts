@@ -51,9 +51,11 @@ export const posBootstrapResponseSchema = z.object({
   /** Set when the store's own system can confirm price and stock (`POST /pos/live-products`). */
   liveSearch: z
     .object({
-      /** Name shown to the seller, e.g. `Susii`. */
+      /** Name shown to the seller in the middle of a sentence: `Susii`, `el ERP`. */
       source: z.string(),
       timeoutMs: z.number().int().positive(),
+      /** Whether it also answers `GET /pos/live-search`. If not, it is only asked about products the device knows. */
+      searchable: z.boolean(),
       /** When the synced copy was last refreshed from the source. */
       copySyncedAt: isoDateTimeSchema.nullable(),
     })
@@ -111,8 +113,10 @@ export type PosLiveProductsRequest = z.infer<typeof posLiveProductsRequestSchema
 
 /** Always registered in the server, so a sale note can reference its `id` right away. */
 export const liveProductSchema = productSchema.omit({ version: true, deleted: true, active: true }).extend({
-  /** Informative only; null when the source does not report it. */
+  /** Informative only, of the register's own branch when the source has several. Null when it is not known. */
   stock: z.number().nullable(),
+  /** The other branches of the same business. Omitted by sources without branches. */
+  otherBranches: z.array(z.object({ name: z.string(), stock: z.number() })).optional(),
 });
 export type LiveProduct = z.infer<typeof liveProductSchema>;
 

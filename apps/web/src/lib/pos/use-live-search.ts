@@ -8,6 +8,9 @@ import type { ProductSearchIndex } from "./search";
 
 type LiveSettings = PosBootstrapResponse["liveSearch"];
 
+/** Missing in bootstraps stored before a source could answer only about known products. */
+export const isSearchable = (settings: LiveSettings) => settings !== null && settings.searchable !== false;
+
 /** Shared by every scan of the session, so a source that is down does not slow each one. */
 const health = new SourceHealth();
 
@@ -91,7 +94,7 @@ export function useProductCheck(productId: string | null, settings: LiveSettings
 
 /**
  * Product of a scanned code. A code the device knows only needs its current
- * price and stock; an unknown one is searched in the source. Either way the
+ * price and stock; an unknown one is searched in the source, if it can. Either way the
  * copy answers when the source does not.
  */
 export async function lookupCode(
@@ -101,7 +104,7 @@ export async function lookupCode(
   online: boolean,
 ): Promise<{ product: Product; live?: { stock: number | null } } | null> {
   const local = index.findExact(code);
-  if (settings && online && !health.isDown()) {
+  if (settings && (local || isSearchable(settings)) && online && !health.isDown()) {
     const request = local ? requestProducts([local.id]) : requestSearch(code.trim());
     const answer = await askSource(request, settings.timeoutMs);
     health.report(answer !== null);

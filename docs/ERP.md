@@ -194,6 +194,12 @@ Rules:
   with "Sincronizar ahora".
 - Costs never leave the ERP: they are not in the contract, and a change of cost is not even a change of
   the catalog. A product without a price, inactive or deleted is sent as not for sale.
+- **Opening or scanning a product at a register** asks the ERP for its price and stock (`ErpCatalog.lookup`,
+  `live-search.ts`), with the time limit and the fallback of Susii: 1.5 seconds, then the saved price with
+  the stock unconfirmed. The register shows the stock of its own branch, the one linked to its store, and
+  the other active branches below. Searching by text never asks the ERP. The stock is not in the copy, so a
+  movement of stock wakes nobody.
+- A business that shares its catalog shows the others only its total stock, never its branches.
 - A business has **one** source of its catalog. Choosing the ERP in Catálogo pauses the previous source
   only once the ERP has answered with everything, and its products are soft-deleted when that copy ends.
   What a paused source still had in the queue is dropped. Sale notes keep their own text and

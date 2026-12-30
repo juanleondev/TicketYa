@@ -1,11 +1,14 @@
 import { createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
-import type { CatalogChangesRequest, CatalogProduct, ErpService } from "@ticketya/contracts";
+import type { CatalogChangesRequest, CatalogLookupRequest, CatalogProduct, ErpService } from "@ticketya/contracts";
 import { createDb, schema } from "@ticketya/db";
 import type {
   AdminConnector,
   ConnectErpResponse,
   ConnectorsResponse,
+  PosBootstrapResponse,
+  PosLiveSearchResponse,
+  RegisterResponse,
   SaleNoteInput,
   SyncRunsResponse,
 } from "@ticketya/shared";
@@ -14,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { pullProducts } from "../src/services/catalog";
 import { getConnector, parseConfig, runScheduledSyncs } from "../src/services/connectors";
+import { findElsewhere } from "../src/services/elsewhere";
 import { dueErpSync } from "../src/services/erp-schedule";
 import { pushSaleNotes } from "../src/services/sale-notes";
 import type { IngestMessage } from "../src/types";
@@ -30,7 +34,8 @@ NOON.setUTCHours(17, 0, 0, 0);
 /** In-memory ERP. Its cursor is the position of the last change. */
 let catalog: Array<CatalogProduct & { change: number }>;
 let asked: CatalogChangesRequest[];
-let answer: "ok" | "down" | "other" | "loop";
+let looked: CatalogLookupRequest[];
+let answer: "ok" | "down" | "other" | "loop" | "slow";
 let pageSize: number;
 let resumeFrom: string | undefined;
 
@@ -82,6 +87,21 @@ const erp = {
       },
     };
   },
+  async lookup(secret: string, request: CatalogLookupRequest) {
+    if (secret !== "erp-service-secret") throw new Error("Wrong ERP_SERVICE_SECRET");
+    looked.push(request);
+    if (answer === "down") throw new Error("Network connection lost.");
+    if (answer === "slow") await new Promise((resolve) => setTimeout(resolve, 3000));
+    const products = catalog.filter((item) => request.productIds.includes(item.id));
+    return {
+      id: crypto.randomUUID(),
+      type: "catalog.lookup",
+      version: 1,
+      tenantId: answer === "other" ? "another" : request.tenantId,
+      occurredAt: new Date().toISOString(),
+      data: { products: products.map(({ change: _, ...item }) => ({ ...item, cost: 777 })) },
+    };
+  },
 };
 
 const [HAMMER, SAW, DRILL] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()] as [
@@ -93,6 +113,7 @@ const [HAMMER, SAW, DRILL] = [crypto.randomUUID(), crypto.randomUUID(), crypto.r
 beforeEach(() => {
   catalog = [];
   asked = [];
+  looked = [];
   answer = "ok";
   pageSize = 500;
   resumeFrom = undefined;
@@ -530,5 +551,142 @@ describe("when the cron asks the ERP", () => {
     // One that never finished: `hasRunningSync` stops waiting for it.
     expect(due(copied, lima(2, 12), { status: "running" })).toBe("full");
     expect(dueErpSync({}, undefined, lima(2, 12))).toBe("full");
+  });
+});
+
+describe("opening a product at a register", () => {
+  /** Two stores with a register each, linked to a branch; a third branch has no store. */
+  async function twoStores() {
+    const owner = await setup();
+    const { client, onboarding } = owner;
+    await owner.connected();
+    const { store } = await client.json<{ store: { id: string } }>(
+      "/v1/admin/stores",
+      { method: "POST", json: { name: "Norte" } },
+      201,
+    );
+    const { register } = await client.json<RegisterResponse>(
+      "/v1/admin/registers",
+      { method: "POST", json: { storeId: store.id, name: "Caja Norte", series: "NV02" } },
+      201,
+    );
+    const branch = (branchName: string, storeId: string | null, quantity: number) => ({
+      branchId: crypto.randomUUID(),
+      branchName,
+      storeId,
+      quantity,
+    });
+    const stock = [
+      branch("Principal", onboarding.storeId, 5.5),
+      branch("Norte", store.id, 0),
+      branch("Almacén", null, 12),
+    ];
+    put(HAMMER, { stock });
+    const idOf = async (externalId: string) => (await owner.copy()).get(externalId)?.id ?? "";
+    const open = async (token: string, ...productIds: string[]) => {
+      const response = await deviceFetch(token, "/v1/pos/live-products", { method: "POST", json: { productIds } });
+      expect(response.status).toBe(200);
+      return (await response.json()) as PosLiveSearchResponse;
+    };
+    return {
+      ...owner,
+      storeId: store.id,
+      stock,
+      idOf,
+      open,
+      main: await activateDevice(client, onboarding.registerId),
+      north: await activateDevice(client, register.id),
+    };
+  }
+
+  it("shows the stock of its own branch, and the others apart", async () => {
+    const { tenantId, idOf, open, main, north } = await twoStores();
+    const id = await idOf(HAMMER);
+    const here = await open(main, id);
+    expect(here).toMatchObject({ available: true, products: [{ id, price: 2500, stock: 5.5 }] });
+    expect(here.products[0]?.otherBranches).toEqual([
+      { name: "Norte", stock: 0 },
+      { name: "Almacén", stock: 12 },
+    ]);
+    const there = await open(north, id);
+    expect(there.products[0]).toMatchObject({ stock: 0 });
+    expect(there.products[0]?.otherBranches).toEqual([
+      { name: "Principal", stock: 5.5 },
+      { name: "Almacén", stock: 12 },
+    ]);
+    expect(JSON.stringify([here, there])).not.toMatch(/777|cost/i);
+    expect(looked[0]).toEqual({ tenantId, productIds: [HAMMER] });
+  });
+
+  it("says that the own stock is not known while the store has no branch", async () => {
+    const { stock, storeId, idOf, open, north } = await twoStores();
+    put(HAMMER, { stock: stock.filter((branch) => branch.storeId !== storeId) });
+    const { products } = await open(north, await idOf(HAMMER));
+    expect(products[0]).toMatchObject({ stock: null, otherBranches: [{ name: "Principal" }, { name: "Almacén" }] });
+  });
+
+  it("gives the price of now, and refreshes the copy of every register", async () => {
+    const { idOf, open, main, copy } = await twoStores();
+    const id = await idOf(HAMMER);
+    put(HAMMER, { salePrice: 2790 });
+    expect((await open(main, id)).products).toMatchObject([{ price: 2790 }]);
+    await deliver();
+    expect((await copy()).get(HAMMER)?.price).toBe(2790);
+    // No longer for sale: the source answered, and does not have it.
+    put(HAMMER, { active: false });
+    expect(await open(main, id)).toEqual({ available: true, products: [] });
+    await deliver();
+    expect((await copy()).get(HAMMER)?.active).toBe(false);
+  });
+
+  it("keeps selling with the copy when the ERP fails, is slow or answers something else", async () => {
+    const { idOf, open, main } = await twoStores();
+    const id = await idOf(HAMMER);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const kind of ["down", "slow", "other"] as const) {
+      answer = kind;
+      const start = Date.now();
+      expect([kind, await open(main, id)]).toEqual([kind, { available: false, products: [] }]);
+      expect(Date.now() - start).toBeLessThan(2500);
+    }
+    answer = "ok";
+    Object.assign(env, { ERP_CATALOG: undefined });
+    expect((await open(main, id)).available).toBe(false);
+    expect((await deviceFetch(main, "/v1/pos/catalog?cursor=0&limit=1000")).status).toBe(200);
+  });
+
+  it("is never searched by text, and says so to the register", async () => {
+    const { main } = await twoStores();
+    const bootstrap = (await (await deviceFetch(main, "/v1/pos/bootstrap")).json()) as PosBootstrapResponse;
+    expect(bootstrap.liveSearch).toMatchObject({ source: "el ERP", timeoutMs: 1500, searchable: false });
+    const search = await deviceFetch(main, "/v1/pos/live-search?q=martillo");
+    expect(await search.json()).toEqual({ available: false, products: [] });
+    expect(looked).toEqual([]);
+  });
+
+  it("answers nothing about the products of another business, nor without a device", async () => {
+    const [mine, other] = [await twoStores(), await twoStores()];
+    expect(await mine.open(mine.main, await other.idOf(SAW))).toEqual({ available: false, products: [] });
+    expect(looked).toEqual([]);
+    const anonymous = await exports.default.fetch("https://app.test/api/v1/pos/live-products", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ productIds: ["x"] }),
+    });
+    expect(anonymous.status).toBe(401);
+  });
+
+  it("shows another business only the total, never the branches", async () => {
+    const [mine, partner] = [await twoStores(), await twoStores()];
+    put(HAMMER, { stock: partner.stock });
+    const { code } = await mine.client.json<{ code: string }>(
+      "/v1/admin/catalog-shares/invites",
+      { method: "POST" },
+      201,
+    );
+    await partner.client.json("/v1/admin/catalog-shares/accept", { method: "POST", json: { code } });
+    const found = await findElsewhere(env, db, mine.tenantId, await mine.idOf(HAMMER), () => {});
+    expect(found).toMatchObject([{ name: "Martillo", stock: 17.5, match: "same" }]);
+    expect(JSON.stringify(found)).not.toMatch(/Almacén|otherBranches/);
   });
 });

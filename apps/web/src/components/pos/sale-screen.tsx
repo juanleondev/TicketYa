@@ -24,7 +24,7 @@ import { parseSoles } from "@/lib/pos/money";
 import type { PaymentCheck } from "@/lib/pos/payments";
 import { appendSemanticHits, looksLikeBarcode, type SearchHit } from "@/lib/pos/search";
 import { runSync } from "@/lib/pos/sync-engine";
-import { lookupCode, useSourceSearch } from "@/lib/pos/use-live-search";
+import { isSearchable, lookupCode, useSourceSearch } from "@/lib/pos/use-live-search";
 import { CartPanel } from "./cart-panel";
 import { CustomerDialog } from "./customer-dialog";
 import { PaymentDialog } from "./payment-dialog";
@@ -286,7 +286,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
             skipped={source.skipped > 0}
             copyAge={copyAge}
             online={online}
-            onAsk={() => void source.ask()}
+            onAsk={isSearchable(liveSettings) ? () => void source.ask() : null}
           />
         ) : null}
 

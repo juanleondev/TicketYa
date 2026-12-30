@@ -130,6 +130,7 @@ export const posRoutes = new Hono<AppEnv>()
       c.get("tenantId"),
       c.req.valid("json").productIds,
       (task) => c.executionCtx.waitUntil(task),
+      c.get("storeId"),
     );
     return c.json(body);
   })

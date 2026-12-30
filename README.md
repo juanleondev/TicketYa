@@ -145,7 +145,7 @@ so registers only pull real changes.
 
 Registers search **their own copy of the catalog first**, so results show up while
 typing, also offline. Online, Workers AI adds similar products ("Sugerido"). When the
-tenant has an active Susii connector, the store's own system confirms what is sold:
+tenant has an active Susii or ERP connector, the store's own system confirms what is sold:
 
 1. Opening a product asks `POST /api/v1/pos/live-products` for its current price and
    stock, within the connector's `timeoutMs` (1.5 s by default). The product view shows
@@ -154,7 +154,11 @@ tenant has an active Susii connector, the store's own system confirms what is so
 2. A scanned code goes straight to the sale note, with its price confirmed the same way.
    After a failure, scans use the copy for 30 seconds instead of waiting again.
 3. "Buscar en Susii" asks `GET /api/v1/pos/live-search?q=` for products the copy does
-   not have yet. They are registered at once, so a sale note can reference them.
+   not have yet. They are registered at once, so a sale note can reference them. The ERP is
+   not searched: its new products reach the copy in minutes.
+
+With the ERP, the product view shows the stock of the register's own branch and, below, that
+of the other branches (see [docs/ERP.md](docs/ERP.md)).
 
 Differences between the source and the copy are sent to the ingest queue. Tenants
 without a live source add products with one tap, without the product view.
