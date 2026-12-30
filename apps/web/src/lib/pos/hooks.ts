@@ -2,9 +2,10 @@
 
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { getMeta, type LocalSyncStatus, localDb } from "../local-db";
+import { getMeta, localDb } from "../local-db";
 import { ProductSearchIndex } from "./search";
 import { getSyncState, resetSyncState, runSync, subscribeSyncState } from "./sync-engine";
+import { getUnsent, type Unsent } from "./unsent";
 
 const SYNC_INTERVAL_MS = 60_000;
 
@@ -26,18 +27,9 @@ export function useLogoDataUrl(): string | null {
   return useLiveQuery(async () => (await getMeta("logo"))?.dataUrl ?? null) ?? null;
 }
 
-export function usePendingCount(): number {
-  return useLiveQuery(() => localDb.saleNotes.where("syncStatus").equals("pending").count()) ?? 0;
-}
-
 /** Notes the server refused; they never reach the admin panel, so the header keeps showing them. */
 export function useRejectedCount(): number {
   return useLiveQuery(() => localDb.saleNotes.where("syncStatus").equals("rejected").count()) ?? 0;
-}
-
-/** Cash movements waiting in the outbox. */
-export function usePendingCashCount(): number {
-  return useLiveQuery(() => localDb.cashMovements.where("syncStatus").equals("pending").count()) ?? 0;
 }
 
 /** Cash movements the server refused; shown in the header like rejected notes. */
@@ -55,22 +47,32 @@ export function useDeactivated(): boolean | undefined {
   return useLiveQuery(async () => (await getMeta("deactivated")) === true);
 }
 
-/** What the current register still has to send (notes, movements and photos), and what the server refused. */
-export function useUnsentCounts(): { pending: number; rejected: number } | undefined {
+/** What the current register still has to send. */
+export function useUnsent(): Unsent | undefined {
+  return useLiveQuery(async () => {
+    const registerId = (await getMeta("device"))?.registerId;
+    return getUnsent((record) => record.registerId === registerId);
+  });
+}
+
+/** What another register left in this browser. It waits until that register is activated here again. */
+export function useOtherRegisterUnsent(): Unsent | undefined {
+  return useLiveQuery(async () => {
+    const registerId = (await getMeta("device"))?.registerId;
+    return getUnsent((record) => record.registerId !== registerId);
+  });
+}
+
+/** Notes and movements of the current register that the server refused. */
+export function useOwnRejectedCount(): number | undefined {
   return useLiveQuery(async () => {
     const registerId = (await getMeta("device"))?.registerId;
     const ofRegister = (record: { registerId: string }) => record.registerId === registerId;
-    const count = async (syncStatus: LocalSyncStatus) => {
-      const notes = await localDb.saleNotes.where("syncStatus").equals(syncStatus).filter(ofRegister).count();
-      const movements = await localDb.cashMovements.where("syncStatus").equals(syncStatus).filter(ofRegister).count();
-      return notes + movements;
-    };
-    const [pending, rejected, photos] = await Promise.all([
-      count("pending"),
-      count("rejected"),
-      localDb.vouchers.filter((voucher) => voucher.saleNoteId !== undefined).count(),
+    const [notes, movements] = await Promise.all([
+      localDb.saleNotes.where("syncStatus").equals("rejected").filter(ofRegister).count(),
+      localDb.cashMovements.where("syncStatus").equals("rejected").filter(ofRegister).count(),
     ]);
-    return { pending: pending + photos, rejected };
+    return notes + movements;
   });
 }
 

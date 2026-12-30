@@ -85,24 +85,32 @@ const weightSchema = z.strictObject({
 });
 const placeSchema = z.strictObject({ ubigeo: ubigeoSchema, address: cleanText(500) });
 
+/** How the goods travel: the same for every reason. */
+const carriage = {
+  /** Day the goods leave, or the day the carrier gets them. */
+  transportDate: daySchema,
+  transport: guideTransportSchema,
+  /** With the packaging. */
+  grossWeight: weightSchema,
+  packages: z.number().int().min(1).max(999_999),
+  note: cleanText(250).optional(),
+};
+/** The guide of a transfer between branches: the rest comes from the transfer. */
+export const transferGuideRequestSchema = z.strictObject(carriage);
+export type TransferGuideRequest = z.infer<typeof transferGuideRequestSchema>;
+
 // Strict: ignoring a field, such as a date or a number, would look like it was used.
 export const issueDespatchGuideRequestSchema = z
   .strictObject({
+    ...carriage,
     /** The goods leave from its address. */
     branchId: uuid,
     recipientId: uuid,
     reason: reasonSchema,
     /** The factura or boleta of these goods, if it was issued before: then their stock already moved. */
     salesDocumentId: uuid.optional(),
-    /** Day the goods leave, or the day the carrier gets them. */
-    transportDate: daySchema,
-    transport: guideTransportSchema,
-    /** With the packaging. */
-    grossWeight: weightSchema,
-    packages: z.number().int().min(1).max(999_999),
     destination: placeSchema,
     lines: z.array(lineRequestSchema).min(1).max(500),
-    note: cleanText(250).optional(),
   })
   .refine(({ reason, salesDocumentId }) => reason.kind === "sale" || !salesDocumentId, { path: ["salesDocumentId"] });
 export type IssueDespatchGuideRequest = z.infer<typeof issueDespatchGuideRequestSchema>;
@@ -124,23 +132,31 @@ export const despatchGuideSchema = z.object({
     establishmentCode: z.string(),
   }),
   recipient: z.object({
-    id: z.uuid(),
+    /** Null in a transfer between branches: it is the company itself. */
+    id: z.uuid().nullable(),
     docType: z.enum(["ruc", "dni", "ce", "passport"]),
     docNumber: z.string(),
     name: z.string(),
   }),
-  reason: z.object({ kind: z.enum(["sale", "other"]), description: z.string().nullable() }),
+  reason: z.object({ kind: z.enum(["sale", "branch_transfer", "other"]), description: z.string().nullable() }),
   salesDocument: z
     .object({ id: z.uuid(), type: z.enum(SALES_DOCUMENT_TYPES), series: z.string(), number: z.number().int() })
     .nullable(),
+  /** The transfer between branches that moves their stock. */
+  transfer: z.object({ id: z.uuid(), number: z.number().int() }).nullable(),
   transportDate: limaDateSchema,
   transport: guideTransportSchema,
   grossWeight: z.object({ value: z.string(), unit: z.enum(["KGM", "TNE"]) }),
   packages: z.number().int(),
   origin: z.object({ ubigeo: z.string(), address: z.string() }),
-  destination: z.object({ ubigeo: z.string(), address: z.string() }),
+  destination: z.object({
+    ubigeo: z.string(),
+    address: z.string(),
+    /** When it is a branch of the company. */
+    establishmentCode: z.string().nullable(),
+  }),
   note: z.string().nullable(),
-  /** Whether the goods left the stock with it, and not with its sales document. */
+  /** Whether the goods left the stock with it, and not with its sales document or its transfer. */
   movesStock: z.boolean(),
   lines: z.array(
     z.object({
@@ -171,6 +187,7 @@ export const despatchGuideListQuerySchema = pageQuerySchema
     status: z.enum(SALES_DOCUMENT_STATUSES).optional(),
     recipientId: uuid.optional(),
     salesDocumentId: uuid.optional(),
+    transferId: uuid.optional(),
     /** `T001` or `T001-12`. */
     number: z
       .string()
@@ -197,6 +214,7 @@ export const despatchGuideSummarySchema = despatchGuideSchema.pick({
   recipient: true,
   reason: true,
   salesDocument: true,
+  transfer: true,
   transportDate: true,
 });
 export type DespatchGuideSummary = z.infer<typeof despatchGuideSummarySchema>;

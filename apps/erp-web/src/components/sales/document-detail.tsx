@@ -22,6 +22,8 @@ import { DOC_TYPES } from "@/lib/parties";
 import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
+import { DocumentSending } from "./document-sending";
+import { PrintDocument } from "./print-document";
 import { StatusBadge } from "./status-badge";
 import { nameOfUser, useUserNames } from "./user-names";
 
@@ -77,13 +79,19 @@ function Detail({ document }: { document: SalesDocument }) {
       <PageHeader
         title={`${ALL_DOCUMENT_TYPES[document.type]} ${documentNumber(document)}`}
         description={`Emitida el ${formatLimaDateTime(document.issuedAt)}`}
-        actions={<StatusBadge status={document.status} />}
+        actions={
+          <>
+            <StatusBadge status={document.status} />
+            <PrintDocument document={document} />
+          </>
+        }
       />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="grid min-w-0 gap-4">
           <Section title="Productos" description="Los precios incluyen IGV.">
             <Lines document={document} money={money} />
           </Section>
+          <DocumentSending document={document} />
           <StockMoves document={document} />
         </div>
         <div className="grid gap-4">
