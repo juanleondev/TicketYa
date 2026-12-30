@@ -37,7 +37,9 @@ const columnsOf = (
   return [
     {
       header: "Fecha y hora",
-      cell: ({ issuedAt }) => <span className="tabular-nums">{formatLimaDateTime(issuedAt)}</span>,
+      cell: ({ issuedAt }) => (
+        <span className="block w-min whitespace-normal tabular-nums">{formatLimaDateTime(issuedAt)}</span>
+      ),
       excel: ({ issuedAt }) => ({ type: "date", value: toLimaExcelSerial(issuedAt) }),
       width: 18,
     },
@@ -76,13 +78,16 @@ const columnsOf = (
       className: "w-full min-w-44",
     },
     { header: "Documento del cliente", excel: ({ customer }) => customer?.docNumber ?? "", width: 22 },
-    ...(branches ? [{ header: "Sucursal", cell: branchOf, excel: branchOf, width: 24 }] : []),
-    { header: "Vendedor", cell: seller, excel: seller, width: 24 },
     {
-      header: "SUNAT",
-      cell: ({ status }) => <StatusBadge status={status} />,
-      excel: ({ status }) => DOCUMENT_STATUSES[status],
-      width: 24,
+      header: "Total",
+      cell: ({ total, currency, status }) => (
+        <span className={cn("font-medium tabular-nums", isInvalid(status) && "text-muted-foreground line-through")}>
+          {formatMoney(total, currency)}
+        </span>
+      ),
+      excel: ({ total }) => decimal(total),
+      width: 14,
+      className: "text-right",
     },
     {
       header: "Pago",
@@ -97,23 +102,30 @@ const columnsOf = (
       excel: paymentStatus,
       width: 16,
     },
+    {
+      header: "SUNAT",
+      cell: ({ status }) => <StatusBadge status={status} />,
+      excel: ({ status }) => DOCUMENT_STATUSES[status],
+      width: 24,
+    },
+    {
+      header: "Vendedor",
+      cell: (row) => (
+        <>
+          {seller(row)}
+          {branches ? <span className="block text-muted-foreground">{branchOf(row)}</span> : null}
+        </>
+      ),
+      excel: seller,
+      width: 24,
+    },
+    ...(branches ? [{ header: "Sucursal", excel: branchOf, width: 24 }] : []),
     { header: "Condición", excel: ({ payment }) => CONDITIONS[payment.condition], width: 14 },
     { header: "Moneda", excel: ({ currency }) => currency, width: 10 },
     { header: "Gravado", excel: ({ taxed }) => decimal(taxed), width: 14 },
     { header: "Exonerado", excel: ({ exempt }) => decimal(exempt), width: 14 },
     { header: "Inafecto", excel: ({ unaffected }) => decimal(unaffected), width: 14 },
     { header: "IGV", excel: ({ igv }) => decimal(igv), width: 14 },
-    {
-      header: "Total",
-      cell: ({ total, currency, status }) => (
-        <span className={cn("font-medium tabular-nums", isInvalid(status) && "text-muted-foreground line-through")}>
-          {formatMoney(total, currency)}
-        </span>
-      ),
-      excel: ({ total }) => decimal(total),
-      width: 14,
-      className: "text-right",
-    },
     { header: "Saldo", excel: ({ payment }) => decimal(payment.balance), width: 14 },
   ];
 };
