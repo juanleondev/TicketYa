@@ -44,7 +44,7 @@ async function openSecondStore({ owner }: Business) {
   return { stores: [stores[0].id, store.id] as const, registerId: register.id, sellerId: seller.id };
 }
 
-test("what is bought, moved, sold, sent and returned matches in both branches", async ({
+test("what is bought, moved, sold, sent, returned and voided matches in both branches", async ({
   newBusiness,
   playwright,
 }, info) => {
@@ -191,7 +191,11 @@ test("what is bought, moved, sold, sent and returned matches in both branches", 
     return document;
   };
 
+  const status = (id: string, value: string) =>
+    expect.poll(async () => (await get(erp, `sales-documents/${id}`)).document.status, { timeout: 30_000 }).toBe(value);
+
   let facturaId = "";
+  let boletaId = "";
   await test.step("the office issues a factura in one branch and boletas in the other", async () => {
     const factura = await issue(main.id, "factura", "10", customer.id);
     facturaId = factura.id;
@@ -203,7 +207,9 @@ test("what is bought, moved, sold, sent and returned matches in both branches", 
     await expectStock();
     const boleta = { series: "B002", taxed: "105.93", igv: "19.07", total: "125.00" };
     for (const number of [2, 3]) {
-      expect(await issue(north.id, "boleta", "5")).toMatchObject({
+      const issued = await issue(north.id, "boleta", "5");
+      boletaId = issued.id;
+      expect(issued).toMatchObject({
         ...{ ...boleta, number },
         issuer: { establishmentCode: "0001" },
       });
@@ -248,18 +254,28 @@ test("what is bought, moved, sold, sent and returned matches in both branches", 
   });
 
   await test.step("the customer returns 4 of the first factura, which come back once SUNAT accepts", async () => {
-    const accepted = (id: string) =>
-      expect
-        .poll(async () => (await get(erp, `sales-documents/${id}`)).document.status, { timeout: 30_000 })
-        .toBe("accepted");
-    await accepted(facturaId);
+    await status(facturaId, "accepted");
     const { document: note } = await post(erp, `sales-documents/${facturaId}/credit-notes`, {
       ...{ reasonCode: "07", reason: "Devolvió una parte", returnsGoods: true },
       lines: [{ position: 1, quantity: "4" }],
     });
     expect(note).toMatchObject({ series: "FC01", number: 1, total: "100.00", credits: { id: facturaId } });
-    await accepted(note.id);
+    await status(note.id, "accepted");
     expected.main += 4;
+    await expect(expectStock).toPass({ timeout: 30_000 });
+  });
+
+  await test.step("the other branch voids its last boleta, which comes back once SUNAT voids it", async () => {
+    await status(boletaId, "accepted");
+    const reason = { reason: "Se cobró dos veces", notDelivered: true, goodsLeft: false };
+    await post(erp, `sales-documents/${boletaId}/void`, reason);
+    await expect
+      .poll(async () => (await get(erp, `sales-documents/${boletaId}`)).document.void.status, { timeout: 30_000 })
+      .toBe("processing");
+    // SUNAT is asked for its answer a minute later: this does not wait for it.
+    await post(erp, `sales-documents/${boletaId}/void/sending/retry`, {}, 202);
+    await status(boletaId, "voided");
+    expected.north += 5;
     await expect(expectStock).toPass({ timeout: 30_000 });
   });
 
@@ -290,7 +306,8 @@ test("what is bought, moved, sold, sent and returned matches in both branches", 
       ["sale", -5, 32],
       ["sale", -5, 27],
       ["sale", -6, 21],
+      ["sale", 5, 26],
     ]);
-    expect(expected).toEqual({ main: 54, north: 21 });
+    expect(expected).toEqual({ main: 54, north: 26 });
   });
 });

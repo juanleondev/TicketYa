@@ -94,10 +94,7 @@ export const getCreditable = (
     );
     const sold = goods.length > 0 ? await soldGoods(w, id) : [];
     // The same as when SUNAT accepts the note: see `applyCreditNote`.
-    const originalOf = (position: number) => sold.find(({ sourceLine }) => sourceLine === String(position));
-    const fallback = goods.every(({ position }) => originalOf(position))
-      ? ""
-      : await defaultWarehouse(w, affected.branchId);
+    const fallback = sold.length < goods.length ? await defaultWarehouse(w, affected.branchId) : "";
     const balances =
       goods.length > 0
         ? await tx
@@ -116,7 +113,7 @@ export const getCreditable = (
     const stockOf = (position: number) => {
       const productId = goods.find((line) => line.position === position)?.productId;
       if (!productId) return null;
-      const warehouseId = originalOf(position)?.warehouseId ?? fallback;
+      const warehouseId = sold.find(({ sourceLine }) => sourceLine === String(position))?.warehouseId ?? fallback;
       const balance = balances.find((row) => row.productId === productId && row.warehouseId === warehouseId);
       return { warehouseId, quantity: balance?.quantity ?? "0.0000" };
     };
