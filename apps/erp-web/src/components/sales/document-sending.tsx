@@ -1,20 +1,17 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import type { SalesDocument } from "@ticketya/erp-api/schemas/sales-documents";
 import type { DocumentSending as Sending } from "@ticketya/erp-api/schemas/sunat-sending";
 import { branchScope } from "@ticketya/erp-api/session";
 import { formatLimaDateTime, toLimaDateString } from "@ticketya/shared";
-import { DownloadIcon } from "lucide-react";
 import { useEffect } from "react";
 import { ErrorState } from "@/components/common";
 import { Section } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
+import { DownloadFile } from "@/components/sunat/download-file";
 import { RetrySending } from "@/components/sunat/retry-sending";
 import { useAttention } from "@/components/sunat/use-attention";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { apiErrorMessage, parseResponse } from "@/lib/api";
 import { type DocumentStatus, documentNumber } from "@/lib/document-status";
-import { saveResponse } from "@/lib/files";
 import { canRetry, describeAttempt, describeDeadline, describeSituation } from "@/lib/sunat-attention";
 import { SendingAttempts } from "./sending-attempts";
 import { readsSending, useSending } from "./use-sending";
@@ -57,6 +54,8 @@ export function DocumentSending({ document }: { document: SalesDocument }) {
 }
 
 function History({ document, sending, mayRetry }: { document: SalesDocument; sending: Sending; mayRetry: boolean }) {
+  const { api } = useWorkspace();
+  const param = { id: document.id };
   // Without its answer nobody knows if anything leaves for SUNAT, so nothing is promised.
   const attention = useAttention(document.branchId).data?.sending;
   const state = sending.paused ? "paused" : attention;
@@ -94,36 +93,24 @@ function History({ document, sending, mayRetry }: { document: SalesDocument; sen
         explain={(attempt) => describeAttempt(attempt, status)}
       />
       <div className="flex flex-wrap items-start gap-2">
-        {files.xml ? <Download id={document.id} kind="xml" label="Descargar XML" /> : null}
-        {files.cdr ? <Download id={document.id} kind="cdr" label="Descargar CDR" /> : null}
+        {files.xml ? (
+          <DownloadFile
+            label="Descargar XML"
+            name={`${documentNumber(document)}.xml`}
+            read={() => api["sales-documents"][":id"].sending.xml.$get({ param })}
+          />
+        ) : null}
+        {files.cdr ? (
+          <DownloadFile
+            label="Descargar CDR"
+            name={`${documentNumber(document)}.zip`}
+            read={() => api["sales-documents"][":id"].sending.cdr.$get({ param })}
+          />
+        ) : null}
         {mayRetry && open && canRetry({ status: open.status, reason }, open.state) ? (
           <RetrySending id={document.id} name={documentNumber(document)} />
         ) : null}
       </div>
-    </div>
-  );
-}
-
-function Download({ id, kind, label }: { id: string; kind: "xml" | "cdr"; label: string }) {
-  const { api } = useWorkspace();
-  const download = useMutation({
-    mutationFn: async () => {
-      const response = await api["sales-documents"][":id"].sending[kind].$get({ param: { id } });
-      // Throws what the API says.
-      if (!response.ok) await parseResponse(response);
-      await saveResponse(response, `${id}.${kind === "xml" ? "xml" : "zip"}`);
-    },
-  });
-  return (
-    <div className="grid gap-1">
-      <Button variant="outline" className="h-11 lg:h-8" disabled={download.isPending} onClick={() => download.mutate()}>
-        <DownloadIcon /> {label}
-      </Button>
-      {download.error ? (
-        <p role="alert" className="text-destructive">
-          {apiErrorMessage(download.error)}
-        </p>
-      ) : null}
     </div>
   );
 }

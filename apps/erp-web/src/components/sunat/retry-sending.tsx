@@ -4,9 +4,15 @@ import { Button } from "@/components/ui/button";
 import { apiErrorMessage, parseResponse } from "@/lib/api";
 import { useRefreshSending, waitForAnswer } from "./use-attention";
 
+const LABELS = {
+  document: (name: string) => `Enviar ${name} otra vez`,
+  void: (name: string) => `Intentar ahora la anulación de ${name}`,
+  guide: (name: string) => `Intentar ahora la guía ${name}`,
+};
+
 /**
- * Sends a document to SUNAT now, with the same number, or goes on with its void. Only where `canRetry`, or where the
- * void is waiting.
+ * Sends a document or a guide to SUNAT now, with the same number, or goes on with the void of a document. Only where
+ * `canRetry` or `canRetryGuide`, or where the void is waiting.
  */
 export function RetrySending({
   id,
@@ -15,14 +21,15 @@ export function RetrySending({
 }: {
   id: string;
   name: string;
-  what?: "document" | "void";
+  what?: "document" | "void" | "guide";
 }) {
   const { api } = useWorkspace();
   const refresh = useRefreshSending();
   const retry = useMutation({
     mutationFn: async () => {
-      const document = api["sales-documents"][":id"];
-      await parseResponse((what === "void" ? document.void : document).sending.retry.$post({ param: { id } }));
+      const document = what === "guide" ? api["despatch-guides"][":id"] : api["sales-documents"][":id"];
+      const sent = what === "void" ? api["sales-documents"][":id"].void : document;
+      await parseResponse(sent.sending.retry.$post({ param: { id } }));
       await waitForAnswer();
     },
     onSettled: refresh,
@@ -32,11 +39,11 @@ export function RetrySending({
       <Button
         variant="outline"
         className="h-11 lg:h-8"
-        aria-label={what === "void" ? `Intentar ahora la anulación de ${name}` : `Enviar ${name} otra vez`}
+        aria-label={LABELS[what](name)}
         disabled={retry.isPending}
         onClick={() => retry.mutate()}
       >
-        {retry.isPending ? "Enviando…" : what === "void" ? "Intentar ahora" : "Enviar otra vez"}
+        {retry.isPending ? "Enviando…" : what === "document" ? "Enviar otra vez" : "Intentar ahora"}
       </Button>
       {retry.error ? (
         <span role="alert" className="text-destructive">
