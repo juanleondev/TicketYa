@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SalesDocument, SalesVoid } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime, toLimaDateString } from "@ticketya/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ErrorState } from "@/components/common";
 import { FormDialog, Section, TextField } from "@/components/form/fields";
 import { useSave } from "@/components/form/save-dialog";
@@ -19,7 +19,6 @@ import {
   describeEffects,
   describeVoid,
   describeVoidAttempt,
-  hasGoods,
   isVoidMoving,
   lastDayToVoid,
   mayVoid,
@@ -27,6 +26,8 @@ import {
 } from "@/lib/sales-void";
 import { useSaveKey } from "@/lib/save-key";
 import { deliveriesQuery } from "./deliveries";
+import { documentMovementsQuery } from "./document-movements";
+import { FIRST_SEND_MS } from "./document-sending";
 import { SendingAttempts } from "./sending-attempts";
 import { readsSending } from "./use-sending";
 
@@ -35,11 +36,12 @@ export function VoidSale({ document }: { document: SalesDocument }) {
   const { api, session } = useWorkspace();
   const deliveries = useQuery(deliveriesQuery(api, document.id));
   const [open, setOpen] = useState(false);
-  const delivered = (deliveries.data?.length ?? 0) > 0;
+  const moves = useQuery(documentMovementsQuery(api, document.id));
   const offered =
     mayVoid(session, document) &&
-    !deliveries.isPending &&
-    whyNotVoid(document, delivered, toLimaDateString(new Date())) === null;
+    deliveries.data !== undefined &&
+    moves.data !== undefined &&
+    whyNotVoid(document, deliveries.data.length > 0, toLimaDateString(new Date())) === null;
   return (
     <>
       {offered ? (
@@ -48,7 +50,9 @@ export function VoidSale({ document }: { document: SalesDocument }) {
         </Button>
       ) : null}
       {/* It stays when the button goes: what was refused, or got no answer, must be read. */}
-      {open ? <AskDialog document={document} onClose={() => setOpen(false)} /> : null}
+      {open ? (
+        <AskDialog document={document} movedStock={(moves.data?.length ?? 0) > 0} onClose={() => setOpen(false)} />
+      ) : null}
     </>
   );
 }
@@ -68,11 +72,18 @@ export function VoidLimit({ document }: { document: SalesDocument }) {
   );
 }
 
-function AskDialog({ document, onClose }: { document: SalesDocument; onClose: () => void }) {
+function AskDialog({
+  document,
+  movedStock,
+  onClose,
+}: {
+  document: SalesDocument;
+  movedStock: boolean;
+  onClose: () => void;
+}) {
   const { api } = useWorkspace();
   const saveKey = useSaveKey();
-  const goods = hasGoods(document);
-  const effects = describeEffects(document);
+  const effects = describeEffects(document, movedStock);
   const type = document.type === "boleta" ? DOCUMENT_TYPES.boleta : DOCUMENT_TYPES.factura;
   const save = useSave((data) => {
     const json = {
@@ -101,7 +112,7 @@ function AskDialog({ document, onClose }: { document: SalesDocument; onClose: ()
         pattern="\s*\S.*\S.*\S\s*"
         title="Escribe al menos 3 letras."
       />
-      {goods ? (
+      {movedStock ? (
         <fieldset disabled={save.pending}>
           <legend className="font-medium text-sm">¿Los productos salieron del almacén?</legend>
           {[
@@ -152,7 +163,7 @@ export function VoidProgress({ document, asked }: { document: SalesDocument; ask
   const client = useQueryClient();
   const reads = readsSending(session.roles);
   const query = useQuery({
-    queryKey: [...DOCUMENT_SENDING_KEY, id, "void", status],
+    queryKey: [...DOCUMENT_SENDING_KEY, id, "void", requestedAt, status],
     queryFn: async () =>
       (await parseResponse(api["sales-documents"][":id"].void.sending.$get({ param: { id } }))).sending,
     enabled: reads,
@@ -164,16 +175,25 @@ export function VoidProgress({ document, asked }: { document: SalesDocument; ask
   });
   const newer = query.data && !query.isPlaceholderData && query.data.status !== status ? query.data.status : null;
   useEffect(() => {
-    if (!newer) return;
-    // Once it is voided, the stock, the debts and the lists change too.
-    client.invalidateQueries({ queryKey: newer === "done" ? undefined : ["sales-document", id] });
+    if (newer) client.invalidateQueries({ queryKey: ["sales-document", id] });
   }, [newer, id, client]);
-  const sending = useAttention(document.branchId).data?.sending;
+  // Whoever learns it first, the stock, the debts and the lists change too.
+  const before = useRef(status);
+  useEffect(() => {
+    if (status === "done" && before.current !== "done") client.invalidateQueries();
+    before.current = status;
+  }, [status, client]);
+  const attention = useAttention(document.branchId).data?.sending;
+  const sending = query.data?.paused ? "paused" : attention;
   const { title, help } = describeVoid(status, sending);
+  const { nextTryAt = null, attempts = [] } = query.data ?? {};
+  const waits = query.data !== undefined && sending === "on" && isVoidMoving(status);
   // While it is being sent, `nextTryAt` is only until when that may take.
-  const nextTryAt = status !== "sending" && sending === "on" && isVoidMoving(status) ? query.data?.nextTryAt : null;
-  const mayRetry =
-    session.roles.includes("owner") && isVoidMoving(status) && nextTryAt && (query.data?.attempts.length ?? 0) > 0;
+  const busy = status === "sending" && nextTryAt !== null && Date.parse(nextTryAt) > Date.now();
+  // Its first send goes out by itself in a moment. If it did not, the last day may be today.
+  const firstSend =
+    Date.now() - Date.parse(requestedAt) < FIRST_SEND_MS && !attempts.some(({ outcome }) => outcome !== null);
+  const mayRetry = session.roles.includes("owner") && waits && !busy && !firstSend;
   return (
     <Section title="Anulación">
       <div className="grid gap-4 text-sm">
@@ -183,7 +203,9 @@ export function VoidProgress({ document, asked }: { document: SalesDocument; ask
         </div>
         <p className="text-muted-foreground">
           Pedida el {formatLimaDateTime(requestedAt)}. Motivo: <span className="wrap-anywhere">{reason}</span>
-          {nextTryAt ? <span className="block">Próximo intento: {formatLimaDateTime(nextTryAt)}.</span> : null}
+          {waits && !busy && nextTryAt ? (
+            <span className="block">Próximo intento: {formatLimaDateTime(nextTryAt)}.</span>
+          ) : null}
         </p>
         {!reads ? null : query.data ? (
           <SendingAttempts

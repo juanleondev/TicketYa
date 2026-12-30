@@ -156,3 +156,33 @@ test("not when the customer has it, after the last day, or for who may not", asy
   await expect(progress(page)).toContainText("Anulación en curso");
   await expect(history(page)).toHaveCount(0);
 });
+
+test("one that never left can be sent by hand, also after the sending was paused", async ({ page, tenant }) => {
+  const { accepted } = await setUp(tenant);
+  const id = await accepted();
+  await tenant.write("POST", `/api/v1/sales-documents/${id}/void`, {
+    ...{ reason: "Error en el RUC", notDelivered: true, goodsLeft: false },
+  });
+  let paused = true;
+  // Its message was lost ten minutes ago, and the last call stopped the sending.
+  await page.route(`**/sales-documents/${id}*`, async (route) => {
+    const answer = await route.fetch();
+    const { document } = await answer.json();
+    const requestedAt = new Date(Date.now() - 600_000).toISOString();
+    await route.fulfill({
+      json: { document: { ...document, void: { ...document.void, status: "pending", requestedAt } } },
+    });
+  });
+  await page.route("**/void/sending", async (route) => {
+    const answer = await route.fetch();
+    const { sending } = await answer.json();
+    await route.fulfill({ json: { sending: { ...sending, status: "pending", attempts: [], paused } } });
+  });
+  await page.goto(`/sales/${id}`);
+  await expect(progress(page)).toContainText("La enviaremos cuando se reanude el envío.");
+  await expect(goOn(page)).toHaveCount(0);
+  paused = false;
+  await page.reload();
+  await expect(progress(page)).toContainText("Todavía no se envía.");
+  await expect(goOn(page)).toBeEnabled();
+});

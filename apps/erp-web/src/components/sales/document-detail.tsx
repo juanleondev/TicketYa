@@ -17,13 +17,13 @@ import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/amounts";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { documentNumber, isInvalid, isMoving, paymentStatus } from "@/lib/document-status";
-import { fetchAllRows } from "@/lib/list";
 import { DOC_TYPES } from "@/lib/parties";
 import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
 import { mayVoid } from "@/lib/sales-void";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
 import { FirstDelivery } from "./deliveries";
+import { documentMovementsQuery } from "./document-movements";
 import { DocumentSending } from "./document-sending";
 import { PrintDocument } from "./print-document";
 import { StatusBadge } from "./status-badge";
@@ -271,20 +271,7 @@ function Lines({ document, money }: { document: SalesDocument; money: (amount: s
 function StockMoves({ document }: { document: SalesDocument }) {
   const { api } = useWorkspace();
   const places = useQuery(placesQuery(api));
-  const moves = useQuery({
-    queryKey: ["document-movements", document.id],
-    queryFn: () =>
-      fetchAllRows(
-        async (page) => {
-          const { movements, total } = await parseResponse(
-            api.stock.movements.$get({ query: { ...page, sourceId: document.id } }),
-          );
-          return { rows: movements, total };
-        },
-        ({ id }) => id,
-        {},
-      ),
-  });
+  const moves = useQuery(documentMovementsQuery(api, document.id));
   const named = places.data ? namePlaces(places.data.branches, places.data.warehouses, document.branchId) : [];
   return (
     <Section title="Movimientos de stock">

@@ -1,4 +1,3 @@
-import { isServiceUnit } from "@ticketya/erp-api/schemas/product-catalogs";
 import type { SalesDocument, SalesVoid } from "@ticketya/erp-api/schemas/sales-documents";
 import { branchScope, type Session } from "@ticketya/erp-api/session";
 import { canVoidOn, VOID_DAYS } from "@ticketya/erp-api/voiding";
@@ -40,22 +39,20 @@ export function whyNotVoid({ issueDate, payment }: Sale, delivered: boolean, tod
 export const lastDayToVoid = (issueDate: string) =>
   formatDate(new Date(Date.parse(issueDate) + VOID_DAYS * 86_400_000).toISOString().slice(0, 10));
 
-/** Whether it has something that is kept in a warehouse. */
-export const hasGoods = ({ lines }: Pick<SalesDocument, "lines">) =>
-  lines.some(({ productId, unitSunatCode }) => productId !== null && !isServiceUnit(unitSunatCode));
-
-/** What changes when SUNAT voids it. */
+/** What changes when SUNAT voids it. `movedStock`: only what left with the document comes back with it. */
 export function describeEffects(
-  document: Pick<SalesDocument, "lines" | "guides" | "payment" | "currency" | "customer">,
+  { payment, currency, guides }: Pick<SalesDocument, "guides" | "payment" | "currency">,
+  movedStock: boolean,
 ): string[] {
-  const { payment, currency, guides } = document;
   const effects: string[] = [];
-  if (hasGoods(document)) {
+  if (movedStock) {
     effects.push(
       guides.length > 0
         ? "Los productos vuelven al stock, menos los que salieron con una guía de remisión."
         : "Los productos vuelven al stock.",
     );
+  } else {
+    effects.push("El stock no cambia: este comprobante no lo movió.");
   }
   if (payment && Number(payment.balance) > 0) {
     effects.push(`El cliente deja de deberte ${formatMoney(payment.balance, currency)}.`);
@@ -88,8 +85,10 @@ export function describeVoid(status: VoidStatus, sending: Sending | undefined): 
   }
   const wait = `${STILL_VALID} Eso cambia cuando SUNAT lo anule.`;
   const title = "Anulación en curso";
-  if (sending === "paused") return { title, help: `${wait} La enviaremos cuando se reanude el envío.` };
-  if (sending === "not_ready") return { title, help: `${wait} La enviaremos cuando la conexión con SUNAT esté lista.` };
+  // SUNAT may already have it.
+  const next = status === "pending" ? "La enviaremos" : "Le volveremos a preguntar";
+  if (sending === "paused") return { title, help: `${wait} ${next} cuando se reanude el envío.` };
+  if (sending === "not_ready") return { title, help: `${wait} ${next} cuando la conexión con SUNAT esté lista.` };
   return { title, help: wait };
 }
 
@@ -100,7 +99,7 @@ const SENT: Record<string, string> = {
   processing: "SUNAT la recibió y la está revisando",
   not_reported: "SUNAT no la recibió",
   account_blocked: "SUNAT no aceptó el usuario SOL o el certificado",
-  already_registered: "SUNAT ya la tenía",
+  already_registered: "SUNAT ya tenía una anulación con ese número",
   not_found: "SUNAT todavía no lo anula",
   unknown: "No sabemos si SUNAT la recibió",
 };

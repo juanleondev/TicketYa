@@ -21,7 +21,7 @@ import { readsSending, useSending } from "./use-sending";
 
 const UNSETTLED = ["pending", "sending", "processing", "unknown", "needs_fix", "conflict", "rejected"] as const;
 /** A first send is answered well before. After it, something is wrong and there is something to say. */
-const FIRST_SEND_MS = 5 * 60_000;
+export const FIRST_SEND_MS = 5 * 60_000;
 type Unsettled = (typeof UNSETTLED)[number];
 const isUnsettled = (status: string): status is Unsettled => UNSETTLED.some((one) => one === status);
 

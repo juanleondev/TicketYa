@@ -10,12 +10,11 @@ import {
 } from "./sales-void";
 
 const payment = { paid: "0.00", credited: "0.00", balance: "118.00", toReturn: "0.00" };
-const line = { productId: "a", unitSunatCode: "NIU" };
 const sale = (more: object = {}) =>
   ({
     issueDate: "2026-12-20",
     currency: "PEN",
-    lines: [line],
+    lines: [],
     guides: [],
     payment,
     ...more,
@@ -41,23 +40,23 @@ it("a void that SUNAT refused, or that was late, leaves the document free", () =
 
 it("says what will change, and only that", () => {
   // A currency is written with a space that does not break.
-  const effects = (more: object) => describeEffects(sale(more)).map((text) => text.replace(/\s/g, " "));
+  const effects = (more: object, movedStock = true) =>
+    describeEffects(sale(more), movedStock).map((text) => text.replace(/\s/g, " "));
   expect(effects({})).toEqual(["Los productos vuelven al stock.", "El cliente deja de deberte S/ 118.00."]);
-  expect(
-    effects({
-      lines: [
-        { productId: "a", unitSunatCode: "ZZ" },
-        { ...line, productId: null },
-      ],
-      payment: { ...payment, paid: "18.00", balance: "100.00" },
-    }),
-  ).toEqual(["El cliente deja de deberte S/ 100.00.", "Queda por devolverle al cliente S/ 18.00."]);
   expect(effects({ guides: [{}] })[0]).toContain("menos los que salieron con una guía");
+  const partly = { payment: { ...payment, paid: "18.00", balance: "100.00" } };
+  // Of a register: its goods left with the sale.
+  expect(effects(partly, false)).toEqual([
+    "El stock no cambia: este comprobante no lo movió.",
+    "El cliente deja de deberte S/ 100.00.",
+    "Queda por devolverle al cliente S/ 18.00.",
+  ]);
 });
 
 it("tells how it goes without promising what is not being done", () => {
   expect(describeVoid("processing", "on").help).toContain("sigue valiendo");
   expect(describeVoid("pending", "paused").help).toContain("cuando se reanude");
+  expect(describeVoid("processing", "paused").help).not.toContain("enviaremos");
   expect(describeVoid("done", "on").help).not.toContain("sigue valiendo");
   expect(describeVoid("refused", undefined).help).toContain("nota de crédito");
   expect(describeVoidAttempt({ kind: "lookup", outcome: "voided" }).result).toBe("SUNAT lo anuló");
