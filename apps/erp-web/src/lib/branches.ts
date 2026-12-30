@@ -59,9 +59,12 @@ export function currentBranch(branches: readonly Branch[], chosen: Branch | null
   return { branch, allBranches: false, closedBranch: branch ? null : chosen };
 }
 
+export const NO_BRANCH = "No tienes una sucursal asignada. Pídesela al dueño del negocio.";
+
 /** Why nothing kept per branch can be created or changed now, or null when it can. */
 export function readOnlyReason({ branch, allBranches }: Workplace, session: Session): string | null {
-  const { write } = branchScope(session);
+  const { read, write } = branchScope(session);
+  if (read !== "all" && read.length === 0) return NO_BRANCH;
   if (write !== "all" && write.length === 0) return "Tu acceso es solo de consulta.";
   if (allBranches) return "Estás viendo todas las sucursales. Elige una para registrar algo.";
   if (!branch) return "Elige una sucursal para registrar algo.";

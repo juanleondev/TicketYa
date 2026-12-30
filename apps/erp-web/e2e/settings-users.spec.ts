@@ -115,6 +115,20 @@ test("a refusal is shown and keeps what was chosen", async ({ page, team }) => {
   expect(await team.access()).toEqual({ roles: ["warehouse"], branches: [team.branches[1]] });
 });
 
+test("saves the branches on the screen, even if someone else changed them meanwhile", async ({ page, team }) => {
+  const [, north] = team.branches;
+  await team.give({ roles: ["sales"], branches: [north ?? ""] });
+  await page.goto("/settings/users");
+  await page.getByRole("button", { name: "Cambiar el acceso de Luis Soto" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("checkbox", { name: "Norte" })).toBeChecked();
+  await team.give({ roles: [], branches: [] });
+  await dialog.getByRole("checkbox", { name: /^Almacén/ }).check();
+  await dialog.getByRole("button", { name: "Guardar acceso" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await team.access()).toEqual({ roles: ["sales", "warehouse"], branches: [north] });
+});
+
 test("someone with a role and no branch stands out", async ({ page, team }) => {
   await team.give({ roles: ["sales"], branches: [] });
   await page.goto("/settings/users");

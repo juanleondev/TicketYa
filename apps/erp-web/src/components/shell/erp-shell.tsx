@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Logo } from "@/components/brand/logo";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { ALL_BRANCHES } from "@/lib/branches";
+import { ALL_BRANCHES, NO_BRANCH } from "@/lib/branches";
 import { cn } from "@/lib/utils";
 import { ERP_NAV } from "./nav";
 import { useWorkspace, WorkspaceProvider } from "./workspace";
@@ -121,7 +121,7 @@ function BranchPicker() {
   if (company && branches.length === 0 && branchScope(session).read !== "all") {
     return (
       <p role="alert" className="text-sm text-warning">
-        No tienes una sucursal asignada. Pídesela al dueño del negocio.
+        {NO_BRANCH}
       </p>
     );
   }

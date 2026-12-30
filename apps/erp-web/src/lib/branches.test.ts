@@ -54,6 +54,7 @@ test("says why nothing can be created", () => {
   expect(readOnlyReason(at(centro), session(["owner"]))).toBeNull();
   expect(readOnlyReason(at(null, true), session(["owner"]))).toMatch("todas las sucursales");
   expect(readOnlyReason(at(null), session(["sales"], ["a"]))).toBe("Elige una sucursal para registrar algo.");
+  expect(readOnlyReason(at(null), session(["sales"]))).toMatch("No tienes una sucursal asignada");
   expect(readOnlyReason(at(centro), session(["accountant"]))).toBe("Tu acceso es solo de consulta.");
   expect(readOnlyReason(at(norte), session(["sales", "accountant"], ["a"]))).toBe("En Norte solo puedes consultar.");
   expect(readOnlyReason(at(centro), session(["sales", "accountant"], ["a"]))).toBeNull();

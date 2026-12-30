@@ -7,7 +7,7 @@ import { type ReactNode, useState } from "react";
 import { FormDialog } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
 import { InputError, parseResponse } from "@/lib/api";
-import { needsBranches, ROLE_LABELS, sameBranches } from "@/lib/users";
+import { needsBranches, ROLE_LABELS } from "@/lib/users";
 
 interface NamedBranch {
   id: string;
@@ -59,14 +59,18 @@ export function UserAccessDialog({
   );
 
   function submit() {
-    // Without the branches, the API keeps the ones they have.
-    const changed = asksBranches && !sameBranches(selected, user.branches);
     const check = () => {
       if (roles.length === 0) throw new InputError("Elige al menos un rol.");
       // The API accepts it, but they would enter and see almost nothing.
-      if (asksBranches && selected.length === 0) throw new InputError("Elige al menos una sucursal, o todas.");
+      if (asksBranches && !everywhere && !offered.some(({ id, active }) => active && chosen.includes(id)))
+        throw new InputError("Elige al menos una sucursal, o todas.");
     };
-    save.mutate({ roles: [...roles], ...(changed ? { branches: selected } : {}), check });
+    save.mutate({
+      roles: [...roles], // Always what is on the screen: they may have others by now. An owner or an accountant keeps
+      // theirs, for when they have another role again.
+      ...(asksBranches ? { branches: selected } : {}),
+      check,
+    });
   }
 
   return (
