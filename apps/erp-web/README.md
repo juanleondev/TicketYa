@@ -93,6 +93,8 @@ fills the form of a new document with what the closed one had (`src/lib/issue-ag
 
 Guides go to another service of SUNAT, with their own login: `guides` of the same answer has theirs, and `SendingPause` shows each
 pause with its own button. What they say is in `src/lib/guide-sending.ts`, because a guide has fewer ways out than a document.
+The owner voids or closes one from its page or from that list (`CloseGuide`, with the rules in `src/lib/close-guide.ts`), and its
+goods come back to the stock. The void itself is done in SUNAT's portal.
 
 ### Issuing documents
 
