@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2Icon, ChevronRightIcon, HistoryIcon, type LucideIcon } from "lucide-react";
+import { Building2Icon, ChevronRightIcon, HistoryIcon, type LucideIcon, StoreIcon, UsersIcon } from "lucide-react";
 import Link from "next/link";
 import { useWorkspace } from "@/components/shell/workspace";
 
@@ -19,6 +19,19 @@ const ITEMS: readonly Item[] = [
     label: "Empresa",
     description: "RUC, razón social, dirección, logo y tasa de IGV.",
     icon: Building2Icon,
+  },
+  {
+    href: "/settings/branches",
+    label: "Sucursales",
+    description: "Locales, almacenes y series de comprobantes.",
+    icon: StoreIcon,
+  },
+  {
+    href: "/settings/users",
+    label: "Usuarios",
+    description: "Quién entra al ERP, qué puede hacer y en qué sucursales.",
+    icon: UsersIcon,
+    ownerOnly: true,
   },
   {
     href: "/settings/audit-log",

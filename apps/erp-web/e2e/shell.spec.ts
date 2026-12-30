@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { encodeDevSession } from "../src/lib/dev-session";
-import { COMPANY, comeBack, expect, test } from "./helpers";
+import { COMPANY, comeBack, expect, type Tenant, test } from "./helpers";
 
 const SECTIONS = ["Ventas", "Compras", "Inventario", "Guías", "Clientes", "Proveedores", "Configuración"];
 /** Sections that open on one of their screens. */
@@ -189,5 +189,72 @@ test.describe("branches", () => {
     await page.route("**/api/v1/branches", (route) => route.fulfill({ status: 400, json: { error: "Falla." } }));
     await page.goto("/sales");
     await expect(page.getByRole("alert").filter({ hasText: "Falla." })).toBeVisible();
+  });
+});
+
+test.describe("branches of the user", () => {
+  async function threeBranches(tenant: Tenant) {
+    await tenant.write("POST", "/api/v1/company", COMPANY);
+    for (const [name, establishmentCode] of [
+      ["Norte", "0001"],
+      ["Sur", "0002"],
+    ]) {
+      await tenant.write("POST", "/api/v1/branches", { name, establishmentCode });
+    }
+    const { branches } = (await tenant.read("/api/v1/branches")) as { branches: { id: string; name: string }[] };
+    return branches.map(({ id }) => id) as [string, string, string];
+  }
+  const options = (page: Page) => page.getByLabel("Sucursal").locator("option").allTextContents();
+
+  test("the header only offers theirs", async ({ page, tenant }) => {
+    const [main, north, south] = await threeBranches(tenant);
+    await page.clock.install();
+    await tenant.signInAt([north, south], "sales");
+    await page.goto("/sales");
+    const picker = page.getByLabel("Sucursal");
+    await expect(picker).toHaveValue(north);
+    expect(await options(page)).toEqual(["Norte", "Sur"]);
+    // One is taken away while they work there: they notice, and choose.
+    await tenant.signInAt([main, south], "sales");
+    await comeBack(page);
+    await expect(page.getByRole("banner")).toContainText("Norte ya no está disponible.");
+    await expect(picker).toHaveValue("");
+    // With one there is nothing to choose, and with none they are told what to do.
+    await picker.selectOption("Sur");
+    await tenant.signInAt([south], "sales");
+    await comeBack(page);
+    await expect(page.getByRole("banner")).toContainText("Sucursal: Sur");
+    await tenant.signInAt([], "sales");
+    await comeBack(page);
+    await expect(page.getByRole("banner")).toContainText(
+      "No tienes una sucursal asignada. Pídesela al dueño del negocio.",
+    );
+    await expect(picker).toHaveCount(0);
+  });
+
+  test("owners and accountants see all of them together, only to read", async ({ page, tenant }) => {
+    const [main] = await threeBranches(tenant);
+    await page.goto("/sales");
+    const picker = page.getByLabel("Sucursal");
+    const banner = page.getByRole("banner");
+    // An owner starts in a branch: what they create needs one.
+    await expect(picker).toHaveValue(main);
+    await expect(banner).not.toContainText("Solo consulta");
+    await picker.selectOption("Todas las sucursales");
+    await expect(banner).toContainText("Solo consulta");
+    await page.reload();
+    await expect(picker).toHaveValue("all");
+    await picker.selectOption("Sur");
+    await expect(banner).not.toContainText("Solo consulta");
+
+    await tenant.signInAt([], "accountant");
+    await page.reload();
+    await expect(picker).toHaveValue(main);
+    expect(await options(page)).toEqual(["Todas las sucursales", "Sucursal principal", "Norte", "Sur"]);
+    // A seller of every branch works in one at a time.
+    await tenant.signIn("sales");
+    await page.reload();
+    await expect(picker).toHaveValue(main);
+    expect(await options(page)).toEqual(["Sucursal principal", "Norte", "Sur"]);
   });
 });

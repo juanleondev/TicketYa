@@ -48,7 +48,10 @@ function ActiveDialog({ product, onClose }: { product: Product; onClose: () => v
   const [active] = useState(!product.active);
   const save = useMutation({
     mutationFn: () => parseResponse(api.products[":id"].$patch({ param: { id: product.id }, json: { active } })),
-    onError: () => cache.reload(product.id),
+    // Only when it was deleted. Otherwise on closing: a page that fails to load would take this dialog with it.
+    onError: (error) => {
+      if (apiErrorStatus(error) === 404) cache.reload(product.id);
+    },
     onSuccess: async (saved) => {
       await cache.saved(saved.product);
       onClose();
@@ -65,7 +68,10 @@ function ActiveDialog({ product, onClose }: { product: Product; onClose: () => v
       submitLabel={active ? "Activar" : "Desactivar"}
       pending={save.isPending}
       error={save.error}
-      onClose={onClose}
+      onClose={() => {
+        if (save.isError) cache.reload(product.id);
+        onClose();
+      }}
       onSubmit={() => save.mutate()}
     />
   );

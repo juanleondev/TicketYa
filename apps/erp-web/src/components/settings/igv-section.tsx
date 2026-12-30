@@ -130,7 +130,7 @@ export function IgvSection({ canEdit }: { canEdit: boolean }) {
               title="Un porcentaje con 2 decimales como máximo, por ejemplo 18 o 10.5."
             />
             <Field label="Rige desde" htmlFor="validFrom">
-              <DateInput id="validFrom" required value={validFrom} onChange={setValidFrom} />
+              <DateInput id="validFrom" required readOnly={add.isPending} value={validFrom} onChange={setValidFrom} />
             </Field>
           </div>
         </FormDialog>

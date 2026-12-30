@@ -15,7 +15,10 @@ export interface Supplier {
 
 const MAX = 20;
 
-/** Finds a supplier by name or document. What is typed without choosing one is not kept. */
+/**
+ * Finds a supplier by name or document. What is typed without choosing one is not kept, and emptying the
+ * field leaves it without any.
+ */
 export function SupplierPicker({
   id,
   value,
@@ -61,19 +64,14 @@ export function SupplierPicker({
       filter={null}
       value={value}
       autoHighlight
-      // Emptying the field is how people start another search: only the button leaves it without one.
-      onValueChange={(next, { reason }) => {
-        if (next || reason === "clear-press") onChange(next);
-      }}
+      onValueChange={onChange}
       onOpenChange={(next) => {
         setOpen(next);
         // It opens with all of them, although the name of the chosen one is in the field.
         if (!next) setTyped("");
       }}
-      onInputValueChange={(text, details) => {
-        if (details.reason === "input-change") setTyped(text);
-        // Escape would empty the field of a supplier that is still chosen.
-        if (details.reason === "escape-key" && value) details.cancel();
+      onInputValueChange={(text, { reason }) => {
+        if (reason === "input-change") setTyped(text);
       }}
       itemToStringLabel={({ name }) => name}
       isItemEqualToValue={(a, b) => a.id === b.id}
@@ -82,12 +80,11 @@ export function SupplierPicker({
         <Combobox.Input
           id={id}
           placeholder="Busca por nombre o RUC"
-          // Enter chooses, and never saves the form around it.
           onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
+            // Nothing to choose yet: the list stays open, and the form where it is.
+            if (event.key !== "Enter" || !open || event.currentTarget.getAttribute("aria-activedescendant")) return;
             event.preventDefault();
-            // Nothing to choose yet: the list stays open.
-            if (!event.currentTarget.getAttribute("aria-activedescendant")) event.preventBaseUIHandler();
+            event.preventBaseUIHandler();
           }}
           render={<Input autoComplete="off" className="h-11 pr-9 lg:h-9" />}
         />

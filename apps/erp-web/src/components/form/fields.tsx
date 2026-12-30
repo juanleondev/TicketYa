@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2Icon } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,17 +13,24 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { apiErrorMessage } from "@/lib/api";
+import { moveWithKeys } from "./form-keys";
+import { useLeaveGuard } from "./leave-guard";
 
-/** Label, control and hint. `children` must have the id `htmlFor`. */
+/**
+ * Label, control and hint, or what is wrong. `children` must have the id `htmlFor`, and with an
+ * `error` also `aria-invalid` and `aria-describedby={`${htmlFor}-error`}`.
+ */
 export function Field({
   label,
   htmlFor,
   hint,
+  error,
   children,
 }: {
   label: string;
   htmlFor: string;
   hint?: string;
+  error?: string;
   children: ReactNode;
 }) {
   return (
@@ -32,21 +39,39 @@ export function Field({
         {label}
       </label>
       {children}
-      {hint ? <p className="text-muted-foreground text-xs">{hint}</p> : null}
+      {error ? (
+        <p id={`${htmlFor}-error`} role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      ) : hint ? (
+        <p className="text-muted-foreground text-xs">{hint}</p>
+      ) : null}
     </div>
   );
 }
+
+/** Whether the dialog around is saving: what is typed then would be lost when it closes. */
+const SavingContext = createContext(false);
 
 /** A text field of a form. Its `name` is also its id. */
 export function TextField({
   name,
   label,
   hint,
+  readOnly,
   ...props
 }: { name: string; label: string; hint?: string } & ComponentProps<"input">) {
+  const saving = useContext(SavingContext);
   return (
     <Field label={label} htmlFor={name} hint={hint}>
-      <Input id={name} name={name} autoComplete="off" className="h-11 lg:h-9" {...props} />
+      <Input
+        id={name}
+        name={name}
+        autoComplete="off"
+        className="h-11 lg:h-9"
+        readOnly={readOnly || saving}
+        {...props}
+      />
     </Field>
   );
 }
@@ -69,7 +94,10 @@ export function SaveButton({ pending, children }: { pending: boolean; children: 
   );
 }
 
-/** A dialog that cannot be closed while it is saving. Mount it to open it. */
+/**
+ * A dialog that a press outside does not close, nor anything while it is saving. With something typed
+ * it asks before closing. Mount it to open it.
+ */
 export function FormDialog({
   title,
   description,
@@ -91,11 +119,26 @@ export function FormDialog({
   destructive?: boolean;
   children?: ReactNode;
 }) {
+  // The second tap of a double one may land on the button that confirms, before anyone read it.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), 500);
+    return () => clearTimeout(timer);
+  }, []);
+  const [changed, setChanged] = useState(false);
+  const guard = useLeaveGuard(changed);
   return (
-    <Dialog open onOpenChange={(open) => (open || pending ? undefined : onClose())}>
+    <Dialog
+      open
+      // A second click on the button that opened it, or a stray one, must not lose what was typed.
+      disablePointerDismissal
+      onOpenChange={(open) => (open || pending ? undefined : guard.ask(onClose))}
+    >
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <form
           className="grid gap-4"
+          onKeyDown={moveWithKeys}
+          onChange={() => setChanged(true)}
           onSubmit={(event) => {
             event.preventDefault();
             if (!pending) onSubmit(new FormData(event.currentTarget));
@@ -105,18 +148,24 @@ export function FormDialog({
             <DialogTitle>{title}</DialogTitle>
             {description ? <DialogDescription>{description}</DialogDescription> : null}
           </DialogHeader>
-          {children}
+          <SavingContext value={pending}>{children}</SavingContext>
           <FormError error={error} />
           <DialogFooter>
-            <Button type="button" variant="outline" size="lg" onClick={onClose} disabled={pending}>
+            <Button type="button" variant="outline" size="lg" onClick={() => guard.ask(onClose)} disabled={pending}>
               Cancelar
             </Button>
-            <Button type="submit" variant={destructive ? "destructive" : "default"} size="lg" disabled={pending}>
+            <Button
+              type="submit"
+              variant={destructive ? "destructive" : "default"}
+              size="lg"
+              disabled={pending || !ready}
+            >
               {pending ? <Loader2Icon className="animate-spin" aria-hidden /> : null}
               {submitLabel}
             </Button>
           </DialogFooter>
         </form>
+        {guard.dialog}
       </DialogContent>
     </Dialog>
   );

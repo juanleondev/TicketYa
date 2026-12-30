@@ -21,10 +21,18 @@
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "ticketya-dev-files" }],
   "kv_namespaces": [{ "binding": "CONFIG", "id": "00000000000000000000000000000000" }],
   "queues": {
-    "producers": [{ "binding": "INGEST_QUEUE", "queue": "ticketya-ingest-dev" }],
+    "producers": [
+      { "binding": "INGEST_QUEUE", "queue": "ticketya-ingest-dev" },
+      // Sales and voids for the ERP, which consumes it (apps/erp-api).
+      { "binding": "SALES_QUEUE", "queue": "ticketya-sales-dev" }
+    ],
     // One consumer at a time: product versions are reserved before they are written, so two
     // concurrent ingests could commit out of order and a register's pull cursor would skip rows.
-    "consumers": [{ "queue": "ticketya-ingest-dev", "max_batch_size": 10, "max_retries": 5, "max_concurrency": 1 }]
+    "consumers": [
+      { "queue": "ticketya-ingest-dev", "max_batch_size": 10, "max_retries": 5, "max_concurrency": 1 },
+      // What the ERP could not process. Its own consumer names this queue as `dead_letter_queue`.
+      { "queue": "ticketya-sales-dlq-dev", "max_batch_size": 10, "max_retries": 5 }
+    ]
   },
   "triggers": { "crons": ["*/10 * * * *"] },
   // Bindings are not inherited by environments: keep both blocks in sync.
@@ -49,7 +57,10 @@
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "ticketya-staging-files" }],
       "kv_namespaces": [{ "binding": "CONFIG", "id": "eca793109adb48338028f3943167e23c" }],
       "queues": {
-        "producers": [{ "binding": "INGEST_QUEUE", "queue": "ticketya-ingest-staging" }],
+        "producers": [
+          { "binding": "INGEST_QUEUE", "queue": "ticketya-ingest-staging" },
+          { "binding": "SALES_QUEUE", "queue": "ticketya-sales-staging" }
+        ],
         "consumers": [
           {
             "queue": "ticketya-ingest-staging",
@@ -57,7 +68,8 @@
             "max_retries": 5,
             "max_concurrency": 1,
             "dead_letter_queue": "ticketya-ingest-dlq-staging"
-          }
+          },
+          { "queue": "ticketya-sales-dlq-staging", "max_batch_size": 10, "max_retries": 5 }
         ]
       },
       "triggers": { "crons": ["*/10 * * * *"] },
@@ -81,7 +93,10 @@
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "ticketya-files" }],
       "kv_namespaces": [{ "binding": "CONFIG", "id": "fb12f9c5b6544abfb1aa1c9d3fcfe904" }],
       "queues": {
-        "producers": [{ "binding": "INGEST_QUEUE", "queue": "ticketya-ingest" }],
+        "producers": [
+          { "binding": "INGEST_QUEUE", "queue": "ticketya-ingest" },
+          { "binding": "SALES_QUEUE", "queue": "ticketya-sales" }
+        ],
         "consumers": [
           {
             "queue": "ticketya-ingest",
@@ -89,7 +104,8 @@
             "max_retries": 5,
             "max_concurrency": 1,
             "dead_letter_queue": "ticketya-ingest-dlq"
-          }
+          },
+          { "queue": "ticketya-sales-dlq", "max_batch_size": 10, "max_retries": 5 }
         ]
       },
       "triggers": { "crons": ["*/10 * * * *"] },
@@ -117,9 +133,13 @@
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "ticketya-preview-files" }],
       "kv_namespaces": [{ "binding": "CONFIG", "id": "__PREVIEW_KV_ID__" }],
       "queues": {
-        "producers": [{ "binding": "INGEST_QUEUE", "queue": "ticketya-ingest-pr-xxx" }],
+        "producers": [
+          { "binding": "INGEST_QUEUE", "queue": "ticketya-ingest-pr-xxx" },
+          { "binding": "SALES_QUEUE", "queue": "ticketya-sales-pr-xxx" }
+        ],
         "consumers": [
-          { "queue": "ticketya-ingest-pr-xxx", "max_batch_size": 10, "max_retries": 5, "max_concurrency": 1 }
+          { "queue": "ticketya-ingest-pr-xxx", "max_batch_size": 10, "max_retries": 5, "max_concurrency": 1 },
+          { "queue": "ticketya-sales-dlq-pr-xxx", "max_batch_size": 10, "max_retries": 5 }
         ]
       },
       "triggers": { "crons": ["*/10 * * * *"] }

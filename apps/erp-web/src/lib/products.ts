@@ -1,5 +1,6 @@
 import { COST_ROLES, type CreateProductRequest, type Product } from "@ticketya/erp-api/schemas/products";
 import type { Session } from "@ticketya/erp-api/session";
+import { parseAmount } from "./amounts";
 import { InputError } from "./api";
 import { optionalText, text } from "./forms";
 import { formatSoles } from "./money";
@@ -26,13 +27,12 @@ const costFormats = {
 export const formatCost = (cost: string, currency: keyof typeof costFormats) =>
   costFormats[currency].format(cost as Intl.StringNumericLiteral);
 
-/** What people type as a price, as the API takes it: `"4,5"` is `"4.50"`. Empty is null. */
+/** A price as the API takes it. Empty is null: agreed in each sale. */
 export function parsePrice(typed: string): string | null {
-  const value = typed.trim();
-  if (value === "") return null;
-  const [, whole, decimals = ""] = /^(\d{1,9})(?:[.,](\d{1,2}))?$/.exec(value) ?? [];
-  if (whole === undefined) throw new InputError("Escribe los precios solo con números, por ejemplo 1250.50.");
-  const price = `${BigInt(whole)}.${decimals.padEnd(2, "0")}`;
+  if (typed.trim() === "") return null;
+  const price = parseAmount(typed);
+  // The API keeps up to 9 digits before the decimals.
+  if (price === null || price.length > 12) throw new InputError("Revisa los precios: escríbelos como 1250.50.");
   if (price === "0.00")
     throw new InputError("El precio debe ser mayor que 0. Déjalo vacío si se acuerda en cada venta.");
   return price;

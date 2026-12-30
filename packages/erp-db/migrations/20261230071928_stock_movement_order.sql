@@ -1,0 +1,1 @@
+CREATE INDEX "stock_movement_created_idx" ON "stock_movement" USING btree ("tenant_id","created_at","sequence","id");

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
-import { COMPANY, comeBack, expect, type Tenant, test } from "./helpers";
+import { COMPANY, comeBack, expect, leaveUnsaved, type Tenant, test } from "./helpers";
 
 const PATH = "/inventory/products";
 const API = "**/api/v1/products/**";
@@ -134,8 +134,9 @@ test("registers a product with every field", async ({ page, tenant }) => {
   await page.getByLabel("Código comercial").fill("NU-205");
   await page.getByLabel("Código anterior").fill("ROD-1");
   await page.getByLabel("Código de barras").fill("7750000000029");
+  // As a scanner does.
   await page.getByLabel("Código de barras").press("Enter");
-  await expect(page).toHaveURL(/\/new$/);
+  await expect(page.getByLabel("Unidad")).toBeFocused();
   await page.getByLabel("Unidad").selectOption("Unidad");
   await page.getByLabel("Código de producto SUNAT").fill("31171504");
   await expect(page.getByLabel("Grupo").getByRole("option")).toHaveCount(1);
@@ -146,7 +147,7 @@ test("registers a product with every field", async ({ page, tenant }) => {
   await expect(page.getByRole("option", { name: "Importadora Prueba S.A." })).toBeVisible();
   await page.getByRole("combobox", { name: "Proveedor habitual" }).press("Enter");
   await expect(page.getByRole("combobox", { name: "Proveedor habitual" })).toHaveValue("Importadora Prueba S.A.");
-  await page.getByLabel("Precio de lista").fill("30,5");
+  await page.getByLabel("Precio de lista").fill("30.5");
   await page.getByLabel("Precio mínimo").fill("28");
   await page.getByLabel("IGV", { exact: true }).selectOption("Exonerado");
   await page.getByRole("button", { name: "Registrar producto" }).click();
@@ -184,9 +185,9 @@ test("says what is wrong and keeps what was typed", async ({ page, tenant }) => 
   await save.click();
   await expect(alert(page, "Escribe la descripción.")).toBeVisible();
   await page.getByLabel("Descripción").fill("Otro rodamiento");
-  await page.getByLabel("Precio de lista").fill("1,250");
+  await page.getByLabel("Precio de lista").fill("12,50");
   await save.click();
-  await expect(alert(page, "Escribe los precios solo con números")).toBeVisible();
+  await expect(alert(page, "Revisa los precios")).toBeVisible();
   await page.getByLabel("Precio de lista").fill("10");
   await page.getByLabel("Precio mínimo").fill("11");
   await save.click();
@@ -250,29 +251,76 @@ test("edits only what changed, without undoing what someone else saved", async (
   });
 });
 
-test("typing a supplier without choosing one keeps the one it had", async ({ page, tenant }) => {
-  const { bearing } = await setUp(tenant);
+test("the supplier saved is always the one on the screen", async ({ page, tenant }) => {
+  const { bearing, add } = await setUp(tenant);
+  await add("parties", {
+    docType: "ruc",
+    docNumber: "20999999035",
+    name: "Pinturas Prueba E.I.R.L.",
+    isSupplier: true,
+  });
   await page.goto(`${PATH}/${bearing.id}/edit`);
   const picker = page.getByRole("combobox", { name: "Proveedor habitual" });
-  // Key by key, so that the field is empty for a moment.
-  await picker.press("ControlOrMeta+a");
-  await picker.press("Backspace");
-  await picker.pressSequentially("nadie");
-  // Enter looks for a supplier; it does not save.
+  await expect(picker).toHaveValue("Importadora Prueba S.A.");
+  await picker.press("End");
+  await picker.pressSequentially(" nadie");
+  await expect(page.getByText("No hay proveedores con ese nombre o documento.")).toBeVisible();
+  // Nothing to choose, so Enter does nothing, and leaving puts the name back.
   await picker.press("Enter");
   await expect(page.getByText("No hay proveedores con ese nombre o documento.")).toBeVisible();
   await page.getByLabel("Descripción").click();
   await expect(picker).toHaveValue("Importadora Prueba S.A.");
-  await picker.press("Escape");
-  await picker.press("Escape");
-  await expect(picker).toHaveValue("Importadora Prueba S.A.");
+  await picker.fill("pintu");
+  await page.getByRole("option", { name: "Pinturas Prueba E.I.R.L." }).click();
+  await expect(picker).toHaveValue("Pinturas Prueba E.I.R.L.");
+  // Emptying it with the keyboard leaves the product without any.
   await picker.press("ControlOrMeta+a");
-  await picker.press("Backspace");
+  await picker.press("Delete");
   await page.getByLabel("Descripción").click();
-  await expect(picker).toHaveValue("Importadora Prueba S.A.");
+  await expect(picker).toHaveValue("");
   await page.getByRole("button", { name: "Guardar cambios" }).click();
-  await expect(title(page, "Rodamiento rígido de bolas")).toBeVisible();
-  expect(await read(tenant, bearing.id)).toMatchObject({ supplier: { name: "Importadora Prueba S.A." } });
+  await expect(title(page, bearing.name)).toBeVisible();
+  expect(await read(tenant, bearing.id)).toMatchObject({ supplier: null });
+});
+
+test("a brand deleted with the form open is not taken away from the product", async ({ page, tenant }) => {
+  const { bearing, brand, bearings, balls, add } = await setUp(tenant);
+  await page.clock.install();
+  await page.goto(`${PATH}/${bearing.id}/edit`);
+  await expect(page.getByLabel("Descripción")).toHaveValue(bearing.name);
+  const other = await add("brands", { name: "Norte" });
+  const family = await add("product-families", { name: "Transmisión" });
+  await tenant.write("PATCH", `/api/v1/products/${bearing.id}`, {
+    brandId: other.id,
+    familyId: family.id,
+    groupId: null,
+  });
+  await tenant.write("DELETE", `/api/v1/brands/${brand.id}`);
+  await tenant.write("DELETE", `/api/v1/product-groups/${balls.id}`);
+  await tenant.write("DELETE", `/api/v1/product-families/${bearings.id}`);
+  const refreshed = page.waitForResponse(/product-families/);
+  await comeBack(page);
+  await refreshed;
+  await page.getByLabel("Precio de lista").fill("30");
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(title(page, bearing.name)).toBeVisible();
+  expect(await read(tenant, bearing.id)).toMatchObject({
+    listPrice: "30.00",
+    brand: { id: other.id },
+    family: { id: family.id },
+  });
+});
+
+test("asks before losing what was typed", async ({ page, tenant }) => {
+  const { bearing } = await setUp(tenant);
+  await page.goto(`${PATH}/${bearing.id}/edit`);
+  await page.getByLabel("Descripción").fill("A medias");
+  await page.getByRole("link", { name: "Cancelar" }).click();
+  await page.getByRole("button", { name: "Seguir editando" }).click();
+  await expect(page.getByLabel("Descripción")).toHaveValue("A medias");
+  await page.getByRole("link", { name: "Cancelar" }).click();
+  await leaveUnsaved(page);
+  await expect(title(page, bearing.name)).toBeVisible();
 });
 
 test("a refresh that fails does not close a form being filled in", async ({ page, tenant }) => {
@@ -326,6 +374,7 @@ test("the list shows a product whose answer was lost", async ({ page, tenant }) 
   await page.getByRole("button", { name: "Registrar producto" }).click();
   await expect(alert(page, "No hay conexión con el servidor.")).toBeVisible();
   await page.getByRole("link", { name: "Cancelar" }).click();
+  await leaveUnsaved(page);
   await expect(rows(page)).toHaveCount(3);
 });
 
@@ -448,7 +497,7 @@ test("warns when the price does not cover the cost, also while it is typed", asy
   await expect(alert(page, "El precio mínimo no cubre el último costo, S/ 20.00 más IGV (18%).")).toBeVisible();
   await page.getByRole("link", { name: "Editar" }).click();
   await expect(page.getByText("El precio mínimo no cubre")).toBeVisible();
-  await page.getByLabel("Precio mínimo").fill("23,60");
+  await page.getByLabel("Precio mínimo").fill("23.60");
   await expect(page.getByText("no cubre el último costo")).toHaveCount(0);
   await page.getByLabel("Precio de lista").fill("23.59");
   await expect(page.getByText("El precio de lista no cubre")).toBeVisible();

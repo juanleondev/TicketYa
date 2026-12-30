@@ -4,9 +4,12 @@ import { useMutation } from "@tanstack/react-query";
 import type { Product } from "@ticketya/erp-api/schemas/products";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ComponentProps, type FormEvent, useState } from "react";
+import { type ComponentProps, type FormEvent, useEffect, useRef, useState } from "react";
 import { BackLink, EmptyState, ErrorState, PageHeader } from "@/components/common";
+import { AmountInput } from "@/components/form/amount-input";
 import { Field, FormError, SaveButton, Section, TextField } from "@/components/form/fields";
+import { moveWithKeys } from "@/components/form/form-keys";
+import { useLeaveGuard } from "@/components/form/leave-guard";
 import { type Supplier, SupplierPicker } from "@/components/parties/supplier-picker";
 import { useWorkspace } from "@/components/shell/workspace";
 import { buttonVariants } from "@/components/ui/button";
@@ -87,16 +90,9 @@ const NotAllowed = () => (
 function ProductForm(props: { editing?: Product; copied?: Product }) {
   const lists = { families: useFamilies(), groups: useGroups(), brands: useBrands(), units: useUnits() };
   const { families, groups, brands, units } = lists;
-  const source = props.editing ?? props.copied;
   if (families.data && groups.data && brands.data && units.data) {
     return (
-      <ProductFields
-        {...props}
-        families={withOwn(families.data, source?.family)}
-        groups={withOwn(groups.data, source?.group && { ...source.group, familyId: source.family?.id ?? "" })}
-        brands={withOwn(brands.data, source?.brand)}
-        units={withOwn(units.data, source?.unit)}
-      />
+      <ProductFields {...props} families={families.data} groups={groups.data} brands={brands.data} units={units.data} />
     );
   }
   const failed = Object.values(lists).filter((list) => list.isError);
@@ -109,7 +105,10 @@ interface Named {
   name: string;
 }
 
-/** The lists may be older than the product: without its own option, a field would start empty and be saved so. */
+/**
+ * The lists may be older than the product, or have lost its option since: without it, the field would be
+ * empty and saved so.
+ */
 const withOwn = <T extends Named>(rows: T[], own: T | null | undefined) =>
   !own || rows.some(({ id }) => id === own.id) ? rows : [...rows, own];
 
@@ -134,25 +133,29 @@ function ProductFields({
   const igvRate = useIgvRate();
   // What the fields started with. Someone else may save the product meanwhile.
   const [opened] = useState(editing);
+  const [source] = useState(editing ?? copied);
   const [start] = useState(() => {
-    const source = editing ?? copied;
     const values = source && toValues(source);
     return editing || !values ? values : { ...values, sku: null, previousCode: null, barcode: null };
   });
   const [familyId, setFamilyId] = useState(start?.familyId ?? "");
   const [groupId, setGroupId] = useState(start?.groupId ?? "");
-  const [supplier, setSupplier] = useState<Supplier | null>((editing ?? copied)?.supplier ?? null);
+  const [supplier, setSupplier] = useState<Supplier | null>(source?.supplier ?? null);
   const [price, setPrice] = useState({
     igvType: start?.igvType ?? "taxed",
     listPrice: start?.listPrice ?? "",
     minPrice: start?.minPrice ?? "",
   });
-  // The same for every attempt, so that saving again after a lost answer does not add it twice.
+  // The same for every attempt. Not `useSaveKey`, with a new one for other data: after a lost answer that
+  // would register a second product, since nothing in them has to be unique.
   const [key] = useState(() => crypto.randomUUID());
 
   // Fields of attempts that may have been saved without us knowing: they are sent again even when
   // they are back to what they were.
   const [unsure] = useState(() => new Set<string>());
+
+  const form = useRef<HTMLFormElement>(null);
+  const [changed, setChanged] = useState(false);
 
   const save = useMutation({
     mutationFn: async (data: FormData) => {
@@ -161,6 +164,8 @@ function ProductFields({
         const start = Object.entries(toValues(opened)).filter(([name]) => !unsure.has(name));
         const json = changesFrom<Partial<ProductValues>>(Object.fromEntries(start), values);
         const param = { id: opened.id };
+        // The API checks them together, and someone else may have changed the group.
+        if (json && "familyId" in json) json.groupId = values.groupId;
         if (!json) return parseResponse(api.products[":id"].$get({ param }));
         try {
           return await parseResponse(api.products[":id"].$patch({ param, json }));
@@ -183,6 +188,12 @@ function ProductFields({
     onSuccess: ({ product }) => cache.saved(product),
   });
 
+  const guard = useLeaveGuard(changed && !save.isSuccess);
+  // Locking the fields takes the focus away.
+  useEffect(() => {
+    if (save.isError) form.current?.querySelector<HTMLElement>("[type=submit]")?.focus();
+  }, [save.isError]);
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
@@ -193,9 +204,12 @@ function ProductFields({
 
   const saving = save.isPending || save.isSuccess;
   const warning = opened && costWarning({ ...opened, ...readPrices(price) }, igvRate);
-  const priceInput = { inputMode: "decimal", placeholder: "0.00", className: "h-11 tabular-nums lg:h-9" } as const;
+  const familyGroups = withOwn(
+    groups.filter((group) => group.familyId === familyId),
+    familyId === start?.familyId ? source?.group : null,
+  );
   return (
-    <form onSubmit={submit}>
+    <form ref={form} onSubmit={submit} onKeyDown={moveWithKeys} onChange={() => setChanged(true)}>
       {/* Locked while it saves: what is typed then would be lost when the form closes. */}
       <fieldset disabled={saving} className="grid min-w-0 gap-4">
         <Section title="Datos">
@@ -219,15 +233,14 @@ function ProductFields({
               defaultValue={start?.previousCode ?? ""}
               maxLength={64}
             />
-            <TextField
-              name="barcode"
-              label="Código de barras"
-              defaultValue={start?.barcode ?? ""}
-              maxLength={64}
-              // A scanner ends with Enter, which would save the form half filled in.
-              onKeyDown={(event) => event.key === "Enter" && event.preventDefault()}
+            <TextField name="barcode" label="Código de barras" defaultValue={start?.barcode ?? ""} maxLength={64} />
+            <SelectField
+              name="unitId"
+              label="Unidad"
+              options={withOwn(units, source?.unit)}
+              defaultValue={start?.unitId ?? ""}
+              required
             />
-            <SelectField name="unitId" label="Unidad" options={units} defaultValue={start?.unitId ?? ""} required />
             <TextField
               name="sunatCode"
               label="Código de producto SUNAT"
@@ -244,7 +257,7 @@ function ProductFields({
             <SelectField
               name="familyId"
               label="Familia"
-              options={families}
+              options={withOwn(families, source?.family)}
               value={familyId}
               onChange={(event) => {
                 setFamilyId(event.target.value);
@@ -255,37 +268,55 @@ function ProductFields({
               name="groupId"
               label="Grupo"
               hint={familyId ? undefined : "Elige primero la familia."}
-              options={groups.filter((group) => group.familyId === familyId)}
+              options={familyGroups}
               value={groupId}
               onChange={(event) => setGroupId(event.target.value)}
             />
-            <SelectField name="brandId" label="Marca" options={brands} defaultValue={start?.brandId ?? ""} />
+            <SelectField
+              name="brandId"
+              label="Marca"
+              options={withOwn(brands, source?.brand)}
+              defaultValue={start?.brandId ?? ""}
+            />
             <Field label="Proveedor habitual" htmlFor="supplier">
-              <SupplierPicker id="supplier" value={supplier} onChange={setSupplier} />
+              <SupplierPicker
+                id="supplier"
+                value={supplier}
+                onChange={(next) => {
+                  setSupplier(next);
+                  setChanged(true);
+                }}
+              />
             </Field>
           </div>
         </Section>
         <Section title="Precio" description="En soles y con IGV. Déjalo vacío si lo acuerdas en cada venta.">
           <div className="grid gap-4 md:grid-cols-3">
-            <TextField
-              {...priceInput}
-              name="listPrice"
-              label="Precio de lista (S/)"
-              value={price.listPrice}
-              onChange={({ target }) => setPrice((before) => ({ ...before, listPrice: target.value }))}
-            />
-            <TextField
-              {...priceInput}
-              name="minPrice"
-              label="Precio mínimo (S/)"
-              value={price.minPrice}
-              onChange={({ target }) => setPrice((before) => ({ ...before, minPrice: target.value }))}
-            />
+            <Field label="Precio de lista (S/)" htmlFor="listPrice">
+              <AmountInput
+                id="listPrice"
+                name="listPrice"
+                placeholder="0.00"
+                className="h-11 lg:h-9"
+                value={price.listPrice}
+                onChange={(listPrice) => setPrice((before) => ({ ...before, listPrice }))}
+              />
+            </Field>
+            <Field label="Precio mínimo (S/)" htmlFor="minPrice">
+              <AmountInput
+                id="minPrice"
+                name="minPrice"
+                placeholder="0.00"
+                className="h-11 lg:h-9"
+                value={price.minPrice}
+                onChange={(minPrice) => setPrice((before) => ({ ...before, minPrice }))}
+              />
+            </Field>
             <Field label="IGV" htmlFor="igvType">
               <NativeSelect
                 id="igvType"
                 name="igvType"
-                className="w-full [&>select]:h-11 lg:[&>select]:h-9"
+                className="h-11 w-full lg:h-9"
                 value={price.igvType}
                 onChange={({ target }) =>
                   setPrice((before) => ({ ...before, igvType: target.value as Product["igvType"] }))
@@ -314,6 +345,7 @@ function ProductFields({
           </Link>
         </div>
       </fieldset>
+      {guard.dialog}
     </form>
   );
 }
@@ -339,7 +371,7 @@ function SelectField({
 }: { name: string; label: string; hint?: string; options: readonly Named[] } & Omit<ComponentProps<"select">, "size">) {
   return (
     <Field label={label} htmlFor={name} hint={hint}>
-      <NativeSelect id={name} name={name} className="w-full [&>select]:h-11 lg:[&>select]:h-9" {...props}>
+      <NativeSelect id={name} name={name} className="h-11 w-full lg:h-9" {...props}>
         <NativeSelectOption value="">{props.required ? "Elige una" : "Sin elegir"}</NativeSelectOption>
         {options.map((option) => (
           <NativeSelectOption key={option.id} value={option.id}>

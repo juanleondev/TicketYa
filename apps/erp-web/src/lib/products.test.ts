@@ -5,16 +5,15 @@ import { costWarning, formatCost, formatPrice, parsePrice, readValues, toValues 
 
 const plain = (text: string | null) => text?.replace(/\u00a0/g, " ");
 
-test("reads prices as people type them", () => {
-  expect(["4.5", " 4,50 ", "0012", "999999999.99", ""].map(parsePrice)).toEqual([
+test("reads prices, and never guesses", () => {
+  expect(["4.5", " 1,250.50 ", "0012", "999,999,999.99", " "].map(parsePrice)).toEqual([
     "4.50",
-    "4.50",
+    "1250.50",
     "12.00",
     "999999999.99",
     null,
   ]);
-  // "1,250" could be 1250 or 1.25: never guess.
-  for (const typed of ["1,250", "1,250.00", "4.555", "-1", "1e3", "S/ 5", "0", "0.00", "."]) {
+  for (const typed of ["4,5", "4.555", "-1", "1e3", "0", "0.00", ".", "1000000000"]) {
     expect(() => parsePrice(typed), typed).toThrow(InputError);
   }
 });
@@ -77,7 +76,7 @@ test("a form that was not touched changes nothing", () => {
   const data = new FormData();
   for (const [name, value] of Object.entries(values)) if (name !== "supplierId") data.set(name, value ?? "");
   expect(changesFrom(values, readValues(data, "s"))).toBeNull();
-  data.set("listPrice", "4,5");
+  data.set("listPrice", "4.5");
   data.set("sku", " ");
   expect(changesFrom(values, readValues(data, null))).toEqual({ sku: null, supplierId: null });
 });

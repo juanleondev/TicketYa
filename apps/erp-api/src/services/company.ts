@@ -19,9 +19,9 @@ const NO_LOGO = "Tu empresa no tiene logo.";
 const currentLogo = (tenantId: string) => and(eq(companyLogo.tenantId, tenantId), isNull(companyLogo.deletedAt));
 
 async function toResponse(db: Reader, row: Company): Promise<CompanyResponse["company"]> {
-  const { id, ruc, legalName, address, ubigeo, tenantId } = row;
+  const { id, ruc, legalName, address, ubigeo, allowNegativeStock, tenantId } = row;
   const [logo] = await db.select({ id: companyLogo.id }).from(companyLogo).where(currentLogo(tenantId));
-  return { id, ruc, legalName, address, ubigeo, logoId: logo?.id ?? null };
+  return { id, ruc, legalName, address, ubigeo, allowNegativeStock, logoId: logo?.id ?? null };
 }
 
 async function findCompany(db: Reader, tenantId: string): Promise<Company> {

@@ -16,6 +16,15 @@ export async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** For requests with a password: with a plain hash, whoever has the database could guess it. */
+export async function hmacSha256(key: string, text: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const algorithm = { name: "HMAC", hash: "SHA-256" };
+  const secret = await crypto.subtle.importKey("raw", encoder.encode(key), algorithm, false, ["sign"]);
+  const digest = await crypto.subtle.sign("HMAC", secret, encoder.encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * Runs `run` once per key and returns the saved result to repetitions. The key is saved in the
  * same transaction as the changes, so a failed request leaves no key and can be retried. A
