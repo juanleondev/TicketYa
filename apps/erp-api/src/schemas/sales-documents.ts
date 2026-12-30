@@ -21,6 +21,8 @@ const positive = (format: RegExp) =>
 
 export const SALES_DOCUMENT_TYPES = ["factura", "boleta"] as const;
 export const CURRENCIES = ["PEN", "USD"] as const;
+/** Those of the register, and what the customer paid to SUNAT in the seller's name. */
+export const collectionMethodSchema = z.enum([...paymentMethodKindSchema.options, "retention"]);
 /** The same as in the table; the web app imports this file, which cannot bring the database with it. */
 export const SALES_DOCUMENT_STATUSES = [
   "pending",
@@ -56,7 +58,7 @@ const lineRequestSchema = z
     if (line.productId && line.unit) ctx.addIssue({ code: "custom", path: ["unit"] });
   });
 
-const amountSchema = positive(/^\d{1,12}(\.\d{1,2})?$/);
+export const amountSchema = positive(/^\d{1,12}(\.\d{1,2})?$/);
 
 /** All in the currency of the document. */
 export const paymentRequestSchema = z.discriminatedUnion("condition", [
@@ -180,10 +182,12 @@ export const salesDocumentSchema = z.object({
     instalments: z.array(z.object({ amount: z.string(), dueDate: limaDateSchema })),
     payments: z.array(
       z.object({
-        method: paymentMethodKindSchema,
+        method: collectionMethodSchema,
         amount: z.string(),
         reference: z.string().nullable(),
         paidAt: isoDateTimeSchema,
+        /** The collection it came in, when it was not paid with the sale. */
+        collectionId: z.uuid().nullable(),
       }),
     ),
   }),

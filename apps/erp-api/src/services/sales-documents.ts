@@ -1,7 +1,7 @@
 import { type Database, newId, schema } from "@ticketya/erp-db";
 import { decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { isValidRuc, toLimaDateString } from "@ticketya/shared";
-import { and, asc, desc, eq, gte, isNull, lt, lte, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte, type SQL, sql } from "drizzle-orm";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/request";
 import type { BranchAccess } from "../lib/branch-access";
@@ -23,7 +23,15 @@ import { takeNumber } from "./document-series";
 import { rateForOperation } from "./exchange-rates";
 import { findIgvRate } from "./igv-rates";
 import { holdProducts } from "./products";
-import { agreeCredit, createReceivable, type InstalmentRow, type PaymentRow, type ReceivableRow } from "./receivables";
+import {
+  agreeCredit,
+  balanceOf,
+  createReceivable,
+  type InstalmentRow,
+  isOwed,
+  type PaymentRow,
+  type ReceivableRow,
+} from "./receivables";
 import { moveStock } from "./stock";
 
 const {
@@ -355,9 +363,6 @@ export function toIssueRequest({
   return { type: "factura", ...common, payment, detraction: null };
 }
 
-const balanceOf = ({ amount, paid }: Pick<ReceivableRow, "amount" | "paid">) =>
-  toAmount(decimal(amount).minus(decimal(paid)));
-
 /** What the list and the document share. */
 function toSummary(row: SalesDocumentRow, debt: ReceivableRow, needsReview: boolean): SalesDocumentSummary {
   const { id, branchId, type, series, number, status, issueDate, currency, exchangeRate, igvPercentage } = row;
@@ -399,6 +404,8 @@ function toSummary(row: SalesDocumentRow, debt: ReceivableRow, needsReview: bool
 function toResponse({ document, lines, receivable: debt, instalments, payments }: SavedDocument): SalesDocument {
   const needsReview = lines.some((line) => line.productId === null);
   const summary = toSummary(document, debt, needsReview);
+  // A voided collection keeps its payments and what undid them: neither is a payment any more.
+  const undone = new Set(payments.map(({ reversesId }) => reversesId));
   return {
     ...summary,
     issuer: {
@@ -412,12 +419,15 @@ function toResponse({ document, lines, receivable: debt, instalments, payments }
     payment: {
       ...summary.payment,
       instalments: instalments.map(({ amount, dueDate }) => ({ amount, dueDate })),
-      payments: payments.map(({ method, amount, reference, paidAt }) => ({
-        method,
-        amount,
-        reference,
-        paidAt: paidAt.toISOString(),
-      })),
+      payments: payments
+        .filter(({ id, reversesId }) => !reversesId && !undone.has(id))
+        .map(({ method, amount, reference, paidAt, collectionId }) => ({
+          method,
+          amount,
+          reference,
+          paidAt: paidAt.toISOString(),
+          collectionId,
+        })),
     },
   };
 }
@@ -484,7 +494,7 @@ export async function listSalesDocuments(
     number ? eq(salesDocument.number, Number(number)) : undefined,
     query.from ? gte(salesDocument.issueDate, query.from) : undefined,
     query.to ? lte(salesDocument.issueDate, query.to) : undefined,
-    is(query.unpaid, lt(receivable.paid, receivable.amount)),
+    is(query.unpaid, isOwed),
     is(query.needsReview, freeText),
   );
   const ofDocument = and(eq(receivable.tenantId, salesDocument.tenantId), eq(receivable.documentId, salesDocument.id));

@@ -1,12 +1,13 @@
 import { schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, eq, getTableColumns, sql } from "drizzle-orm";
+import { and, asc, count, eq, getTableColumns, isNotNull, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { FakeProvider } from "../src/einvoicing/fake";
 import { systemBranches } from "../src/lib/branch-access";
 import type { Write } from "../src/lib/write";
 import type { IssueSalesDocumentRequest } from "../src/schemas/sales-documents";
 import { createBranch, updateBranch } from "../src/services/branches";
+import { recordCollection, voidCollection } from "../src/services/collections";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty, deleteParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
@@ -21,6 +22,7 @@ import { createTenant, useDb, writeAs } from "./helpers";
 
 const {
   auditLog,
+  collection,
   documentSeries,
   party,
   receivable,
@@ -271,6 +273,42 @@ it("a branch with documents that SUNAT did not accept stays open", async () => {
   await close();
   const audits = and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_document.created"));
   expect(await db.$count(auditLog, audits)).toBe(1);
+});
+
+describe("collections", () => {
+  it("what was paid is always the sum of the payments, which cannot be edited or undone twice", async () => {
+    const { tenantId, as, customer, issue } = await setUp();
+    const sell = async () => (await issue({ customerId: customer.id, payment: { condition: "credit" } })).document.id;
+    const ids = [await sell(), await sell()];
+    const collect = (amount: string) =>
+      as((w) =>
+        recordCollection(w, {
+          customerId: customer.id,
+          method: "cash",
+          documents: ids.map((documentId) => ({ documentId, amount })),
+        }),
+      );
+    await collect("0.1");
+    const { collection: wrong } = await collect("1.7");
+    // Voiding and receiving at once.
+    await Promise.all([as((w) => voidCollection(w, wrong.id, { reason: "Error" })), collect("0.2"), collect("0.3")]);
+    const debts = await db
+      .select({ paid: receivable.paid, sum: sql<string>`sum(${receivablePayment.amount})`, rows: count() })
+      .from(receivable)
+      .innerJoin(receivablePayment, eq(receivablePayment.receivableId, receivable.id))
+      .where(eq(receivable.tenantId, tenantId))
+      .groupBy(receivable.id);
+    expect(debts).toEqual(Array(2).fill({ paid: "0.60", sum: "0.60", rows: 5 }));
+
+    const [undone] = await db
+      .select()
+      .from(receivablePayment)
+      .where(and(eq(receivablePayment.tenantId, tenantId), isNotNull(receivablePayment.reversesId)));
+    const { id: _id, ...again } = undone as NonNullable<typeof undone>;
+    await expect(db.insert(receivablePayment).values(again)).rejects.toThrow();
+    await expect(db.insert(receivablePayment).values({ ...again, reversesId: null })).rejects.toThrow();
+    await expect(db.delete(collection).where(eq(collection.id, wrong.id))).rejects.toThrow();
+  });
 });
 
 describe("credit", () => {
