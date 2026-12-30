@@ -54,11 +54,20 @@ export async function getBranch(db: Database, tenantId: string, id: string) {
 
 type Hold = Pick<Write, "tx" | "tenantId" | "branches">;
 
+/** For what already happened, such as a sale made offline or the void of an old one: a closed branch takes it. */
+interface HoldOptions {
+  includeInactive?: boolean;
+}
+
 /**
  * Before saving anything in a branch: checks that the user may write there and keeps the branch active
  * until the transaction ends. Others can hold it at the same time.
  */
-export async function holdActiveBranch({ tx, tenantId, branches }: Hold, id: string): Promise<Branch> {
+export async function holdActiveBranch(
+  { tx, tenantId, branches }: Hold,
+  id: string,
+  { includeInactive = false }: HoldOptions = {},
+): Promise<Branch> {
   branches.assertCanWrite(id);
   const [row] = await tx
     .select()
@@ -66,21 +75,21 @@ export async function holdActiveBranch({ tx, tenantId, branches }: Hold, id: str
     .where(and(mine(tenantId), eq(branch.id, id)))
     .for("share");
   if (!row) fail(404, BRANCH_NOT_FOUND);
-  if (!row.active) fail(409, `La sucursal "${row.name}" está desactivada.`);
+  if (!row.active && !includeInactive) fail(409, `La sucursal "${row.name}" está desactivada.`);
   return row;
 }
 
 /** The same for a warehouse, and its branch: call it before moving stock. */
-export async function holdActiveWarehouse(hold: Hold, id: string) {
+export async function holdActiveWarehouse(hold: Hold, id: string, options: HoldOptions = {}) {
   const { tx, tenantId } = hold;
   const condition = and(eq(warehouse.tenantId, tenantId), eq(warehouse.id, id), isNull(warehouse.deletedAt));
   // Its branch never changes. It is locked first, in the same order as `updateWarehouse`.
   const [found] = await tx.select({ branchId: warehouse.branchId }).from(warehouse).where(condition);
   if (!found) fail(404, WAREHOUSE_NOT_FOUND);
-  await holdActiveBranch(hold, found.branchId);
+  await holdActiveBranch(hold, found.branchId, options);
   const [row] = await tx.select().from(warehouse).where(condition).for("share");
   if (!row) fail(404, WAREHOUSE_NOT_FOUND);
-  if (!row.active) fail(409, `El almacén "${row.name}" está desactivado.`);
+  if (!row.active && !options.includeInactive) fail(409, `El almacén "${row.name}" está desactivado.`);
   return row;
 }
 
