@@ -74,8 +74,10 @@ function TransferForm({ places, readOnly }: { places: Places; readOnly: string |
     const others = every.filter((place) => place.id !== fromId);
     return others.length === 1 && others[0] ? others[0].id : "";
   }
-  const [origin, setOrigin] = useState(branch);
-  const [ends, setEnds] = useState(() => endsOf(branch?.id));
+  // Where they can send from. Without one yet, it is the first they go to.
+  const here = readOnly ? null : branch;
+  const [origin, setOrigin] = useState(here);
+  const [ends, setEnds] = useState(() => endsOf(here?.id));
   const [note, setNote] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
   // Nothing is marked as wrong before the first attempt to send.
@@ -86,9 +88,10 @@ function TransferForm({ places, readOnly }: { places: Places; readOnly: string |
 
   const changed = lines.length > 0 || note !== "";
   // Going to another branch starts again there, but never moves what was already typed.
-  if (!changed && branch && branch.id !== origin?.id) {
-    setOrigin(branch);
-    setEnds(endsOf(branch.id));
+  if (here && here.id !== origin?.id && (!changed || !origin)) {
+    const start = endsOf(here.id);
+    setOrigin(here);
+    setEnds(!origin && ends.toId && ends.toId !== start.fromId ? { ...start, toId: ends.toId } : start);
   }
   const blocked = readOnly ?? (origin && branch?.id !== origin.id ? `Vuelve a ${origin.name} para enviarlo.` : null);
   const own = origin ? namePlaces(open.branches, open.warehouses, origin.id) : [];
@@ -100,7 +103,9 @@ function TransferForm({ places, readOnly }: { places: Places; readOnly: string |
   const send = useMutation({
     mutationFn: (json: SendTransferRequest) => parseResponse(api["stock-transfers"].$post({ json }, keyOf(json))),
     onSuccess: ({ transfer, shortages }) => client.setQueryData(shortagesKey(transfer.id), shortages),
-    onError: () => refreshLines(),
+    onError: () => {
+      refreshLines();
+    },
     // Also when it fails: it may be sent, with only the answer lost.
     onSettled: () => refreshStock(client),
   });
@@ -244,7 +249,9 @@ function TransferForm({ places, readOnly }: { places: Places; readOnly: string |
                   key={line.product.id}
                   inputId={`${id}-${line.product.id}`}
                   line={line}
-                  available={line.warehouses.find(({ warehouseId }) => warehouseId === from?.id)?.quantity ?? "0"}
+                  available={
+                    line.warehouses.find(({ warehouseId }) => warehouseId === from?.id)?.quantity ?? (from ? "0" : null)
+                  }
                   error={show ? checkQuantity(line.sent) : null}
                   onChange={(sent) => {
                     send.reset();
@@ -299,13 +306,14 @@ function LineRow({
 }: {
   inputId: string;
   line: Line;
-  available: string;
+  /** Null until they choose where it leaves from. */
+  available: string | null;
   error: string | null;
   onChange: (sent: string) => void;
   onRemove: () => void;
 }) {
   const quantity = parseAmount(sent, "quantity");
-  const left = quantity === null ? null : subtract(available, quantity);
+  const left = quantity === null || available === null ? null : subtract(available, quantity);
   return (
     <li className="flex flex-wrap items-start gap-x-4 gap-y-2 py-3 first:pt-0">
       <div className="min-w-48 flex-1">
@@ -313,7 +321,8 @@ function LineRow({
           {product.name}
         </label>
         <p className="text-muted-foreground text-sm tabular-nums">
-          {product.code} · Hay {formatQuantity(available)} {product.unit.name}
+          {product.code} ·{" "}
+          {available === null ? product.unit.name : `Hay ${formatQuantity(available)} ${product.unit.name}`}
         </p>
         {left && isNegative(left) ? (
           <p role="status" className="text-sm text-warning tabular-nums">

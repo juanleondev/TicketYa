@@ -4,8 +4,9 @@ import { Combobox } from "@base-ui/react/combobox";
 import { useQuery } from "@tanstack/react-query";
 import type { ProductStock } from "@ticketya/erp-api/schemas/stock";
 import { SearchIcon } from "lucide-react";
-import { type ComponentProps, type RefObject, useEffect, useState } from "react";
+import { type ComponentProps, type RefObject, useEffect, useRef, useState } from "react";
 import { useWorkspace } from "@/components/shell/workspace";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiErrorMessage, parseResponse } from "@/lib/api";
 
@@ -13,8 +14,9 @@ const codesOf = ({ product }: ProductStock) => [product.code, product.sku].filte
 
 /**
  * Finds a product with stock and gives it to `onPick`, with what every warehouse has. It stays empty for
- * the next one. A barcode reader works too: it types the code and presses Enter before the answer comes,
- * and the only product found is taken, with `scanned`. The focus stays here for the next code.
+ * the next one. A barcode reader works too: it types the code and presses Enter before the answer comes.
+ * The field is free again at once for the next code, and the product with exactly that code is taken, with
+ * `scanned`. A code that is not taken is always said: nobody looks at the screen while reading them.
  */
 export function ProductSearch({
   id,
@@ -26,7 +28,7 @@ export function ProductSearch({
 }: {
   id: string;
   onPick: (product: ProductStock, scanned: boolean) => void;
-  /** Whether a code is waiting for its answer: what is saved then would be without it. */
+  /** Whether codes are waiting for their answer: what is saved then would be without them. */
   onBusy?: (busy: boolean) => void;
   disabled?: boolean;
   ref: RefObject<HTMLInputElement | null>;
@@ -36,7 +38,12 @@ export function ProductSearch({
   const [open, setOpen] = useState(false);
   // What is asked to the API: the text, a moment after the last key or at once with Enter.
   const [query, setQuery] = useState("");
-  const [entered, setEntered] = useState(false);
+  // How many codes wait for their answer, and those that did not end in a product.
+  const waiting = useRef(0);
+  const [missed, setMissed] = useState<string[]>([]);
+  const typedAt = useRef(0);
+  // The missed one that went back to the field, for them to search it.
+  const returned = useRef<string | null>(null);
   const typed = text.trim();
   useEffect(() => {
     const timer = setTimeout(() => setQuery(typed), 250);
@@ -53,27 +60,48 @@ export function ProductSearch({
   const loading = typed !== query || search.isFetching;
   const found = typed && !loading && search.data ? search.data : [];
 
-  function wait(busy: boolean) {
-    setEntered(busy);
-    onBusy?.(busy);
+  /** With the text of the next search, or nothing. */
+  function restart(next: string) {
+    setText(next);
+    setQuery(next);
+    setOpen(next !== "");
   }
-  function pick(product: ProductStock, scanned: boolean) {
-    setText("");
-    setQuery("");
-    setOpen(false);
-    wait(false);
-    onPick(product, scanned);
+  function choose(product: ProductStock) {
+    const code = returned.current;
+    returned.current = null;
+    if (code) setMissed((codes) => codes.filter((other) => other !== code));
+    restart("");
+    onPick(product, false);
   }
 
-  // Enter came before the answer. With several, they choose; with none, the next code replaces this one.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the answer arrives.
+  async function read(code: string) {
+    restart("");
+    returned.current = null;
+    waiting.current += 1;
+    onBusy?.(true);
+    const found = await parseResponse(api.stock.$get({ query: { code, pageSize: "2" } })).catch(() => null);
+    waiting.current -= 1;
+    if (waiting.current === 0) onBusy?.(false);
+    const [product, another] = found?.stock ?? [];
+    if (product && !another) {
+      setMissed((codes) => codes.filter((other) => other !== code));
+      onPick(product, true);
+      return;
+    }
+    setMissed((codes) => [...codes.filter((other) => other !== code), code]);
+    // It may be a name typed by hand. Selected, so that the next code replaces it.
+    const input = ref.current;
+    if (waiting.current > 0 || !input || input.value !== "" || document.activeElement !== input) return;
+    returned.current = code;
+    restart(code);
+    selectNext.current = true;
+  }
+  const selectNext = useRef(false);
   useEffect(() => {
-    if (!entered || loading) return;
-    if (found.length === 1 && found[0]) return pick(found[0], true);
-    wait(false);
-    setOpen(true);
-    if (document.activeElement === ref.current) ref.current?.select();
-  }, [entered, loading]);
+    if (!selectNext.current || text === "") return;
+    selectNext.current = false;
+    ref.current?.select();
+  }, [text, ref]);
 
   const message = () => {
     if (!typed) return null;
@@ -86,13 +114,13 @@ export function ProductSearch({
     <Combobox.Root<ProductStock>
       value={null}
       onValueChange={(product, { reason }) => {
-        if (reason === "item-press" && product) pick(product, false);
+        if (reason === "item-press" && product) choose(product);
       }}
       inputValue={text}
       onInputValueChange={(next, { reason }) => {
         // Base UI also writes here on its own, such as on leaving the field.
         if (reason !== "input-change") return;
-        wait(false);
+        typedAt.current = performance.now();
         setText(next);
       }}
       open={open && typed !== ""}
@@ -118,17 +146,35 @@ export function ProductSearch({
           {...aria}
           render={<Input className="h-11 pl-8" />}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || !typed || (!loading && found.length > 0)) return;
-            // Not to the next field: it is still searching, or found nothing.
+            // From the field: a reader may be faster than the last render.
+            const code = event.currentTarget.value.trim();
+            if (event.key !== "Enter" || !code) return;
+            // By hand, Enter takes the one marked in the list. No hand presses it this soon after a key.
+            const byReader = performance.now() - typedAt.current < 50;
+            if (!byReader && code === typed && found.length > 0) return;
+            // Neither to the next field, nor closing the list.
             event.preventDefault();
-            // Base UI would close the list, with what it says.
             event.preventBaseUIHandler();
-            if (search.isError && typed === query) search.refetch();
-            setQuery(typed);
-            wait(true);
+            read(code);
           }}
         />
       </div>
+      {missed.length > 0 ? (
+        <div role="alert" className="flex items-center justify-between gap-2 text-destructive text-sm">
+          <p className="min-w-0 break-words">Sin agregar: {missed.join(", ")}</p>
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-11 lg:h-9"
+            onClick={() => {
+              setMissed([]);
+              ref.current?.focus();
+            }}
+          >
+            Entendido
+          </Button>
+        </div>
+      ) : null}
       <Combobox.Portal>
         <Combobox.Positioner sideOffset={4} className="z-50 w-(--anchor-width) min-w-64">
           <Combobox.Popup className="max-h-72 overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground text-sm shadow-md ring-1 ring-foreground/10">

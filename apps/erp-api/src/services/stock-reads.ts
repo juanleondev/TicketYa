@@ -14,7 +14,7 @@ import type {
   StockMovementsResponse,
   StockQuery,
 } from "../schemas/stock";
-import { paddedCode, searchProducts } from "./products";
+import { hasCode, paddedCode, searchProducts } from "./products";
 
 const { product, salesDocument, stockBalance, stockMovement, stockTransfer, unit, warehouse } = schema;
 
@@ -78,7 +78,7 @@ export async function listStock(
   db: Database,
   tenantId: string,
   branches: BranchAccess,
-  { branchId, warehouseId, level, page, pageSize, ...filter }: StockQuery,
+  { code, branchId, warehouseId, level, page, pageSize, ...filter }: StockQuery,
 ): Promise<StockListResponse> {
   branches.readStockOfEveryBranch();
   const place = { branchId, warehouseId };
@@ -112,6 +112,7 @@ export async function listStock(
           and(eq(product.active, true), isNull(product.deletedAt), notInArray(unit.sunatCode, SERVICE_UNITS)),
           totals.some,
         ),
+        code ? hasCode(code) : undefined,
         level && levels[level],
       );
       const [count] = await tx

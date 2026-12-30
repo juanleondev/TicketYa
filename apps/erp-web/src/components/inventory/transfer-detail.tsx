@@ -116,7 +116,7 @@ function TransferData({ transfer }: { transfer: Transfer }) {
           </Fact>
         ) : null}
       </dl>
-      {shortages.length > 0 ? (
+      {shortages.length > 0 && transfer.status !== "cancelled" ? (
         <Alert className="mb-4">
           <AlertTitle>{from.warehouse.name} quedó en negativo</AlertTitle>
           <AlertDescription>
