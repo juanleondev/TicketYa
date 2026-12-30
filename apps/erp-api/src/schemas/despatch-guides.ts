@@ -178,6 +178,23 @@ export type DespatchGuide = z.infer<typeof despatchGuideSchema>;
 export const despatchGuideResponseSchema = z.object({ guide: despatchGuideSchema });
 export type DespatchGuideResponse = z.infer<typeof despatchGuideResponseSchema>;
 
+export const closeGuideRequestSchema = z.strictObject({
+  /**
+   * `voided`: SUNAT accepted it, and somebody voided it in SUNAT's portal before the goods left. `cancelled`: those
+   * goods do not travel. `superseded`: they do, with another guide. `expired`: its day to be sent is over. `accepted`,
+   * only for a `conflict`: what SUNAT has is this guide.
+   */
+  as: z.enum(["voided", "cancelled", "superseded", "expired", "accepted"]),
+  reason: z.string().trim().min(1).max(500),
+  /** Whoever closes it looked its number up in SUNAT's portal. */
+  checkedInSunat: z.boolean().default(false),
+  /** Of a guide that took goods out of the stock. Never assumed: somebody may have counted them since. */
+  goods: z.enum(["never_left", "returned"]).optional(),
+  /** When they were back on the shelf, if it was not now. */
+  returnedAt: isoDateTimeSchema.optional(),
+});
+export type CloseGuideRequest = z.output<typeof closeGuideRequestSchema>;
+
 export const issueDespatchGuideResponseSchema = despatchGuideResponseSchema.extend({
   /** Products that went below zero, to warn. */
   shortages: z.array(z.object({ productId: z.uuid(), warehouseId: z.uuid(), balance: z.string() })),
