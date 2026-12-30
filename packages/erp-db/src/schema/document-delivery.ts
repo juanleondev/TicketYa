@@ -5,7 +5,7 @@ import { salesDocument } from "./sales-document";
 import { tenantId } from "./tenant";
 
 /**
- * Each time a sales document was given to its customer, or could have been: printing it counts. One that was given is
+ * Each time a sales document was given to its customer, or could have been: printing it counts, and so does making its link. One that was given is
  * credited and never voided (R10 of docs/erp/einvoicing.md). A ledger.
  */
 export const documentDelivery = pgTable(
@@ -14,8 +14,8 @@ export const documentDelivery = pgTable(
     id: id(),
     tenantId: tenantId(),
     documentId: uuid("document_id").notNull(),
-    /** On which paper. */
-    method: text("method", { enum: ["a4", "80mm"] }).notNull(),
+    /** On which paper, or with the link to download it. */
+    method: text("method", { enum: ["a4", "80mm", "link"] }).notNull(),
     /** User id in TicketYa. */
     deliveredBy: text("delivered_by").notNull(),
     ...timestamps,
@@ -27,6 +27,6 @@ export const documentDelivery = pgTable(
       columns: [t.tenantId, t.documentId],
       foreignColumns: [salesDocument.tenantId, salesDocument.id],
     }).onDelete("restrict"),
-    check("document_delivery_method_check", sql`${t.method} in ('a4', '80mm')`),
+    check("document_delivery_method_check", sql`${t.method} in ('a4', '80mm', 'link')`),
   ],
 );

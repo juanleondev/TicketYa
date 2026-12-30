@@ -73,7 +73,8 @@ export class BranchAccess {
   }
 }
 
-/** For queues and scheduled jobs, which act for the whole business. Never for a request. */
+/** For queues and scheduled jobs, which act for the whole business. Never for a request, except `services/public-documents.ts`,
+ * whose token gives one document and nothing else. */
 export const systemBranches = () => new BranchAccess({ read: "all", write: "all" });
 
 type BranchTable = PgTable & { id: PgColumn; tenantId: PgColumn; branchId: PgColumn; deletedAt?: PgColumn };

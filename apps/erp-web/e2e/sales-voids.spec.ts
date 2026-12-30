@@ -59,6 +59,7 @@ test("asks to void a factura, and follows it until SUNAT does it", async ({ page
   await expect(progress(page)).toContainText("Motivo: Error en el RUC");
   await expect(ask(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Imprimir/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Crear enlace" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Nota de crédito" })).toHaveCount(0);
   await expect(page.getByText("Aceptado", { exact: true })).toBeVisible();
   await expect(history(page)).toContainText("SUNAT la recibió y la está revisando", SENT);
@@ -124,10 +125,10 @@ test("not when the customer has it, after the last day, or for who may not", asy
   // Printed from another place while it was being written.
   await tenant.write("POST", `/api/v1/sales-documents/${id}/deliveries`, { method: "a4" });
   await confirm(page);
-  await expect(dialog(page).getByRole("alert")).toContainText("ya se imprimió para el cliente");
+  await expect(dialog(page).getByRole("alert")).toContainText("ya se entregó al cliente");
   await dialog(page).getByRole("button", { name: "Cancelar" }).click();
   await page.getByRole("button", { name: /Salir|Descartar/ }).click();
-  await expect(main(page)).toContainText("Ya se imprimió para el cliente");
+  await expect(main(page)).toContainText("Ya se entregó al cliente");
   await expect(main(page)).toContainText("Usa una nota de crédito.");
   await expect(ask(page)).toHaveCount(0);
   expect((await read(tenant, id)).void).toBeNull();

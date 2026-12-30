@@ -26,7 +26,7 @@ describe("whyNotVoid", () => {
     expect(why("2026-12-27")).toBeNull();
     expect(lastDayToVoid("2026-12-27")).toBe("03/01/2027");
     expect(why("2026-12-28")).toBe("Ya pasaron 7 días");
-    expect(why("2026-12-20", { delivered: true })).toBe("Ya se imprimió para el cliente");
+    expect(why("2026-12-20", { delivered: true })).toBe("Ya se entregó al cliente");
     expect(why("2026-12-20", { notes: [{ status: "pending" }] })).toBe("Tiene una nota de crédito");
     expect(why("2026-12-20", { notes: [{ status: "rejected" }] })).toBeNull();
   });

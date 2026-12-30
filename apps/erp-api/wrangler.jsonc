@@ -29,6 +29,9 @@
       "localConnectionString": "postgres://erp:erp@127.0.0.1:5432/erp_dev"
     }
   ],
+  // Requests a minute from one address to what needs no session, in each Cloudflare location. The
+  // namespaces are numbers of ours, one per environment.
+  "ratelimits": [{ "name": "ERP_PUBLIC_LIMIT", "namespace_id": "7801", "simple": { "limit": 60, "period": 60 } }],
   // Documents to send to SUNAT, two at a time: with five, its gateway starts to refuse calls
   // (docs/erp/einvoicing.md). Without a dead letter queue: Postgres has the state of each document,
   // and the scheduled run finds those whose message was lost.
@@ -66,6 +69,7 @@
       },
       "services": [{ "binding": "TICKETYA", "service": "ticketya-api-staging", "entrypoint": "ErpService" }],
       "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_STAGING_HYPERDRIVE_ID__" }],
+      "ratelimits": [{ "name": "ERP_PUBLIC_LIMIT", "namespace_id": "7802", "simple": { "limit": 60, "period": 60 } }],
       "queues": {
         "producers": [{ "binding": "ERP_SENDS", "queue": "ticketya-erp-sends-staging" }],
         "consumers": [
@@ -96,6 +100,7 @@
       },
       "services": [{ "binding": "TICKETYA", "service": "ticketya-api", "entrypoint": "ErpService" }],
       "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_PRODUCTION_HYPERDRIVE_ID__" }],
+      "ratelimits": [{ "name": "ERP_PUBLIC_LIMIT", "namespace_id": "7803", "simple": { "limit": 60, "period": 60 } }],
       "queues": {
         "producers": [{ "binding": "ERP_SENDS", "queue": "ticketya-erp-sends" }],
         "consumers": [
@@ -128,6 +133,7 @@
       },
       "services": [{ "binding": "TICKETYA", "service": "ticketya-api-pr-xxx", "entrypoint": "ErpService" }],
       "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_PREVIEW_HYPERDRIVE_ID__" }],
+      "ratelimits": [{ "name": "ERP_PUBLIC_LIMIT", "namespace_id": "7804", "simple": { "limit": 60, "period": 60 } }],
       "queues": {
         "producers": [{ "binding": "ERP_SENDS", "queue": "ticketya-erp-sends-pr-xxx" }],
         "consumers": [
