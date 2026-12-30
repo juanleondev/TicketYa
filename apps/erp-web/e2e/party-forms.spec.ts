@@ -111,7 +111,7 @@ test("the lookup never replaces what was typed, unless it is asked to", async ({
   const dialog = await openNew(page);
   await dialog.getByLabel("Razón social").fill("Como yo lo escribo");
   await dialog.getByLabel("Número", { exact: true }).fill(FOUND);
-  await expect(dialog.getByText("SUNAT lo tiene como EMPRESA DE PRUEBA 123 S.A.C.")).toBeVisible();
+  await expect(dialog.getByText("SUNAT lo tiene como «EMPRESA DE PRUEBA 123 S.A.C.»")).toBeVisible();
   await expect(dialog.getByLabel("Razón social")).toHaveValue("Como yo lo escribo");
   await expect(dialog.getByLabel("Distrito")).toHaveValue("Lima, Lima, Lima");
   await dialog.getByRole("button", { name: "Usar los datos de SUNAT" }).click();
