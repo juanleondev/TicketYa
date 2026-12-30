@@ -7,14 +7,17 @@ import { ErrorState } from "@/components/common";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, apiErrorStatus, parseResponse } from "@/lib/api";
 import { type Branch, fetchBranches, pickBranch } from "@/lib/branches";
+import { readSaved, save } from "@/lib/storage";
 
 export interface Workspace {
   session: Session;
   /** Null until the owner enters its data. */
   company: { id: string; ruc: string; legalName: string } | null;
   branches: Branch[];
-  /** The branch the user works in; null when there are none yet. */
+  /** The branch the user works in; null when there are none, or when theirs was closed. */
   branch: Branch | null;
+  /** The branch they were in, once it is no longer available: they must choose another. */
+  closedBranch: Branch | null;
   selectBranch: (id: string) => void;
 }
 
@@ -45,7 +48,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const session = useQuery({ queryKey: ["me"], queryFn: () => parseResponse(api.me.$get()) });
   const company = useQuery({ queryKey: companyQueryKey, queryFn: fetchCompany });
   const branches = useQuery({ queryKey: ["branches"], queryFn: fetchBranches });
-  const [chosenId, setChosenId] = useState<string | null>(null);
+  // Only the user changes it. A new list or another tab must not move them to another branch while
+  // they fill in a document.
+  const [chosen, setChosen] = useState<Branch | null>(null);
 
   // Only the first load can fail here: a later refresh that fails keeps what is on the screen.
   const failed = [session, company, branches].filter((query) => query.isError && query.data === undefined);
@@ -67,14 +72,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }
 
   const key = branchKey(session.data.tenantId);
+  if (!chosen && branches.data.length > 0) setChosen(pickBranch(branches.data, readSaved(key)));
+  const branch = branches.data.find(({ id }) => id === chosen?.id) ?? null;
   const workspace: Workspace = {
     session: session.data,
     company: company.data,
     branches: branches.data,
-    branch: pickBranch(branches.data, chosenId ?? localStorage.getItem(key)),
+    branch,
+    closedBranch: branch ? null : chosen,
     selectBranch: (id) => {
-      setChosenId(id);
-      localStorage.setItem(key, id);
+      setChosen(branches.data.find((candidate) => candidate.id === id) ?? null);
+      save(key, id);
     },
   };
   return <WorkspaceContext value={workspace}>{children}</WorkspaceContext>;

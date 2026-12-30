@@ -82,9 +82,9 @@ function WorkspaceBar() {
       <div className="flex min-w-0 items-center gap-2.5">
         <Building2Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         {company ? (
-          <p className="min-w-0 truncate text-sm">
-            <span className="font-medium">{company.legalName}</span>
-            <span className="ml-2 text-muted-foreground tabular-nums">RUC {company.ruc}</span>
+          <p className="flex min-w-0 gap-2 text-sm">
+            <span className="truncate font-medium">{company.legalName}</span>
+            <span className="shrink-0 text-muted-foreground tabular-nums">RUC {company.ruc}</span>
           </p>
         ) : (
           <p className="text-sm text-warning">Todavía no registras los datos de tu empresa.</p>
@@ -96,9 +96,9 @@ function WorkspaceBar() {
 }
 
 function BranchPicker() {
-  const { branches, branch, selectBranch } = useWorkspace();
-  if (!branch) return null;
-  if (branches.length === 1) {
+  const { branches, branch, closedBranch, selectBranch } = useWorkspace();
+  if (!branch && !closedBranch) return null;
+  if (branch && branches.length === 1) {
     return (
       <p className="text-sm">
         <span className="text-muted-foreground">Sucursal: </span>
@@ -107,11 +107,21 @@ function BranchPicker() {
     );
   }
   return (
-    <div className="flex items-center gap-2 text-sm">
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      {closedBranch ? (
+        <p role="alert" className="text-warning">
+          {closedBranch.name} ya no está disponible.
+        </p>
+      ) : null}
       <label htmlFor="branch" className="text-muted-foreground">
         Sucursal
       </label>
-      <NativeSelect id="branch" value={branch.id} onChange={(event) => selectBranch(event.target.value)}>
+      <NativeSelect id="branch" value={branch?.id ?? ""} onChange={(event) => selectBranch(event.target.value)}>
+        {branch ? null : (
+          <NativeSelectOption value="" disabled>
+            Elige una
+          </NativeSelectOption>
+        )}
         {branches.map(({ id, name }) => (
           <NativeSelectOption key={id} value={id}>
             {name}

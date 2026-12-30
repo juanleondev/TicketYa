@@ -42,6 +42,23 @@ test("recovers with Reintentar after a failure", async ({ page, tenant }) => {
   await expect(page.getByRole("banner")).toContainText(COMPANY.legalName);
 });
 
+test("says it when there is no internet, also on Reintentar", async ({ page, context, tenant }) => {
+  await tenant.write("POST", "/api/v1/company", COMPANY);
+  await page.route("**/api/v1/**", (route) => route.abort());
+  await page.goto("/sales");
+  const alert = page.getByRole("alert").filter({ hasText: "No hay conexión con el servidor." });
+  await expect(alert).toBeVisible();
+  await context.setOffline(true);
+  const failed = page.waitForEvent("requestfailed");
+  await alert.getByRole("button", { name: "Reintentar" }).click();
+  await failed;
+  await expect(alert).toBeVisible();
+  await page.unroute("**/api/v1/**");
+  // It loads on its own when the connection comes back.
+  await context.setOffline(false);
+  await expect(page.getByRole("banner")).toContainText(COMPANY.legalName);
+});
+
 // The endpoint arrives with task B1, so its answer is simulated here.
 test.describe("branches", () => {
   const serve = (page: import("@playwright/test").Page, names: string[]) =>
@@ -64,6 +81,30 @@ test.describe("branches", () => {
     // Another business on the same computer does not inherit it.
     const other = await page.evaluate(() => Object.keys(localStorage));
     expect(other).toEqual([`erp.branch.${tenant.id}`]);
+  });
+
+  test("only the user changes it", async ({ page, tenant }) => {
+    await tenant.signIn("sales");
+    await page.clock.install();
+    await serve(page, ["Norte"]);
+    await page.goto("/sales");
+    await expect(page.getByRole("banner")).toContainText("Sucursal: Norte");
+    // Another one is opened, listed first: the user stays where they were.
+    const refresh = async (names: string[]) => {
+      await page.unroute("**/api/v1/branches");
+      await serve(page, names);
+      // The list is refreshed when the window gets the focus back, once it is 30 seconds old.
+      await page.clock.fastForward(31_000);
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+    };
+    await refresh(["Centro", "Norte"]);
+    await expect(page.getByLabel("Sucursal")).toHaveValue("id-Norte");
+    // Theirs is closed: they choose, instead of being moved to the first one.
+    await refresh(["Centro"]);
+    await expect(page.getByRole("banner")).toContainText("Norte ya no está disponible.");
+    await expect(page.getByLabel("Sucursal")).toHaveValue("");
+    await page.getByLabel("Sucursal").selectOption("Centro");
+    await expect(page.getByRole("banner")).toContainText("Sucursal: Centro");
   });
 
   test("shows the only one without a selector", async ({ page, tenant }) => {

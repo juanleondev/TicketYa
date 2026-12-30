@@ -22,7 +22,7 @@ export async function fetchBranches(): Promise<Branch[]> {
   }
 }
 
-/** The branch to work in: the one chosen before on this computer, if it is still there. */
+/** The branch to start in: the one chosen before on this computer, if it is still there. */
 export function pickBranch(branches: readonly Branch[], savedId: string | null): Branch | null {
   return branches.find((branch) => branch.id === savedId) ?? branches[0] ?? null;
 }

@@ -48,11 +48,26 @@ export function EmptyState({
 }
 
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  return <Failure title="No se pudo cargar la información" message={apiErrorMessage(error)} onRetry={onRetry} />;
+}
+
+/** For error boundaries: a bug of ours, so nothing about the connection. */
+export function CrashState({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Failure
+      title="Esta pantalla falló"
+      message="Es un error nuestro. Inténtalo de nuevo y, si continúa, avísanos."
+      onRetry={onRetry}
+    />
+  );
+}
+
+function Failure({ title, message, onRetry }: { title: string; message: string; onRetry?: () => void }) {
   return (
     <Alert variant="destructive">
-      <AlertTitle>No se pudo cargar la información</AlertTitle>
+      <AlertTitle>{title}</AlertTitle>
       <AlertDescription>
-        <p>{apiErrorMessage(error)}</p>
+        <p>{message}</p>
         {onRetry ? (
           <Button variant="outline" size="sm" className="mt-2" onClick={onRetry}>
             Reintentar

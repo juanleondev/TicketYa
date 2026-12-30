@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev --port 3001",
+    "dev": "next dev --hostname localhost --port 3001",
     "build": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts && next build",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview --port 3001",
     "deploy:staging": "opennextjs-cloudflare build && opennextjs-cloudflare deploy --env staging",
