@@ -237,6 +237,19 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
 
+## Send to SUNAT
+
+`src/einvoicing` builds, signs and sends documents. `createProvider` chooses who is on the other side:
+
+| `ERP_ENV`                | Goes to                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------ |
+| `development`, `preview` | A fake that calls nobody. `[sunat:rejected]` in a line gets a rejection                    |
+| `staging`                | SUNAT's test service, always with its public test login. No tax value                      |
+| `production`             | The real SUNAT, only if the secret `ERP_SUNAT_PRODUCTION` is `on`; if not, nothing is sent |
+
+Set that secret by hand the day the first business goes live, and nowhere else. The rules and what is
+still not proven are in [`docs/erp/einvoicing.md`](../../docs/erp/einvoicing.md).
+
 ## Tests
 
 Both need the local Postgres. Each run creates its own database and drops it at the end.

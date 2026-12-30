@@ -1,3 +1,4 @@
+import type { Message } from "@ticketya/contracts";
 import type { Database } from "@ticketya/db";
 import type { IngestBatch } from "@ticketya/shared";
 
@@ -11,6 +12,8 @@ export interface Bindings {
   FILES: R2Bucket;
   CONFIG: KVNamespace;
   INGEST_QUEUE: Queue<IngestMessage>;
+  /** Sales and voids for the ERP. */
+  SALES_QUEUE: Queue<Message>;
   /** Workers AI, only bound in staging/production (semantic search). */
   AI?: Ai;
   /** Product embeddings (1024 dims, cosine), only bound in staging/production. */
