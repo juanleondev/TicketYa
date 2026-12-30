@@ -17,6 +17,7 @@ export const ENTITIES: Record<string, string> = {
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
+  register_sale: "Venta de caja",
   sales_document: "Comprobante de venta",
   sunat_account: "Conexión con SUNAT",
   sunat_pause: "Pausa del envío a SUNAT",
@@ -34,6 +35,9 @@ const VERBS: Record<string, string> = {
   sent: "Envió a SUNAT",
   retried: "Reintentó el envío",
   resumed: "Reanudó",
+  received: "Recibió",
+  settled: "Descontó el stock",
+  voided: "Anuló",
 };
 
 const FIELDS: Record<string, string> = {
@@ -113,6 +117,14 @@ const FIELDS: Record<string, string> = {
   unaffected: "Inafecto",
   igv: "IGV",
   total: "Total",
+  storeName: "Tienda de TicketYa",
+  discount: "Descuento",
+  pricesIncludeIgv: "Precios con IGV",
+  requestedDocument: "Comprobante pedido",
+  waitingReason: "Motivo de la espera",
+  voidedAt: "Fecha de la anulación",
+  voidReason: "Motivo de la anulación",
+  voidedBy: "Anulado por",
   movesStock: "Mueve stock",
   status: "Estado",
   solUser: "Usuario SOL",

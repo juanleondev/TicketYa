@@ -1,0 +1,49 @@
+import { ContractError, parseMessage } from "@ticketya/contracts";
+import { openDb } from "../lib/db";
+import { describeError } from "../lib/errors";
+import { isSaleMessage, receiveSaleMessage } from "../services/register-sales";
+import type { Bindings } from "../types";
+
+/** Each environment adds its own suffix. */
+export const isSalesQueue = (queue: string) => queue.startsWith("ticketya-sales");
+
+/** Between one try and the next. After the last one, TicketYa gets it back in its dead-letter queue. */
+const RETRY_SECONDS = 60;
+
+/**
+ * Sales and voids of TicketYa. Each one is saved in its own transaction and only then confirmed. TicketYa
+ * keeps sending what was not confirmed, so nothing is lost here: not one that cannot be saved, nor one of a
+ * type or version that this code does not know yet.
+ */
+export async function handleSales(batch: MessageBatch<unknown>, env: Bindings): Promise<void> {
+  const { db, close } = openDb(env);
+  const saved = new Map<string, { ids: string[]; messages: Message<unknown>[] }>();
+  try {
+    for (const message of batch.messages) {
+      try {
+        const sale = parseMessage(message.body);
+        if (!isSaleMessage(sale)) throw new ContractError("unknown_type", `Nobody reads "${sale.type}" here`, sale.id);
+        await receiveSaleMessage(db, sale);
+        const { ids, messages } = saved.get(sale.tenantId) ?? { ids: [], messages: [] };
+        saved.set(sale.tenantId, { ids: [...ids, sale.id], messages: [...messages, message] });
+      } catch (error) {
+        // The message of a `ContractError` has no values, which could be personal data.
+        const known = error instanceof ContractError ? `${error.messageId} ${error.message}` : describeError(error);
+        console.error(`A sale of TicketYa could not be saved: ${known}`);
+        message.retry({ delaySeconds: RETRY_SECONDS });
+      }
+    }
+  } finally {
+    await close();
+  }
+  for (const [tenantId, { ids, messages }] of saved) {
+    try {
+      await env.TICKETYA.confirmMessages(env.ERP_SERVICE_SECRET ?? "", tenantId, ids);
+      for (const message of messages) message.ack();
+    } catch (error) {
+      // They are saved. The next time they do nothing here but get confirmed.
+      console.error(`TicketYa did not take the confirmation of ${ids.length} messages`, error);
+      for (const message of messages) message.retry({ delaySeconds: RETRY_SECONDS });
+    }
+  }
+}

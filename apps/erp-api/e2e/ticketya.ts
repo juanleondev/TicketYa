@@ -47,7 +47,7 @@ const TICKETYA_DB = "00000000-0000-0000-0000-000000000000";
  * explorer of its own `wrangler dev`. Any other process that writes to the file, as
  * `wrangler d1 execute` does, makes the running Worker fail with SQLITE_BUSY from time to time.
  */
-export async function ticketyaSql(config: FullConfig, sql: string): Promise<void> {
+export async function ticketyaSql(config: FullConfig, sql: string): Promise<unknown[][]> {
   const url = `${config.metadata.ticketyaUrl}/cdn-cgi/local/explorer/api/d1/database/${TICKETYA_DB}/raw`;
   const response = await fetch(url, {
     method: "POST",
@@ -56,6 +56,7 @@ export async function ticketyaSql(config: FullConfig, sql: string): Promise<void
   });
   const text = await response.text();
   if (!response.ok || JSON.parse(text).success !== true) throw new Error(`${response.status}: ${text}`);
+  return JSON.parse(text).result?.[0]?.results?.rows ?? [];
 }
 
 interface Fixtures {
@@ -118,9 +119,9 @@ export const test = base.extend<Fixtures>({
   },
 });
 
-export function setErp(config: FullConfig, tenantId: string, enabled: boolean): Promise<void> {
+export async function setErp(config: FullConfig, tenantId: string, enabled: boolean): Promise<void> {
   const value = enabled ? "unixepoch() * 1000" : "NULL";
-  return ticketyaSql(config, `UPDATE tenant_settings SET erp_enabled_at = ${value} WHERE tenant_id = '${tenantId}'`);
+  await ticketyaSql(config, `UPDATE tenant_settings SET erp_enabled_at = ${value} WHERE tenant_id = '${tenantId}'`);
 }
 
 /** The owner signed in to the ERP, with the company registered. */

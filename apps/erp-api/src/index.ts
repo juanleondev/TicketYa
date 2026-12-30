@@ -3,7 +3,9 @@ import { openDb } from "./lib/db";
 import { describeError } from "./lib/errors";
 import { createRateSource } from "./lib/rate-source";
 import { enqueueSends, type SendJob } from "./lib/send-queue";
+import { handleSales, isSalesQueue } from "./queues/sales";
 import { loadExchangeRate } from "./services/exchange-rates";
+import { settleWaitingSales } from "./services/register-sales";
 import { checkStock } from "./services/stock-reads";
 import { dispatchDocument, findOverdue } from "./services/sunat-sending";
 import type { Bindings } from "./types";
@@ -31,6 +33,7 @@ export default {
       const jobs = [
         loadExchangeRate(db, createRateSource(env)),
         findOverdue(db).then((overdue) => enqueueSends(env, overdue)),
+        settleWaitingSales(db),
       ];
       // Once a day, in the run of 12:00 in Lima.
       if (new Date(scheduledTime).getUTCHours() === 17) jobs.push(checkStock(db));
@@ -42,22 +45,27 @@ export default {
       await close();
     }
   },
-  /** One document per message. Postgres knows its state: a message only says to look at it. */
   async queue(batch, env) {
-    const { db, close } = openDb(env);
-    try {
-      for (const message of batch.messages) {
-        try {
-          const at = await dispatchDocument(db, env, message.body, { redelivered: message.attempts > 1 });
-          if (at) await enqueueSends(env, [message.body], at);
-          message.ack();
-        } catch (error) {
-          console.error(`Document ${message.body.documentId} could not be sent: ${describeError(error)}`);
-          message.retry({ delaySeconds: 60 });
-        }
-      }
-    } finally {
-      await close();
-    }
+    if (isSalesQueue(batch.queue)) await handleSales(batch, env);
+    else await handleSends(batch as MessageBatch<SendJob>, env);
   },
-} satisfies ExportedHandler<Bindings, SendJob>;
+} satisfies ExportedHandler<Bindings, unknown>;
+
+/** One document per message. Postgres knows its state: a message only says to look at it. */
+async function handleSends(batch: MessageBatch<SendJob>, env: Bindings): Promise<void> {
+  const { db, close } = openDb(env);
+  try {
+    for (const message of batch.messages) {
+      try {
+        const at = await dispatchDocument(db, env, message.body, { redelivered: message.attempts > 1 });
+        if (at) await enqueueSends(env, [message.body], at);
+        message.ack();
+      } catch (error) {
+        console.error(`Document ${message.body.documentId} could not be sent: ${describeError(error)}`);
+        message.retry({ delaySeconds: 60 });
+      }
+    }
+  } finally {
+    await close();
+  }
+}

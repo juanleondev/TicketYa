@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ErpService as ErpServiceContract } from "@ticketya/contracts";
 import { createDb } from "@ticketya/db";
 import { sha256Hex, timingSafeEqualHex } from "../lib/hash";
+import { confirmDelivery } from "../services/erp-delivery";
 import { endErpSession, findErpIdentity, listErpMembers, redeemErpCode } from "../services/erp-sessions";
 import { listStores } from "../services/stores";
 import type { Bindings } from "../types";
@@ -30,6 +31,10 @@ export class ErpService extends WorkerEntrypoint<Bindings> implements ErpService
   async listStores(secret: string, tenantId: string) {
     const stores = await listStores(await this.#db(secret), tenantId);
     return stores.map(({ id, name, active }) => ({ id, name, active }));
+  }
+
+  async confirmMessages(secret: string, tenantId: string, messageIds: string[]) {
+    await confirmDelivery(await this.#db(secret), tenantId, messageIds);
   }
 
   /** The database, only for a caller with the shared secret. */

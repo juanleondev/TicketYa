@@ -273,6 +273,23 @@ or a boleta: stock, number, document and lines in one transaction.
   `ZZ`, `HUR` or `DAY` is a service (`isServiceUnit`) and moves no stock either.
 - A branch with documents that are not resolved cannot be deactivated.
 
+### Register sales
+
+`src/queues/sales.ts` reads the queue of TicketYa's sales and voids, and `src/services/register-sales.ts` is the only code that
+writes them: `register_sale` has one row per sale note, with its lines in `register_sale_item`.
+
+| `status`        | Means                                                                         |
+| --------------- | ----------------------------------------------------------------------------- |
+| `waiting`       | Saved, but its goods did not leave the stock. `waiting_reason` says why       |
+| `to_invoice`    | Its goods left the stock of `branch_id`. It has no document                   |
+| `voided`        | Void in TicketYa, with its goods back                                         |
+| `awaiting_sale` | Its void came first. When the sale comes, it is `voided` without moving stock |
+
+- The first writer of a sale adds its row and everyone else locks it, so a sale and its void can come at once and in any order.
+- A line that moves no stock has a `problem`: `free_text`, `other_catalog` or `unknown_product`. The others move anyway.
+- The whole message, with the customer and the payments, is in the ledger `ticketya_message`.
+- Nothing that changed since the sale stops it: stock below zero, a deleted product or a closed branch.
+
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
 
@@ -333,7 +350,7 @@ API on 8797 and a Worker made for the tests (`e2e/sunat`) on 8796; all must be f
 
 ## Scheduled work
 
-`scheduled` in `src/index.ts` loads the exchange rate, sends the documents that were left behind and, at 12:00 in Lima, checks the stock. `wrangler dev` does not
+`scheduled` in `src/index.ts` loads the exchange rate, sends the documents that were left behind, takes the stock of the register sales that waited for a branch and, at 12:00 in Lima, checks the stock. `wrangler dev` does not
 run it by itself: `curl localhost:8788/cdn-cgi/local/scheduled`. Add `?time=<milliseconds>`, at 17:00 UTC of
 any day, to also check the stock.
 
@@ -352,7 +369,7 @@ Replace `__ERP_STAGING_HYPERDRIVE_ID__` and `__ERP_PRODUCTION_HYPERDRIVE_ID__` i
 with the ids it prints (they are not secret). Caching must stay disabled: with it, stock and
 numbering could be read up to a minute late. The connection string is stored only in Hyperdrive.
 
-The deploy creates the queue `ticketya-erp-sends` (or `-staging`) if it is missing.
+The deploy creates the queues `ticketya-erp-sends`, `ticketya-sales` and `ticketya-sales-dlq` (with `-staging`) if they are missing.
 
 Both environments also need the `ERP_SERVICE_SECRET` of their TicketYa API (see
 [the main README](../../README.md#enable-the-erp-for-a-business)), and that API deployed first.

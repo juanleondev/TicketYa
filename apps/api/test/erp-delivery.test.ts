@@ -5,7 +5,7 @@ import { createDb } from "@ticketya/db";
 import { newId, type SaleNoteInput } from "@ticketya/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { deliverSales } from "../src/services/erp-delivery";
+import { confirmDelivery, deliverSales } from "../src/services/erp-delivery";
 import { ERP_PROVIDER } from "../src/services/erp-messages";
 import { pushSaleNotes, voidSaleNote } from "../src/services/sale-notes";
 import { createFakeQueue } from "./fakes";
@@ -21,6 +21,7 @@ interface Row {
   id: string;
   type: string;
   published_at: number | null;
+  confirmed_at: number | null;
   delivery_hold: string | null;
   delivery_attempts: number;
   next_delivery_at: number | null;
@@ -356,6 +357,27 @@ describe("delivery", () => {
     await passTime();
     await deliver();
     expect(sent).toHaveLength(6);
+  });
+
+  it("stops with the confirmation of the ERP, which only counts for its own business", async () => {
+    const { tenantId, sell, deliver, sent, events, passTime } = await setup();
+    const notes = [await sell(), await sell(), await sell()] as const;
+    await deliver();
+    const ids = sent.slice(0, 2).map((message) => message.id);
+    await confirmDelivery(db, "another-tenant", ids);
+    await passTime();
+    await deliver();
+    expect(sent).toHaveLength(6);
+
+    // More than fit in one statement of D1.
+    await confirmDelivery(db, tenantId, [...Array.from({ length: 120 }, newId), ...ids]);
+    const confirmed = (await Promise.all(notes.map(events))).map(([event]) => event.confirmed_at);
+    expect(confirmed.filter((value) => value !== null)).toHaveLength(2);
+    await confirmDelivery(db, tenantId, ids);
+    expect((await Promise.all(notes.map(events))).map(([event]) => event.confirmed_at)).toEqual(confirmed);
+    await passTime();
+    await deliver();
+    expect(sent).toHaveLength(7);
   });
 });
 

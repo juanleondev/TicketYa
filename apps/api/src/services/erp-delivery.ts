@@ -152,6 +152,23 @@ async function markFailed(db: Database, tenantId: string, ids: string[], error: 
     .where(and(filterOnly(domainEvent.tenantId, tenantId), inArray(domainEvent.id, ids)));
 }
 
+/** The ERP has them: they are not sent again. The first confirmation of each one stays. */
+export async function confirmDelivery(db: Database, tenantId: string, ids: string[]): Promise<void> {
+  // D1 accepts 100 parameters per statement.
+  for (let start = 0; start < ids.length; start += 50) {
+    await db
+      .update(domainEvent)
+      .set({ confirmedAt: new Date(), deliveryError: null })
+      .where(
+        and(
+          filterOnly(domainEvent.tenantId, tenantId),
+          inArray(domainEvent.id, ids.slice(start, start + 50)),
+          isNull(domainEvent.confirmedAt),
+        ),
+      );
+  }
+}
+
 function splitBySize(messages: Message[]): Message[][] {
   const batches: Message[][] = [];
   let size = 0;

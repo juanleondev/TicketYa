@@ -1,0 +1,169 @@
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  unique,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { branch } from "./branch";
+import { amount, id, instant, quantity, timestamps, unitPrice } from "./columns";
+import { product } from "./product";
+import { tenantId } from "./tenant";
+
+/** Every message of TicketYa about a sale, as it came, each one once. A ledger. */
+export const ticketyaMessage = pgTable(
+  "ticketya_message",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    /** Its own id, the same every time it is sent again. */
+    messageId: uuid("message_id").notNull(),
+    type: text("type").notNull(),
+    version: integer("version").notNull(),
+    saleNoteId: uuid("sale_note_id").notNull(),
+    /** When it happened in TicketYa. */
+    occurredAt: instant("occurred_at").notNull(),
+    /** `data` of the message. */
+    data: jsonb("data").notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("ticketya_message_message_idx").on(t.tenantId, t.messageId),
+    index("ticketya_message_sale_idx").on(t.tenantId, t.saleNoteId, t.type),
+  ],
+);
+
+/**
+ * - `awaiting_sale`: its void came first.
+ * - `waiting`: nothing was done with it yet; `waiting_reason` says why.
+ * - `to_invoice`: its goods left the stock. It has no document.
+ * - `voided`: void in TicketYa, with its goods back.
+ */
+export const REGISTER_SALE_STATUSES = ["awaiting_sale", "waiting", "to_invoice", "voided"] as const;
+export type RegisterSaleStatus = (typeof REGISTER_SALE_STATUSES)[number];
+/** `no_branch`: no branch is linked to its store. */
+export const REGISTER_SALE_WAITING_REASONS = ["no_branch"] as const;
+
+/** A sale of a TicketYa register, one row per sale note. Written only by `apps/erp-api/src/services/register-sales.ts`. */
+export const registerSale = pgTable(
+  "register_sale",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    /** `sale_note.id` in TicketYa. It is also the `source_id` of its stock movements. */
+    saleNoteId: uuid("sale_note_id").notNull(),
+    /** Number of the sale note, not of a SUNAT document. */
+    series: text("series").notNull(),
+    number: integer("number").notNull(),
+    storeId: text("store_id").notNull(),
+    storeName: text("store_name").notNull(),
+    /** The one its goods left from. Null until its store is linked to one. */
+    branchId: uuid("branch_id"),
+    status: text("status", { enum: REGISTER_SALE_STATUSES }).notNull(),
+    waitingReason: text("waiting_reason", { enum: REGISTER_SALE_WAITING_REASONS }),
+    /** Clock of the register. These four are null until the sale itself arrives. */
+    soldAt: instant("sold_at"),
+    /** What the customer paid, in soles. */
+    total: amount("total"),
+    /** On the whole sale, on top of those of its lines. */
+    discount: amount("discount"),
+    /** Whether its prices have IGV. */
+    pricesIncludeIgv: boolean("prices_include_igv"),
+    /** Null when the customer took only the sale note. */
+    requestedDocument: text("requested_document", { enum: ["boleta", "factura"] }),
+    voidedAt: instant("voided_at"),
+    voidReason: text("void_reason"),
+    /** Name of who voided it in TicketYa. */
+    voidedBy: text("voided_by"),
+    ...timestamps,
+  },
+  (t) => [
+    unique("register_sale_tenant_id_key").on(t.tenantId, t.id),
+    uniqueIndex("register_sale_note_idx").on(t.tenantId, t.saleNoteId),
+    index("register_sale_status_idx").on(t.tenantId, t.status, t.soldAt),
+    index("register_sale_waiting_idx").on(t.tenantId, t.storeId).where(sql`${t.status} = 'waiting'`),
+    foreignKey({
+      name: "register_sale_branch_fk",
+      columns: [t.tenantId, t.branchId],
+      foreignColumns: [branch.tenantId, branch.id],
+    }).onDelete("restrict"),
+    check("register_sale_status_check", sql`${t.status} in ('awaiting_sale', 'waiting', 'to_invoice', 'voided')`),
+    check(
+      "register_sale_waiting_check",
+      sql`(${t.status} = 'waiting') = (${t.waitingReason} is not null) and (${t.waitingReason} is null or ${t.waitingReason} = 'no_branch')`,
+    ),
+    check(
+      "register_sale_arrived_check",
+      sql`num_nulls(${t.soldAt}, ${t.total}, ${t.discount}, ${t.pricesIncludeIgv}) = case ${t.status} when 'awaiting_sale' then 4 else 0 end`,
+    ),
+    check(
+      "register_sale_void_check",
+      sql`num_nulls(${t.voidedAt}, ${t.voidReason}) = case when ${t.status} in ('awaiting_sale', 'voided') then 0 else 2 end`,
+    ),
+    check("register_sale_branch_check", sql`${t.status} <> 'to_invoice' or ${t.branchId} is not null`),
+    check(
+      "register_sale_document_check",
+      sql`${t.requestedDocument} is null or ${t.requestedDocument} in ('boleta', 'factura')`,
+    ),
+  ],
+);
+
+/** Lines of a register sale, a ledger. */
+export const registerSaleItem = pgTable(
+  "register_sale_item",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    registerSaleId: uuid("register_sale_id").notNull(),
+    /** `sale_note_item.id` in TicketYa. It is also the `source_line` of its stock movement. */
+    itemId: uuid("item_id").notNull(),
+    position: integer("position").notNull(),
+    /** Null when the line moves no stock, and `problem` says why. */
+    productId: uuid("product_id"),
+    /**
+     * - `free_text`: typed by the seller.
+     * - `other_catalog`: a product of a catalog that is not the ERP's.
+     * - `unknown_product`: an ERP product that this business does not have.
+     */
+    problem: text("problem", { enum: ["free_text", "other_catalog", "unknown_product"] }),
+    description: text("description").notNull(),
+    quantity: quantity("quantity").notNull(),
+    unitPrice: unitPrice("unit_price").notNull(),
+    /** Of the whole line. */
+    discount: amount("discount").notNull(),
+    total: amount("total").notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    unique("register_sale_item_tenant_id_key").on(t.tenantId, t.id),
+    uniqueIndex("register_sale_item_item_idx").on(t.tenantId, t.registerSaleId, t.itemId),
+    uniqueIndex("register_sale_item_position_idx").on(t.tenantId, t.registerSaleId, t.position),
+    index("register_sale_item_problem_idx").on(t.tenantId, t.registerSaleId).where(sql`${t.problem} is not null`),
+    foreignKey({
+      name: "register_sale_item_sale_fk",
+      columns: [t.tenantId, t.registerSaleId],
+      foreignColumns: [registerSale.tenantId, registerSale.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "register_sale_item_product_fk",
+      columns: [t.tenantId, t.productId],
+      foreignColumns: [product.tenantId, product.id],
+    }).onDelete("restrict"),
+    check(
+      "register_sale_item_problem_check",
+      sql`(${t.productId} is null) = (${t.problem} is not null)
+        and (${t.problem} is null or ${t.problem} in ('free_text', 'other_catalog', 'unknown_product'))`,
+    ),
+    check(
+      "register_sale_item_amount_check",
+      sql`${t.position} > 0 and ${t.quantity} > 0 and least(${t.unitPrice}, ${t.discount}, ${t.total}) >= 0`,
+    ),
+  ],
+);
