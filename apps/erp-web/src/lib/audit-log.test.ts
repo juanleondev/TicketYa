@@ -37,3 +37,18 @@ test("says what was deleted or is back, though the row stays the same", () => {
     { field: "Vigente desde", before: "—", after: "2027-01-01" },
   ]);
 });
+
+test("names branches and states, and shows the ones it does not know as they come", () => {
+  const row = { branchId: "b1", type: "boleta", status: "pending", paymentCondition: "credit" };
+  const after = { ...row, branchId: "b2", status: "new" };
+  expect(describeChanges({ action: "x.updated", before: row, after, branches: { b1: "Norte" } })).toEqual([
+    { field: "Sucursal", before: "Norte", after: "b2" },
+    { field: "Estado", before: "Por enviar a SUNAT", after: "new" },
+  ]);
+  expect(changes(null, row).map((change) => change.after)).toEqual([
+    "b1",
+    "Boleta",
+    "Por enviar a SUNAT",
+    "Al crédito",
+  ]);
+});

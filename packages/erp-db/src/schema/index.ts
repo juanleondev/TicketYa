@@ -10,6 +10,7 @@ export * from "./igv-rate";
 export * from "./party";
 export * from "./product";
 export * from "./product-catalogs";
+export * from "./receivable";
 export * from "./sales-document";
 export * from "./stock";
 export * from "./user-access";

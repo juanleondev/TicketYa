@@ -16,6 +16,7 @@ export const ENTITIES: Record<string, string> = {
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
+  receivable: "Cuenta por cobrar",
   sales_document: "Comprobante de venta",
   unit: "Unidad",
 };
@@ -104,6 +105,38 @@ const FIELDS: Record<string, string> = {
   total: "Total",
   movesStock: "Mueve stock",
   status: "Estado",
+  branchId: "Sucursal",
+  paymentCondition: "Forma de pago",
+  document: "Comprobante",
+  amount: "Importe",
+  paid: "Pagado",
+  dueDate: "Vence",
+};
+
+/** Spanish names of the values of a field. */
+const VALUES: Record<string, Record<string, string>> = {
+  type: {
+    factura: "Factura",
+    boleta: "Boleta",
+    factura_credit_note: "Nota de crédito de factura",
+    boleta_credit_note: "Nota de crédito de boleta",
+    despatch_guide: "Guía de remisión",
+  },
+  paymentCondition: { cash: "Al contado", credit: "Al crédito" },
+  status: {
+    pending: "Por enviar a SUNAT",
+    sending: "Enviando a SUNAT",
+    processing: "En proceso en SUNAT",
+    unknown: "Sin respuesta de SUNAT",
+    needs_fix: "Por corregir",
+    conflict: "En conflicto con SUNAT",
+    accepted: "Aceptado",
+    rejected: "Rechazado",
+    expired: "Fuera de plazo",
+    cancelled: "Cancelado",
+    superseded: "Reemplazado",
+    voided: "Anulado",
+  },
 };
 
 const HIDDEN = new Set(AUDIT_HIDDEN_FIELDS);
@@ -130,21 +163,29 @@ function text(value: unknown): string {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
-/** The fields that changed, in the order of the row. */
+/** The fields that changed, in the order of the row. `branches`: their names by id. */
 export function describeChanges({
   action,
   before,
   after,
+  branches = {},
 }: {
   action: string;
   before: unknown;
   after: unknown;
+  branches?: Record<string, string>;
 }): Change[] {
+  const names: typeof VALUES = { ...VALUES, branchId: branches };
+  const show = (field: string, value: unknown) => (typeof value === "string" && names[field]?.[value]) || text(value);
   // Rows are only marked as deleted, so both sides are the same row: say what was deleted, or is back.
   const old = isRow(before) && !action.endsWith(".restored") ? before : {};
   const current = isRow(after) && !action.endsWith(".deleted") ? after : {};
   return [...new Set([...Object.keys(old), ...Object.keys(current)])]
     .filter((field) => !HIDDEN.has(field))
-    .map((field) => ({ field: FIELDS[field] ?? field, before: text(old[field]), after: text(current[field]) }))
+    .map((field) => ({
+      field: FIELDS[field] ?? field,
+      before: show(field, old[field]),
+      after: show(field, current[field]),
+    }))
     .filter((change) => change.before !== change.after);
 }

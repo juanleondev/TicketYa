@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import type { AuditLogResponse } from "@ticketya/erp-api/schemas/audit-log";
 import { formatLimaDateTime, toLimaExcelSerial } from "@ticketya/shared";
 import { useCallback, useMemo } from "react";
@@ -20,12 +21,14 @@ import { describeAction, describeChanges, ENTITIES } from "@/lib/audit-log";
 import type { Column, ListQuery } from "@/lib/list";
 
 type Entry = AuditLogResponse["entries"][number];
+/** Names by id. */
+type Branches = Record<string, string> | undefined;
 
 /** A deletion without data, like the logo's file. Any other: saved again with the same data. */
 const noChanges = ({ action }: Entry) => (action.endsWith(".deleted") ? "Se eliminó" : "Sin cambios");
 
-const summary = (entry: Entry) =>
-  describeChanges(entry)
+const summary = (entry: Entry, branches: Branches) =>
+  describeChanges({ ...entry, branches })
     .map(({ field, before, after }) => {
       if (entry.action.endsWith(".deleted")) return `${field}: ${before}`;
       if (entry.before === null || entry.action.endsWith(".restored")) return `${field}: ${after}`;
@@ -42,6 +45,14 @@ export function AuditLogList() {
     },
     [api],
   );
+  // Also the closed ones. While it loads, or if it fails, their ids are shown.
+  const { data: branches } = useQuery({
+    queryKey: ["branches", "all"],
+    queryFn: async () => {
+      const rows = (await parseResponse(api.branches.$get({ query: { includeInactive: "true" } }))).branches;
+      return Object.fromEntries(rows.map(({ id, name }) => [id, name]));
+    },
+  });
   const columns = useMemo((): Column<Entry>[] => {
     const user = ({ userId }: Entry) => (userId === null ? "Sistema" : userId === session.user.id ? "Tú" : userId);
     return [
@@ -61,14 +72,14 @@ export function AuditLogList() {
       },
       {
         header: "Cambios",
-        cell: (entry) => <span className="block truncate">{summary(entry)}</span>,
-        excel: summary,
+        cell: (entry) => <span className="block truncate">{summary(entry, branches)}</span>,
+        excel: (entry) => summary(entry, branches),
         width: 60,
         className: "w-full max-w-0 min-w-56",
       },
-      { header: "Detalle", cell: (entry) => <ChangesDialog entry={entry} user={user(entry)} /> },
+      { header: "Detalle", cell: (entry) => <ChangesDialog entry={entry} user={user(entry)} branches={branches} /> },
     ];
-  }, [session.user.id]);
+  }, [session.user.id, branches]);
 
   return (
     <DataList
@@ -85,9 +96,9 @@ export function AuditLogList() {
   );
 }
 
-function ChangesDialog({ entry, user }: { entry: Entry; user: string }) {
+function ChangesDialog({ entry, user, branches }: { entry: Entry; user: string; branches: Branches }) {
   const title = describeAction(entry.action, entry.entity);
-  const changes = describeChanges(entry);
+  const changes = describeChanges({ ...entry, branches });
   return (
     <Dialog>
       <DialogTrigger render={<Button variant="outline" size="sm" />}>Ver</DialogTrigger>
