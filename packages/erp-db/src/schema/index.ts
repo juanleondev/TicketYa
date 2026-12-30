@@ -15,6 +15,7 @@ export * from "./purchase";
 export * from "./receivable";
 export * from "./sales-document";
 export * from "./stock";
+export * from "./stock-adjustment";
 export * from "./stock-transfer";
 export * from "./sunat-account";
 export * from "./sunat-sending";
