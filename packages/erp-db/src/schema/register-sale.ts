@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
   foreignKey,
@@ -169,6 +170,41 @@ export const registerSale = pgTable(
       "register_sale_document_check",
       sql`${t.requestedDocument} is null or ${t.requestedDocument} in ('boleta', 'factura')`,
     ),
+  ],
+);
+
+/**
+ * What TicketYa has to know about a sale: that its document, or the sale, changed. One row per sale, for the last
+ * change, because the message has the whole state. Triggers write it (`erp_report_register_sale`), whoever makes the
+ * change; `apps/erp-api/src/services/register-sale-reports.ts` sends it and saves what TicketYa has.
+ */
+export const registerSaleReport = pgTable(
+  "register_sale_report",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    registerSaleId: uuid("register_sale_id").notNull(),
+    /** When it changed, in ms, or one more than the last: it grows also after restoring an old copy of this database. */
+    revision: bigint("revision", { mode: "number" }).notNull(),
+    /** The last one that TicketYa has. */
+    confirmedRevision: bigint("confirmed_revision", { mode: "number" }).notNull().default(0),
+    /** Not before. Only counts while the last revision is not confirmed. */
+    nextTryAt: instant("next_try_at").notNull().defaultNow(),
+    /** Times in a row that it failed: each one waits longer. */
+    tries: integer("tries").notNull().default(0),
+    ...timestamps,
+  },
+  (t) => [
+    unique("register_sale_report_tenant_id_key").on(t.tenantId, t.id),
+    uniqueIndex("register_sale_report_sale_idx").on(t.tenantId, t.registerSaleId),
+    index("register_sale_report_due_idx")
+      .on(t.tenantId, t.nextTryAt)
+      .where(sql`${t.confirmedRevision} < ${t.revision}`),
+    foreignKey({
+      name: "register_sale_report_sale_fk",
+      columns: [t.tenantId, t.registerSaleId],
+      foreignColumns: [registerSale.tenantId, registerSale.id],
+    }).onDelete("restrict"),
   ],
 );
 

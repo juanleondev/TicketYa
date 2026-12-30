@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/amounts";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
+import { canIssueGuides, hasGoods } from "@/lib/despatch-guides";
 import { documentNumber, isInvalid, isMoving, paymentStatus } from "@/lib/document-status";
 import { DOC_TYPES } from "@/lib/parties";
 import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
@@ -97,6 +98,18 @@ function Detail({ document }: { document: SalesDocument }) {
                 className={cn(buttonVariants({ variant: "outline", size: "lg", className: "h-11 lg:h-9" }))}
               >
                 Nota de crédito
+              </Link>
+            ) : null}
+            {isSale(document) &&
+            !isInvalid(document.status) &&
+            !hasOpenVoid(document) &&
+            hasGoods(document) &&
+            canIssueGuides(session.roles) ? (
+              <Link
+                href={`/sales/${document.id}/guide`}
+                className={cn(buttonVariants({ variant: "outline", size: "lg", className: "h-11 lg:h-9" }))}
+              >
+                Emitir guía
               </Link>
             ) : null}
             <PrintDocument document={document} />

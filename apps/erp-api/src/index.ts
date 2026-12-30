@@ -6,6 +6,7 @@ import { enqueueSends, type SendJob } from "./lib/send-queue";
 import { handleSales, isSalesQueue } from "./queues/sales";
 import { loadExchangeRate } from "./services/exchange-rates";
 import { issueRequestedDocuments } from "./services/register-sale-documents";
+import { reportAllSales, reportSales } from "./services/register-sale-reports";
 import { settleWaitingSales } from "./services/register-sales";
 import { checkStock } from "./services/stock-reads";
 import { recordAlerts } from "./services/sunat-alerts";
@@ -45,7 +46,10 @@ export default {
       // Once a day, in the run of 12:00 in Lima.
       if (new Date(scheduledTime).getUTCHours() === 17) jobs.push(checkStock(db));
       // One that fails does not stop the others. The first error marks the run as failed.
-      const failed = (await Promise.allSettled(jobs)).filter((result) => result.status === "rejected");
+      const results = await Promise.allSettled(jobs);
+      // Last, with what the others changed.
+      results.push(...(await Promise.allSettled([reportAllSales(db, env)])));
+      const failed = results.filter((result) => result.status === "rejected");
       for (const { reason } of failed.slice(1)) console.error(reason);
       if (failed[0]) throw failed[0].reason;
     } finally {
@@ -71,6 +75,9 @@ async function handleSends(batch: MessageBatch<SendJob>, env: Bindings): Promise
         console.error(`${JSON.stringify(message.body)} could not be sent: ${describeError(error)}`);
         message.retry({ delaySeconds: 60 });
       }
+    }
+    for (const tenantId of new Set(batch.messages.map(({ body }) => body.tenantId))) {
+      await reportSales(db, env, tenantId);
     }
   } finally {
     await close();

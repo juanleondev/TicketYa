@@ -14,7 +14,7 @@ import { useWorkspace } from "@/components/shell/workspace";
 import { buttonVariants } from "@/components/ui/button";
 import { parseResponse } from "@/lib/api";
 import { excelDate, formatDate } from "@/lib/dates";
-import { TRANSPORT_PATH } from "@/lib/despatch-guides";
+import { canIssueGuides, NEW_GUIDE_PATH, TRANSPORT_PATH } from "@/lib/despatch-guides";
 import { DOCUMENT_STATUSES, documentNumber } from "@/lib/document-status";
 import { describeGuideReason } from "@/lib/guides";
 import type { Column, ListQuery } from "@/lib/list";
@@ -99,7 +99,7 @@ const columnsOf = (branches: Readonly<Record<string, string>> | null): Column<De
 };
 
 export function GuideList() {
-  const { api, branches, branch, branchFilter, allBranches } = useWorkspace();
+  const { api, session, branches, branch, branchFilter, allBranches } = useWorkspace();
   const notice = useBranchNotice("Todavía no hay guías", "Aquí verás las guías que salen de ella.");
   const queryClient = useQueryClient();
   // With the closed ones, whose guides are still here.
@@ -133,9 +133,16 @@ export function GuideList() {
         title="Guías"
         description="Guías de remisión de los productos que salen de tus sucursales."
         actions={
-          <Link href={TRANSPORT_PATH} className={cn(buttonVariants({ variant: "outline", size: "lg" }))}>
-            Transporte
-          </Link>
+          <>
+            <Link href={TRANSPORT_PATH} className={cn(buttonVariants({ variant: "outline", size: "lg" }))}>
+              Transporte
+            </Link>
+            {canIssueGuides(session.roles) ? (
+              <Link href={NEW_GUIDE_PATH} className={cn(buttonVariants({ size: "lg" }))}>
+                Emitir guía
+              </Link>
+            ) : null}
+          </>
         }
       />
       {notice ?? (

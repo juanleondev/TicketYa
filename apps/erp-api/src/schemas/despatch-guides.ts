@@ -178,6 +178,23 @@ export type DespatchGuide = z.infer<typeof despatchGuideSchema>;
 export const despatchGuideResponseSchema = z.object({ guide: despatchGuideSchema });
 export type DespatchGuideResponse = z.infer<typeof despatchGuideResponseSchema>;
 
+export const closeGuideRequestSchema = z.strictObject({
+  /**
+   * `voided`: SUNAT accepted it, and somebody voided it in SUNAT's portal before the goods left. `cancelled`: those
+   * goods do not travel. `superseded`: they do, with another guide. `expired`: its day to be sent is over. `accepted`,
+   * only for a `conflict`: what SUNAT has is this guide.
+   */
+  as: z.enum(["voided", "cancelled", "superseded", "expired", "accepted"]),
+  reason: z.string().trim().min(1).max(500),
+  /** Whoever closes it looked its number up in SUNAT's portal. */
+  checkedInSunat: z.boolean().default(false),
+  /** Of a guide that took goods out of the stock. Never assumed: somebody may have counted them since. */
+  goods: z.enum(["never_left", "returned"]).optional(),
+  /** When they were back on the shelf, if it was not now. */
+  returnedAt: isoDateTimeSchema.optional(),
+});
+export type CloseGuideRequest = z.output<typeof closeGuideRequestSchema>;
+
 export const issueDespatchGuideResponseSchema = despatchGuideResponseSchema.extend({
   /** Products that went below zero, to warn. */
   shortages: z.array(z.object({ productId: z.uuid(), warehouseId: z.uuid(), balance: z.string() })),
@@ -231,3 +248,25 @@ export const despatchGuideSummarySchema = despatchGuideSchema.pick({
 export type DespatchGuideSummary = z.infer<typeof despatchGuideSummarySchema>;
 export const despatchGuidesResponseSchema = pageInfoSchema.extend({ guides: z.array(despatchGuideSummarySchema) });
 export type DespatchGuidesResponse = z.infer<typeof despatchGuidesResponseSchema>;
+
+/** What is left to send of each product of a factura or a boleta, without its other guides and credit notes. */
+export const toSendResponseSchema = z.object({
+  lines: z.array(
+    z.object({
+      productId: z.uuid(),
+      code: z.string().nullable(),
+      description: z.string(),
+      unitName: z.string(),
+      /** The most that a guide may take. */
+      quantity: z.string(),
+      /**
+       * What is left for sure. Less than `quantity` when some was sent and some credited: nobody says whether what
+       * came back had been sent.
+       */
+      certain: z.string(),
+    }),
+  ),
+  /** What it sold without a product: nothing says how much of it was sent. */
+  otherGoods: z.array(z.string()),
+});
+export type ToSendResponse = z.infer<typeof toSendResponseSchema>;
