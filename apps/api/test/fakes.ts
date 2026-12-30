@@ -4,7 +4,7 @@ import type { IngestMessage } from "../src/types";
 const DIMENSIONS = 1024;
 
 /** Words the fake model treats as meaning the same thing, like a real embedding would. */
-const SAME_MEANING: Record<string, string> = { tap: "faucet", spigot: "faucet" };
+const SAME_MEANING: Record<string, string> = { tap: "faucet", spigot: "faucet", couch: "sofa" };
 
 function hashToken(token: string): number {
   let hash = 2166136261;

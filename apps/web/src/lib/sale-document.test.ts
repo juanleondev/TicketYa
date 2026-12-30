@@ -3,7 +3,16 @@ import { describe, expect, it } from "vitest";
 import { documentNotice, documentNumber } from "./sale-document";
 
 const accepted: SaleDocument = {
-  ...{ type: "boleta", series: "B001", number: 12, state: "accepted", reason: null, void: null, creditNotes: [] },
+  ...{
+    type: "boleta",
+    series: "B001",
+    number: 12,
+    state: "accepted",
+    reason: null,
+    void: null,
+    voidReason: null,
+    creditNotes: [],
+  },
 };
 
 describe("the document of a sale", () => {
@@ -27,6 +36,11 @@ describe("the document of a sale", () => {
       "voided with something to fix",
       { state: "in_review", reason: "Falta el nombre.", void: "pending" },
       "La nota está anulada. Falta terminar de anular su boleta en el ERP.",
+    ],
+    [
+      "stuck being voided",
+      { void: "pending", voidReason: "SUNAT no aceptó la nota de crédito." },
+      "La boleta B001-00000012 sigue vigente en SUNAT hasta que termine su anulación en el ERP. SUNAT no aceptó la nota de crédito.",
     ],
     ["its void was refused", { void: "rejected", reason: "SUNAT no aceptó." }, "SUNAT no aceptó."],
     [
