@@ -1,0 +1,38 @@
+{
+  "name": "@ticketya/erp-db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./decimal": "./src/decimal.ts",
+    "./schema": "./src/schema/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "db:up": "docker compose up --detach --wait",
+    "db:down": "docker compose stop",
+    "db:generate": "drizzle-kit generate",
+    "db:custom": "drizzle-kit generate --custom",
+    "db:migrate:local": "tsx scripts/migrate.ts local",
+    "db:migrate:staging": "tsx scripts/migrate.ts staging",
+    "db:migrate:production": "tsx scripts/migrate.ts production",
+    "db:seed": "tsx scripts/seed.ts"
+  },
+  "dependencies": {
+    "big.js": "^7.0.1",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1",
+    "uuidv7": "^1.2.1"
+  },
+  "devDependencies": {
+    "@ticketya/config": "workspace:*",
+    "@types/big.js": "^7.0.0",
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.18"
+  }
+}
