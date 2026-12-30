@@ -9,11 +9,18 @@ const REQUEST_TIMEOUT_MS = 6000;
 /** A DNI is also the start of a RUC: the seller may still be typing. */
 const TYPING_MS = 400;
 const MAX_KNOWN = 200;
+/** Then it is asked again: someone may have added or renamed the customer in the ERP. */
+const FRESH_MS = 10 * 60_000;
 
 type Lookup = "idle" | "searching" | "not_found";
 
-/** What was already asked since the page opened; null when nobody has that number. Never stored: it is personal data. */
-const known = new Map<string, string | null>();
+/** What this register already asked; a null name when nobody has that number. Never stored: it is personal data. */
+const known = new Map<string, { name: string | null; at: number }>();
+
+/** When another register, perhaps of another business, takes this page. */
+export function forgetNames(): void {
+  known.clear();
+}
 
 function toRequest({ docType, docNumber }: CartCustomer): PosCustomerNameRequest | null {
   const parsed = posCustomerNameRequestSchema.safeParse({ docType, docNumber: docNumber.trim() });
@@ -28,8 +35,10 @@ const keyOf = (customer: CartCustomer) => {
 export function rememberName(customer: CartCustomer, name: string | null): void {
   const key = keyOf(customer);
   if (!key) return;
-  if (known.size >= MAX_KNOWN) known.clear();
-  known.set(key, name);
+  known.delete(key);
+  const [oldest] = known.keys();
+  if (oldest && known.size >= MAX_KNOWN) known.delete(oldest);
+  known.set(key, { name, at: Date.now() });
 }
 
 /** With another number, a name that came with the previous one is of someone else. One typed by hand stays. */
@@ -37,7 +46,7 @@ export function changeCustomer(previous: CartCustomer, next: CartCustomer): Cart
   const isSame = previous.docType === next.docType && previous.docNumber.trim() === next.docNumber.trim();
   if (isSame || next.name === "" || next.name !== previous.name) return next;
   const key = keyOf(previous);
-  return key && known.get(key) === previous.name ? { ...next, name: "" } : next;
+  return key && known.get(key)?.name === previous.name ? { ...next, name: "" } : next;
 }
 
 async function askName(request: PosCustomerNameRequest, signal: AbortSignal) {
@@ -85,21 +94,23 @@ export function useCustomerName(
 
   useEffect(() => {
     if (answered.current !== key) answered.current = null;
-    if (!key || !isEmpty || answered.current === key) return;
-    const name = known.get(key);
-    if (name !== undefined) return settle(name);
+    // Also a name that was already there when these fields opened.
+    if (!isEmpty) answered.current = key;
+    if (!key || answered.current === key) return;
+    const before = known.get(key);
+    if (before && Date.now() - before.at < FRESH_MS) return settle(before.name);
     if (!online) return;
     const controller = new AbortController();
     const typing = setTimeout(() => start(controller.signal), TYPING_MS);
-    const limit = setTimeout(() => {
-      controller.abort();
-      setLookup(null);
-    }, TYPING_MS + REQUEST_TIMEOUT_MS);
-    return () => {
+    const stop = () => {
       clearTimeout(typing);
       clearTimeout(limit);
       controller.abort();
+      // Only a search: that nobody has the number stays in sight.
+      setLookup((current) => (current?.state === "searching" ? null : current));
     };
+    const limit = setTimeout(stop, TYPING_MS + REQUEST_TIMEOUT_MS);
+    return stop;
   }, [key, isEmpty, online]);
 
   return key && isEmpty && lookup?.key === key ? lookup.state : "idle";

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { CartCustomer } from "./cart";
-import { changeCustomer, rememberName } from "./customer-name";
+import { changeCustomer, forgetNames, rememberName } from "./customer-name";
 
 const customer = (docNumber: string, name = "", docType: CartCustomer["docType"] = "dni"): CartCustomer => ({
   docType,
@@ -21,4 +21,18 @@ it("drops a found name when the number changes, and keeps one typed by hand", ()
   for (const number of ["45678913", "45678914"]) {
     expect(changeCustomer(customer(number, "Ana"), customer("4567891", "Ana")).name).toBe("Ana");
   }
+});
+
+it("knows the names of the last numbers, until another register takes the page", () => {
+  const found = customer("45678912", "ANA RUIZ");
+  const isKnown = () => changeCustomer(found, customer("4567891", "ANA RUIZ")).name === "";
+  rememberName(found, "ANA RUIZ");
+  for (let number = 0; number < 199; number++) rememberName(customer(String(10_000_000 + number)), "OTRA PERSONA");
+  expect(isKnown()).toBe(true);
+  rememberName(customer("20000000"), "OTRA PERSONA");
+  expect(isKnown()).toBe(false);
+  rememberName(found, "ANA RUIZ");
+  expect(isKnown()).toBe(true);
+  forgetNames();
+  expect(isKnown()).toBe(false);
 });

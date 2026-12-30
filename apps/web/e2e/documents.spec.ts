@@ -191,6 +191,9 @@ test("a RUC or DNI fills in the name when there is connection, and never gets in
   await expect(name).toHaveValue("");
   await expect(payment.getByText("No encontramos este número.")).toBeVisible();
   expect(asked).toEqual(["45678912", "45678404"]);
+  // It stays longer than the longest wait for an answer.
+  await page.waitForTimeout(7000);
+  await expect(payment.getByText("No encontramos este número.")).toBeVisible();
 
   answer = { status: "found", name: "EMPRESA DE PRUEBA 097 S.A.C." };
   await payment.getByText("Factura", { exact: true }).click();
@@ -219,9 +222,26 @@ test("a RUC or DNI fills in the name when there is connection, and never gets in
   const customer = page.getByRole("dialog", { name: "Cliente" });
   await customer.getByLabel("Número").fill("45678915");
   await expect.poll(() => asked.length).toBe(4);
-  await customer.getByLabel("Nombre o razón social").fill("Luis Soto");
+  const customerName = customer.getByLabel("Nombre o razón social");
+  await expect(customerName).toHaveAttribute("placeholder", "Buscando el nombre…");
+  await context.setOffline(true);
+  await expect(customerName).not.toHaveAttribute("placeholder", /./);
+  await context.setOffline(false);
+  await expect.poll(() => asked.length).toBe(5);
+  await customerName.fill("Luis Soto");
   await customer.getByRole("button", { name: "Guardar" }).click();
   await expect(page.getByText("Luis Soto")).toBeVisible();
+
+  // A name found before can be emptied after opening the fields again.
+  await page.getByRole("button", { name: /Luis Soto/ }).click();
+  await customerName.fill("");
+  await customer.getByLabel("Número").fill("45678912");
+  await expect(customerName).toHaveValue("PERSONA DE PRUEBA 912");
+  await customer.getByRole("button", { name: "Guardar" }).click();
+  await page.getByRole("button", { name: /PERSONA DE PRUEBA 912/ }).click();
+  await customerName.fill("");
+  await page.waitForTimeout(800);
+  await expect(customerName).toHaveValue("");
 });
 
 const PAPER = {
