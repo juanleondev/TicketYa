@@ -38,9 +38,10 @@ async function setup(page: Page, seller: string) {
   await activateThisDevice(page);
   await unlockPos(page, seller);
   /** `given`: what the ERP would save as given to the customer. */
-  const erp = { answer: { status: "pending" } as object, asked: 0, given: 0, delay: 0 };
+  const erp = { answer: { status: "pending" } as object, asked: 0, given: 0, delay: 0, sellerId: "" };
   await page.route("**/api/v1/pos/sale-notes/*/document/print", async (route) => {
     erp.asked++;
+    erp.sellerId = route.request().postDataJSON().sellerId;
     const { type, series, number } = DOCUMENT;
     const check = erp.answer === READY && route.request().postDataJSON().onlyCheck;
     const json = check ? { status: "available", type, series, number } : erp.answer;
@@ -205,6 +206,71 @@ test("when the browser does not open the print dialog, nothing counts as printed
   await expect(panel(page)).toContainText("Enviada a la impresora.");
   expect(await printCalls(page)).toBe(1);
   expect(erp.given).toBe(1);
+});
+
+test("a tap prints whatever the search has, and says who gives it", async ({ page }) => {
+  const erp = await setup(page, "Alba Seller");
+  await sellWithBoleta(page);
+  const search = page.getByRole("searchbox", { name: "Buscar producto" });
+  await search.fill("Paint bru");
+  const seller = erp.sellerId;
+  erp.answer = READY;
+  await expect(panel(page)).toContainText("Imprímela cuando quieras.");
+  await panel(page).getByRole("button", { name: "Imprimir boleta" }).click();
+  await expect.poll(() => printCalls(page)).toBe(1);
+  await expect(panel(page)).toContainText("Enviada a la impresora.");
+  await expect(search).toHaveValue("Paint bru");
+  await search.fill("");
+
+  // Late, and printed from the history instead: Vender stops offering it.
+  erp.answer = { status: "unavailable" };
+  await sellWithBoleta(page);
+  await expect(panel(page, 2)).toContainText("Podrás imprimir la boleta después", { timeout: 25_000 });
+  erp.answer = READY;
+  const nav = page.getByRole("navigation", { name: "Caja" });
+  await nav.getByRole("link", { name: "Historial" }).click();
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "NV01-00000002" })
+    .getByRole("button", { name: "Imprimir boleta" })
+    .click();
+  await expect.poll(() => printCalls(page)).toBe(3);
+  await nav.getByRole("link", { name: "Vender" }).click();
+  await expect(search).toBeVisible();
+  await expect(panel(page, 2)).toHaveCount(0);
+
+  // Another seller takes over and gives the one that waits.
+  erp.answer = { status: "pending" };
+  await sellWithBoleta(page);
+  await search.fill("Paint bru");
+  erp.answer = READY;
+  await expect(panel(page, 3)).toContainText("Imprímela cuando quieras.");
+  const created = await page.evaluate(async () => {
+    const body = JSON.stringify({ name: "Beto Seller", pin: "2580" });
+    const headers = { "content-type": "application/json" };
+    return (await fetch("/api/v1/admin/sellers", { method: "POST", headers, body })).status;
+  });
+  expect(created).toBe(201);
+  await page.getByRole("button", { name: /Sincronizar/ }).click();
+  await page.getByRole("button", { name: "Cambiar vendedor" }).click();
+  await page.getByRole("button", { name: /Beto Seller/ }).click({ timeout: 60_000 });
+  await unlockPos(page, "Beto Seller");
+  await panel(page, 3).getByRole("button", { name: "Imprimir boleta" }).click();
+  await expect.poll(() => printCalls(page)).toBe(4);
+  expect(erp.sellerId).not.toBe(seller);
+});
+
+test("a panel closed before asking for the paper gives nothing", async ({ page }) => {
+  const erp = await setup(page, "Uma Seller");
+  await sellWithBoleta(page);
+  await page.getByRole("searchbox", { name: "Buscar producto" }).fill("x");
+  erp.answer = READY;
+  await expect(panel(page)).toContainText("Imprímela cuando quieras.");
+  await panel(page).getByRole("button", { name: "Cerrar" }).click();
+  await expect(panel(page)).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "Buscar producto" }).fill("");
+  await page.waitForTimeout(1500);
+  expect(erp.given).toBe(0);
 });
 
 test("when the network is there but the server does not answer, the note is printed", async ({ page }) => {

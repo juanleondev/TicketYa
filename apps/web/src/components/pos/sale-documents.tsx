@@ -57,8 +57,9 @@ const hasPaper = (entry: SaleDocument) =>
 export function isTyping(): boolean {
   const field = document.activeElement;
   const typed = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field.value : "";
-  return typed !== "" || document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
+  return typed !== "" || hasDialog();
 }
+const hasDialog = () => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
 
 /**
  * The boletas and facturas of the last sales, from the sale until they are printed. It stays when the seller goes to
@@ -66,7 +67,7 @@ export function isTyping(): boolean {
  * sale note is printed. In the middle of the next sale nothing is printed by itself: it waits for a tap.
  */
 export function SaleDocumentsProvider({ children }: { children: ReactNode }) {
-  const { cart } = usePosSession();
+  const { cart, seller } = usePosSession();
   const printDocument = usePrintDocument();
   const printSaleNote = usePrintNote();
   const [documents, setDocuments] = useState<SaleDocument[]>([]);
@@ -74,8 +75,8 @@ export function SaleDocumentsProvider({ children }: { children: ReactNode }) {
   const waits = useRef(new Map<string, AbortController>());
   const busy = useRef(false);
   const isPrinting = useIsPrinting();
-  const latest = useRef({ cart, printDocument, printSaleNote, isPrinting });
-  latest.current = { cart, printDocument, printSaleNote, isPrinting };
+  const latest = useRef({ cart, seller, printDocument, printSaleNote, isPrinting });
+  latest.current = { cart, seller, printDocument, printSaleNote, isPrinting };
 
   useEffect(() => {
     const all = waits.current;
@@ -99,6 +100,12 @@ export function SaleDocumentsProvider({ children }: { children: ReactNode }) {
     () => !busy.current && latest.current.cart.items.length === 0 && !isTyping() && !latest.current.isPrinting(),
     [],
   );
+  /** Whoever is at the register now, who may not be the one who sold. */
+  const whoGives = useCallback((sellerId: string) => latest.current.seller?.id ?? sellerId, []);
+  const stop = useCallback((id: string) => {
+    waits.current.get(id)?.abort();
+    waits.current.delete(id);
+  }, []);
   /** Only what opened the print dialog counts as printed. */
   const printNow = useCallback(
     ({ note }: SaleDocument, document: PrintableDocument | null) => {
@@ -119,16 +126,19 @@ export function SaleDocumentsProvider({ children }: { children: ReactNode }) {
       const start = find(id);
       if (!start) return;
       const { note, sellerId } = start;
-      waits.current.get(id)?.abort();
+      stop(id);
       const controller = new AbortController();
       waits.current.set(id, controller);
       const { signal } = controller;
       replace({ note, sellerId, notePrinted: start.notePrinted, step: "waiting" });
       // It counts as given once it is asked for, so not while it could not be printed at once.
-      const ask = () => askDocument(id, sellerId, { signal, onlyCheck: !isFree() });
+      const ask = (timeoutMs?: number) =>
+        askDocument(id, whoGives(sellerId), { signal, onlyCheck: !isFree(), timeoutMs });
       let answer = await waitForDocument(ask, signal);
       // An answer at once finds the payment dialog still closing.
       if (!isFree()) await new Promise((resolve) => setTimeout(resolve, DIALOG_CLOSE_MS));
+      // They closed it: asking again would count as given.
+      if (signal.aborted) return;
       if (answer?.status === "available" && isFree()) {
         const again = await ask();
         if (again.status === "ready" || again.status === "refused") answer = again;
@@ -151,7 +161,7 @@ export function SaleDocumentsProvider({ children }: { children: ReactNode }) {
         if (!next.notePrinted) printNow(next, null);
       } else if (next.document) printNow(next, next.document);
     },
-    [find, isFree, printNow, replace],
+    [find, isFree, printNow, replace, stop, whoGives],
   );
 
   const print = useCallback(
@@ -163,22 +173,30 @@ export function SaleDocumentsProvider({ children }: { children: ReactNode }) {
         return;
       }
       replace({ ...entry, asking: true });
-      const answer = await askDocument(id, entry.sellerId);
+      // They tapped it, so what the search already had does not matter: only if they go on typing or scanning.
+      let typed = false;
+      const onKey = () => {
+        typed = true;
+      };
+      window.addEventListener("keydown", onKey, true);
+      const answer = await askDocument(id, whoGives(entry.sellerId));
+      window.removeEventListener("keydown", onKey, true);
+      const now = find(id);
       // They closed it meanwhile.
-      if (find(id)?.step !== "ready") return;
+      if (now?.step !== "ready") return;
       if (answer.status === "refused") {
-        const { note, sellerId, notePrinted } = entry;
+        const { note, sellerId, notePrinted } = now;
         replace({ note, sellerId, notePrinted, step: "refused", reason: answer.reason });
       } else if (answer.status === "ready") {
-        const next = { ...entry, document: answer.document };
+        const next = { ...now, document: answer.document, asking: false };
         replace(next);
-        if (!isTyping()) printNow(next, answer.document);
+        if (!typed && !hasDialog()) printNow(next, answer.document);
       } else {
-        replace(entry);
+        replace({ ...now, asking: false });
         toast.error("No se pudo imprimir. Revisa la conexión e inténtalo de nuevo.");
       }
     },
-    [find, printNow, replace],
+    [find, printNow, replace, whoGives],
   );
 
   const value = useMemo<SaleDocuments>(
@@ -190,6 +208,7 @@ export function SaleDocumentsProvider({ children }: { children: ReactNode }) {
         void wait(note.id);
       },
       offer(note, sellerId, document) {
+        stop(note.id);
         const others = current.current.filter((entry) => entry.note.id !== note.id);
         const entry = { note, sellerId, notePrinted: true, step: "ready", printed: false } as const;
         save([{ ...entry, issued: document, document }, ...others]);
@@ -202,15 +221,14 @@ export function SaleDocumentsProvider({ children }: { children: ReactNode }) {
         if (entry) printNow(entry, null);
       },
       close(id) {
-        waits.current.get(id)?.abort();
-        waits.current.delete(id);
+        stop(id);
         save(current.current.filter(({ note }) => note.id !== id));
       },
       setBusy(next) {
         busy.current = next;
       },
     }),
-    [documents, find, print, printNow, save, wait],
+    [documents, find, print, printNow, save, stop, wait],
   );
   return <SaleDocumentsContext value={value}>{children}</SaleDocumentsContext>;
 }

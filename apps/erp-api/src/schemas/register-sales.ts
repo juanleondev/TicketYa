@@ -128,3 +128,76 @@ export const invoiceRegisterSaleRequestSchema = z.strictObject({
   customerId: uuid.nullable().optional(),
 });
 export type InvoiceRegisterSaleRequest = z.infer<typeof invoiceRegisterSaleRequestSchema>;
+
+/** What differs between a sale of TicketYa and the one of the ERP. A sale can have several. */
+export const REGISTER_SALE_DIFFERENCES = [
+  /** The ERP does not have it. */
+  "not_arrived",
+  /** Only the ERP has it. */
+  "not_in_registers",
+  /** Void in TicketYa, and not in the ERP. */
+  "voided_in_registers",
+  /** Void in the ERP, and not in TicketYa. */
+  "voided_in_erp",
+  /** The customer asked for a document, and it has none that is valid. */
+  "no_document",
+  /** Its total, or the one of its document, is another. */
+  "other_total",
+] as const;
+export type RegisterSaleDifferenceKind = (typeof REGISTER_SALE_DIFFERENCES)[number];
+export const MAX_DIFFERENCE_DAYS = 31;
+
+export const registerSaleDifferencesQuerySchema = z
+  .object({
+    branchId: uuid.optional(),
+    /** Days of the sale, both included. Without them, the last 7; without `to`, until today. */
+    from: daySchema.optional(),
+    to: daySchema.optional(),
+  })
+  .refine(({ from, to }) => !from || !to || from <= to, { path: ["to"] });
+export type RegisterSaleDifferencesQuery = z.infer<typeof registerSaleDifferencesQuerySchema>;
+
+export const registerSaleDifferenceSchema = z.object({
+  kind: z.enum(REGISTER_SALE_DIFFERENCES),
+  saleNoteId: z.string(),
+  /** Null when the ERP does not have it. */
+  registerSaleId: z.uuid().nullable(),
+  series: z.string(),
+  number: z.number().int(),
+  store: z.object({ id: z.string(), name: z.string() }),
+  branchId: z.uuid().nullable(),
+  soldAt: isoDateTimeSchema.nullable(),
+  /** In soles. Null when that side does not have it. */
+  registerTotal: z.string().nullable(),
+  erpTotal: z.string().nullable(),
+  /** Of a sale or a void that did not arrive: where it is. `confirmed`: the ERP had it once, and does not have it now. */
+  delivery: z.enum(["pending", "review", "confirmed"]).nullable(),
+  /** What is known about why there is no document. */
+  problem: z.string().nullable(),
+  document: registerSaleSummarySchema.shape.document.unwrap().extend({ total: z.string() }).nullable(),
+});
+export type RegisterSaleDifference = z.infer<typeof registerSaleDifferenceSchema>;
+
+const side = z.object({ sales: z.number().int(), total: z.string() });
+export const registerSaleDaySchema = z.object({
+  day: z.string(),
+  /** Without the void ones. */
+  registers: side,
+  erp: side,
+  /** Sales with some difference. */
+  differences: z.number().int(),
+  /** Sales that only one side counts because they, or their void, are still on their way. */
+  inProgress: z.number().int(),
+});
+export type RegisterSaleDay = z.infer<typeof registerSaleDaySchema>;
+export const registerSaleDifferencesResponseSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  /** Newest first, only those with sales. */
+  days: z.array(registerSaleDaySchema),
+  /** Newest first. */
+  differences: z.array(registerSaleDifferenceSchema),
+  /** With a branch chosen, for who reads them all: sales with differences whose store has no branch, not in the rest. */
+  withoutBranch: z.number().int(),
+});
+export type RegisterSaleDifferencesResponse = z.infer<typeof registerSaleDifferencesResponseSchema>;
