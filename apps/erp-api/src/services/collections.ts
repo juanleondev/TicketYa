@@ -22,6 +22,12 @@ type Reader = Pick<Database, "select">;
 const NOT_FOUND = "No encontramos este cobro.";
 const DOCUMENT_NOT_FOUND = "Comprobante no encontrado.";
 
+/** For the audit log, which people read and search: who paid and what. */
+const namesOf = ({ customer, documents }: Collection) => ({
+  customer: customer.name,
+  documents: documents.map(({ series, number, amount }) => `${series}-${number}: ${amount}`).join(", "),
+});
+
 /** Locks the customer, whose debt changes: always before the debts. Also one that is no longer a customer. */
 async function holdDebtor({ tx, tenantId }: Write, id: string) {
   const [row] = await tx
@@ -45,7 +51,7 @@ async function lockDebts({ tx, tenantId }: Write, documentIds: string[]) {
       id: salesDocument.id,
       series: salesDocument.series,
       number: salesDocument.number,
-      issueDate: salesDocument.issueDate,
+      soldAt: salesDocument.soldAt,
     })
     .from(salesDocument)
     .where(and(eq(salesDocument.tenantId, tenantId), inArray(salesDocument.id, documentIds)));
@@ -54,7 +60,7 @@ async function lockDebts({ tx, tenantId }: Write, documentIds: string[]) {
     debts.map((debt) => {
       const document = byId.get(debt.documentId);
       if (!document) throw new Error("A debt has no document");
-      return [debt.documentId, { debt, issueDate: document.issueDate, name: `${document.series}-${document.number}` }];
+      return [debt.documentId, { debt, soldAt: document.soldAt, name: `${document.series}-${document.number}` }];
     }),
   );
 }
@@ -80,13 +86,14 @@ export async function recordCollection(w: Write, input: RecordCollectionRequest)
     return { ...found, amount: toAmount(amount) };
   });
   const { branchId, currency } = (paying[0] as (typeof paying)[number]).debt;
-  for (const { debt, name, issueDate, amount } of paying) {
+  for (const { debt, name, soldAt, amount } of paying) {
     if (debt.customerId !== customerId) fail(409, `${name} no es de "${customer.name}".`);
     if (debt.branchId !== branchId)
       fail(409, "Los comprobantes son de sucursales distintas: registra un cobro por cada una.");
     if (debt.currency !== currency)
       fail(409, "Hay comprobantes en soles y en dólares: registra un cobro por cada moneda.");
-    if (receivedDate < issueDate) fail(409, `${name} se emitió después de la fecha del cobro.`);
+    // Not the day it was issued: a register without internet issues days after the sale.
+    if (receivedDate < toLimaDateString(soldAt)) fail(409, `La venta de ${name} es posterior a la fecha del cobro.`);
     const balance = balanceOf(debt);
     if (decimal(balance).eq("0")) fail(409, `${name} ya está pagado.`);
     if (decimal(amount).gt(decimal(balance))) {
@@ -113,10 +120,10 @@ export async function recordCollection(w: Write, input: RecordCollectionRequest)
       paidAt: receivedDate === today ? now : new Date(`${receivedDate}T12:00:00-05:00`),
     })),
   );
-  const documents = paying.map(({ name, amount }) => `${name}: ${amount}`).join(", ");
-  const after = { ...row, customer: customer.name, documents };
+  const saved = await getCollection(tx, tenantId, branches, row.id);
+  const after = { ...row, ...namesOf(saved) };
   await audit({ action: "collection.registered", entity: "collection", entityId: row.id, after });
-  return { collection: await getCollection(tx, tenantId, branches, row.id) };
+  return { collection: saved };
 }
 
 /** Undoes its payments with opposite ones, so that the documents owe again. Nothing is erased. */
@@ -167,8 +174,16 @@ export async function voidCollection(w: Write, id: string, { reason }: VoidReque
     .set({ voidedAt, voidedBy: userId, voidReason: reason })
     .where(and(eq(collection.tenantId, tenantId), eq(collection.id, id)))
     .returning();
-  await audit({ action: "collection.voided", entity: "collection", entityId: id, before, after });
-  return { collection: await getCollection(tx, tenantId, branches, id) };
+  const saved = await getCollection(tx, tenantId, branches, id);
+  await audit({
+    action: "collection.voided",
+    entity: "collection",
+    entityId: id,
+    before,
+    // They did not change, but without them nobody could tell which one was voided.
+    after: { ...after, ...namesOf(saved) },
+  });
+  return { collection: saved };
 }
 
 const ofCustomer = and(eq(party.tenantId, collection.tenantId), eq(party.id, collection.customerId));

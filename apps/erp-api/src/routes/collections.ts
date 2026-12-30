@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { inSnapshot } from "../lib/transaction";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
@@ -29,8 +30,9 @@ export const collectionRoutes = new Hono<AppEnv>()
     return c.json(body);
   })
   .get("/:id", canRead, idParam, async (c) => {
+    const { id } = c.req.valid("param");
     const body: CollectionResponse = {
-      collection: await getCollection(c.get("db"), c.get("tenantId"), c.get("branches"), c.req.valid("param").id),
+      collection: await inSnapshot(c.get("db"), (tx) => getCollection(tx, c.get("tenantId"), c.get("branches"), id)),
     };
     return c.json(body);
   })

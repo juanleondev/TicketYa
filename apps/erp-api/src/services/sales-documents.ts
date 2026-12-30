@@ -7,7 +7,7 @@ import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/reques
 import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import { splitIgv, withoutIgv } from "../lib/igv";
-import { lockRow } from "../lib/transaction";
+import { inSnapshot, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
 import type {
@@ -468,8 +468,8 @@ export async function readSalesDocument(
   return { ...found, lines, instalments, payments };
 }
 
-export const getSalesDocument = async (...args: Parameters<typeof readSalesDocument>) =>
-  toResponse(await readSalesDocument(...args));
+export const getSalesDocument = async (db: Database, tenantId: string, branches: BranchAccess, id: string) =>
+  toResponse(await inSnapshot(db, (tx) => readSalesDocument(tx, tenantId, branches, id)));
 
 /** The newest first. */
 export async function listSalesDocuments(

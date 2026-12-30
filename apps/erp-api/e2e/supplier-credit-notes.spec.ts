@@ -449,3 +449,14 @@ test("access: session, role, branch and tenant", async ({ newClient, newBranchCl
   expect(await statuses(stranger.owner, theirs)).toEqual([404, 404, 200]);
   expect((await (await stranger.owner.get(DEBTS)).json()).total).toBe(0);
 });
+
+test("the kardex names the purchase and its credit note", async ({ newClient }) => {
+  const { owner, buy, nail } = await setUp(newClient);
+  const bought = await buy({ series: "F009", number: "77" });
+  await returned(owner, bought, ["1"], { series: null, number: "NC-5" });
+  const { movements } = await (await owner.get(`/api/v1/stock/movements?productId=${nail.id}`)).json();
+  expect(movements.map(({ source }: { source: { document: object } }) => source.document)).toEqual([
+    { type: "supplier_credit_note", series: null, number: "NC-5" },
+    { type: "purchase", series: "F009", number: "77" },
+  ]);
+});

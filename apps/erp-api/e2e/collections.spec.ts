@@ -170,6 +170,13 @@ test("voiding makes the documents owe again and keeps everything", async ({ newC
   expect(await paymentOf(second)).toMatchObject({ paid: "0.00", balance: "100.00", payments: [] });
   expect(await errorOf(await cancel(wrong.id))).toEqual([409, "Este cobro ya está anulado."]);
   expect(await audited(owner, wrong.id, "collection")).toEqual(["collection.voided", "collection.registered"]);
+  // Which one it was, by the customer and its documents.
+  const { entries } = await (await owner.get(`/api/v1/audit-log?entity=collection&entityId=${wrong.id}`)).json();
+  const names = { customer: "Constructora Prueba S.A.", documents: "F001-1: 95.00, F001-2: 30.00" };
+  expect(entries.map((entry: { after: object }) => entry.after)).toEqual([
+    expect.objectContaining(names),
+    expect.objectContaining(names),
+  ]);
 
   // It can be typed again, and voided at once only one time.
   const right = await received(owner, pay([[first, "95"]]));
@@ -226,7 +233,7 @@ test("documents of someone else, of another branch, or that do not exist", async
   ]);
   expect(await refused(pay([[mine, "1"]], { receivedDate: daysAgo(1) }))).toEqual([
     409,
-    "F001-1 se emitió después de la fecha del cobro.",
+    "La venta de F001-1 es posterior a la fecha del cobro.",
   ]);
   expect((await list()).total).toBe(0);
 });
