@@ -210,6 +210,9 @@ importers:
       '@ticketya/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@ticketya/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@types/node':
         specifier: ^22.20.7
         version: 22.20.7
