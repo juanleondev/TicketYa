@@ -383,8 +383,8 @@ with an empty database and the job logs a warning. Exporting makes the staging
 database unavailable for a few seconds.
 
 Each push redeploys the stack and applies the branch's migrations, keeping the
-preview's data. If they fail, for example because the branch renumbered one it
-had already applied, the database starts again from staging. The workflow
+preview's data. If the branch renamed or removed a migration the preview already
+had, the database starts again from staging. The workflow
 comments the URL on the PR. Closing the PR deletes the Workers, the database and
 the queue. The R2 bucket `ticketya-preview-files` and the KV namespace
 `ticketya-preview-config` are shared by all previews. Previews have no Workers

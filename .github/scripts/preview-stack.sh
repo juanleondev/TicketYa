@@ -90,10 +90,28 @@ seed_from_staging() {
   return "$status"
 }
 
+# First column of a query on the preview database, one value per line.
+query() { wrangler d1 execute DB --remote --env preview --json --command "$1" | jq -r '.[0].results[] | [.[]][0]'; }
+
+# Says why the existing preview database cannot be used, or nothing when it can. A migration that
+# fails is not a reason: staging would fail too, so the job must.
+stale() {
+  local names users name
+  names=$(tables preview) || return 1
+  users=0
+  if grep -qx user <<<"$names"; then users=$(query "SELECT count(*) FROM user") || return 1; fi
+  # No one can sign in: the first deploy never finished, or its copy of staging failed.
+  [ "$users" -gt 0 ] || { echo "It has no users."; return; }
+  names=$(query "SELECT name FROM d1_migrations") || return 1
+  while read -r name; do
+    [ -f "$root/packages/db/migrations/$name" ] || { echo "It has the migration $name, which this branch renamed or removed."; return; }
+  done <<<"$names"
+}
+
 new_database() { wrangler d1 create "$database" --update-config=false; }
 
 up() {
-  local is_new=false
+  local is_new=false reason
   if [ -z "$(d1_id)" ]; then
     new_database
     is_new=true
@@ -103,16 +121,17 @@ up() {
   wrangler r2 bucket info "$bucket" >/dev/null 2>&1 || wrangler r2 bucket create "$bucket"
 
   configure
-  if ! migrate; then
-    $is_new && return 1
-    # Usually the branch renumbered or edited a migration this preview already had.
-    echo "::warning::The migrations do not fit this preview's database. Starting again from a copy of staging; what was entered in this preview is lost."
-    wrangler d1 delete "$database" --skip-confirmation
-    new_database
-    is_new=true
-    configure
-    migrate
+  if ! $is_new; then
+    reason=$(stale)
+    if [ -n "$reason" ]; then
+      echo "::warning::This preview starts again from a copy of staging. $reason"
+      wrangler d1 delete "$database" --skip-confirmation
+      new_database
+      is_new=true
+      configure
+    fi
   fi
+  migrate
   # Pushes keep the preview's data; only a new database gets the staging copy. If the copy
   # fails (for example, the branch drops a column staging still has), start empty instead.
   if $is_new && ! seed_from_staging; then
