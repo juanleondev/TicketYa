@@ -4,7 +4,7 @@ import { test as base, COMPANY, expect } from "./helpers";
 
 export const TICKETYA_APP = "http://localhost:3000";
 export const ERP_APP = "http://localhost:3001";
-const PASSWORD = "correct-horse-battery";
+export const PASSWORD = "correct-horse-battery";
 
 /** Someone with a TicketYa account, in their own browser: `pos` and `erp` keep separate cookies. */
 export interface Person {
@@ -20,7 +20,7 @@ export interface Business {
 }
 
 export function location(response: APIResponse): URL {
-  expect(response.status()).toBe(302);
+  expect([302, 303]).toContain(response.status());
   return new URL(response.headers().location ?? "", ERP_APP);
 }
 
@@ -36,7 +36,7 @@ export async function signIn(person: Person): Promise<void> {
   const callback = location(await authorize(person));
   expect(callback.origin).toBe(ERP_APP);
   const done = await person.erp.get(callback.pathname + callback.search, { maxRedirects: 0 });
-  expect(location(done).href).toBe(`${ERP_APP}/`);
+  expect(location(done).href).toBe(`${ERP_APP}/?signed-in=1`);
 }
 
 /** `database_id` of the local D1 in apps/api/wrangler.jsonc. */

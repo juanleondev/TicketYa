@@ -11,7 +11,7 @@ export const stockQuerySchema = productListQuerySchema.omit({ includeInactive: t
   /** Only what is there. Any branch: everyone may know where there is stock. */
   branchId: uuid.optional(),
   warehouseId: uuid.optional(),
-  /** Compared with the quantity of the answer. */
+  /** `negative` in any of its warehouses, though others have more; the rest, by the quantity of the answer. */
   level: z.enum(["positive", "zero", "negative"]).optional(),
 });
 export type StockQuery = z.infer<typeof stockQuerySchema>;

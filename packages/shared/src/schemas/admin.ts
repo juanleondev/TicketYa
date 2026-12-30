@@ -75,6 +75,8 @@ export const adminMeResponseSchema = z.object({
   role: z.string(),
   /** False until `POST /admin/onboarding` created the tenant settings. */
   onboarded: z.boolean(),
+  /** Where the browser goes to enter the ERP. Null when the business does not have it. */
+  erpUrl: z.string().nullable(),
 });
 export type AdminMeResponse = z.infer<typeof adminMeResponseSchema>;
 
