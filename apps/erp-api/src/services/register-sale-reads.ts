@@ -1,0 +1,128 @@
+import { parseMessage } from "@ticketya/contracts";
+import { type Database, schema } from "@ticketya/erp-db";
+import { centsToAmount } from "@ticketya/erp-db/decimal";
+import { limaDayRange } from "@ticketya/shared";
+import { and, asc, eq, gte, lt, type SQL, sql } from "drizzle-orm";
+import type { BranchAccess } from "../lib/branch-access";
+import { fail } from "../lib/errors";
+import type {
+  RegisterSale,
+  RegisterSaleListQuery,
+  RegisterSaleSummary,
+  RegisterSalesResponse,
+} from "../schemas/register-sales";
+
+const { registerSale, registerSaleItem, ticketyaMessage } = schema;
+type Reader = Pick<Database, "select">;
+type Row = typeof registerSale.$inferSelect;
+
+export const SALE_NOT_FOUND = "Venta no encontrada.";
+
+const hasProblem = sql`(${registerSale.status} <> 'voided' and exists (select 1 from ${registerSaleItem}
+  where ${registerSaleItem.tenantId} = ${registerSale.tenantId}
+    and ${registerSaleItem.registerSaleId} = ${registerSale.id} and ${registerSaleItem.problem} is not null))`;
+/** Nested, because Drizzle drops the table of the columns it finds directly in a selected `sql`. */
+const needsReview = sql<boolean>`${hasProblem}`;
+
+function toSummary(row: Row, review: boolean): RegisterSaleSummary {
+  const { id, saleNoteId, series, number, storeId, storeName, branchId, status, waitingReason, total } = row;
+  return {
+    ...{ id, saleNoteId, series, number, branchId, status, waitingReason, total },
+    store: { id: storeId, name: storeName },
+    soldAt: row.soldAt?.toISOString() ?? null,
+    receivedAt: row.createdAt.toISOString(),
+    requestedDocument: row.requestedDocument,
+    needsReview: review,
+    void: row.voidedAt && { at: row.voidedAt.toISOString(), reason: row.voidReason ?? "", by: row.voidedBy },
+  };
+}
+
+/** Newest first. The sales without a branch are only for who reads every branch: nobody knows whose they are. */
+export async function listRegisterSales(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  { page, pageSize, ...query }: RegisterSaleListQuery,
+): Promise<RegisterSalesResponse> {
+  const [series, number] = query.number?.split("-") ?? [];
+  const review: SQL | undefined =
+    query.needsReview && (query.needsReview === "true" ? needsReview : sql`not ${needsReview}`);
+  const where = and(
+    eq(registerSale.tenantId, tenantId),
+    branches.where(registerSale.branchId, query.branchId),
+    query.status ? eq(registerSale.status, query.status) : undefined,
+    series ? eq(registerSale.series, series) : undefined,
+    number ? eq(registerSale.number, Number(number)) : undefined,
+    query.from ? gte(registerSale.soldAt, limaDayRange(query.from, query.from).start) : undefined,
+    query.to ? lt(registerSale.soldAt, limaDayRange(query.to, query.to).end) : undefined,
+    review,
+  );
+  const [total, rows] = await Promise.all([
+    db.$count(registerSale, where),
+    db
+      .select({ sale: registerSale, review: needsReview })
+      .from(registerSale)
+      .where(where)
+      // First those whose void came alone: they have no date.
+      .orderBy(sql`${registerSale.soldAt} desc nulls first`, sql`${registerSale.id} desc`)
+      .limit(pageSize)
+      .offset((page - 1) * pageSize),
+  ]);
+  return { page, pageSize, total, sales: rows.map(({ sale, review }) => toSummary(sale, review)) };
+}
+
+export async function getRegisterSale(
+  db: Reader,
+  tenantId: string,
+  branches: BranchAccess,
+  id: string,
+): Promise<RegisterSale> {
+  const [row] = await db
+    .select({ sale: registerSale, review: needsReview })
+    .from(registerSale)
+    .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.id, id), branches.where(registerSale.branchId)));
+  if (!row) fail(404, SALE_NOT_FOUND);
+  const { sale } = row;
+  const items = await db
+    .select()
+    .from(registerSaleItem)
+    .where(and(eq(registerSaleItem.tenantId, tenantId), eq(registerSaleItem.registerSaleId, id)))
+    .orderBy(asc(registerSaleItem.position));
+  const message = await findMessage(db, tenantId, sale.saleNoteId);
+  return {
+    ...toSummary(sale, row.review),
+    discount: sale.discount,
+    pricesIncludeIgv: sale.pricesIncludeIgv,
+    register: message?.register.name ?? null,
+    seller: message?.seller.name ?? null,
+    customer: message?.customer ?? null,
+    note: message?.note ?? null,
+    items: items.map(({ itemId, productId, problem, description, quantity, unitPrice, discount, total }) => ({
+      ...{ id: itemId, productId, problem, description, quantity, unitPrice, discount, total },
+    })),
+    payments: (message?.payments ?? []).map(({ kind, methodName, amount, reference }) => ({
+      ...{ kind, methodName, reference },
+      amount: centsToAmount(amount),
+    })),
+  };
+}
+
+/** What TicketYa sent about the sale: the first message counts. Null while only its void has come. */
+export async function findMessage(db: Reader, tenantId: string, saleNoteId: string) {
+  const [row] = await db
+    .select()
+    .from(ticketyaMessage)
+    .where(
+      and(
+        eq(ticketyaMessage.tenantId, tenantId),
+        eq(ticketyaMessage.saleNoteId, saleNoteId),
+        eq(ticketyaMessage.type, "sale_note.issued"),
+      ),
+    )
+    .orderBy(asc(ticketyaMessage.createdAt), asc(ticketyaMessage.id))
+    .limit(1);
+  if (!row) return null;
+  const message = parseMessage({ ...row, id: row.messageId, occurredAt: row.occurredAt.toISOString() });
+  if (message.type !== "sale_note.issued") throw new Error("The ledger gave another message");
+  return message.data;
+}

@@ -4,20 +4,22 @@ import { centsToAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { type AuditEntry, recordAudit } from "../lib/audit";
 import { systemBranches } from "../lib/branch-access";
-import { describeError } from "../lib/errors";
+import { describeError, fail } from "../lib/errors";
 import { inTransaction } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import { isServiceUnit } from "../schemas/product-catalogs";
+import type { RegisterSale } from "../schemas/register-sales";
 import { holdActiveBranch } from "./branches";
 import { holdProducts } from "./products";
+import { getRegisterSale, SALE_NOT_FOUND } from "./register-sale-reads";
 import { defaultWarehouse } from "./sales-documents";
 import { moveStock, reverseStock } from "./stock";
 
 const { branch, product, registerSale, registerSaleItem, ticketyaMessage } = schema;
 type Sale = typeof registerSale.$inferSelect;
 type Item = typeof registerSaleItem.$inferSelect;
-/** The `w` of a write made by the system. */
-type Hold = Omit<Write, "userId"> & { userId: null };
+/** The `w` of a write, also of one made by the system. */
+type Hold = Omit<Write, "userId"> & { userId: string | null };
 
 export type SaleMessage = Message<"sale_note.issued" | "sale_note.voided">;
 export const isSaleMessage = (message: Message): message is SaleMessage =>
@@ -113,7 +115,7 @@ async function addSale(hold: Hold, data: SaleIssuedV1): Promise<void> {
     }
     // Its void came first: the goods left and came back, so no stock moves.
     await addItems(hold, sale, data);
-    const branchId = await findBranch(hold, sale.storeId);
+    const branchId = sale.branchId ?? (await findBranch(hold, sale.storeId));
     const after = await change(hold, sale, { ...arrived, branchId, status: "voided" });
     await hold.audit({ ...entry, action: "register_sale.received", before: sale, after });
     return;
@@ -197,7 +199,12 @@ async function voidSale(hold: Hold, data: SaleVoidedV1): Promise<void> {
     voidReason: data.reason,
     voidedBy: data.voidedBy?.name ?? null,
   };
-  const { sale, isNew } = await addOrLock(hold, { ...identityOf(data), ...voided, status: "awaiting_sale" });
+  const { sale, isNew } = await addOrLock(hold, {
+    ...identityOf(data),
+    ...voided,
+    status: "awaiting_sale",
+    branchId: await findBranch(hold, data.store.id),
+  });
   const entry = { action: "register_sale.voided", entity: "register_sale", entityId: sale.id };
   if (isNew) {
     await hold.audit({ ...entry, after: sale });
@@ -208,15 +215,32 @@ async function voidSale(hold: Hold, data: SaleVoidedV1): Promise<void> {
   // Moves nothing when the sale was still waiting: its goods never left the stock.
   const occurredAt = notInTheFuture(voided.voidedAt);
   await reverseStock(hold, { type: "sale_note", id: sale.saleNoteId, occurredAt });
-  const after = await change(hold, sale, { ...voided, status: "voided", waitingReason: null });
+  const branchId = sale.branchId ?? (await findBranch(hold, sale.storeId));
+  const after = await change(hold, sale, { ...voided, branchId, status: "voided", waitingReason: null });
   await hold.audit({ ...entry, before: sale, after });
 }
 
 /**
  * Takes the stock of the sales whose store was linked to a branch since they came: of one business when it links a
- * store, and of all in the scheduled run. One that fails stops no other.
+ * store, and of all in the scheduled run. One that fails stops no other. The void ones only get their branch, to be
+ * seen in it.
  */
 export async function settleWaitingSales(db: Database, tenantId?: string): Promise<void> {
+  const ofTenant = tenantId ? eq(registerSale.tenantId, tenantId) : undefined;
+  await db
+    .update(registerSale)
+    .set({ branchId: branch.id })
+    .from(branch)
+    .where(
+      and(
+        eq(branch.tenantId, registerSale.tenantId),
+        eq(branch.storeId, registerSale.storeId),
+        isNull(branch.deletedAt),
+        isNull(registerSale.branchId),
+        inArray(registerSale.status, ["awaiting_sale", "voided"]),
+        ofTenant,
+      ),
+    );
   const ready = await db
     .select({ id: registerSale.id, tenantId: registerSale.tenantId })
     .from(registerSale)
@@ -228,7 +252,7 @@ export async function settleWaitingSales(db: Database, tenantId?: string): Promi
         isNull(branch.deletedAt),
       ),
     )
-    .where(and(eq(registerSale.status, "waiting"), tenantId ? eq(registerSale.tenantId, tenantId) : undefined))
+    .where(and(eq(registerSale.status, "waiting"), ofTenant))
     .orderBy(asc(registerSale.soldAt), asc(registerSale.id));
   let failed = 0;
   for (const sale of ready) {
@@ -242,21 +266,47 @@ export async function settleWaitingSales(db: Database, tenantId?: string): Promi
   if (failed > 0) throw new Error(`${failed} register sales could not take their stock`);
 }
 
-async function settle(hold: Hold, id: string): Promise<void> {
-  const { tx, tenantId } = hold;
+async function lockSale({ tx, tenantId }: Hold, id: string): Promise<Sale | undefined> {
   const [sale] = await tx
     .select()
     .from(registerSale)
     .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.id, id)))
     .for("no key update");
+  return sale;
+}
+
+/** Someone tries a waiting sale again, without waiting for the scheduled run. */
+export async function retrySale(w: Write, id: string): Promise<RegisterSale> {
+  const sale = await lockSale(w, id);
+  if (!sale) fail(404, SALE_NOT_FOUND);
+  // It is of no branch yet, so only who works in all of them can touch it.
+  const branchId = sale.branchId ?? (await findBranch(w, sale.storeId));
+  if (branchId) w.branches.assertCanWrite(branchId, SALE_NOT_FOUND);
+  else if (w.branches.scope.read !== "all") fail(404, SALE_NOT_FOUND);
+  if (sale.status !== "waiting") fail(409, "Esta venta no está en espera.");
+  // `settle` looks for the branch again: its store may be unlinked meanwhile.
+  if (!branchId || !(await settle(w, id))) {
+    fail(
+      409,
+      `La tienda "${sale.storeName}" no está enlazada a ninguna sucursal. Enlázala y la venta se registra sola.`,
+    );
+  }
+  return getRegisterSale(w.tx, w.tenantId, w.branches, id);
+}
+
+/** Whether it took the stock of a sale that was waiting. */
+async function settle(hold: Hold, id: string): Promise<boolean> {
+  const { tx, tenantId } = hold;
+  const sale = await lockSale(hold, id);
   // Voided or settled meanwhile.
-  if (sale?.status !== "waiting") return;
+  if (sale?.status !== "waiting") return false;
   const items = await tx
     .select()
     .from(registerSaleItem)
     .where(and(eq(registerSaleItem.tenantId, tenantId), eq(registerSaleItem.registerSaleId, id)))
     .orderBy(asc(registerSaleItem.position));
   const after = await takeStock(hold, sale, items);
-  if (after.status === "waiting") return;
+  if (after.status === "waiting") return false;
   await hold.audit({ action: "register_sale.settled", entity: "register_sale", entityId: id, before: sale, after });
+  return true;
 }
