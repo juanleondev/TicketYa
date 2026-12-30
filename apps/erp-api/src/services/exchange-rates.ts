@@ -1,9 +1,10 @@
-import { type Database, schema } from "@ticketya/erp-db";
+import { type Database, schema, type Transaction } from "@ticketya/erp-db";
+import { decimal } from "@ticketya/erp-db/decimal";
 import { toLimaDateString } from "@ticketya/shared";
 import { and, asc, desc, eq, gte, isNull, lte } from "drizzle-orm";
 import { recordAudit } from "../lib/audit";
-import { fail } from "../lib/errors";
-import type { RateSource } from "../lib/rate-source";
+import { fail, postgresError } from "../lib/errors";
+import type { PublishedRate, RateSource } from "../lib/rate-source";
 import { inTransaction } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import type {
@@ -18,8 +19,8 @@ const { company, exchangeRate } = schema;
 type RateRow = typeof exchangeRate.$inferSelect;
 
 /**
- * How old the last published rate may be. The longest breaks (Holy Week, long weekends) are
- * shorter; after more days, what is missing is our data and not a publication.
+ * How old the last rate may be when a day has none: enough for the longest breaks (Holy Week, long
+ * weekends). SUNAT's file seems to have every day, so usually it means that ours did not load.
  */
 const MAX_AGE_DAYS = 7;
 
@@ -44,7 +45,7 @@ async function findRate(
   date: string,
 ): Promise<RateForDateResponse | null> {
   // Tomorrow's rate does not exist yet: the last one is not it.
-  if (date > toLimaDateString(new Date())) return null;
+  if (isFuture(date)) return null;
   const [row] = await db
     .select()
     .from(exchangeRate)
@@ -55,11 +56,15 @@ async function findRate(
   const notice =
     row.date === date
       ? null
-      : `No hay tipo de cambio del ${display(date)}. Se usa el último, del ${display(row.date)}.`;
+      : `No tenemos el tipo de cambio del ${display(date)}. Se usa el último, del ${display(row.date)}.`;
   return { rate: toRate(row), notice };
 }
 
-const missing = (date: string) => `Falta el tipo de cambio del ${display(date)}. Regístralo para continuar.`;
+const isFuture = (date: string) => date > toLimaDateString(new Date());
+const missing = (date: string) =>
+  isFuture(date)
+    ? `El ${display(date)} es una fecha futura: todavía no tiene tipo de cambio.`
+    : `Falta el tipo de cambio del ${display(date)}. Regístralo para continuar.`;
 
 export async function getRate(db: Database, tenantId: string, date: string): Promise<RateForDateResponse> {
   return (await findRate(db, tenantId, date)) ?? fail(404, missing(date));
@@ -113,7 +118,7 @@ async function lockRate({ tx, tenantId }: Write, date: string): Promise<RateRow 
 
 /** Types or corrects the rate of a day. It wins over the loaded one, and the audit log keeps both. */
 export async function saveRate(w: Write, date: string, input: SaveExchangeRateRequest): Promise<ExchangeRate> {
-  if (date > toLimaDateString(new Date())) fail(400, "No puedes registrar el tipo de cambio de un día futuro.");
+  if (isFuture(date)) fail(400, "No puedes registrar el tipo de cambio de un día futuro.");
   const { tx, tenantId, userId, audit } = w;
   const values = { ...input, source: "manual" as const, enteredBy: userId };
   const [created] = await tx
@@ -145,9 +150,36 @@ export async function deleteRate(w: Write, date: string): Promise<void> {
   await w.audit({ action: "exchange_rate.deleted", entity: "exchange_rate", entityId: before.id, before, after });
 }
 
+/** The published rate for one business, unless a person already decided about that day. */
+async function loadTenantRate(tx: Transaction, tenantId: string, published: PublishedRate): Promise<void> {
+  const ofDay = and(eq(exchangeRate.tenantId, tenantId), eq(exchangeRate.date, published.date));
+  const same = (row: RateRow) =>
+    decimal(row.buy).eq(decimal(published.buy)) && decimal(row.sell).eq(decimal(published.sell));
+  const audit = (action: string, after: RateRow, before?: RateRow) =>
+    recordAudit(tx, { tenantId, userId: null }, { action, entity: "exchange_rate", entityId: after.id, before, after });
+
+  const rows = await tx.select().from(exchangeRate).where(ofDay).for("no key update");
+  const current = rows.find((row) => !row.deletedAt);
+  if (current) {
+    // Typed by someone, or nothing new.
+    if (current.source === "manual" || same(current)) return;
+    const [after] = await tx.update(exchangeRate).set(published).where(eq(exchangeRate.id, current.id)).returning();
+    if (after) await audit("exchange_rate.reloaded", after, current);
+    return;
+  }
+  // Someone deleted this very rate: do not bring it back.
+  if (rows.some((row) => row.source === "sunat" && same(row))) return;
+  const [created] = await tx
+    .insert(exchangeRate)
+    .values({ ...published, tenantId, source: "sunat" })
+    .onConflictDoNothing()
+    .returning();
+  if (created) await audit("exchange_rate.loaded", created);
+}
+
 /**
- * Saves the published rate for every business. It can run again, and never changes a day that
- * already has a rate: someone may have typed it because the source was late or wrong.
+ * Saves the published rate for every business. It can run again: it follows the source's own
+ * corrections, but never what someone typed or deleted.
  */
 export async function loadExchangeRate(db: Database, source: RateSource): Promise<void> {
   // Before touching the database, so a failure does not wake Neon.
@@ -157,27 +189,17 @@ export async function loadExchangeRate(db: Database, source: RateSource): Promis
     .from(company)
     .where(isNull(company.deletedAt))
     .orderBy(asc(company.tenantId));
-  const failures: unknown[] = [];
+  let failures = 0;
   for (const { tenantId } of tenants) {
     try {
-      await inTransaction(db, async (tx) => {
-        const [row] = await tx
-          .insert(exchangeRate)
-          .values({ ...published, tenantId, source: "sunat" })
-          .onConflictDoNothing()
-          .returning();
-        if (!row) return;
-        const entry = { action: "exchange_rate.loaded", entity: "exchange_rate", entityId: row.id, after: row };
-        await recordAudit(tx, { tenantId, userId: null }, entry);
-      });
+      await inTransaction(db, (tx) => loadTenantRate(tx, tenantId, published));
     } catch (error) {
-      failures.push(error);
+      failures++;
+      const postgres = postgresError(error);
+      const reason = postgres ? `Postgres ${postgres.code} ${postgres.constraint ?? ""}` : (error as Error).message;
+      console.error(`Exchange rate not saved for tenant ${tenantId}: ${reason}`);
     }
   }
   // Marks the run as failed; the other businesses already have their rate.
-  if (failures.length > 0) {
-    throw new Error(`The exchange rate failed for ${failures.length} of ${tenants.length} tenants`, {
-      cause: failures[0],
-    });
-  }
+  if (failures > 0) throw new Error(`The exchange rate failed for ${failures} of ${tenants.length} tenants`);
 }

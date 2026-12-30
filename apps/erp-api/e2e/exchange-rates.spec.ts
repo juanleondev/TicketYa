@@ -4,7 +4,7 @@ import { createCompany, expect, newTenantId, test } from "./helpers";
 
 const PATH = "/api/v1/exchange-rates";
 const RATE = { buy: "3.446", sell: "3.453" };
-/** A Saturday: the last publication before Sunday and Monday. */
+/** A Saturday. The tests leave the days after it without a rate. */
 const SATURDAY = "2026-03-14";
 
 async function save(client: APIRequestContext, date: string, data: object = RATE) {
@@ -43,7 +43,7 @@ test("a day without a rate uses the last one published and says so", async ({ ne
     ["2026-03-15", "15/03/2026"],
     ["2026-03-16", "16/03/2026"],
   ] as const) {
-    const notice = `No hay tipo de cambio del ${shown}. Se usa el último, del 14/03/2026.`;
+    const notice = `No tenemos el tipo de cambio del ${shown}. Se usa el último, del 14/03/2026.`;
     expect(await read(owner, date)).toEqual({ rate, notice });
   }
   expect(await read(owner, "2026-03-17")).toMatchObject({ rate: { sell: "3.600" }, notice: null });
@@ -56,7 +56,6 @@ test("no rate: before the first one, too long after the last one, and in the fut
   for (const [date, shown] of [
     ["2026-03-13", "13/03/2026"],
     ["2026-03-22", "22/03/2026"],
-    ["2999-01-01", "01/01/2999"],
   ]) {
     const response = await owner.get(`${PATH}/${date}`);
     expect(response.status()).toBe(404);
@@ -66,10 +65,22 @@ test("no rate: before the first one, too long after the last one, and in the fut
   }
 });
 
+test("a future day has no rate, and the message does not ask to type it", async ({ newClient }) => {
+  const { owner } = await createCompany(newClient);
+  const response = await owner.get(`${PATH}/2999-01-01`);
+  expect(response.status()).toBe(404);
+  expect(await response.json()).toEqual({
+    error: "El 01/01/2999 es una fecha futura: todavía no tiene tipo de cambio.",
+  });
+});
+
 test("rejects invalid data", async ({ newClient }) => {
   const { owner } = await createCompany(newClient);
   const bad: [string, object, string][] = [
     [SATURDAY, { buy: "0", sell: "3" }, 'Dato inválido en "buy".'],
+    [SATURDAY, { buy: "3,446", sell: "3,453" }, 'Dato inválido en "buy".'],
+    [SATURDAY, { buy: "", sell: "3.4" }, 'Dato inválido en "buy".'],
+    [SATURDAY, { buy: "3.446", sell: "34.53" }, 'Dato inválido en "sell".'],
     [SATURDAY, { buy: "3.5", sell: "3.4" }, 'Dato inválido en "sell".'],
     [SATURDAY, { buy: "3.4461", sell: "3.5" }, 'Dato inválido en "buy".'],
     [SATURDAY, { buy: "345", sell: "346" }, 'Dato inválido en "buy".'],

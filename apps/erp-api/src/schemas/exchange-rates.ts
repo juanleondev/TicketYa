@@ -2,12 +2,15 @@ import { decimal } from "@ticketya/erp-db/decimal";
 import { limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
 
-/** Soles per dollar, as text: `"3.752"`. */
-const valueSchema = z.string().regex(/^\d{1,2}(\.\d{1,3})?$/);
+/** Soles per dollar, as text: `"3.752"`. The limits of TicketYa, which catch a misplaced point. */
+const valueSchema = z
+  .string()
+  // Aborts, because `decimal` throws on what is not a number.
+  .regex(/^\d{1,2}(\.\d{1,3})?$/, { abort: true })
+  .refine((value) => decimal(value).gte("1") && decimal(value).lte("20"));
 
 export const saveExchangeRateRequestSchema = z
   .object({ buy: valueSchema, sell: valueSchema })
-  .refine(({ buy }) => decimal(buy).gt("0"), { path: ["buy"] })
   .refine(({ buy, sell }) => decimal(sell).gte(decimal(buy)), { path: ["sell"] });
 export type SaveExchangeRateRequest = z.infer<typeof saveExchangeRateRequestSchema>;
 

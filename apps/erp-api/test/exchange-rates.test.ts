@@ -7,7 +7,7 @@ import worker from "../src/index";
 import { openDb } from "../src/lib/db";
 import { createRateSource, fakeRateSource, parseSunatRate, sunatRateSource } from "../src/lib/rate-source";
 import { inTransaction } from "../src/lib/transaction";
-import { loadExchangeRate, rateForOperation, saveRate } from "../src/services/exchange-rates";
+import { deleteRate, loadExchangeRate, rateForOperation, saveRate } from "../src/services/exchange-rates";
 import { createTenant, env } from "./helpers";
 
 const { auditLog, company, exchangeRate } = schema;
@@ -62,13 +62,37 @@ describe("loading the rate", () => {
     expect(await ratesOf(closed.tenantId)).toEqual([]);
   });
 
+  it("follows a correction of the source, and leaves a trace", async () => {
+    const { tenantId } = await createTenant(connection.db);
+    await loadExchangeRate(connection.db, published("2026-03-18", "3.498"));
+    await loadExchangeRate(connection.db, published("2026-03-18", "3.504"));
+    expect(await ratesOf(tenantId)).toMatchObject([{ sell: "3.504", source: "sunat" }]);
+    const entries = await connection.db.select().from(auditLog).where(eq(auditLog.tenantId, tenantId));
+    expect(entries.at(-1)).toMatchObject({ action: "exchange_rate.reloaded", before: { sell: "3.498" } });
+  });
+
+  it("does not bring back a rate that someone deleted, but accepts a different one", async () => {
+    const { tenantId } = await createTenant(connection.db);
+    await loadExchangeRate(connection.db, published("2026-03-19", "3.498"));
+    await inTransaction(connection.db, (tx) =>
+      deleteRate({ tx, tenantId, userId: "ana", audit: async () => {} }, "2026-03-19"),
+    );
+    await loadExchangeRate(connection.db, published("2026-03-19", "3.498"));
+    expect((await ratesOf(tenantId)).filter((row) => !row.deletedAt)).toEqual([]);
+    await loadExchangeRate(connection.db, published("2026-03-19", "3.504"));
+    expect((await ratesOf(tenantId)).filter((row) => !row.deletedAt)).toMatchObject([{ sell: "3.504" }]);
+  });
+
   it("goes on with the others when one fails, and reports it", async () => {
     const broken = await createTenant(connection.db);
     const { tenantId } = await createTenant(connection.db);
     await connection.db.execute(
       sql.raw(`alter table exchange_rate add constraint test_broken check (tenant_id <> '${broken.tenantId}')`),
     );
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     await expect(loadExchangeRate(connection.db, published("2026-04-01"))).rejects.toThrow("failed for 1 of");
+    expect(log.mock.calls.join()).toContain(`${broken.tenantId}: Postgres 23514 test_broken`);
+    log.mockRestore();
     await connection.db.execute(sql`alter table exchange_rate drop constraint test_broken`);
     expect(await ratesOf(tenantId)).toHaveLength(1);
     // The next run completes it.
@@ -120,12 +144,17 @@ describe("SUNAT", () => {
     expect(send).toHaveBeenCalledWith("https://www.sunat.gob.pe/a/txt/tipoCambio.txt", expect.anything());
   });
 
-  it.each(["", "<html></html>", "16/03/2026|0|0|", "16/03/2026|3.5|3.4|", "31/02/2026|3.4|3.5|", "16/03/2026|3.4||"])(
-    "rejects %j",
-    (text) => {
-      expect(() => parseSunatRate(text)).toThrow("Unexpected exchange rate from SUNAT");
-    },
-  );
+  it.each([
+    "",
+    "<html></html>",
+    "16/03/2026|0|0|",
+    "16/03/2026|3.5|3.4|",
+    "31/02/2026|3.4|3.5|",
+    "16/03/2026|3.4||",
+    "16/03/2026|3.4.5|3.5|",
+  ])("rejects %j", (text) => {
+    expect(() => parseSunatRate(text)).toThrow("Unexpected exchange rate from SUNAT");
+  });
 
   it("fails when it answers an error, and is the source outside development", async () => {
     await expect(sunatRateSource(async () => new Response("", { status: 503 }))()).rejects.toThrow("503");
