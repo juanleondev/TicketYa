@@ -373,6 +373,8 @@ How it is built, where the tables leave room:
   refused does not count: if it then says that the number is taken, it is somebody else's.
 - A new file for the same number is signed only after a correction or with a new certificate.
 - An answer about a certificate or a login that the owner has already replaced does not pause the business.
+- A login refused in a lookup pauses nothing, because it may only fail there. The next send says if it is the account.
+- A resend refused because of the certificate leaves the document `unknown` if the first send may have arrived.
 - A lookup is also a row of the history. For a factura, `already_registered` asks at once whose it is.
 - `unknown` for a factura in SUNAT's test service, which has no lookups, follows the rule of the boletas.
 - A rejection caused by the certificate or the company (`accountProblem`) stands, and pauses the business.

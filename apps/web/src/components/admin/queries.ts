@@ -26,6 +26,18 @@ export function useStores() {
   });
 }
 
+export const ERP_DELIVERIES_KEY = ["admin", "erp-deliveries"] as const;
+
+/** Whether the business has the ERP, and how many sales need someone to look at them. */
+export function useErpDeliverySummary(enabled = true) {
+  return useQuery({
+    queryKey: [...ERP_DELIVERIES_KEY, "summary"],
+    queryFn: () => parseResponse(adminApi.api.v1.admin["erp-deliveries"].summary.$get()),
+    enabled,
+    refetchInterval: 60_000,
+  });
+}
+
 /** Filters of the cash movements list; `""` means "any". */
 export interface CashMovementFilters {
   from: string;

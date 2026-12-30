@@ -2,9 +2,10 @@ import { type Database, schema } from "@ticketya/erp-db";
 import { sum, toQuantity } from "@ticketya/erp-db/decimal";
 import type { Role } from "@ticketya/erp-db/roles";
 import { limaDayRange } from "@ticketya/shared";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, notInArray, or, type SQL, sql } from "drizzle-orm";
 import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
+import { SERVICE_UNITS } from "../schemas/product-catalogs";
 import { COST_ROLES } from "../schemas/products";
 import type {
   ProductStock,
@@ -15,7 +16,7 @@ import type {
 } from "../schemas/stock";
 import { paddedCode, searchProducts } from "./products";
 
-const { product, stockBalance, stockMovement, unit, warehouse } = schema;
+const { product, salesDocument, stockBalance, stockMovement, unit, warehouse } = schema;
 
 type Reader = Pick<Database, "select">;
 type Place = Pick<StockQuery, "branchId" | "warehouseId">;
@@ -72,13 +73,7 @@ async function withBalances(
   });
 }
 
-const LEVELS: Record<NonNullable<StockQuery["level"]>, (total: SQL) => SQL> = {
-  positive: (total) => sql`${total} > 0`,
-  zero: (total) => sql`${total} = 0`,
-  negative: (total) => sql`${total} < 0`,
-};
-
-/** Every active product, also without stock, and the others while something of them is left. */
+/** Every active product, also without stock, and the others while something of them is left. Services have none. */
 export async function listStock(
   db: Database,
   tenantId: string,
@@ -93,24 +88,36 @@ export async function listStock(
       quantity: sql<string>`sum(${stockBalance.quantity})`.as("total"),
       // Not the total: 5 in a warehouse and -5 in another is not nothing.
       some: sql<boolean>`bool_or(${stockBalance.quantity} <> 0)`.as("some"),
+      short: sql<boolean>`bool_or(${stockBalance.quantity} < 0)`.as("short"),
     })
     .from(stockBalance)
     .innerJoin(warehouse, ofBalance)
     .where(inPlace(tenantId, place))
     .groupBy(stockBalance.productId)
     .as("totals");
+  const total = sql`coalesce(${totals.quantity}, 0)`;
+  // -5 in a warehouse must be found, also with 10 in another.
+  const levels: Record<NonNullable<StockQuery["level"]>, SQL> = {
+    positive: sql`${total} > 0`,
+    zero: sql`${total} = 0`,
+    negative: sql`${totals.short}`,
+  };
   // One snapshot: otherwise a sale between two queries could show a product under the wrong level.
   return db.transaction(
     async (tx) => {
       const { where: found, orderBy } = await searchProducts(tx, tenantId, filter);
       const where = and(
         found,
-        or(and(eq(product.active, true), isNull(product.deletedAt)), totals.some),
-        level && LEVELS[level](sql`coalesce(${totals.quantity}, 0)`),
+        or(
+          and(eq(product.active, true), isNull(product.deletedAt), notInArray(unit.sunatCode, SERVICE_UNITS)),
+          totals.some,
+        ),
+        level && levels[level],
       );
       const [count] = await tx
         .select({ total: sql<number>`count(*)::int` })
         .from(product)
+        .innerJoin(unit, ofProduct)
         .leftJoin(totals, eq(totals.productId, product.id))
         .where(where);
       const rows = await tx
@@ -143,6 +150,43 @@ export async function getStock(
     .where(and(eq(product.tenantId, tenantId), eq(product.id, id)));
   const [found] = await withBalances(db, tenantId, {}, rows);
   return found ?? fail(404, "Producto no encontrado.");
+}
+
+type SourceType = (typeof stockMovement.$inferSelect)["sourceType"];
+type SourceDocument = StockMovementsResponse["movements"][number]["source"]["document"];
+
+/** How to find the number of a document. A new kind of document with a number adds itself here. */
+const DOCUMENTS: Partial<
+  Record<
+    SourceType,
+    (db: Reader, tenantId: string, ids: string[]) => Promise<(NonNullable<SourceDocument> & { id: string })[]>
+  >
+> = {
+  sales_document: async (db, tenantId, ids) => {
+    const { id, type, series, number } = salesDocument;
+    const rows = await db
+      .select({ id, type, series, number })
+      .from(salesDocument)
+      .where(and(eq(salesDocument.tenantId, tenantId), inArray(id, ids)));
+    return rows.map((row) => ({ ...row, number: String(row.number) }));
+  },
+};
+
+/** The document of each movement of a page, with one query for each kind. */
+async function findDocuments(
+  db: Reader,
+  tenantId: string,
+  rows: readonly Pick<typeof stockMovement.$inferSelect, "sourceType" | "sourceId">[],
+) {
+  const found = new Map<string, NonNullable<SourceDocument>>();
+  await Promise.all(
+    Object.entries(DOCUMENTS).map(async ([type, find]) => {
+      const ids = [...new Set(rows.flatMap((row) => (row.sourceType === type ? [row.sourceId] : [])))];
+      if (ids.length === 0) return;
+      for (const { id, ...document } of await find(db, tenantId, ids)) found.set(`${type} ${id}`, document);
+    }),
+  );
+  return (type: SourceType, id: string): SourceDocument => found.get(`${type} ${id}`) ?? null;
 }
 
 /** Newest first, in the order the balances changed. Only of the branches they read. */
@@ -179,6 +223,11 @@ export async function listMovements(
       .limit(pageSize)
       .offset((page - 1) * pageSize),
   ]);
+  const documentOf = await findDocuments(
+    db,
+    tenantId,
+    rows.map(({ row }) => row),
+  );
   const seesCost = roles.some((role) => COST_ROLES.includes(role));
   return {
     page,
@@ -193,7 +242,12 @@ export async function listMovements(
       balance: row.balance,
       unit: { name: row.unitName, sunatCode: row.unitSunatCode },
       reason: row.reason,
-      source: { type: row.sourceType, id: row.sourceId, line: row.sourceLine },
+      source: {
+        type: row.sourceType,
+        id: row.sourceId,
+        line: row.sourceLine,
+        document: documentOf(row.sourceType, row.sourceId),
+      },
       reversesId: row.reversesId,
       occurredAt: row.occurredAt.toISOString(),
       createdAt: row.createdAt.toISOString(),

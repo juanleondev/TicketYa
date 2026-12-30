@@ -11,7 +11,7 @@ export const stockQuerySchema = productListQuerySchema.omit({ includeInactive: t
   /** Only what is there. Any branch: everyone may know where there is stock. */
   branchId: uuid.optional(),
   warehouseId: uuid.optional(),
-  /** Compared with the quantity of the answer. */
+  /** `negative` in any of its warehouses, though others have more; the rest, by the quantity of the answer. */
   level: z.enum(["positive", "zero", "negative"]).optional(),
 });
 export type StockQuery = z.infer<typeof stockQuerySchema>;
@@ -66,7 +66,13 @@ export const stockMovementsResponseSchema = pageInfoSchema.extend({
       unit: z.object({ name: z.string(), sunatCode: z.string() }),
       reason: z.enum(STOCK_REASONS),
       /** The document that moved it. */
-      source: z.object({ type: z.enum(STOCK_SOURCES), id: z.string(), line: z.string() }),
+      source: z.object({
+        type: z.enum(STOCK_SOURCES),
+        id: z.string(),
+        line: z.string(),
+        /** What people call it, for those that have a number. */
+        document: z.object({ type: z.string(), series: z.string().nullable(), number: z.string() }).nullable(),
+      }),
       /** The movement this one undoes. */
       reversesId: z.uuid().nullable(),
       /** When the goods moved, which may be before `createdAt`. */

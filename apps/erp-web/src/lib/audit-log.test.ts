@@ -23,6 +23,16 @@ test("lists only the fields that changed", () => {
     { field: "En uso", before: "Sí", after: "No" },
   ]);
   expect(changes(null, null)).toEqual([]);
+  const line = { productName: "Tubo", productId: "1", quantity: "10.0000", igvType: null };
+  expect(
+    changes(
+      { lines: [{ ...line, unitCost: null }], status: "draft" },
+      { status: "registered", lines: [{ ...line, unitCost: "7.5000000" }, line] },
+    ),
+  ).toEqual([
+    { field: "Productos", before: "10 × Tubo", after: "10 × Tubo a 7.5; 10 × Tubo" },
+    { field: "Estado", before: "Borrador", after: "Registrada" },
+  ]);
 });
 
 test("says what was deleted or is back, though the row stays the same", () => {
@@ -30,11 +40,11 @@ test("says what was deleted or is back, though the row stays the same", () => {
   const deleted = { ...row, deletedAt: "2026-12-30T05:00:00Z" };
   expect(changes(row, deleted, "igv_rate.deleted")).toEqual([
     { field: "Porcentaje", before: "10.50", after: "—" },
-    { field: "Vigente desde", before: "2027-01-01", after: "—" },
+    { field: "Vigente desde", before: "01/01/2027", after: "—" },
   ]);
   expect(changes(deleted, row, "igv_rate.restored")).toEqual([
     { field: "Porcentaje", before: "—", after: "10.50" },
-    { field: "Vigente desde", before: "—", after: "2027-01-01" },
+    { field: "Vigente desde", before: "—", after: "01/01/2027" },
   ]);
 });
 
@@ -47,5 +57,20 @@ test("names roles and branches", () => {
   expect(describeChanges(change, { a: "Centro" })).toEqual([
     { field: "Roles", before: "Ventas", after: "Dueño, Contador" },
     { field: "Sucursales", before: "Centro, x", after: "Todas" },
+  ]);
+});
+
+test("names the branch and the states of a sale, and shows the ones it does not know as they come", () => {
+  const row = { branchId: "b1", type: "boleta", status: "pending", paymentCondition: "credit" };
+  const after = { ...row, branchId: "b2", status: "new" };
+  expect(describeChanges({ action: "x.updated", before: row, after }, { b1: "Norte" })).toEqual([
+    { field: "Sucursal", before: "Norte", after: "b2" },
+    { field: "Estado", before: "Por enviar a SUNAT", after: "new" },
+  ]);
+  expect(changes(null, row).map((change) => change.after)).toEqual([
+    "b1",
+    "Boleta",
+    "Por enviar a SUNAT",
+    "Al crédito",
   ]);
 });

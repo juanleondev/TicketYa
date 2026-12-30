@@ -1,19 +1,21 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LogOutIcon, MonitorSmartphoneIcon } from "lucide-react";
+import { ArrowUpRightIcon, LogOutIcon, MonitorSmartphoneIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Logo } from "@/components/brand/logo";
-import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { adminApi, apiErrorStatus, parseResponse } from "@/lib/api";
 import { authClient, signOut, useSession } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
 import { ErrorState } from "./common";
-import { ADMIN_NAV } from "./nav";
+import { ADMIN_NAV, ERP_DELIVERIES_NAV } from "./nav";
+import { useErpDeliverySummary } from "./queries";
 
 function FullPageSkeleton() {
   return (
@@ -68,6 +70,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
     retry: false,
   });
 
+  const erp = useErpDeliverySummary(me.data?.onboarded === true).data;
+
   // Without a session, the cached error belongs to the one that ended.
   const status = signedIn ? apiErrorStatus(me.error) : undefined;
   const needsOnboarding = (status === 403 && !hasActiveOrganization) || (me.data !== undefined && !me.data.onboarded);
@@ -119,6 +123,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }
 
   const profile = me.data;
+  const nav = erp?.enabled ? [...ADMIN_NAV, ERP_DELIVERIES_NAV] : ADMIN_NAV;
 
   async function handleSignOut() {
     const result = await signOut().catch(() => null);
@@ -153,9 +158,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
         </div>
         <nav
           aria-label="Administración"
-          className="flex gap-1 overflow-x-auto px-3 pb-2 md:grid md:gap-0.5 md:overflow-visible md:pb-0"
+          className="relative flex gap-1 overflow-x-auto px-3 pb-2 md:grid md:gap-0.5 md:overflow-visible md:pb-0"
         >
-          {ADMIN_NAV.map((item) => {
+          {nav.map((item) => {
             const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
             const Icon = item.icon;
             return (
@@ -170,14 +175,35 @@ export function AdminShell({ children }: { children: ReactNode }) {
               >
                 <Icon className="size-4 shrink-0" aria-hidden />
                 {item.label}
+                {item === ERP_DELIVERIES_NAV && erp && erp.attention > 0 ? (
+                  <Badge variant="destructive" className="ml-auto">
+                    {erp.attention}
+                    <span className="sr-only"> por revisar</span>
+                  </Badge>
+                ) : null}
               </Link>
             );
           })}
+          {/* The header has no room for it on phones. */}
+          {profile.erpUrl ? (
+            <a
+              href={profile.erpUrl}
+              className="flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground md:hidden"
+            >
+              <ArrowUpRightIcon className="size-4 shrink-0" aria-hidden />
+              Ir al ERP
+            </a>
+          ) : null}
         </nav>
         <div className="mt-auto hidden min-w-0 grid-cols-1 gap-2 border-t p-4 md:grid">
           <Button className="w-full" nativeButton={false} render={<Link href="/pos" />}>
             <MonitorSmartphoneIcon /> Abrir caja
           </Button>
+          {profile.erpUrl ? (
+            <a href={profile.erpUrl} className={cn(buttonVariants({ variant: "outline" }), "w-full")}>
+              <ArrowUpRightIcon aria-hidden /> Ir al ERP
+            </a>
+          ) : null}
           <div className="flex items-center justify-between gap-2">
             <p className="min-w-0 truncate text-muted-foreground text-xs" title={profile.user.email}>
               {profile.user.email}

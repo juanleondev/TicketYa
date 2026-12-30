@@ -1,8 +1,23 @@
 import { ACTING_AS_HEADER } from "../src/lib/session";
 import { COMPANY } from "./helpers";
-import { authorize, ERP_APP, expect, location, openErp, setErp, signIn, test, ticketyaSql } from "./ticketya";
+import {
+  authorize,
+  ERP_APP,
+  expect,
+  location,
+  openErp,
+  PASSWORD,
+  setErp,
+  signIn,
+  TICKETYA_APP,
+  test,
+  ticketyaSql,
+} from "./ticketya";
 
 const ME = "/api/v1/me";
+const EXPIRED = `${ERP_APP}/login?error=expired`;
+const RETRY = `${ERP_APP}/api/auth/login?retry`;
+const NO_ERP = `${ERP_APP}/login?error=no-erp`;
 
 test("the owner signs in to the ERP with their TicketYa account", async ({ newBusiness }) => {
   const { tenantId, owner } = await newBusiness();
@@ -36,17 +51,15 @@ test("without a TicketYa session, it asks to sign in there first", async ({ newB
   expect(login.searchParams.get("next")).toMatch(/^\/api\/v1\/erp\/authorize\?state=[\w-]{43}$/);
 });
 
-test("a business without the ERP gets 403, also after having it", async ({ newBusiness }, info) => {
+test("a business without the ERP cannot enter, also after having it", async ({ newBusiness }, info) => {
   const { tenantId, owner } = await newBusiness({ erp: false });
-  const refused = await authorize(owner);
-  expect(refused.status()).toBe(403);
-  expect(await refused.json()).toEqual({ error: "Tu negocio no tiene el ERP activado." });
+  expect(location(await authorize(owner)).href).toBe(NO_ERP);
 
   await setErp(info.config, tenantId, true);
   await signIn(owner);
   await setErp(info.config, tenantId, false);
   expect((await owner.erp.get(ME)).status()).toBe(401);
-  expect((await authorize(owner)).status()).toBe(403);
+  expect(location(await authorize(owner)).href).toBe(NO_ERP);
 });
 
 test("someone without a role in the ERP gets 403, also an admin of TicketYa", async ({ newBusiness, newMember }) => {
@@ -85,11 +98,33 @@ test("signing out of the ERP ends the TicketYa session too", async ({ newBusines
   for (let i = 0; i < 2; i++) {
     const response = await owner.erp.post("/api/auth/sign-out");
     expect(response.status()).toBe(200);
-    expect(await response.json()).toEqual({ ok: true });
+    expect(await response.json()).toEqual({ next: `${TICKETYA_APP}/api/v1/erp/sign-out` });
   }
   expect((await owner.pos.get("/api/v1/admin/me")).status()).toBe(401);
   // A copy of the token does not work either.
   expect((await owner.erp.get(ME, { headers: { Cookie: `ticketya_erp=${token}` } })).status()).toBe(401);
+});
+
+test("signing out ends the session open in TicketYa now, not only the one of the ERP", async ({ newBusiness }) => {
+  const { owner } = await newBusiness();
+  await signIn(owner);
+  // They left TicketYa and entered again: the ERP tab still has the first session.
+  await owner.pos.post("/api/auth/sign-out", { data: {} });
+  await owner.pos.post("/api/auth/sign-in/email", { data: { email: owner.email, password: PASSWORD } });
+  expect((await owner.pos.get("/api/v1/admin/me")).status()).toBe(200);
+  const { next } = await (await owner.erp.post("/api/auth/sign-out")).json();
+  const form = { headers: { Origin: ERP_APP }, maxRedirects: 0 };
+  expect(location(await owner.pos.post(new URL(next).pathname, form)).href).toBe(`${ERP_APP}/api/auth/login`);
+  expect((await owner.pos.get("/api/v1/admin/me")).status()).toBe(401);
+});
+
+test("a damaged state cookie does not block the sign-in", async ({ newBusiness }) => {
+  const { owner } = await newBusiness();
+  const login = await owner.erp.get("/api/auth/login", {
+    headers: { Cookie: "ticketya_erp_state=broken" },
+    maxRedirects: 0,
+  });
+  expect(location(login).searchParams.get("state")).toMatch(/^[\w-]{43}$/);
 });
 
 test("leaving the business ends the access", async ({ newBusiness, newMember }, info) => {
@@ -101,7 +136,7 @@ test("leaving the business ends the access", async ({ newBusiness, newMember }, 
   expect((await person.erp.get(ME)).status()).toBe(200);
   await ticketyaSql(info.config, `UPDATE member SET user_id = '${business.owner.id}' WHERE user_id = '${person.id}'`);
   expect((await person.erp.get(ME)).status()).toBe(401);
-  expect((await authorize(person)).status()).toBe(403);
+  expect(location(await authorize(person)).href).toBe(NO_ERP);
 });
 
 test.describe("callback", () => {
@@ -111,7 +146,8 @@ test.describe("callback", () => {
     const responses = await Promise.all(
       Array.from({ length: 5 }, () => owner.erp.get(pathname + search, { maxRedirects: 0 })),
     );
-    expect(responses.map((response) => response.status()).sort()).toEqual([302, 400, 400, 400, 400]);
+    const ends = responses.map((response) => location(response).href.replace(ERP_APP, "")).sort();
+    expect(ends).toEqual(["/?signed-in=1", ...Array.from({ length: 4 }, () => "/login?error=expired")]);
     expect((await owner.erp.get(ME)).status()).toBe(200);
   });
 
@@ -119,9 +155,10 @@ test.describe("callback", () => {
     const [attacker, victim] = [(await newBusiness()).owner, (await newBusiness()).owner];
     const { pathname, search } = location(await authorize(attacker));
     // With no sign-in under way, and with one of their own.
-    expect((await victim.erp.get(pathname + search, { maxRedirects: 0 })).status()).toBe(400);
+    const steal = async () => location(await victim.erp.get(pathname + search, { maxRedirects: 0 })).href;
+    expect(await steal()).toBe(RETRY);
     await authorize(victim);
-    expect((await victim.erp.get(pathname + search, { maxRedirects: 0 })).status()).toBe(400);
+    expect(await steal()).toBe(RETRY);
     expect((await victim.erp.get(ME)).status()).toBe(401);
   });
 
@@ -130,20 +167,43 @@ test.describe("callback", () => {
     const callback = location(await authorize(owner));
     await ticketyaSql(info.config, `UPDATE erp_session SET code_expires_at = 1 WHERE user_id = '${owner.id}'`);
     const expired = await owner.erp.get(callback.pathname + callback.search, { maxRedirects: 0 });
-    expect(expired.status()).toBe(400);
-    expect(await expired.json()).toEqual({ error: "Este ingreso ya venció. Vuelve a entrar al ERP." });
+    expect(location(expired).href).toBe(EXPIRED);
     const state = callback.searchParams.get("state");
-    for (const query of [`code=unknown&state=${state}`, `state=${state}`, "code=x", ""]) {
-      expect((await owner.erp.get(`/api/auth/callback?${query}`, { maxRedirects: 0 })).status()).toBe(400);
+    const queries = {
+      [`code=unknown&state=${state}`]: EXPIRED,
+      [`state=${state}`]: RETRY,
+      "code=x": EXPIRED,
+      "": EXPIRED,
+    };
+    for (const [query, end] of Object.entries(queries)) {
+      expect(location(await owner.erp.get(`/api/auth/callback?${query}`, { maxRedirects: 0 })).href).toBe(end);
     }
     expect((await owner.erp.get(ME)).status()).toBe(401);
+  });
+
+  test("starts over once when the browser lost its state", async ({ newBusiness }) => {
+    const { owner } = await newBusiness();
+    // Without cookies, as after the 15 minutes of the state one.
+    const get = async (url: URL) =>
+      location(await owner.erp.get(url.pathname + url.search, { headers: { Cookie: "" }, maxRedirects: 0 }));
+    const again = await get(location(await authorize(owner)));
+    expect(again.href).toBe(RETRY);
+    const target = await get(again);
+    const second = location(await owner.pos.get(target.pathname + target.search, { maxRedirects: 0 }));
+    // A browser that keeps none stops here; the others enter.
+    expect((await get(second)).href).toBe(EXPIRED);
+    const done = await owner.erp.get(second.pathname + second.search, { maxRedirects: 0 });
+    expect(location(done).href).toBe(`${ERP_APP}/?signed-in=1`);
+    expect((await owner.erp.get(ME)).status()).toBe(200);
   });
 
   test("two tabs can sign in at once", async ({ newBusiness }) => {
     const { owner } = await newBusiness();
     const tabs = [location(await authorize(owner)), location(await authorize(owner))];
     for (const { pathname, search } of tabs) {
-      expect((await owner.erp.get(pathname + search, { maxRedirects: 0 })).status()).toBe(302);
+      expect(location(await owner.erp.get(pathname + search, { maxRedirects: 0 })).href).toBe(
+        `${ERP_APP}/?signed-in=1`,
+      );
     }
     expect((await owner.erp.get(ME)).status()).toBe(200);
   });

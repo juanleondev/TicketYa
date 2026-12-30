@@ -15,6 +15,7 @@ export const AUDIT_HIDDEN_FIELDS = [
   "taxCheckedAt",
   "seriesId",
   "customerId",
+  "documentId",
   "issuedBy",
   "sendNextAt",
   "sendTries",
