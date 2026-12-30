@@ -14,8 +14,8 @@ import { adminApi, apiErrorStatus, parseResponse } from "@/lib/api";
 import { authClient, signOut, useSession } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
 import { ErrorState } from "./common";
-import { ADMIN_NAV, ERP_DELIVERIES_NAV } from "./nav";
-import { useErpDeliverySummary } from "./queries";
+import { ADMIN_NAV, ERP_DELIVERIES_NAV, HELD_SALES_NAV } from "./nav";
+import { useErpDeliverySummary, useHeldSummary } from "./queries";
 
 function FullPageSkeleton() {
   return (
@@ -71,6 +71,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   });
 
   const erp = useErpDeliverySummary(me.data?.onboarded === true).data;
+  const held = useHeldSummary(me.data?.onboarded === true).data;
 
   // Without a session, the cached error belongs to the one that ended.
   const status = signedIn ? apiErrorStatus(me.error) : undefined;
@@ -123,6 +124,10 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }
 
   const profile = me.data;
+  const attention = new Map([
+    [HELD_SALES_NAV, held?.pending ?? 0],
+    [ERP_DELIVERIES_NAV, erp?.attention ?? 0],
+  ]);
   const nav = erp?.enabled ? [...ADMIN_NAV, ERP_DELIVERIES_NAV] : ADMIN_NAV;
 
   async function handleSignOut() {
@@ -163,6 +168,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
           {nav.map((item) => {
             const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);
             const Icon = item.icon;
+            const pending = attention.get(item) ?? 0;
             return (
               <Link
                 key={item.href}
@@ -175,9 +181,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
               >
                 <Icon className="size-4 shrink-0" aria-hidden />
                 {item.label}
-                {item === ERP_DELIVERIES_NAV && erp && erp.attention > 0 ? (
+                {pending > 0 ? (
                   <Badge variant="destructive" className="ml-auto">
-                    {erp.attention}
+                    {pending}
                     <span className="sr-only"> por revisar</span>
                   </Badge>
                 ) : null}

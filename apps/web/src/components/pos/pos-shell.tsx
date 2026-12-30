@@ -277,7 +277,7 @@ function UnauthorizedBanner() {
       <AlertDescription className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <span>
           Puedes seguir vendiendo: las notas se guardan aquí y se enviarán cuando un administrador vuelva a activar la
-          caja en este equipo.
+          caja en este equipo. Si la caja ya se usa en otro equipo, no vendas aquí: repetirías sus números.
         </span>
         <span className="flex gap-2">
           <Link href="/admin/registers" className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>

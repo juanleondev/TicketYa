@@ -171,6 +171,8 @@ export const adminRegisterSchema = z.object({
   active: z.boolean(),
   /** A device token was issued (`device_token_hash` is set). */
   hasDevice: z.boolean(),
+  /** Last time that device had sent everything it had. Null: not that the server knows. */
+  lastSyncAt: isoDateTimeSchema.nullable(),
   /** What a sale starts with at this register, only for a business with the ERP. Null: only the sale note. */
   defaultDocument: requestedDocumentSchema.nullable(),
   createdAt: isoDateTimeSchema,
@@ -556,6 +558,58 @@ export type SaleNoteDetail = z.infer<typeof saleNoteDetailSchema>;
 
 export const saleNoteDetailResponseSchema = z.object({ saleNote: saleNoteDetailSchema });
 export type SaleNoteDetailResponse = z.infer<typeof saleNoteDetailResponseSchema>;
+
+// Sale notes with a repeated number, kept apart until an administrator decides
+
+export const heldSaleNoteStateSchema = z.enum(["pending", "recorded", "discarded"]);
+export type HeldSaleNoteState = z.infer<typeof heldSaleNoteStateSchema>;
+
+export const heldSaleNotesQuerySchema = pageQuerySchema.extend({ state: heldSaleNoteStateSchema.default("pending") });
+export type HeldSaleNotesQuery = z.infer<typeof heldSaleNotesQuerySchema>;
+
+export const heldSaleNoteSchema = saleNoteSummarySchema
+  .pick({
+    id: true,
+    series: true,
+    number: true,
+    storeName: true,
+    registerName: true,
+    sellerName: true,
+    customerDocType: true,
+    customerDocNumber: true,
+    customerName: true,
+    requestedDocument: true,
+    subtotal: true,
+    itemsDiscount: true,
+    discount: true,
+    total: true,
+    issuedAt: true,
+    receivedAt: true,
+  })
+  .extend({
+    tendered: centsSchema.nullable(),
+    note: z.string().nullable(),
+    items: z.array(saleNoteItemDetailSchema.pick({ id: true, description: true, quantity: true, total: true })),
+    payments: z.array(saleNotePaymentDetailSchema.omit({ paymentMethodId: true })),
+    state: heldSaleNoteStateSchema,
+    resolvedAt: isoDateTimeSchema.nullable(),
+    resolvedByName: z.string().nullable(),
+    discardReason: z.string().nullable(),
+    /** Id of the sale note that has the number. */
+    sameNumberId: z.string().nullable(),
+    /** The number it got when it was recorded. */
+    recordedAs: z.object({ series: z.string(), number: z.number().int() }).nullable(),
+  });
+export type HeldSaleNote = z.infer<typeof heldSaleNoteSchema>;
+
+/** Newest `issuedAt` first. */
+export const heldSaleNotesResponseSchema = pageInfoSchema.extend({ saleNotes: z.array(heldSaleNoteSchema) });
+export type HeldSaleNotesResponse = z.infer<typeof heldSaleNotesResponseSchema>;
+
+export const heldSaleNotesSummarySchema = z.object({ pending: z.number().int().nonnegative() });
+export type HeldSaleNotesSummary = z.infer<typeof heldSaleNotesSummarySchema>;
+
+export const discardHeldSaleNoteRequestSchema = z.object({ reason: z.string().trim().min(3).max(300) });
 
 /** 409 if the note is already voided. */
 export const voidSaleNoteRequestSchema = z.object({
