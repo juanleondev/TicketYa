@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toAmount, toQuantity } from "@ticketya/erp-db/decimal";
-import { and, eq, isNull, or, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { type AnyPgColumn, alias } from "drizzle-orm/pg-core";
 import { decodeXml } from "../../src/einvoicing/sunat/read-xml";
 import { systemBranches } from "../../src/lib/branch-access";
@@ -15,14 +15,14 @@ import {
   issueCreditNoteRequestSchema,
   issueSalesDocumentRequestSchema,
 } from "../../src/schemas/sales-documents";
-import { issueCreditNote } from "../../src/services/credit-notes";
+import { issueCreditNote, whatIsLeft } from "../../src/services/credit-notes";
 import { branchOfSeries } from "../../src/services/document-series";
 import { invoicedOf } from "../../src/services/guide-invoicing";
 import { createParty } from "../../src/services/parties";
 import { paddedCode } from "../../src/services/products";
 import { markAsSent } from "../../src/services/recovered-documents";
 import { asSystem, type Hold } from "../../src/services/register-sales";
-import { issueSalesDocument } from "../../src/services/sales-documents";
+import { issueSalesDocument, MAX_CODE_LENGTH } from "../../src/services/sales-documents";
 import { SALES_DOCUMENT } from "../../src/services/sendable";
 import { getSentFile } from "../../src/services/sunat-sending";
 import { readDocument, type TypedDocument } from "./read-document";
@@ -39,6 +39,7 @@ const {
   registerSale,
   salesDocument,
   salesDocumentLine,
+  salesVoid,
   sunatAccount,
 } = schema;
 
@@ -50,26 +51,38 @@ type Known = {
   /** Others that were signed for the same document, oldest first. SUNAT has `xml`, or may have any of them. */
   older: { xml: string; hash: string }[];
   returnsGoods: boolean;
+  exchangeRate: string | null;
+  /** Its void had been asked for, and SUNAT had not answered. */
+  isBeingVoided: boolean;
   /** Empty when it was paid at once. The XML of a boleta does not say it. */
   instalments: { amount: string; dueDate: string }[];
   /** In the order of the XML. */
   lines: { productId: string | null; guide: { id: string; position: number } | null; credits: number | null }[];
-  /** The register sale of the document, or of the one that a credit note credits. `byHand`: a note that a person issued. */
-  sale?: { saleNoteId: string; links: number; byHand: boolean } | undefined;
+  /** The register sale of the document, or of the one that a credit note credits. `byHand`: a person issued it. */
+  sale?: { saleNoteId: string; links: number; byHand: boolean; inConflict: boolean } | undefined;
 };
-export type Loaded = { name: string; total: string; result: "loaded" | "CHECK" | "NOT LOADED"; note: string };
+export type Loaded = {
+  tenant: string;
+  name: string;
+  total: string;
+  result: "loaded" | "CHECK" | "NOT LOADED";
+  note: string;
+};
 type Outcome = Pick<Loaded, "result" | "note">;
 
 export function readFolder(folder: string): TypedFile[] {
   const names = readdirSync(folder).sort();
   const zip = names.find((name) => /\.zip$/i.test(name));
   if (zip) throw new Error(`Unzip ${zip} first: only XML files are read.`);
-  return names
-    .filter((name) => /\.xml$/i.test(name))
-    .map((name) => ({ name, xml: decodeXml(readFileSync(join(folder, name))) }));
+  const files = names.filter((name) => /\.xml$/i.test(name));
+  if (files.length === 0) throw new Error(`There are no XML files in ${folder}. Those of its subfolders are not read.`);
+  return files.map((name) => ({ name, xml: decodeXml(readFileSync(join(folder, name))) }));
 }
 
 const SENT = ["accepted", "sending", "processing", "unknown", "pending"];
+/** SUNAT may have it, and only its portal can give the file: this database had recovered it without one. */
+const WITHOUT_FILE = "The damaged database has no file of it: get it from SUNAT's portal and add it with --files";
+
 /** What is worth telling, and whether someone has to look at the document before going on. */
 type Notes = { list: string[]; check: boolean };
 
@@ -77,7 +90,8 @@ type Notes = { list: string[]; check: boolean };
 const LEFT: Record<string, string> = {
   rejected: "SUNAT rejected it: issue another one",
   needs_fix: "SUNAT did not take it: issue it again, with a new number",
-  conflict: "SUNAT has something else under its number: look at it in its portal",
+  conflict:
+    "SUNAT has something else under its number: look at it in its portal, and add its file with --files if it is this one",
 };
 const TYPE_CODES = { factura: "01", boleta: "03", factura_credit_note: "07", boleta_credit_note: "07" };
 
@@ -167,6 +181,13 @@ export async function filesIn(
       .where(among(receivable.documentId))
       .orderBy(receivableInstalment.position),
   );
+  const voids = await damaged
+    .select({ documentId: salesVoid.documentId, status: salesVoid.status })
+    .from(salesVoid)
+    .where(among(salesVoid.documentId));
+  const beingVoided = new Set(
+    voids.filter(({ status }) => status !== "refused" && status !== "late").map(({ documentId }) => documentId),
+  );
   const files: TypedFile[] = [];
   const left: Loaded[] = [];
   const over: string[] = [];
@@ -174,8 +195,12 @@ export async function filesIn(
     const own = signed.get(document.id) ?? [];
     const { tenantId, type, series, number, status, movesStock, total } = document;
     const name = `${document.issuerRuc}-${TYPE_CODES[type]}-${series}-${number}`;
-    const byHand = document.affectedId !== null && document.issuedBy !== null;
-    if (own.length > 0 && SENT.includes(status)) {
+    // One that was recovered lost who issued it, and those of a void say so.
+    const isOfVoid = document.issuedBy === null && document.reason?.startsWith("Anulación de la venta ") === true;
+    const byHand = document.affectedId === null ? document.issuedBy !== null : !isOfVoid;
+    const isNote = document.affectedId !== null;
+    const inConflict = status === "conflict";
+    if (own.length > 0 && (SENT.includes(status) || (inConflict && saleNoteId && !isNote))) {
       // Signed again after a send without an answer: SUNAT may have the first one.
       const { data } =
         own.length > 1 ? await getSentFile(damaged, tenantId, systemBranches(), document.id) : { data: null };
@@ -188,16 +213,22 @@ export async function filesIn(
             ? (instalments.get(document.id) ?? []).map(({ amount, dueDate }) => ({ amount, dueDate }))
             : [],
         lines: lines.get(document.id) ?? [],
-        sale: saleNoteId ? { saleNoteId, links, byHand } : undefined,
+        exchangeRate: document.exchangeRate,
+        isBeingVoided: beingVoided.has(document.id),
+        sale: saleNoteId ? { saleNoteId, links, byHand, inConflict } : undefined,
       };
       files.push({ name, xml: last.xml, known });
       continue;
     }
-    over.push(name);
+    if (status !== "pending" && SENT.includes(status)) {
+      left.push({ tenant: tenantId, name, total, result: "NOT LOADED", note: WITHOUT_FILE });
+      continue;
+    }
+    if (!inConflict) over.push(name);
     // Its sale, or the void of its sale, gets another one by itself.
-    if (saleNoteId && !byHand && status !== "conflict") continue;
+    if (saleNoteId && !(isNote && byHand) && !inConflict) continue;
     const note = status === "pending" ? "SUNAT never got it: issue it again, with a new number" : LEFT[status];
-    if (note) left.push({ name, total, result: "NOT LOADED", note });
+    if (note) left.push({ tenant: tenantId, name, total, result: "NOT LOADED", note });
   }
   return { files, left, over };
 }
@@ -244,10 +275,16 @@ export async function loadTyped(
       } else if (!ended.has(name)) read.set(name, { document, file });
       else if (over.includes(name)) {
         const note = "The damaged database has it as void, refused or never sent: this file was left out";
-        done.push({ name, total: document.total, result: "CHECK", note });
+        done.push({ tenant: "", name, total: document.total, result: "CHECK", note });
       }
     } catch (error) {
-      done.push({ name: file.name, total: "", result: "NOT LOADED", note: (error as Error).message });
+      done.push({
+        tenant: file.known?.tenantId ?? "",
+        name: file.name,
+        total: "",
+        result: "NOT LOADED",
+        note: (error as Error).message,
+      });
     }
   }
   const wrong = kept.find(
@@ -258,9 +295,12 @@ export async function loadTyped(
   const order = ({ document }: { document: TypedDocument }) =>
     (document.type === "credit_note" ? 1e15 : 0) + document.issuedAt.getTime();
   for (const { document, file } of [...read.values()].sort((a, b) => order(a) - order(b))) {
-    const report = (outcome: Outcome) => done.push({ name: document.fileName, total: document.total, ...outcome });
+    let tenant = file.known?.tenantId ?? "";
+    const report = (outcome: Outcome) =>
+      done.push({ tenant, name: document.fileName, total: document.total, ...outcome });
     try {
-      const outcome = await asSystem(db, await ownerOf(db, document, file), async (hold) => {
+      tenant = await ownerOf(db, document, file);
+      const outcome = await asSystem(db, tenant, async (hold) => {
         const said = await load(hold, document, file, !kept.includes(document.fileName));
         if (!apply && said) throw new DryRun(said);
         return said;
@@ -311,7 +351,7 @@ async function load(hold: Hold, document: TypedDocument, file: TypedFile, cameBa
   if (known?.sale) {
     const credited = document.credits && (await findCredited(hold, document.credits.document));
     // A note that a person issued does not come with its sale.
-    if (!known.sale.byHand || credited?.status !== "accepted") {
+    if (document.type !== "credit_note" || !known.sale.byHand || credited?.status !== "accepted") {
       return leaveToSale(hold, document, { ...known.sale, isSaved: recovered !== undefined });
     }
   } else if (recovered && document.type !== "credit_note") return null;
@@ -356,7 +396,7 @@ async function load(hold: Hold, document: TypedDocument, file: TypedFile, cameBa
 async function leaveToSale(
   { tx, tenantId }: Hold,
   { type, series, number, issuedAt, total }: TypedDocument,
-  { saleNoteId, links, byHand, isSaved }: NonNullable<Known["sale"]> & { isSaved: boolean },
+  { saleNoteId, links, byHand, inConflict, isSaved }: NonNullable<Known["sale"]> & { isSaved: boolean },
 ): Promise<Outcome> {
   const isNote = type === "credit_note";
   const [sale] = await tx
@@ -367,17 +407,29 @@ async function leaveToSale(
     })
     .from(registerSale)
     .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.saleNoteId, saleNoteId)));
-  if (!isSaved) {
+  if (isSaved) {
+    // TicketYa may have known an older state of it.
+    const own = and(eq(recoveredDocument.series, series), eq(recoveredDocument.number, number));
+    await tx
+      .update(recoveredDocument)
+      .set({ problem: null, inConflict })
+      .where(and(eq(recoveredDocument.tenantId, tenantId), own, isNull(recoveredDocument.documentId)));
+  } else {
     await tx.insert(recoveredDocument).values({
-      ...{ tenantId, saleNoteId, series, number, issuedAt, links, total: toAmount(total) },
+      ...{ tenantId, saleNoteId, series, number, issuedAt, links, inConflict, total: toAmount(total) },
       type: isNote ? (series.startsWith("F") ? "factura_credit_note" : "boleta_credit_note") : type,
     });
   }
   const check = (note: string): Outcome => ({ result: "CHECK", note });
-  if (byHand) return check("Its sale comes first: open the ERP, wait for SUNAT and run this again");
+  if (isNote && byHand) return check("Its sale comes first: open the ERP, wait for SUNAT and run this again");
   if (!isNote && sale?.status === "voided")
     return check("In the copy its register sale is void, without this document");
   if (!isNote && sale?.documentId) return check("In the copy its register sale has another document");
+  if (inConflict)
+    return check("SUNAT has something else under its number: its sale gets it again, still to be looked at");
+  if (byHand) {
+    return check("A person issued it: if it was for another customer than its sale, issue it from Ventas de caja");
+  }
   // Nothing tries it again by itself.
   if (!isNote && sale?.problem && sale.problem !== "other") {
     return check("Of a register sale that waits for a person: issue it from Ventas de caja, and it keeps its number");
@@ -401,7 +453,7 @@ async function issueSale(hold: Hold, document: Sale, known: Known | undefined, n
   const { type, series, number, issuedAt, currency, customer } = document;
   const branchId = await branchOfSeries(hold, series);
   if (!branchId) fail(409, `The series ${series} is missing: create it first`);
-  const sources = known ? await knownSources(hold, known) : await guessSources(hold, document, notes);
+  const sources = known ? await knownSources(hold, document, known) : await guessSources(hold, document, notes);
   for (const name of document.guides) {
     if (!(await findGuide(hold, name)))
       notes.list.push(`Guide ${name} is not here: its goods leave with this document`);
@@ -440,7 +492,18 @@ async function issueSale(hold: Hold, document: Sale, known: Known | undefined, n
     soldAt: issuedAt,
     given: { series, number, issuedAt },
   });
-  if (issued.notice) fail(409, `Register the exchange rate of ${issued.document.issueDate} first`);
+  const { exchangeRate, issueDate } = issued.document;
+  const rate = known?.exchangeRate;
+  if (rate ? exchangeRate === null || !decimal(exchangeRate).eq(rate) : issued.notice) {
+    fail(
+      409,
+      `Register the exchange rate of ${issueDate} first${rate ? `: it was issued with ${rate} (selling)` : ""}`,
+    );
+  }
+  if (known?.isBeingVoided) {
+    notes.check = true;
+    notes.list.push("Its void had been asked for: void it again");
+  }
   const { name } = issued.document.customer ?? {};
   if (customer && name !== customer.name) notes.list.push(`Here its customer is called "${name}"`);
   return issued.document;
@@ -449,14 +512,18 @@ async function issueSale(hold: Hold, document: Sale, known: Known | undefined, n
 type Source = { productId?: string | null | undefined; guide?: { id: string; position: number } };
 
 /** What each line sold, as the damaged database says: the products and guides that are here have the same id. */
-async function knownSources({ tx, tenantId }: Hold, { lines }: Known): Promise<Source[]> {
+async function knownSources(hold: Hold, document: Sale, { lines }: Known): Promise<Source[]> {
+  const { tx, tenantId } = hold;
   const sources: Source[] = [];
-  for (const { productId, guide } of lines) {
+  for (const [index, { productId, guide }] of lines.entries()) {
     const own = and(eq(product.tenantId, tenantId), eq(product.id, productId ?? ""));
     const isHere = productId !== null && (await tx.$count(product, own)) > 0;
     const itsGuide = guide && and(eq(despatchGuide.tenantId, tenantId), eq(despatchGuide.id, guide.id));
     const left = itsGuide && (await tx.$count(despatchGuide, itsGuide)) > 0;
-    sources.push({ productId: isHere ? productId : null, ...(left && { guide }) });
+    // One that was created again has another id.
+    const { code, description } = document.lines[index] ?? {};
+    const again = !isHere && code && description ? await findProduct(hold, code, description) : undefined;
+    sources.push({ productId: isHere ? productId : again, ...(left && { guide }) });
   }
   return sources;
 }
@@ -497,10 +564,10 @@ async function guessSources(hold: Hold, { lines, guides }: Sale, notes: Notes): 
       sources.set(index, { productId: line.productId, guide: { id: line.guideId, position: line.position } });
     }
   }
-  for (const name of new Set(sent.map((line) => line.name))) {
-    if (sent.some((line) => line.name === name && line.used)) continue;
+  // The description of the document may be another.
+  if (sources.size < lines.length && sent.some(({ left, used }) => !used && left.gt("0"))) {
     notes.check = true;
-    notes.list.push(`None of its lines is of the guide ${name}: look at the stock of its products`);
+    notes.list.push("Lines of its guides were not found in it: look at the stock of its products");
   }
   const found: Source[] = [];
   for (const [index, { code, description }] of lines.entries()) {
@@ -554,17 +621,22 @@ async function issueNote(
       .where(and(eq(salesDocumentLine.tenantId, tenantId), eq(salesDocumentLine.documentId, affected.id)))
       .orderBy(salesDocumentLine.position);
     const free = new Set(sold);
+    const { left } = await whatIsLeft(hold as Write, affected);
+    const leftOf = (id: string) => left.find((one) => one.line.id === id)?.quantity ?? decimal("0");
     lines = document.lines.map((line, index) => {
       // One that came back as free text lost its code.
       const same = [...free].filter(
-        ({ code, description }) => (code === line.code || code === null) && description === line.description,
+        ({ id, code, description }) =>
+          (code === line.code || code === null) &&
+          description === line.description &&
+          (reason.credits === "amount" || leftOf(id).gte(line.quantity)),
       );
       const far = ({ unitPrice }: (typeof sold)[number]) => decimal(unitPrice).minus(line.unitPrice).abs();
       const position = known?.lines[index]?.credits;
       const mine = position
         ? sold.find((one) => one.position === position)
         : same.sort((a, b) => far(a).cmp(far(b)))[0];
-      if (!mine) fail(409, `"${line.description}" is not in ${credits.document}`);
+      if (!mine) fail(409, `${credits.document} has no line of "${line.description}" with ${line.quantity} left`);
       if (!position && same.length > 1 && reason.credits === "amount") {
         notes.check = true;
         notes.list.push(`"${line.description}" is several times in ${credits.document}: look at which one it lowered`);
@@ -591,7 +663,13 @@ const paths = ({ issues }: { issues: { path: PropertyKey[] }[] }) =>
  */
 async function findProduct({ tx, tenantId }: Hold, code: string, name: string): Promise<string | undefined> {
   const isCode = /^\d{6,9}$/.test(code) && paddedCode(Number(code)) === code;
-  const byCode = isCode ? and(eq(product.code, Number(code)), isNull(product.sku), eq(product.name, name)) : undefined;
+  const byCode = isCode
+    ? and(
+        eq(product.code, Number(code)),
+        or(isNull(product.sku), gt(sql`length(${product.sku})`, MAX_CODE_LENGTH)),
+        eq(product.name, name),
+      )
+    : undefined;
   const rows = await tx
     .select({ id: product.id, active: product.active, deletedAt: product.deletedAt })
     .from(product)

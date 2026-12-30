@@ -78,7 +78,7 @@ export interface SavedDocument {
 }
 
 /** Longest code SUNAT accepts in a line. */
-const MAX_CODE_LENGTH = 30;
+export const MAX_CODE_LENGTH = 30;
 
 export interface IssueOptions {
   /**

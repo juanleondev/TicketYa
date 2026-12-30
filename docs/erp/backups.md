@@ -263,11 +263,11 @@ register sale**: a file does not say it, and that sale would get a second docume
 
 Each one is issued again with its number, date, lines and customer, so its goods leave and its debt is back, and it keeps the file that was signed. When the
 ERP opens it asks SUNAT for the facturas and sends the same file of the rest, as in the next section. The ones that are here are left out, so it can be run
-again. Without `--apply` it does everything and undoes it, so its list is what would happen. It ends with an error if any is not `loaded`:
+again. Without `--apply` it tries each one alone and undoes it, so of several credit notes of the same line it can say that one would not load. It ends with an error if any is not `loaded`:
 
 - `NOT LOADED: create` or `correct the product`: with the product as it is here, the document would have another IGV. A product that had IGV and is
   missing does not stop it: the line becomes free text and moves no stock.
-- `NOT LOADED: Register the exchange rate`: the copy lacks the one of that day.
+- `NOT LOADED: Register the exchange rate`: type the one it says for that day, run it again, and then correct the rate if the day had another one.
 - `NOT LOADED: … is not accepted here yet`, in a credit note, or `SUNAT todavía no aceptó la guía …`, in a document that invoices one: open the ERP, wait for SUNAT and run it again. From a file,
   the goods of a credit note come back if its reason allows it. Add `--kept 20123456789-07-FC01-3` for each one whose goods did not.
 - `NOT LOADED: The series … is missing`: follow "Series created after the copy", and run it again.

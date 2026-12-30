@@ -22,7 +22,7 @@ const USAGE = `Usage: pnpm --filter @ticketya/erp-api after-restore <step> [--ap
   documents  the sales of the registers get the documents that they had, never a second one
     --sales <file>            the answer of TicketYa to documents.sql
   typed      facturas, boletas and credit notes typed in the ERP after the copy, from their XML
-    --files <folder>          XML files, from SUNAT's portal or a customer. Also reads ERP_DAMAGED_DATABASE_URL
+    --files <folder>          XML files from SUNAT's portal. Also reads ERP_DAMAGED_DATABASE_URL
     --kept <RUC-07-FC01-3>    a credit note of the folder whose goods did not come back; can be repeated
   sent       what was waiting for SUNAT in the copy may have reached it
   --apply    write the changes
@@ -147,7 +147,7 @@ async function typed(args: string[]) {
       : { files: [], left: [], over: [] };
     return [...left, ...(await loadTyped(db, [...files, ...folder], { ...values, over }))];
   });
-  console.table(done.map(({ name, total, result, note }) => ({ document: name, total, result, note })));
+  console.table(done.map(({ name, ...row }) => ({ document: name, ...row })));
   const left = done.filter(({ result }) => result !== "loaded").length;
   console.log(
     `${done.length - left} of ${done.length} documents ${values.apply ? "loaded." : `would load. ${NOT_APPLIED}`}`,
