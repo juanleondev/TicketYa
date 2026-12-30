@@ -7,6 +7,7 @@ import { FakeProvider } from "../src/einvoicing/fake";
 import { handleSales } from "../src/queues/sales";
 import { issueCreditNote } from "../src/services/credit-notes";
 import { issueRequestedDocuments } from "../src/services/register-sale-documents";
+import { followDocuments } from "../src/services/register-sale-follow";
 import { reportAllSales, reportSales } from "../src/services/register-sale-reports";
 import { dispatchJob } from "../src/services/sunat-sending";
 import { env, useDb } from "./helpers";
@@ -154,7 +155,7 @@ describe("what TicketYa is told", () => {
     ["accepted", "accepted", "accepted", "pending"],
     ["needs_fix", "in_review", "in_review", "pending"],
     ["conflict", "in_review", "in_review", "pending"],
-    ["superseded", "in_review", "in_review", "pending"],
+    ["superseded", "in_review", "cancelled", "accepted"],
     ["rejected", "rejected", "rejected", "accepted"],
     ["expired", "in_review", "cancelled", "accepted"],
     ["cancelled", "in_review", "cancelled", "accepted"],
@@ -172,6 +173,17 @@ describe("what TicketYa is told", () => {
       expect(await report()).toMatchObject([{ document: { state: gone }, void: { state: voided } }]);
     },
   );
+
+  it("what a void waits for, once it needs someone", async () => {
+    const { tenantId, invoiced, setStatus, voidOf, receive, report } = await setUp();
+    const { message, documentId } = await invoiced();
+    await receive(voidOf(message));
+    expect(await report()).toMatchObject([{ void: { state: "pending", reason: null } }]);
+    await setStatus(documentId, "needs_fix");
+    await followDocuments(db, tenantId);
+    const reason = expect.stringContaining("tiene un problema con SUNAT");
+    expect(await report()).toMatchObject([{ void: { state: "pending", reason } }]);
+  });
 
   it("its credit notes, from when they are issued", async () => {
     const { as, invoiced, dispatch, voidOf, receive, report } = await setUp();

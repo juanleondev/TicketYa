@@ -30,7 +30,9 @@ const hasProblem = sql`(${registerSale.voidedAt} is null and exists (select 1 fr
 /** Nested, because Drizzle drops the table of the columns it finds directly in a selected `sql`. */
 const needsReview = sql<boolean>`${hasProblem}`;
 
-const awaitsDocument = sql`(${registerSale.status} = 'to_invoice' and ${registerSale.requestedDocument} is not null)`;
+/** Its document, or the credit note of its void that could not be issued. */
+const awaitsDocument = sql`((${registerSale.status} = 'to_invoice' and ${registerSale.requestedDocument} is not null)
+  or (${registerSale.status} = 'void_pending' and ${registerSale.documentProblem} is not null))`;
 
 const ofSale = and(eq(salesDocument.tenantId, registerSale.tenantId), eq(salesDocument.id, registerSale.documentId));
 const documentFields = {

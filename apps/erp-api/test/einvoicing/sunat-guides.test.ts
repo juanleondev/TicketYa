@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGuideProvider } from "../../src/einvoicing/create";
 import { FakeGuideProvider } from "../../src/einvoicing/fake-guide";
 import { InvalidRequestError } from "../../src/einvoicing/provider";
+import { guideQrOf } from "../../src/einvoicing/sunat/cdr";
 import { readCertificate } from "../../src/einvoicing/sunat/certificate";
 import { SunatGuideProvider } from "../../src/einvoicing/sunat/guide-provider";
 import { newPfx } from "./certificates";
@@ -306,6 +307,28 @@ describe("asking for a ticket", () => {
     const { provider } = sunat({ status: 503, body: "" }, { status: 400, body: {} });
     expect(await provider.getTicket("1", payload)).toMatchObject({ kind: "unknown" });
     expect(await provider.getTicket("1", payload)).toMatchObject({ kind: "account_blocked" });
+  });
+});
+
+describe("the QR of a guide", () => {
+  const ADDRESS = "https://e-factura.sunat.gob.pe/v1/contribuyente/gre/comprobantes/descargaqr?hashqr=aB1%2Bc/d+e%3D";
+  const zipOf = (xml: string, name = "R-1.xml") => zipSync({ [name]: strToU8(xml) });
+  it.each([
+    ["as text", `<a xmlns="http://www.sunat.gob.pe/x"><b>${ADDRESS}</b><c>Otro</c></a>`, ADDRESS],
+    ["as CDATA", `<a><b><![CDATA[${ADDRESS}&v=1]]></b></a>`, `${ADDRESS}&v=1`],
+    ["with an escaped &", `<a><b>${ADDRESS}&amp;v=1</b></a>`, `${ADDRESS}&v=1`],
+    ["without one", "<a><b>https://e-factura.sunat.gob.pe/otra</b></a>", null],
+    [
+      "of somebody else",
+      "<a>https://sunat.gob.pe.example.com/x?hashqr=1</a><b>https://notsunat.gob.pe/?hashqr=1</b>",
+      null,
+    ],
+  ])("%s", (_, xml, qr) => {
+    expect(guideQrOf(zipOf(xml))).toBe(qr);
+  });
+  it("is not there in what is not a CDR", () => {
+    expect(guideQrOf(new Uint8Array([1, 2, 3]))).toBeNull();
+    expect(guideQrOf(zipOf(ADDRESS, "R-1.txt"))).toBeNull();
   });
 });
 

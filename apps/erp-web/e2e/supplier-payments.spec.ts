@@ -205,16 +205,65 @@ test("paid or voided by someone else with the page open", async ({ page, tenant 
   await expect(dialog).toBeVisible();
 });
 
-test("goods returned after paying: the supplier owes them", async ({ page, tenant }) => {
+test("goods returned after paying: the supplier gives the money back", async ({ page, tenant }) => {
   const { buy } = await openBuyer(tenant);
   const { id, lines } = await buy({ payment: { method: "cash" } });
   await tenant.write("POST", `/api/v1/purchases/${id}/credit-notes`, {
     ...{ series: "FC01", number: "1", issueDate: dayAgo(0) },
     lines: lines.map((line) => ({ purchaseLineId: line.id, quantity: "5" })),
   });
+  await tenant.signIn("warehouse");
   await page.goto(`/purchases/${id}`);
-  await expect(page.getByRole("main")).toContainText(/Tu proveedor te debe\s*S\/\s*11\.80/);
+  const main = page.getByRole("main");
+  await expect(main).toContainText(/Tu proveedor te debe\s*S\/\s*11\.80/);
   await expect(openButton(page)).toHaveCount(0);
+  const open = page.getByRole("button", { name: "Registrar reembolso" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Registrar reembolso" });
+  const amount = dialog.getByLabel("Monto que te devolvió");
+  const send = dialog.getByRole("button", { name: "Registrar reembolso" });
+  await expect(amount).toHaveValue("11.80");
+  await amount.fill("12");
+  await send.click();
+  await expect(dialog.getByText(/Es más de lo que te debe/)).toBeVisible();
+  await expect(dialog.getByText("Elige cómo te lo devolvió.")).toBeVisible();
+  await amount.fill("10");
+  await dialog.getByLabel("Medio de pago").selectOption({ label: "Transferencia" });
+  await dialog.getByLabel("N.º de operación").fill("BCP 9");
+  await page.route(
+    "**/api/v1/purchases/*/refunds",
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await send.click();
+  await expect(dialog.getByRole("alert")).toContainText("No hay conexión con el servidor");
+  await send.click();
+  await expect(dialog).toBeHidden();
+  const refunds = page.getByRole("region", { name: "Reembolsos del proveedor" });
+  await expect(refunds.getByRole("listitem")).toHaveText([/Transferencia · BCP 9.*10\.00/]);
+  await expect(main).toContainText(/Tu proveedor te debe\s*S\/\s*1\.80/);
+  await expect(refunds.getByRole("button")).toHaveCount(0);
+
+  await tenant.signIn("owner");
+  await page.reload();
+  // What the refund rests on stays while it counts.
+  await page.getByRole("button", { name: "Anular nota" }).click();
+  const ask = page.getByRole("dialog");
+  await ask.getByLabel("Motivo").fill("Mal digitada");
+  await ask.getByRole("button", { name: /^Anular/ }).click();
+  await expect(ask.getByRole("alert")).toContainText("El dueño debe anular ese reembolso primero.");
+  await ask.getByRole("button", { name: "Cancelar" }).click();
+  await page.getByRole("button", { name: "Salir sin guardar" }).click();
+  await refunds.getByRole("button", { name: "Anular reembolso" }).click();
+  await ask.getByLabel("Motivo").fill("No llegó");
+  await ask.getByRole("button", { name: "Anular reembolso" }).click();
+  await expect(ask).toBeHidden();
+  await expect(refunds.getByRole("listitem")).toHaveText([/Anulado el .*: No llegó/]);
+  await expect(main).toContainText(/Tu proveedor te debe\s*S\/\s*11\.80/);
+  await expect(open).toBeVisible();
 });
 
 test("who sees the payments, without any, and after a failure", async ({ page, tenant }) => {
