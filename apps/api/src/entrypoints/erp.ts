@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { ErpService as ErpServiceContract } from "@ticketya/contracts";
 import { createDb } from "@ticketya/db";
 import { sha256Hex, timingSafeEqualHex } from "../lib/hash";
+import { noteErpChange } from "../services/erp-catalog";
 import { endErpSession, findErpIdentity, listErpMembers, redeemErpCode } from "../services/erp-sessions";
 import { listStores } from "../services/stores";
 import type { Bindings } from "../types";
@@ -25,6 +26,10 @@ export class ErpService extends WorkerEntrypoint<Bindings> implements ErpService
 
   async listMembers(secret: string, tenantId: string) {
     return listErpMembers(await this.#db(secret), tenantId);
+  }
+
+  async catalogChanged(secret: string, tenantId: string) {
+    await noteErpChange(await this.#db(secret), tenantId);
   }
 
   async listStores(secret: string, tenantId: string) {

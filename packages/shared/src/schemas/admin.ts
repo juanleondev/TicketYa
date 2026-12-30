@@ -265,7 +265,7 @@ export type PaymentMethodResponse = z.infer<typeof paymentMethodResponseSchema>;
 // ---------------------------------------------------------------------------
 // Connectors and catalog sync
 
-export const restApiProviderSchema = z.enum(["mock", "susii"]);
+export const restApiProviderSchema = z.enum(["mock", "susii", "erp"]);
 export type RestApiProvider = z.infer<typeof restApiProviderSchema>;
 
 export const syncRunSchema = z.object({
@@ -308,7 +308,11 @@ export const adminConnectorSchema = z.object({
 });
 export type AdminConnector = z.infer<typeof adminConnectorSchema>;
 
-export const connectorsResponseSchema = z.object({ connectors: z.array(adminConnectorSchema) });
+export const connectorsResponseSchema = z.object({
+  connectors: z.array(adminConnectorSchema),
+  /** Whether the business has the ERP, so its catalog can be the source. */
+  erpAvailable: z.boolean(),
+});
 export type ConnectorsResponse = z.infer<typeof connectorsResponseSchema>;
 
 export const createConnectorRequestSchema = z.discriminatedUnion("type", [
@@ -373,6 +377,10 @@ export type SaveSusiiConnectorRequest = z.infer<typeof saveSusiiConnectorRequest
 
 export const saveSusiiConnectorResponseSchema = z.object({ connector: adminConnectorSchema });
 export type SaveSusiiConnectorResponse = z.infer<typeof saveSusiiConnectorResponseSchema>;
+
+/** `PUT /admin/connectors/erp`: the ERP becomes the only source of the catalog. */
+export const connectErpResponseSchema = z.object({ connector: adminConnectorSchema });
+export type ConnectErpResponse = z.infer<typeof connectErpResponseSchema>;
 
 export const createConnectorResponseSchema = z.object({
   connector: adminConnectorSchema,

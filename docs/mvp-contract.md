@@ -119,7 +119,8 @@ Tickets print the address and phone of the register's store and fall back to the
 | GET    | `/api/v1/admin/connectors`               | admin session | —                                  | `connectorsResponseSchema`            | With `provider` (from `restApiConnectorConfigSchema`) and `lastRun`.                                                                                                                                                                                                                                                                                                                                                     |
 | POST   | `/api/v1/admin/connectors`               | admin session | `createConnectorRequestSchema`     | `createConnectorResponseSchema` (201) | `sqlserver_agent`: returns `agentToken` once (32 random bytes base64url, SHA-256 hex stored in `agent_token_hash`). `rest_api`: config `{ provider, revision: 0 }`, `agentToken` null.                                                                                                                                                                                                                                   |
 | POST   | `/api/v1/admin/connectors/susii/preview` | admin session | `susiiPreviewRequestSchema`        | `susiiPreviewResponseSchema`          | Checks the credentials and returns up to 5 products with their numeric fields. 422 when Susii rejects them or fails. Without `token`, uses the stored one.                                                                                                                                                                                                                                                               |
-| PUT    | `/api/v1/admin/connectors/susii`         | admin session | `saveSusiiConnectorRequestSchema`  | `saveSusiiConnectorResponseSchema`    | Connects Susii or updates the tenant's only Susii connector, and starts a sync. The first time it pauses the mock connector and removes its products.                                                                                                                                                                                                                                                                    |
+| PUT    | `/api/v1/admin/connectors/susii`         | admin session | `saveSusiiConnectorRequestSchema`  | `saveSusiiConnectorResponseSchema`    | Connects Susii or updates the tenant's only Susii connector, and starts a sync. It pauses the ERP, and the first time the mock connector; their products leave when the first copy ends.                                                                                                                                                                                                                                 |
+| PUT    | `/api/v1/admin/connectors/erp`           | admin session | —                                  | `connectErpResponseSchema`            | Makes the ERP the only source of the catalog: asks for all its products, then pauses the other connectors, whose products leave when the copy ends. 409 without the ERP or while its own sync runs; 422 when the ERP fails or has nothing for sale, and the previous source stays.                                                                                                                                       |
 | POST   | `/api/v1/admin/connectors/:id/sync`      | admin session | —                                  | `triggerSyncResponseSchema` (202)     | `rest_api` only (400 otherwise, 409 if paused or if a run started in the last 10 minutes is still `running`). Bumps `config.revision`, creates a `sync_run` (mode `full`), fetches the provider catalog and enqueues `IngestMessage`s of at most 100 products, each with its `index` and the run's `totalBatches`, the last with `final: true`. Unknown provider: run marked failed with "Provider not configured", 400. |
 | GET    | `/api/v1/admin/connectors/:id/runs`      | admin session | `syncRunsQuerySchema` (query)      | `syncRunsResponseSchema`              | Most recent first.                                                                                                                                                                                                                                                                                                                                                                                                       |
 | GET    | `/api/v1/admin/products`                 | admin session | `productSearchQuerySchema` (query) | `productSearchResponseSchema`         | FTS5 over `product_fts` (prefix query per normalized token, tenant synonyms OR-ed within a token, tokens AND-ed, BM25 order), plus semantic-only matches appended when AI + VECTORIZE are bound. Non-deleted only. Empty `q` lists by name.                                                                                                                                                                              |
@@ -132,7 +133,9 @@ Tickets print the address and phone of the register's store and fall back to the
 Cron (`*/10 * * * *`) runs the same sync for active `rest_api` connectors whose
 `lastSyncAt` is null or older than 10 minutes (with one minute of slack, since
 `lastSyncAt` is set when the queue finishes, slightly after the tick), skipping
-connectors with a run started in the last 10 minutes still `running`.
+connectors with a run started in the last 10 minutes still `running`. The `erp`
+provider is only asked after a notice of the ERP, and copied in full once a night
+(`apps/api/src/services/erp-schedule.ts`).
 
 Ingest processing (queue consumer, `apps/api/src/queues/ingest.ts`):
 
@@ -152,13 +155,16 @@ Ingest processing (queue consumer, `apps/api/src/queues/ingest.ts`):
 - Finalizing a `full` run soft-deletes the connector's products not seen in the
   run (each with its own new version), removes their vectors, marks the run
   `succeeded` with `deleted` and sets `connector.lastSyncAt`. An `incremental`
-  run sets `lastSyncAt` only for `sqlserver_agent`: in a `rest_api` connector it
-  just refreshes what a live search returned. Only the
+  run sets `lastSyncAt` for `sqlserver_agent` and for a sync of the ERP (`sync` in
+  the message), not when it just refreshes what a live search returned. Only the
   connector's latest run deletes: an older run finishing late is marked
   `succeeded` with `deleted: 0`. A product restored by a later snapshot goes
   back to `embedding_status = pending`. A batch error marks the run `failed` (it
   is then never finalized, so a partial snapshot deletes nothing) and retries
   the message.
+- Batches of a paused connector are dropped and their run is marked `failed`. The
+  products of paused connectors are soft-deleted when a `full` run of the source
+  that replaced them is finalized, never before.
 - The consumer runs with `max_concurrency: 1`: product versions are reserved
   before they are written, so concurrent consumers could commit them out of
   order and a register's `version > cursor` pull would skip rows.
