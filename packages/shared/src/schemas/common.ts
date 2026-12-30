@@ -56,12 +56,19 @@ export const saleDocumentSchema = z.object({
   number: z.number().int().nullable(),
   /** `in_review`: someone has to look at it in the ERP. `cancelled`: SUNAT never got it, and the sale is void. */
   state: z.enum(["pending", "in_review", "accepted", "rejected", "voided", "cancelled"]),
-  /** Why it was rejected or is in review, in Spanish. */
+  /** Why it was rejected or is in review, or why its void was refused, in Spanish. */
   reason: z.string().nullable(),
   /** Where the void of its sale is. Null: the ERP knows of none. */
   void: z.enum(["pending", "accepted", "rejected"]).nullable(),
   /** Credit notes that SUNAT did not reject. */
-  creditNotes: z.array(z.object({ series: z.string(), number: z.number().int(), amount: centsSchema })),
+  creditNotes: z.array(
+    z.object({
+      series: z.string(),
+      number: z.number().int(),
+      amount: centsSchema,
+      state: z.enum(["pending", "accepted"]),
+    }),
+  ),
 });
 export type SaleDocument = z.infer<typeof saleDocumentSchema>;
 

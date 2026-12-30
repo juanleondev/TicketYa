@@ -9,7 +9,7 @@ import {
   type SaleNoteSummary,
   type SaleNotesQuery,
 } from "@ticketya/shared";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { DocumentStateBadge } from "@/components/sale-document-badge";
 import { Badge } from "@/components/ui/badge";
@@ -47,10 +47,15 @@ function StatusBadge({ status }: { status: SaleNoteStatus }) {
 
 /** While the ERP or SUNAT is still working on something that is on the screen. */
 const POLL_MS = 15_000;
+/** What waits for a person can take days: after this many answers, only on focus or reload. */
+const MAX_POLLS = 40;
 /** The ERP may not know yet that the note was voided here. */
 const isVoidPending = ({ document, status }: SaleNoteSummary) =>
   document?.void === "pending" || (document?.void === null && status === "voided");
-const isMoving = (note: SaleNoteSummary) => note.document?.state === "pending" || isVoidPending(note);
+const isMoving = (note: SaleNoteSummary) =>
+  note.document
+    ? note.document.state === "pending" || isVoidPending(note)
+    : note.requestedDocument !== null && note.status === "issued";
 
 /** The boleta or factura of a note in the list: its number and state, or only what was asked for. */
 function NoteDocument({ note: { document, requestedDocument } }: { note: SaleNoteSummary }) {
@@ -81,6 +86,7 @@ function DocumentPanel({ note }: { note: SaleNoteSummary }) {
       {document.creditNotes.map((credit) => (
         <p key={documentNumber(credit)} className="text-muted-foreground">
           Nota de crédito <span className="font-mono">{documentNumber(credit)}</span> por {formatPEN(credit.amount)}
+          {credit.state === "pending" ? ". SUNAT todavía no responde." : null}
         </p>
       ))}
     </section>
@@ -122,7 +128,8 @@ export function SaleNotesSection() {
       ),
     enabled: !rangeInvalid,
     placeholderData: (previous) => previous,
-    refetchInterval: ({ state }) => (state.data?.saleNotes.some(isMoving) ? POLL_MS : false),
+    refetchInterval: ({ state }) =>
+      state.dataUpdateCount < MAX_POLLS && state.data?.saleNotes.some(isMoving) ? POLL_MS : false,
   });
 
   const resetPage =
@@ -132,6 +139,11 @@ export function SaleNotesSection() {
       setPage(1);
     };
   const totalPages = notes.data ? Math.max(1, Math.ceil(notes.data.total / notes.data.pageSize)) : 1;
+  // Documents that leave the chosen state can empty the last page: go back to the new last one.
+  const lastPage = notes.data && !notes.isPlaceholderData ? totalPages : null;
+  useEffect(() => {
+    if (lastPage !== null && page > lastPage) setPage(lastPage);
+  }, [page, lastPage]);
 
   return (
     <>
@@ -361,7 +373,8 @@ function SaleNoteDialog({ id, showStore, onClose }: { id: string | null; showSto
     queryKey: ["admin", "sale-note", id],
     queryFn: () => parseResponse(adminApi.api.v1.admin["sale-notes"][":id"].$get({ param: { id: id ?? "" } })),
     enabled: id !== null,
-    refetchInterval: ({ state }) => (state.data && isMoving(state.data.saleNote) ? POLL_MS : false),
+    refetchInterval: ({ state }) =>
+      state.dataUpdateCount < MAX_POLLS && state.data && isMoving(state.data.saleNote) ? POLL_MS : false,
   });
 
   const voidNote = useMutation({
@@ -373,7 +386,7 @@ function SaleNoteDialog({ id, showStore, onClose }: { id: string | null; showSto
         }),
       ),
     onSuccess: (data) => {
-      queryClient.setQueryData(["admin", "sale-note", id], data);
+      queryClient.setQueryData(["admin", "sale-note", data.saleNote.id], data);
       queryClient.invalidateQueries({ queryKey: ["admin", "sale-notes"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "unlisted-items"] });
       queryClient.invalidateQueries({ queryKey: CASH_SUMMARY_KEY });
@@ -418,7 +431,7 @@ function SaleNoteDialog({ id, showStore, onClose }: { id: string | null; showSto
               {note.exportedAt ? (
                 <Badge variant="outline">Exportada {formatLimaDateTime(note.exportedAt)}</Badge>
               ) : null}
-              {note.requestedDocument && !note.document ? (
+              {note.requestedDocument && note.requestedDocument !== note.document?.type ? (
                 <Badge variant="outline">{DOCUMENT_NAMES[note.requestedDocument]} pedida</Badge>
               ) : null}
               {note.customerName || note.customerDocNumber ? (

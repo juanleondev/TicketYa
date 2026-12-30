@@ -24,6 +24,12 @@ describe("the document of a sale", () => {
       "La boleta B001-00000012 sigue vigente en SUNAT hasta que termine su anulación en el ERP.",
     ],
     [
+      "voided with something to fix",
+      { state: "in_review", reason: "Falta el nombre.", void: "pending" },
+      "La nota está anulada. Falta terminar de anular su boleta en el ERP.",
+    ],
+    ["its void was refused", { void: "rejected", reason: "SUNAT no aceptó." }, "SUNAT no aceptó."],
+    [
       "voided before SUNAT answers",
       { state: "pending", void: "pending" },
       "La nota está anulada. Falta terminar de anular su boleta en el ERP.",

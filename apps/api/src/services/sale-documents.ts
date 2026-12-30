@@ -1,7 +1,7 @@
 import { type DocumentStatusV1, MAX_STATUSES, type Message, parseMessage } from "@ticketya/contracts";
 import { type Database, schema } from "@ticketya/db";
 import type { SaleDocument, SaleNotesQuery } from "@ticketya/shared";
-import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
 import { filterOnly } from "../lib/sql";
 
 const { saleDocument, saleNote } = schema;
@@ -104,11 +104,12 @@ export function toSaleDocument(status: DocumentStatusV1 | undefined): SaleDocume
   if (!status?.document) return null;
   const { type, series, number, state, reason } = status.document;
   return {
-    ...{ type, series, number, state, reason },
+    ...{ type, series, number, state },
+    reason: reason ?? status.void?.reason ?? null,
     void: status.void?.state ?? null,
     creditNotes: status.creditNotes.flatMap((note) =>
       note.state !== "rejected" && note.series !== null && note.number !== null
-        ? [{ series: note.series, number: note.number, amount: note.amount }]
+        ? [{ series: note.series, number: note.number, amount: note.amount, state: note.state }]
         : [],
     ),
   };
@@ -121,9 +122,16 @@ const FILTERS: Record<NonNullable<SaleNotesQuery["document"]>, SaleDocument["sta
   voided: ["voided", "cancelled"],
 };
 
-/** Sale notes whose document is in one of the states of a filter. */
-export const hasDocument = (tenantId: string, filter: keyof typeof FILTERS): SQL =>
-  sql`${saleNote.id} in (select ${saleDocument.saleNoteId} from ${saleDocument} where ${and(
-    eq(saleDocument.tenantId, tenantId),
-    inArray(saleDocument.state, FILTERS[filter]),
-  )})`;
+/** Sale notes whose document is in one of the states of a filter. `pending` has those asked for that the ERP does not have yet. */
+export function hasDocument(tenantId: string, filter: keyof typeof FILTERS): SQL {
+  const exists = (state: SQL) =>
+    sql`exists (select 1 from ${saleDocument} where ${and(
+      eq(saleDocument.saleNoteId, saleNote.id),
+      filterOnly(saleDocument.tenantId, tenantId),
+      state,
+    )})`;
+  const inState = exists(inArray(saleDocument.state, FILTERS[filter]));
+  if (filter !== "pending") return inState;
+  const asked = and(isNotNull(saleNote.requestedDocument), eq(saleNote.status, "issued"));
+  return sql`(${inState} or (${asked} and not ${exists(isNotNull(saleDocument.state))}))`;
+}

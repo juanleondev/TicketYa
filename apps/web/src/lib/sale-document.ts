@@ -8,13 +8,14 @@ export const documentNumber = ({ series, number }: Pick<SaleDocument, "series" |
 
 /** What someone should know of a document, besides its number and state. */
 export function documentNotice({ type, series, number, state, reason, void: voiding }: SaleDocument): string | null {
-  if (reason) return reason;
+  // First: whoever reads the reason alone could fix a document whose sale is void, and send it.
   if (voiding === "pending") {
     const name = `La ${type} ${documentNumber({ series, number }) ?? ""}`.trim();
     return state === "accepted"
       ? `${name} sigue vigente en SUNAT hasta que termine su anulación en el ERP.`
       : `La nota está anulada. Falta terminar de anular su ${type} en el ERP.`;
   }
+  if (reason) return reason;
   if (state === "pending") {
     return number === null ? "El ERP todavía no le da número." : "Emitida. SUNAT todavía no responde.";
   }
