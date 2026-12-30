@@ -11,10 +11,13 @@ import {
   cancelCountRequestSchema,
   countLinesQuerySchema,
   countListQuerySchema,
+  type ImportCountResponse,
+  importCountRequestSchema,
   type SavedCountLinesResponse,
   saveCountLinesRequestSchema,
   startCountRequestSchema,
 } from "../schemas/stock-counts";
+import { importCount, RowProblems } from "../services/stock-count-import";
 import {
   applyCount,
   cancelCount,
@@ -62,6 +65,17 @@ export const stockCountRoutes = new Hono<AppEnv>()
     });
     // Repeated later, what was counted would be compared with another moment.
     return c.json(await write<SavedCountLinesResponse>(c, run, { requireKey: true }));
+  })
+  .post("/:id/import", canWrite, idParam, validate("json", importCountRequestSchema), async (c) => {
+    const body = await write<ImportCountResponse>(
+      c,
+      (w) => importCount(w, c.req.valid("param").id, c.req.valid("json")),
+      { requireKey: true },
+    ).catch((error) => {
+      if (error instanceof RowProblems) return { saved: 0, problems: error.problems };
+      throw error;
+    });
+    return c.json(body);
   })
   .post("/:id/apply", canWrite, idParam, async (c) => {
     const body = await write<CountResponse>(c, async (w) => ({ count: await applyCount(w, c.req.valid("param").id) }));

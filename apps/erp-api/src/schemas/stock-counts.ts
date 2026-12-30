@@ -1,6 +1,6 @@
 import { isoDateTimeSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
-import { optionalText } from "./fields";
+import { cleanText, optionalText } from "./fields";
 import { quantitySchema } from "./stock-transfers";
 
 const uuid = z.uuid().toLowerCase();
@@ -30,6 +30,24 @@ export const saveCountLinesRequestSchema = z.strictObject({
     .refine((lines) => new Set(lines.map((line) => line.productId)).size === lines.length),
 });
 export type SaveCountLinesRequest = z.infer<typeof saveCountLinesRequestSchema>;
+
+/** What was counted, by code, as the rows of an Excel file: the browser reads the file. */
+export const importCountRequestSchema = z.strictObject({
+  rows: z
+    .array(
+      z.strictObject({
+        /** The internal code, with its zeros or without, the commercial one, the barcode or the previous one. */
+        code: cleanText(100),
+        quantity: quantitySchema,
+      }),
+    )
+    .min(1)
+    .max(5000),
+  /** Which one it is, if they are all of the same kind: a plain number may be the code of several products. */
+  codeType: z.enum(["any", "internal", "commercial", "barcode", "previous"]).default("any"),
+  countedAt: isoDateTimeSchema.optional(),
+});
+export type ImportCountRequest = z.infer<typeof importCountRequestSchema>;
 
 export const cancelCountRequestSchema = z.strictObject({ reason: z.string().trim().min(1).max(500) });
 export type CancelCountRequest = z.infer<typeof cancelCountRequestSchema>;
@@ -96,3 +114,18 @@ export type CountLinesResponse = z.infer<typeof countLinesResponseSchema>;
 /** The ones just saved, by id. */
 export const savedCountLinesResponseSchema = z.object({ lines: z.array(countLineSchema) });
 export type SavedCountLinesResponse = z.infer<typeof savedCountLinesResponseSchema>;
+
+export const importCountResponseSchema = z.object({
+  /** How many products were saved: all the rows, or none if there is any problem. */
+  saved: z.number().int(),
+  problems: z.array(
+    z.object({
+      /** Position in the request, from 0. */
+      row: z.number().int(),
+      code: z.string(),
+      /** `ambiguous`: it is the code of several products. `repeated`: another row before it is of the same product. */
+      problem: z.enum(["unknown", "ambiguous", "repeated", "service", "in_another_count"]),
+    }),
+  ),
+});
+export type ImportCountResponse = z.infer<typeof importCountResponseSchema>;

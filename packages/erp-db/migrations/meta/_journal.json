@@ -194,8 +194,15 @@
     {
       "idx": 27,
       "version": "7",
-      "when": 1798625635598,
-      "tag": "20261230101355_despatch_guides",
+      "when": 1798625800996,
+      "tag": "20261230101640_sunat_alerts",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798627181802,
+      "tag": "20261230103941_despatch_guides",
       "breakpoints": true
     }
   ]

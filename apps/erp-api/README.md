@@ -115,6 +115,7 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/stock-counts/:id/lines`                  | all        | The products, with what was counted and expected. Filters `q` and `state`.                                                               |
 | POST   | `/api/v1/stock-counts`                            | warehouse  | Starts one, of a warehouse or of a `familyId` in it. Needs `Idempotency-Key`.                                                            |
 | PUT    | `/api/v1/stock-counts/:id/lines`                  | warehouse  | Needs `Idempotency-Key`. What was counted, 500 products at most each time. `quantity: null` clears it. Moves no stock.                   |
+| POST   | `/api/v1/stock-counts/:id/import`                 | warehouse  | Needs `Idempotency-Key`. Rows of `code` and `quantity`, 5,000 at most. All or none: `problems` says which rows.                          |
 | POST   | `…/:id/apply`, `…/:id/cancel`                     | warehouse  | Puts the differences in the stock, or gives up with a `reason`. 409 once it is closed.                                                   |
 | GET    | `/api/v1/stock-transfers`                         | branches   | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.                             |
 | GET    | `/api/v1/stock-transfers/:id`                     | branches   | With its lines: what was sent and what arrived.                                                                                          |
@@ -490,7 +491,7 @@ API on 8797 and a Worker made for the tests (`e2e/sunat`) on 8796; all must be f
 
 ## Scheduled work
 
-`scheduled` in `src/index.ts` loads the exchange rate, sends the documents that were left behind, takes the stock of the register sales that waited for a branch and, at 12:00 in Lima, checks the stock. `wrangler dev` does not
+`scheduled` in `src/index.ts` loads the exchange rate, sends the documents that were left behind, saves the alerts of those SUNAT has not accepted, takes the stock of the register sales that waited for a branch and, at 12:00 in Lima, checks the stock. `wrangler dev` does not
 run it by itself: `curl localhost:8788/cdn-cgi/local/scheduled`. Add `?time=<milliseconds>`, at 17:00 UTC of
 any day, to also check the stock.
 

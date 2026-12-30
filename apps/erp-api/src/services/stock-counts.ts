@@ -270,7 +270,7 @@ export async function startCount(w: Write, input: StartCountRequest): Promise<Co
 }
 
 /** One at a time: who counts, applies or cancels. */
-async function lockOpen(w: Write, id: string): Promise<CountRow> {
+export async function lockOpenCount(w: Write, id: string): Promise<CountRow> {
   const { tx, tenantId, branches } = w;
   const [row] = await tx
     .select()
@@ -354,7 +354,7 @@ async function assertNothingUnclear({ tx, tenantId }: Write, id: string, product
 /** Saves what was counted. It replaces what those products had, and moves no stock yet. */
 export async function saveCountLines(w: Write, id: string, input: SaveCountLinesRequest): Promise<CountLine[]> {
   const { tx, tenantId, userId, audit } = w;
-  const count = await lockOpen(w, id);
+  const count = await lockOpenCount(w, id);
   const now = Date.now();
   // In the same order as everyone else.
   const lines = [...input.lines].sort((a, b) => (a.productId < b.productId ? -1 : 1));
@@ -428,7 +428,7 @@ export async function saveCountLines(w: Write, id: string, input: SaveCountLines
 /** The differences enter the stock. What nobody counted stays as it is: to say there is none, count `"0"`. */
 export async function applyCount(w: Write, id: string): Promise<CountDetail> {
   const { tx, tenantId, userId, branches, audit } = w;
-  const before = await lockOpen(w, id);
+  const before = await lockOpenCount(w, id);
   const counted = and(eq(stockCountLine.tenantId, tenantId), eq(stockCountLine.countId, id), isCounted);
   const rows = await tx.select().from(stockCountLine).where(counted);
   if (rows.length === 0) fail(409, "Todavía no contaste ningún producto.");
@@ -482,7 +482,7 @@ export async function applyCount(w: Write, id: string): Promise<CountDetail> {
 
 export async function cancelCount(w: Write, id: string, { reason }: CancelCountRequest): Promise<CountDetail> {
   const { tx, tenantId, userId, branches, audit } = w;
-  const before = await lockOpen(w, id);
+  const before = await lockOpenCount(w, id);
   const changes = { status: "cancelled", cancelledAt: new Date(), cancelledBy: userId, cancelReason: reason } as const;
   const after = await close(w, id, changes);
   await audit({ action: "stock_count.cancelled", entity: "stock_count", entityId: id, before, after });

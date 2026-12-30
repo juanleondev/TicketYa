@@ -120,6 +120,33 @@ export const sunatPause = pgTable(
   ],
 );
 
+/** A document that SUNAT has not accepted and somebody had to know about: once for each reason. A ledger. */
+export const sunatAlert = pgTable(
+  "sunat_alert",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    documentId: uuid("document_id").notNull(),
+    /** Delayed, about to expire or late; or the state it stopped in. */
+    reason: text("reason", {
+      enum: ["delayed", "due_soon", "late", "rejected", "needs_fix", "conflict"],
+    }).notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("sunat_alert_once_idx").on(t.tenantId, t.documentId, t.reason),
+    foreignKey({
+      name: "sunat_alert_document_fk",
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [salesDocument.tenantId, salesDocument.id],
+    }).onDelete("restrict"),
+    check(
+      "sunat_alert_reason_check",
+      sql`${t.reason} in ('delayed', 'due_soon', 'late', 'rejected', 'needs_fix', 'conflict')`,
+    ),
+  ],
+);
+
 /** What the fake SUNAT of development, tests and previews remembers. Empty in staging and production. */
 export const sunatFake = pgTable(
   "sunat_fake",

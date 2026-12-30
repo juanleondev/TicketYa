@@ -482,6 +482,124 @@ test("rejects invalid data", async ({ newClient }) => {
   expect(await linesOf(owner, id, "state=counted")).toEqual([]);
 });
 
+test("imports the rows of an Excel file, all or none", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, tenantId, from, nail, pipe } = stock;
+  const elbow = await stock.add("Codo", { sku: "COD-1", barcode: "7750000000017", previousCode: "A-77" });
+  const tricky = await stock.add("Cinta", { sku: String(Number(pipe.code)) });
+  const { id } = await started(stock);
+  const send = (client: APIRequestContext, rows: object[], key?: string) =>
+    post(client, `stock-counts/${id}/import`, { rows }, key);
+  const wrong = await send(owner, [
+    { code: nail.code, quantity: "90" },
+    { code: "no-existe", quantity: "1" },
+    { code: String(Number(nail.code)), quantity: "5" },
+    { code: String(Number(pipe.code)), quantity: "1" },
+  ]);
+  expect(wrong.status()).toBe(200);
+  expect(await wrong.json()).toEqual({
+    saved: 0,
+    problems: [
+      { row: 1, code: "no-existe", problem: "unknown" },
+      { row: 2, code: String(Number(nail.code)), problem: "repeated" },
+      { row: 3, code: String(Number(pipe.code)), problem: "ambiguous" },
+    ],
+  });
+  expect(await linesOf(owner, id, "state=counted")).toEqual([]);
+
+  // Its internal code without zeros is the commercial code of another one: once that one is off, it is clear.
+  await owner.patch(`/api/v1/products/${tricky.id}`, { data: { active: false } });
+  const rows = [
+    { code: String(Number(nail.code)), quantity: "90" },
+    { code: " cod-1 ", quantity: "4" },
+    { code: String(Number(pipe.code)), quantity: "10.5" },
+  ];
+  const key = randomUUID();
+  for (const _ of [1, 2]) {
+    const response = await send(owner, rows, key);
+    expect(await response.json()).toEqual({ saved: 3, problems: [] });
+  }
+  expect((await (await send(owner, [{ code: "7750000000017", quantity: "5" }])).json()).saved).toBe(1);
+  expect((await (await send(owner, [{ code: "a-77", quantity: "6" }])).json()).saved).toBe(1);
+  expect((await apply(owner, id)).status()).toBe(200);
+  const left = [nail, elbow, pipe].map((product) => stock.balance(product.id, from.id));
+  expect(await Promise.all(left)).toEqual(["90.0000", "6.0000", "10.5000"]);
+
+  expect(await errorOf(await send(owner, rows))).toEqual([409, "El conteo 1 ya fue aplicado."]);
+  expect((await send(await newClient(tenantId, "sales"), rows)).status()).toBe(403);
+  expect((await send((await createStock(newClient)).owner, rows)).status()).toBe(404);
+  for (const bad of [[], [{ code: "", quantity: "1" }], [{ code: "1", quantity: "-1" }]]) {
+    expect((await send(owner, bad)).status()).toBe(400);
+  }
+});
+
+test("an imported code is never saved on another product", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, from, nail, pipe } = stock;
+  const { unit } = await (await post(owner, "units", { name: "Servicio", sunatCode: "ZZ" })).json();
+  await stock.add("Corte", { sku: "CORTE", unitId: unit.id });
+  const old = await stock.add("Llave antigua", { sku: "LLA-1" });
+  await stock.buy(old.id, "5");
+  await owner.patch(`/api/v1/products/${old.id}`, { data: { active: false } });
+  const key = await stock.add("Llave", { sku: "LLA-1", previousCode: String(Number(nail.code)) });
+  const hash = await stock.add("Rara", { sku: `#${Number(pipe.code)}` });
+  const gone = await stock.add("Balde");
+  await owner.delete(`/api/v1/products/${gone.id}`);
+  await stock.sell(gone.id, "1");
+  const { id } = await started(stock);
+  const other = await started(stock);
+  await save(owner, other.id, [{ productId: hash.id, quantity: "1" }]);
+  const send = async (codes: string[], more: object = {}) => {
+    const rows = codes.map((code) => ({ code, quantity: "1" }));
+    return (await post(owner, `stock-counts/${id}/import`, { rows, ...more })).json();
+  };
+  const { problems } = await send([
+    "LLA-1",
+    `0000000${nail.code}`,
+    "CORTE",
+    `#${Number(pipe.code)}`,
+    String(Number(nail.code)),
+  ]);
+  expect(problems.map((row: { problem: string }) => row.problem)).toEqual([
+    "ambiguous",
+    "unknown",
+    "service",
+    "in_another_count",
+    "ambiguous",
+  ]);
+  // Saying which kind of code they are, it is clear.
+  const number = [String(Number(nail.code))];
+  expect(await send(number, { codeType: "previous" })).toEqual({ saved: 1, problems: [] });
+  expect(await send([...number, pipe.code, gone.code], { codeType: "internal" })).toEqual({ saved: 3, problems: [] });
+  const names = (await linesOf(owner, id, "state=counted")).map((row: { product: { id: string } }) => row.product.id);
+  expect(names.sort()).toEqual([key.id, nail.id, pipe.id, gone.id].sort());
+  // Nothing of the old one is left: its replacement is the only one it can be.
+  const zero = { warehouseId: from.id, reason: "Se vendió", lines: [{ productId: old.id, quantity: "-5" }] };
+  expect((await post(owner, "stock-adjustments", zero)).status()).toBe(201);
+  // As Excel may have it: with a space that does not break and one nobody sees.
+  expect(await send(["\u00a0lla-1\u200b"])).toEqual({ saved: 1, problems: [] });
+});
+
+test("imports more rows than fit in one part, all of the same moment", async ({ newClient }) => {
+  test.setTimeout(60_000);
+  const stock = await createStock(newClient);
+  const { owner } = stock;
+  const names = Array.from({ length: 510 }, (_, index) => `P-${index}`);
+  for (let i = 0; i < names.length; i += 30) {
+    await Promise.all(names.slice(i, i + 30).map((sku) => stock.add(sku, { sku })));
+  }
+  const { id } = await started(stock);
+  const send = (rows: object[]) => post(owner, `stock-counts/${id}/import`, { rows });
+  const response = await send(names.map((code) => ({ code, quantity: "1" })));
+  expect(await response.json()).toEqual({ saved: 510, problems: [] });
+  const [first, last] = [await linesOf(owner, id, "q=P-0"), await linesOf(owner, id, "q=P-509")];
+  expect(first[0].countedAt).toBe(last[0].countedAt);
+  expect((await (await owner.get(`${PATH}/${id}`)).json()).count.counted).toBe(510);
+  const rows = Array.from({ length: 5000 }, (_, index) => ({ code: `X-${index}`, quantity: "1" }));
+  expect((await (await send(rows)).json()).problems).toHaveLength(5000);
+  expect((await send([...rows, { code: "X", quantity: "1" }])).status()).toBe(400);
+});
+
 test("several people count, sell and apply at once", async ({ newClient }) => {
   const stock = await createStock(newClient);
   const { owner, from, nail, pipe } = stock;

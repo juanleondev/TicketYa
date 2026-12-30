@@ -125,13 +125,14 @@ async function matches(db: Reader, tenantId: string, q: string): Promise<SQL | u
   return or(and(...everyWord), joined.length > 2 ? sql`strpos(${product.searchText}, ${joined}) > 0` : undefined);
 }
 
-/** Puts first the products whose code is exactly what was typed or scanned, and then the internal code. */
+/** 0 when a code is exactly what was typed or scanned, 1 when it is the internal one, and 2 for the others. */
 function byExactCode(q: string): SQL {
   const text = q.toLowerCase();
   const internal = /^\d{1,9}$/.test(q) ? sql`when ${product.code} = ${Number(q)} then 1` : sql``;
   return sql`case when ${text} in (lower(${product.sku}), lower(${product.barcode}), lower(${product.previousCode}))
     then 0 ${internal} else 2 end`;
 }
+export const hasCode = (code: string): SQL => sql`${byExactCode(code)} < 2`;
 
 type ProductFilter = Pick<ProductListQuery, "q" | "familyId" | "groupId" | "brandId" | "supplierId">;
 
