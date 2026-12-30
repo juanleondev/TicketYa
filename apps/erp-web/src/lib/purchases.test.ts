@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { formatMoney, formatPurchase, formatTerm, isDocumentText } from "./purchases";
+import { formatPurchase, formatTerm, isDocumentText } from "./purchases";
 
 describe("purchases", () => {
-  it("writes the amounts in their currency", () => {
-    expect(formatMoney("1500.50", "PEN").replace(/\s/g, " ")).toBe("S/ 1,500.50");
-    expect(formatMoney("1500.50", "USD").replace(/\s/g, " ")).toBe("US$ 1,500.50");
-  });
-
   it("names a document, also when it is not complete", () => {
     expect(formatPurchase({ documentType: "factura", series: "F001", number: "12" })).toBe("Factura F001-12");
     expect(formatPurchase({ documentType: "other", series: null, number: "A-7" })).toBe("Otro documento A-7");

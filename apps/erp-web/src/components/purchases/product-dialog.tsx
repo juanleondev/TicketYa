@@ -2,15 +2,15 @@
 
 import { useMutation } from "@tanstack/react-query";
 import type { Product } from "@ticketya/erp-api/schemas/products";
+import { useState } from "react";
 import { ErrorState } from "@/components/common";
 import { Field, FormDialog, TextField } from "@/components/form/fields";
 import { useProductCache, useUnits } from "@/components/products/queries";
 import { useWorkspace } from "@/components/shell/workspace";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { InputError, parseResponse } from "@/lib/api";
+import { apiErrorStatus, InputError, parseResponse } from "@/lib/api";
 import { optionalText, text } from "@/lib/forms";
 import { IGV_TYPES } from "@/lib/products";
-import { useSaveKey } from "@/lib/save-key";
 
 /** Registers a product with what a purchase needs. The rest is completed later, in its page. */
 export function ProductDialog({
@@ -25,7 +25,8 @@ export function ProductDialog({
   const { api } = useWorkspace();
   const units = useUnits();
   const cache = useProductCache();
-  const keyOf = useSaveKey();
+  // The same for every attempt. With a new one after a lost answer, correcting the name would register a second one.
+  const [key] = useState(() => crypto.randomUUID());
   const save = useMutation({
     mutationFn: async (data: FormData) => {
       const json = {
@@ -36,9 +37,17 @@ export function ProductDialog({
       };
       if (!json.name) throw new InputError("Escribe la descripción.");
       if (!json.unitId) throw new InputError("Elige la unidad.");
-      return (await parseResponse(api.products.$post({ json }, keyOf(json)))).product;
+      try {
+        return (await parseResponse(api.products.$post({ json }, { headers: { "Idempotency-Key": key } }))).product;
+      } catch (error) {
+        // An earlier attempt was saved, its answer was lost, and the fields changed since.
+        if (apiErrorStatus(error) !== 422) throw error;
+        throw new InputError("El producto ya se registró con lo que escribiste antes. Ciérralo y búscalo.");
+      }
     },
     onSuccess: (product) => cache.saved(product),
+    // It may have been saved, with only the answer lost.
+    onError: () => cache.reload(),
   });
   return (
     <FormDialog

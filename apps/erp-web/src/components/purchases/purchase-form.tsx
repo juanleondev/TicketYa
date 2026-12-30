@@ -2,12 +2,12 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Product } from "@ticketya/erp-api/schemas/products";
-import type { Purchase } from "@ticketya/erp-api/schemas/purchases";
+import { type Purchase, supplierNumberSchema, supplierSeriesSchema } from "@ticketya/erp-api/schemas/purchases";
 import { toLimaDateString } from "@ticketya/shared";
 import { Loader2Icon, PlusIcon, Trash2Icon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ComponentProps, type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type ComponentProps, type FormEvent, type KeyboardEvent, type Ref, useEffect, useRef, useState } from "react";
 import { BackLink, EmptyState, ErrorState, Notice, PageHeader } from "@/components/common";
 import { AmountInput } from "@/components/form/amount-input";
 import { DateInput } from "@/components/form/date-input";
@@ -22,7 +22,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { apiErrorMessage, apiErrorStatus, parseResponse } from "@/lib/api";
+import { formatMoney } from "@/lib/amounts";
+import { apiErrorMessage, apiErrorStatus, InputError, parseResponse } from "@/lib/api";
 import { formatDate, isIsoDate } from "@/lib/dates";
 import { CURRENCIES } from "@/lib/parties";
 import {
@@ -38,10 +39,9 @@ import {
   totalsOf,
   valuesOfDraft,
 } from "@/lib/purchase-form";
-import { DOCUMENT_TYPES, formatMoney, formatPurchase, IGV_LABELS, isDocumentText } from "@/lib/purchases";
-import { useSaveKey } from "@/lib/save-key";
+import { DOCUMENT_TYPES, formatPurchase, IGV_LABELS, isDocumentText } from "@/lib/purchases";
 import { ProductDialog } from "./product-dialog";
-import { canBuy } from "./purchase-list";
+import { canBuy, canBuyIn } from "./purchase-list";
 import { type Supplier, SupplierInput } from "./supplier-input";
 
 const NotAllowed = () => (
@@ -88,6 +88,8 @@ export function EditPurchase({ id }: { id: string }) {
     // What is typed starts from here: always the latest, and never replaced while typing.
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   return (
     <>
@@ -101,8 +103,8 @@ export function EditPurchase({ id }: { id: string }) {
     if ([400, 404].includes(apiErrorStatus(query.error) ?? 0)) {
       return <EmptyState title="No encontramos esta compra" description="Puede que el enlace esté incompleto." />;
     }
-    if (query.isError) return <ErrorState error={query.error} onRetry={query.refetch} />;
     if (!query.data) {
+      if (query.isError) return <ErrorState error={query.error} onRetry={query.refetch} />;
       return (
         <div role="status" aria-label="Cargando">
           <Skeleton className="h-96 w-full" />
@@ -113,15 +115,19 @@ export function EditPurchase({ id }: { id: string }) {
     if (purchase.status !== "draft" || purchase.deletedAt) {
       return <EmptyState title="Ya no es un borrador" description="Una compra registrada no se puede cambiar." />;
     }
+    if (!canBuyIn(session, purchase.branchId)) {
+      return <EmptyState title="No puedes cambiar este borrador" description="En su sucursal solo puedes consultar." />;
+    }
     return <PurchaseForm draft={purchase} products={products} />;
   }
 }
 
 const WRONG = "[aria-invalid=true], input:invalid";
 const CONTROL = "h-11 lg:h-9";
+const DATE = "w-full [&_input]:h-11 lg:[&_input]:h-9";
 
 function PurchaseForm({
-  draft,
+  draft: latest,
   products = new Map(),
 }: {
   draft?: Purchase;
@@ -131,14 +137,18 @@ function PurchaseForm({
   const client = useQueryClient();
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
-  const keyOf = useSaveKey();
+  // As it was opened: with a newer `updatedAt`, saving would undo what someone else changed meanwhile.
+  const [draft] = useState(latest);
+  // The same for every attempt. With a new one after a lost answer, a draft without a number would be saved twice.
+  const [key] = useState(() => crypto.randomUUID());
   const [initial] = useState(() => (draft ? valuesOfDraft(draft, products) : EMPTY_PURCHASE));
   const [values, setValues] = useState(initial);
   const [supplier, setSupplier] = useState<Supplier | null>(draft?.supplier ?? null);
   const [changed, setChanged] = useState(false);
+  const [choseCurrency, setChoseCurrency] = useState(draft !== undefined);
   const [dialog, setDialog] = useState<{ kind: "supplier" | "product"; text: string } | null>(null);
   // Nothing is marked as wrong before the first attempt. Each one looks for what is.
-  const [attempt, setAttempt] = useState<{ draft: boolean } | null>(null);
+  const [attempt, setAttempt] = useState<{ draft: boolean; pendingText: boolean } | null>(null);
 
   // A draft stays in its branch, whatever one is chosen above.
   const branchId = draft?.branchId ?? branch?.id;
@@ -180,13 +190,22 @@ function PurchaseForm({
       igvRate,
     });
   const errors: PurchaseErrors = attempt ? check(attempt.draft).errors : {};
+  if (attempt?.pendingText) errors.lines = "Elige un producto de la lista, o borra lo que escribiste.";
   const repeated = useRepeated({ values, supplierId: supplier?.id, ownId: draft?.id });
 
   const save = useMutation({
     mutationFn: async (json: NonNullable<ReturnType<typeof check>["request"]>) => {
-      if (!draft) return parseResponse(api.purchases.$post({ json }, keyOf(json)));
-      const body = { ...json, updatedAt: draft.updatedAt };
-      return parseResponse(api.purchases[":id"].$put({ param: { id: draft.id }, json: body }, keyOf(body)));
+      if (draft) {
+        const body = { ...json, updatedAt: draft.updatedAt };
+        return parseResponse(api.purchases[":id"].$put({ param: { id: draft.id }, json: body }));
+      }
+      try {
+        return await parseResponse(api.purchases.$post({ json }, { headers: { "Idempotency-Key": key } }));
+      } catch (error) {
+        // An earlier attempt was saved, its answer was lost, and something changed since.
+        if (apiErrorStatus(error) !== 422) throw error;
+        throw new InputError("Esta compra ya se guardó con lo que escribiste antes. Búscala en Compras.");
+      }
     },
     // Also after an error: it may be saved, with only the answer lost.
     onSettled: () => {
@@ -209,34 +228,45 @@ function PurchaseForm({
   function chooseSupplier(next: Supplier | null) {
     setSupplier(next);
     // The one it invoices in, while nothing says another.
-    const follows = next?.supplierCurrency && values.lines.length === 0 && !values.exchangeRate;
+    const follows = next?.supplierCurrency && !choseCurrency && values.lines.length === 0;
     set(follows ? { currency: next.supplierCurrency } : {});
   }
 
-  const [added, setAdded] = useState<string | null>(null);
-  function addProduct(product: LineProduct | null) {
-    if (!product) return;
+  const search = useRef<HTMLInputElement>(null);
+  const [added, setAdded] = useState<{ key: string; registered: boolean } | null>(null);
+  function addProduct(product: LineProduct, registered = false) {
     const line = newLine(product);
     set({ lines: [...values.lines, line] });
-    setAdded(line.key);
+    setAdded({ key: line.key, registered });
   }
+  const askForProduct = () => setDialog({ kind: "product", text: search.current?.value.trim() ?? "" });
   // From the product to its quantity.
   useEffect(() => {
-    const focus = () => document.getElementById(`${added}.quantity`)?.focus();
     if (!added) return;
+    const focus = () => document.getElementById(`${added.key}.quantity`)?.focus();
     focus();
-    // The dialog that registered it gives the focus back to the search a moment after it closes.
-    const timer = setTimeout(() => document.activeElement?.id === "lines" && focus(), 50);
+    if (!added.registered) return;
+    // The dialog gives the focus back to what opened it, a moment after it closes.
+    // Unless they are already typing in the line.
+    const timer = setTimeout(() => document.activeElement?.id.startsWith(added.key) || focus(), 50);
     return () => clearTimeout(timer);
   }, [added]);
 
   function submit(asDraft: boolean) {
     if (saving || blocked) return;
-    setAttempt({ draft: asDraft });
+    // A product that was typed and not chosen would be left out.
+    const pendingText = Boolean(search.current?.value.trim());
+    setAttempt({ draft: asDraft, pendingText });
     const { request } = check(asDraft);
-    // A supplier or a product that was typed and not chosen is not in the values.
+    if (pendingText) return;
+    // Nor is a supplier that was typed and not chosen in the values.
     if (!request || form.current?.querySelector("input:invalid")) return;
-    save.mutate(request, { onSuccess: ({ purchase }) => router.replace(`/purchases/${purchase.id}`) });
+    save.mutate(request, {
+      onSuccess: ({ purchase }) => {
+        client.setQueryData(["purchase", purchase.id], purchase);
+        router.replace(`/purchases/${purchase.id}`);
+      },
+    });
   }
   // The first one that is wrong, once it is marked.
   useEffect(() => {
@@ -244,8 +274,10 @@ function PurchaseForm({
   }, [attempt]);
   // Locking the fields takes the focus away.
   useEffect(() => {
-    if (save.isError) form.current?.querySelector<HTMLElement>("[type=submit]")?.focus();
-  }, [save.isError]);
+    // The same button: Enter must not register what was going to be a draft.
+    const button = attempt?.draft ? "[data-draft]" : "[type=submit]";
+    if (save.isError) form.current?.querySelector<HTMLElement>(button)?.focus();
+  }, [save.isError, attempt]);
 
   const control = (name: string) => ({
     id: name,
@@ -275,8 +307,8 @@ function PurchaseForm({
         <fieldset disabled={saving} className="grid min-w-0 gap-4">
           {blocked ? <Notice title="No se puede guardar aquí">{blocked}</Notice> : null}
           <Section title="Documento">
-            <div className="grid gap-4 md:grid-cols-4">
-              <div className="md:col-span-2">
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+              <div className="col-span-2">
                 <Field {...field("supplierId", "Proveedor")}>
                   <div className="flex gap-2">
                     <div className="min-w-0 flex-1">
@@ -312,7 +344,7 @@ function PurchaseForm({
               <Field {...field("issueDate", "Fecha de emisión")}>
                 <DateInput
                   {...control("issueDate")}
-                  className="w-full"
+                  className={DATE}
                   value={values.issueDate}
                   onChange={(issueDate) => set({ issueDate })}
                 />
@@ -330,7 +362,10 @@ function PurchaseForm({
                   {...control("currency")}
                   options={CURRENCIES}
                   value={values.currency}
-                  onChange={({ target }) => set({ currency: target.value as PurchaseValues["currency"] })}
+                  onChange={({ target }) => {
+                    setChoseCurrency(true);
+                    set({ currency: target.value as PurchaseValues["currency"] });
+                  }}
                 />
               </Field>
               {inDollars ? (
@@ -358,7 +393,7 @@ function PurchaseForm({
               <Field {...field("receivedDate", "Fecha de ingreso", "Hoy, si la dejas vacía.")}>
                 <DateInput
                   {...control("receivedDate")}
-                  className="w-full"
+                  className={DATE}
                   value={values.receivedDate}
                   onChange={(receivedDate) => set({ receivedDate })}
                 />
@@ -398,13 +433,16 @@ function PurchaseForm({
               <Field {...field("lines", "Agregar producto", "Enter en el costo vuelve aquí. Vacío, Enter sigue.")}>
                 <div className="flex gap-2">
                   <div className="min-w-0 flex-1">
-                    <ProductInput
-                      {...control("lines")}
-                      onChange={addProduct}
-                      onCreate={(text) => setDialog({ kind: "product", text })}
+                    <ProductSearch
+                      // Empty again once the product that was missing is registered.
+                      key={added?.registered ? added.key : "search"}
+                      inputRef={search}
+                      error={errors.lines}
+                      onChoose={(product) => addProduct(product)}
+                      onCreate={askForProduct}
                     />
                   </div>
-                  <NewButton label="Nuevo producto" onClick={() => setDialog({ kind: "product", text: "" })} />
+                  <NewButton label="Nuevo producto" onClick={askForProduct} />
                 </div>
               </Field>
             </div>
@@ -416,6 +454,7 @@ function PurchaseForm({
               <TotalField label="Descuento sin IGV" name="discount" error={errors.discount}>
                 <AmountInput
                   {...control("discount")}
+                  currency={values.currency}
                   placeholder="0.00"
                   className={CONTROL}
                   value={values.discount}
@@ -431,6 +470,7 @@ function PurchaseForm({
               >
                 <AmountInput
                   {...control("igv")}
+                  currency={values.currency}
                   placeholder={totals.calculatedIgv ?? "—"}
                   className={CONTROL}
                   value={values.igv}
@@ -455,6 +495,7 @@ function PurchaseForm({
               variant="outline"
               size="lg"
               className={CONTROL}
+              data-draft
               disabled={saving}
               onClick={() => submit(true)}
             >
@@ -486,7 +527,7 @@ function PurchaseForm({
           onClose={() => setDialog(null)}
           onDone={(product) => {
             setDialog(null);
-            addProduct(product);
+            addProduct(product, true);
           }}
         />
       ) : null}
@@ -511,6 +552,10 @@ function useRepeated({
     const timer = setTimeout(() => setCode(typed), 400);
     return () => clearTimeout(timer);
   }, [typed]);
+  const own = {
+    series: supplierSeriesSchema.safeParse(series).data ?? null,
+    number: supplierNumberSchema.safeParse(number).data,
+  };
   const ready = Boolean(supplierId && number.trim()) && (documentType === "other" || series.trim() !== "");
   const { data } = useQuery({
     queryKey: ["purchase-document", supplierId, code],
@@ -519,32 +564,41 @@ function useRepeated({
     staleTime: 0,
   });
   if (!ready || code !== typed) return undefined;
-  return data?.purchases.find((one) => one.documentType === documentType && one.status !== "void" && one.id !== ownId);
+  return data?.purchases.find(
+    (one) =>
+      one.documentType === documentType &&
+      one.status !== "void" &&
+      one.id !== ownId &&
+      one.series === own.series &&
+      one.number === own.number,
+  );
 }
 
-/** Finds a product by any of its codes or words, and gives it to the purchase. It is always empty. */
-function ProductInput({
-  onChange,
-  ...props
-}: { onChange: (product: Product | null) => void; onCreate: (text: string) => void } & Pick<
-  ComponentProps<"input">,
-  "id" | "aria-invalid" | "aria-describedby"
->) {
+/** Finds a product by any of its codes or words. A scanner's Enter takes it by its code. */
+function ProductSearch({
+  inputRef,
+  error,
+  onChoose,
+  onCreate,
+}: {
+  inputRef: Ref<HTMLInputElement>;
+  error: string | undefined;
+  onChoose: (product: Product) => void;
+  onCreate: () => void;
+}) {
   const { api } = useWorkspace();
   return (
     <SearchInput<Product>
-      {...props}
-      className={CONTROL}
+      id="lines"
+      inputRef={inputRef}
+      invalid={error !== undefined}
+      describedBy={error && "lines-error"}
       placeholder="Código o descripción"
-      value={null}
-      onChange={onChange}
-      queryKey="products"
-      search={async (q) =>
-        (await parseResponse(api.products.$get({ query: { q: q.slice(0, 100), page: "1", pageSize: "20" } }))).products
-      }
-      empty="Ningún producto coincide."
-    >
-      {({ code, name, sku, unit }) => (
+      queryKey={["purchase-product"]}
+      search={async (q) => (await parseResponse(api.products.$get({ query: { q, pageSize: "20" } }))).products}
+      itemKey={({ id }) => id}
+      itemLabel={({ name }) => name}
+      renderItem={({ code, name, sku, unit }) => (
         <span className="min-w-0">
           <span className="line-clamp-2">{name}</span>
           <span className="block text-muted-foreground text-xs tabular-nums">
@@ -552,7 +606,13 @@ function ProductInput({
           </span>
         </span>
       )}
-    </SearchInput>
+      isExact={({ code, sku, barcode, previousCode }, text) =>
+        [code, sku, barcode, previousCode].some((own) => own?.toLowerCase() === text.toLowerCase())
+      }
+      onChoose={onChoose}
+      onCreate={onCreate}
+      none="Ningún producto coincide."
+    />
   );
 }
 
@@ -623,6 +683,7 @@ function Line({
         <AmountInput
           {...control("unitCost")}
           kind="price"
+          currency={values.currency}
           className={CONTROL}
           value={unitCost}
           onKeyDown={toNext}

@@ -1,16 +1,18 @@
 import { schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, eq, getTableColumns, sql } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { and, asc, count, eq, getTableColumns, isNotNull, sql } from "drizzle-orm";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeProvider } from "../src/einvoicing/fake";
 import { systemBranches } from "../src/lib/branch-access";
 import type { Write } from "../src/lib/write";
 import type { IssueSalesDocumentRequest } from "../src/schemas/sales-documents";
 import { createBranch, updateBranch } from "../src/services/branches";
+import { recordCollection, voidCollection } from "../src/services/collections";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty, deleteParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
 import { createProduct, deleteProduct, updateProduct } from "../src/services/products";
+import { getStatement, listAging } from "../src/services/receivable-reports";
 import {
   type IssueOptions,
   issueSalesDocument,
@@ -21,6 +23,7 @@ import { createTenant, useDb, writeAs } from "./helpers";
 
 const {
   auditLog,
+  collection,
   documentSeries,
   party,
   receivable,
@@ -271,6 +274,157 @@ it("a branch with documents that SUNAT did not accept stays open", async () => {
   await close();
   const audits = and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_document.created"));
   expect(await db.$count(auditLog, audits)).toBe(1);
+});
+
+describe("collections", () => {
+  it("what was paid is always the sum of the payments, which cannot be edited or undone twice", async () => {
+    const { tenantId, as, customer, issue } = await setUp();
+    const sell = async () => (await issue({ customerId: customer.id, payment: { condition: "credit" } })).document.id;
+    const ids = [await sell(), await sell()];
+    const collect = (amount: string) =>
+      as((w) =>
+        recordCollection(w, {
+          customerId: customer.id,
+          method: "cash",
+          documents: ids.map((documentId) => ({ documentId, amount })),
+        }),
+      );
+    await collect("0.1");
+    const { collection: wrong } = await collect("1.7");
+    // Voiding and receiving at once.
+    await Promise.all([as((w) => voidCollection(w, wrong.id, { reason: "Error" })), collect("0.2"), collect("0.3")]);
+    const debts = await db
+      .select({ paid: receivable.paid, sum: sql<string>`sum(${receivablePayment.amount})`, rows: count() })
+      .from(receivable)
+      .innerJoin(receivablePayment, eq(receivablePayment.receivableId, receivable.id))
+      .where(eq(receivable.tenantId, tenantId))
+      .groupBy(receivable.id);
+    expect(debts).toEqual(Array(2).fill({ paid: "0.60", sum: "0.60", rows: 5 }));
+
+    const [undone] = await db
+      .select()
+      .from(receivablePayment)
+      .where(and(eq(receivablePayment.tenantId, tenantId), isNotNull(receivablePayment.reversesId)));
+    const { id: _id, ...again } = undone as NonNullable<typeof undone>;
+    await expect(db.insert(receivablePayment).values(again)).rejects.toThrow();
+    await expect(db.insert(receivablePayment).values({ ...again, reversesId: null })).rejects.toThrow();
+    await expect(db.delete(collection).where(eq(collection.id, wrong.id))).rejects.toThrow();
+  });
+});
+
+describe("reports of debts", () => {
+  afterEach(() => vi.useRealTimers());
+  /** Noon in Lima of a day, for everything until the next one. */
+  const travel = (day: string) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(`${day}T17:00:00.000Z`);
+  };
+
+  it("overdue debts by age, taking what was paid from the first instalments", async () => {
+    const { tenantId, customer, issue } = await setUp();
+    const owe = (total: string, instalments?: { amount: string; dueDate: string }[]) =>
+      issue({
+        customerId: customer.id,
+        lines: [{ description: "Servicio", quantity: "1", unitPrice: total }],
+        payment: { condition: "credit", ...(instalments ? { instalments } : { days: 10 }) },
+      });
+    const aging = (status: "all" | "overdue" = "all") =>
+      listAging(db, tenantId, systemBranches(), { status, page: 1, pageSize: 50 });
+    travel("2026-01-01");
+    const { document } = await owe("60", [
+      { amount: "10", dueDate: "2026-01-05" },
+      { amount: "20", dueDate: "2026-01-15" },
+      { amount: "30", dueDate: "2026-01-31" },
+    ]);
+    await db.update(receivable).set({ paid: "15" }).where(eq(receivable.documentId, document.id));
+    const zero = { notDue: "0.00", days1to30: "0.00", days31to60: "0.00", days61to90: "0.00", over90: "0.00" };
+    const on = async (day: string) => {
+      travel(day);
+      const { debtors, totals } = await aging();
+      expect(totals.map(({ currency: _, ...row }) => row)).toEqual(
+        debtors.map(({ currency: _c, customer: _p, oldestDueDate: _o, ...row }) => row),
+      );
+      return debtors[0];
+    };
+    // On its day it is not overdue yet.
+    expect(await on("2026-01-15")).toMatchObject({ ...zero, notDue: "45.00", overdue: "0.00" });
+    expect((await aging("overdue")).total).toBe(0);
+    const oldest = { oldestDueDate: "2026-01-15", total: "45.00" };
+    expect(await on("2026-01-16")).toMatchObject({ ...zero, ...oldest, days1to30: "15.00", notDue: "30.00" });
+    expect((await aging("overdue")).total).toBe(1);
+    expect(await on("2026-02-14")).toMatchObject({ ...zero, ...oldest, days1to30: "45.00", overdue: "45.00" });
+    expect(await on("2026-02-15")).toMatchObject({ ...zero, ...oldest, days1to30: "30.00", days31to60: "15.00" });
+    expect(await on("2026-03-16")).toMatchObject({ ...zero, ...oldest, days31to60: "45.00" });
+    expect(await on("2026-03-17")).toMatchObject({ ...zero, ...oldest, days31to60: "30.00", days61to90: "15.00" });
+    expect(await on("2026-04-16")).toMatchObject({ ...zero, ...oldest, days61to90: "30.00", over90: "15.00" });
+    expect(await on("2026-05-30")).toMatchObject({ ...zero, ...oldest, over90: "45.00", overdue: "45.00" });
+  });
+
+  it("a statement is always the total less the payments, whatever was voided, and never below zero", async () => {
+    const { tenantId, as, customer, issue } = await setUp();
+    await db.update(party).set({ creditLimit: "100000" }).where(eq(party.id, customer.id));
+    const statement = async (from: string, to: string) =>
+      (await getStatement(db, tenantId, systemBranches(), { customerId: customer.id, from, to })).accounts[0];
+    const owed = async () => {
+      const { totals } = await listAging(db, tenantId, systemBranches(), { status: "all", page: 1, pageSize: 50 });
+      return totals[0]?.total ?? "0.00";
+    };
+    const active: string[] = [];
+    for (let n = 1; n <= 20; n++) {
+      const day = `2026-03-${String(n).padStart(2, "0")}`;
+      travel(day);
+      const { document } = await issue({
+        customerId: customer.id,
+        lines: [{ description: "Servicio", quantity: "1", unitPrice: `${n * 7}.${10 + n}` }],
+        payment: { condition: "credit" },
+      });
+      const collect = (method: "cash" | "transfer") =>
+        as((w) =>
+          recordCollection(w, {
+            ...{ customerId: customer.id, method, receivedDate: day },
+            documents: [{ documentId: document.id, amount: document.total }],
+          }),
+        );
+      const { collection: paid } = await collect("cash");
+      const undo = (id: string) => as((w) => voidCollection(w, id, { reason: "Error" }));
+      // Typed again later, with the day the money came in.
+      if (n % 4 === 0) {
+        travel(`2026-03-${n + 1}`.replace(/-(\d)$/, "-0$1"));
+        await undo(paid.id);
+        await collect("transfer");
+      } else active.push(paid.id);
+      if (n % 3 === 0) await undo(active.splice(n % active.length, 1)[0] as string);
+      const closing = (await statement("2026-03-01", "2026-03-31"))?.closing;
+      expect(closing ?? "0.00").toBe(await owed());
+    }
+    const whole = await statement("2026-03-01", "2026-03-31");
+    expect(whole?.entries.every(({ balance }) => !balance.startsWith("-"))).toBe(true);
+    for (let n = 2; n <= 20; n++) {
+      const day = `2026-03-${String(n).padStart(2, "0")}`;
+      const rest = await statement(day, "2026-03-31");
+      const before = whole?.entries.filter(({ date }) => date < day).at(-1);
+      expect(rest).toMatchObject({ opening: before?.balance, closing: whole?.closing });
+    }
+  });
+
+  it("a sale that was paid before its document was issued is never below zero", async () => {
+    const { tenantId, as, customer, issue } = await setUp();
+    travel("2026-03-10");
+    const { document } = await issue(
+      { customerId: customer.id, payment: { condition: "credit" } },
+      { soldAt: new Date("2026-03-05T15:00:00.000Z") },
+    );
+    const documents = [{ documentId: document.id, amount: "3" }];
+    await as((w) =>
+      recordCollection(w, { customerId: customer.id, method: "cash", receivedDate: "2026-03-06", documents }),
+    );
+    const query = { customerId: customer.id, from: "2026-03-01", to: "2026-03-08" };
+    const { accounts } = await getStatement(db, tenantId, systemBranches(), query);
+    expect(accounts[0]?.entries.map(({ date, balance }) => [date, balance])).toEqual([
+      ["2026-03-05", "3.00"],
+      ["2026-03-06", "0.00"],
+    ]);
+  });
 });
 
 describe("credit", () => {

@@ -8,6 +8,7 @@ import { type ReactNode, useState } from "react";
 import { EmptyState, ErrorState } from "@/components/common";
 import { Field, FormDialog, Section, TextField } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
+import { useRefreshSending, waitForAnswer } from "@/components/sunat/use-attention";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -186,6 +187,7 @@ function AccountDialog({
 }) {
   const { api } = useWorkspace();
   const queryClient = useQueryClient();
+  const refreshSending = useRefreshSending();
   const save = useMutation({
     mutationFn: async (data: FormData) =>
       parseResponse(api["sunat-account"].$put({ json: await toRequest(change, data) })),
@@ -198,6 +200,8 @@ function AccountDialog({
     onSuccess: ({ sunatAccount }) => {
       queryClient.setQueryData(QUERY_KEY, sunatAccount);
       onClose();
+      // What was waiting is sent with it, and SUNAT may refuse it.
+      waitForAnswer().then(refreshSending);
     },
   });
   return (

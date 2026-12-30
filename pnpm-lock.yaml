@@ -164,6 +164,9 @@ importers:
       '@ticketya/erp-api':
         specifier: workspace:*
         version: link:../erp-api
+      '@ticketya/erp-db':
+        specifier: workspace:*
+        version: link:../../packages/erp-db
       '@ticketya/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -204,9 +207,6 @@ importers:
       '@ticketya/config':
         specifier: workspace:*
         version: link:../../packages/config
-      '@ticketya/erp-db':
-        specifier: workspace:*
-        version: link:../../packages/erp-db
       '@types/node':
         specifier: ^22.20.7
         version: 22.20.7

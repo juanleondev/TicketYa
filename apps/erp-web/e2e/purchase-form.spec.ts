@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { PurchaseResponse, PurchasesResponse } from "@ticketya/erp-api/schemas/purchases";
-import { expect, leaveUnsaved, type Tenant, test } from "./helpers";
+import { comeBack, expect, leaveUnsaved, type Tenant, test } from "./helpers";
 import { dayAgo, display, openBuyer } from "./purchase-data";
 
 const main = (page: Page) => page.getByRole("main");
@@ -217,11 +217,17 @@ test("keeps a draft, goes on with it and registers it", async ({ page, tenant })
 test("a draft that someone else changed is not overwritten", async ({ page, tenant }) => {
   const { buy, center, nail } = await openBuyer(tenant);
   const draft = await buy({ draft: true });
+  await page.clock.install();
   await page.goto(`/purchases/${draft.id}/edit`);
   await line(page, /Clavo/).getByLabel("Cantidad").fill("99");
   const lines = [{ productId: nail, quantity: "5", unitCost: "2" }];
   const theirs = { draft: true, warehouseId: center.warehouseId, updatedAt: draft.updatedAt, lines };
   await tenant.write("PUT", `/api/v1/purchases/${draft.id}`, theirs);
+  await page.getByRole("button", { name: "Guardar borrador" }).click();
+  await expect(page.getByText("Alguien cambió este borrador")).toBeVisible();
+  // Nor the second time, after looking at something else.
+  await comeBack(page);
+  await expect(line(page, /Clavo/).getByLabel("Cantidad")).toHaveValue("99");
   await page.getByRole("button", { name: "Guardar borrador" }).click();
   await expect(page.getByText("Alguien cambió este borrador")).toBeVisible();
   const { purchase } = await tenant.read<PurchaseResponse>(`/api/v1/purchases/${draft.id}`);
@@ -298,4 +304,100 @@ test("the accountant only reads, and sellers see nothing", async ({ page, tenant
     await page.goto(path);
     await expect(page.getByText("No puedes registrar compras")).toBeVisible();
   }
+});
+
+test("trying a draft again after a failure never registers it", async ({ page, tenant }) => {
+  await openBuyer(tenant);
+  await openForm(page);
+  await search(page).click();
+  await pick(page, "clavo", /Clavo/);
+  await enter(page, "3", "2");
+  await page.route("**/api/v1/purchases", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.continue(),
+  );
+  await page.getByRole("button", { name: "Guardar borrador" }).press("Enter");
+  await expect(page.getByText("No hay conexión con el servidor. Revisa tu internet.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Guardar borrador" })).toBeFocused();
+  await page.unroute("**/api/v1/purchases");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Todavía no ingresó stock ni generó una deuda.")).toBeVisible();
+  expect(await saved(tenant, page)).toMatchObject({ status: "draft" });
+});
+
+test("the currency chosen by hand stays when the supplier is chosen", async ({ page, tenant }) => {
+  await openBuyer(tenant);
+  await openForm(page);
+  await field(page, "Moneda").selectOption({ label: "Dólares" });
+  await field(page, "Proveedor").click();
+  await pick(page, "importadora", /Importadora/);
+  await expect(field(page, "Proveedor")).toHaveValue("Importadora Prueba S.A.");
+  await expect(field(page, "Moneda")).toHaveValue("USD");
+});
+
+test("a product that was typed and not chosen is not left out", async ({ page, tenant }) => {
+  await openBuyer(tenant);
+  await openForm(page);
+  await search(page).click();
+  await page.keyboard.type("Taladro");
+  // By role it is hidden while the list is open.
+  await page.locator("button", { hasText: "Guardar borrador" }).click();
+  await expect(page.getByText("Elige un producto de la lista, o borra lo que escribiste.")).toBeVisible();
+  expect(await count(tenant)).toBe(0);
+  // The button takes what was typed, and cancelling keeps it.
+  await page.getByRole("button", { name: "Nuevo producto" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Descripción")).toHaveValue("Taladro");
+  await dialog.getByRole("button", { name: "Cancelar" }).click();
+  await expect(search(page)).toHaveValue("Taladro");
+  await page.getByRole("button", { name: "Nuevo producto" }).click();
+  await dialog.getByLabel("Unidad").selectOption({ index: 1 });
+  await dialog.getByRole("button", { name: "Registrar producto" }).click();
+  await expect(line(page, /Taladro/).getByLabel("Cantidad")).toBeFocused();
+  await expect(search(page)).toHaveValue("");
+});
+
+test("a product whose answer was lost is not registered twice", async ({ page, tenant }) => {
+  await openBuyer(tenant);
+  await openForm(page);
+  await page.getByRole("button", { name: "Nuevo producto" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Descripción").fill("Taladro percutr");
+  await dialog.getByLabel("Unidad").selectOption({ index: 1 });
+  await page.route("**/api/v1/products", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await dialog.getByRole("button", { name: "Registrar producto" }).click();
+  await expect(dialog.getByText("No hay conexión con el servidor. Revisa tu internet.")).toBeVisible();
+  await page.unroute("**/api/v1/products");
+  await dialog.getByLabel("Descripción").fill("Taladro percutor");
+  await dialog.getByRole("button", { name: "Registrar producto" }).click();
+  await expect(dialog.getByText("El producto ya se registró con lo que escribiste antes.")).toBeVisible();
+  const { total: products } = await tenant.read<{ total: number }>("/api/v1/products?q=taladro");
+  expect(products).toBe(1);
+});
+
+test("a draft of a branch where they only look cannot be changed", async ({ page, tenant }) => {
+  const { buy, center, north } = await openBuyer(tenant);
+  const draft = await buy({ draft: true, warehouseId: north.warehouseId });
+  await tenant.signInAt([center.id], "warehouse", "accountant");
+  await page.goto(`/purchases/${draft.id}`);
+  await expect(page.getByText("Es un borrador")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Continuar" })).toHaveCount(0);
+  await page.goto(`/purchases/${draft.id}/edit`);
+  await expect(page.getByText("No puedes cambiar este borrador")).toBeVisible();
+});
+
+test("opens after the settings looked for a rate that does not exist", async ({ page, tenant }) => {
+  await openBuyer(tenant);
+  await page.goto("/settings/exchange-rates");
+  await page.getByRole("button", { name: "Registrar tipo de cambio" }).click();
+  await expect(page.getByRole("dialog").getByLabel("Compra")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Compras" }).click();
+  await page.getByRole("link", { name: "Registrar compra" }).click();
+  await expect(field(page, "Proveedor")).toBeFocused();
+  await field(page, "Moneda").selectOption({ label: "Dólares" });
+  await expect(page.getByText(/tipo de cambio/).first()).toBeVisible();
+  await expect(field(page, "Tipo de cambio")).toBeVisible();
 });

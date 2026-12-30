@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PurchaseListQuery, PurchaseSummary } from "@ticketya/erp-api/schemas/purchases";
+import { branchScope, type Session } from "@ticketya/erp-api/session";
 import { toLimaExcelSerial } from "@ticketya/shared";
 import type { XlsxCell } from "@ticketya/shared/xlsx";
 import { PlusIcon } from "lucide-react";
@@ -12,12 +13,13 @@ import { placesQuery } from "@/components/inventory/places";
 import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
 import { buttonVariants } from "@/components/ui/button";
+import { formatMoney } from "@/lib/amounts";
 import { parseResponse } from "@/lib/api";
 import { branchColumn, NO_BRANCH } from "@/lib/branches";
 import { formatDate } from "@/lib/dates";
 import type { Column, ListQuery } from "@/lib/list";
 import { CURRENCIES } from "@/lib/parties";
-import { DOCUMENT_TYPES, formatMoney, formatPurchase, formatTerm, isDocumentText, STATUSES } from "@/lib/purchases";
+import { DOCUMENT_TYPES, formatPurchase, formatTerm, isDocumentText, STATUSES } from "@/lib/purchases";
 import { PurchaseStatus } from "./purchase-status";
 import { type Supplier, SupplierInput } from "./supplier-input";
 
@@ -100,6 +102,12 @@ export const canSeePurchases = (roles: readonly string[]) =>
 
 /** Who may register them, as in the API. */
 export const canBuy = (roles: readonly string[]) => roles.some((role) => role === "owner" || role === "warehouse");
+
+/** Whether they may save it: also in its branch, where some only look. */
+export function canBuyIn(session: Session, branchId: string): boolean {
+  const { write } = branchScope(session);
+  return canBuy(session.roles) && (write === "all" || write.includes(branchId));
+}
 
 export function NewPurchaseLink() {
   const { session } = useWorkspace();

@@ -1,214 +1,194 @@
 "use client";
 
 import { Combobox } from "@base-ui/react/combobox";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { apiErrorMessage } from "@/lib/api";
-import { cn } from "@/lib/utils";
-
-export interface SearchItem {
-  id: string;
-  name: string;
-}
-
-interface SearchInputProps<Item extends SearchItem>
-  extends Omit<ComponentProps<"input">, "value" | "onChange" | "onBlur" | "defaultValue" | "children"> {
-  value: Item | null;
-  onChange: (item: Item | null) => void;
-  /** Identifies what is searched in the cache. */
-  queryKey: string;
-  /** The first ones that match. The text arrives without spaces around, and never empty. */
-  search: (text: string) => Promise<Item[]>;
-  /** An option of the list. Its name, by default. */
-  children?: (item: Item) => ReactNode;
-  /** When nothing matches. */
-  empty: string;
-  /** Registers the one that is missing, with what was typed. Enter does it when nothing matches. */
-  onCreate?: (text: string) => void;
-  /** In a filter: text that was not chosen puts back the one that filters. In a form it is an error. */
-  dropOnLeave?: boolean;
-}
-
-const NOT_CHOSEN = "Elige una opción de la lista.";
+import { CreateOption } from "./create-option";
 
 /**
- * One of many, such as a supplier, found by typing. The list only offers what matches the text on the
- * screen, so Enter never takes something from an older search. Text that was not chosen stays there
- * and makes the field invalid: dropping it would save the form without it.
+ * Looks for something in the API while typing, and gives the one that was chosen. It keeps nothing: afterwards it is
+ * empty again, ready for the next one.
  */
-export function SearchInput<Item extends SearchItem>({
-  value,
-  onChange,
+export function SearchInput<Item>({
+  id,
+  inputRef,
+  label,
+  placeholder,
   queryKey,
   search,
-  children = ({ name }) => name,
-  empty,
+  itemKey,
+  itemLabel,
+  renderItem,
+  isExact,
+  onChoose,
+  none,
   onCreate,
-  dropOnLeave,
-  className,
-  onKeyDown,
-  disabled,
-  readOnly,
-  ...props
-}: SearchInputProps<Item>) {
-  // What is being typed, until one is chosen.
-  const [typed, setTyped] = useState<string | null>(null);
-  const [wanted, setWanted] = useState("");
+  invalid = false,
+  describedBy,
+}: {
+  id?: string;
+  inputRef?: Ref<HTMLInputElement>;
+  /** For who does not see it, when there is no visible label. */
+  label?: string;
+  placeholder: string;
+  /** Whatever decides the results besides the text. */
+  queryKey: readonly string[];
+  search: (text: string) => Promise<Item[]>;
+  itemKey: (item: Item) => string;
+  itemLabel: (item: Item) => string;
+  renderItem: (item: Item) => ReactNode;
+  /** Whether the text is a code of the item. Then Enter takes it without waiting to see it, as a scanner does. */
+  isExact?: (item: Item, text: string) => boolean;
+  /** `scanned`: by its code and Enter, so the next one may come right after. */
+  onChoose: (item: Item, scanned: boolean) => void;
+  /** When nothing is found. */
+  none: string;
+  /** Registers the one that is missing, with what was typed. A second Enter does it when nothing is found. */
+  onCreate?: (text: string) => void;
+  invalid?: boolean;
+  describedBy?: string;
+}) {
+  const [typed, setTyped] = useState("");
   const [open, setOpen] = useState(false);
-  const [left, setLeft] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  const highlighted = useRef<Item | undefined>(undefined);
-  // Someone else chose another one, such as the one that was just registered.
-  const [last, setLast] = useState(value?.id);
-  if (value?.id !== last) {
-    setLast(value?.id);
-    setTyped(null);
-  }
-
-  const text = typed?.trim() ?? "";
+  const wanted = typed.trim();
+  const [text, setText] = useState("");
   useEffect(() => {
-    const timer = setTimeout(() => setWanted(text), 250);
+    const timer = setTimeout(() => setText(wanted), 250);
     return () => clearTimeout(timer);
-  }, [text]);
+  }, [wanted]);
   const results = useQuery({
-    queryKey: ["search", queryKey, wanted],
-    queryFn: () => search(wanted),
-    enabled: wanted !== "",
-    placeholderData: keepPreviousData,
-    // Someone may have just registered it.
+    queryKey: ["search", ...queryKey, text],
+    queryFn: () => search(text),
+    enabled: text !== "",
+    // Prices and stock change: the next search asks again.
     staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
   });
-  const ready = wanted === text && !results.isPlaceholderData && results.data !== undefined;
-  const items = ready && text ? results.data : [];
+  // Never those of another text: Enter would take the wrong one.
+  const current = text === wanted && results.isSuccess && !results.isFetching;
+  const items = current ? results.data : [];
+  // The text that was there when Enter was pressed, before its results arrived.
+  const [entered, setEntered] = useState<string | null>(null);
+  const highlighted = useRef<Item | undefined>(undefined);
 
-  const choose = (item: Item | null) => {
-    setTyped(null);
+  function choose(item: Item, scanned = false) {
+    setTyped("");
+    setEntered(null);
+    onChoose(item, scanned);
+  }
+  function create() {
     setOpen(false);
-    onChange(item);
-  };
-  const create = () => {
-    setTyped(null);
-    setOpen(false);
-    onCreate?.(text);
-  };
+    onCreate?.(wanted);
+  }
+  // Whoever pressed it was told that it failed, and may be somewhere else when it works again.
   useEffect(() => {
-    input.current?.setCustomValidity(typed === null ? "" : NOT_CHOSEN);
-  }, [typed]);
-  const wrong = left && typed !== null;
+    if (results.errorUpdatedAt > 0) setEntered(null);
+  }, [results.errorUpdatedAt]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each text, when its results are there.
+  useEffect(() => {
+    if (!current || entered !== wanted) return;
+    setEntered(null);
+    const exact = items.filter((item) => isExact?.(item, wanted));
+    // Nobody saw the others: without a doubt about which one, or the list waits open.
+    const [only] = exact.length === 1 ? exact : items.length === 1 ? items : [];
+    if (only) choose(only, exact.length === 1);
+  }, [current, entered, wanted]);
 
   return (
-    <div>
-      <Combobox.Root<Item>
-        value={value}
-        onValueChange={(item, { reason }) => {
-          if (reason === "item-press") choose(item);
-        }}
-        inputValue={typed ?? value?.name ?? ""}
-        onInputValueChange={(next, { reason }) => {
-          // Base UI also writes here on its own, on leaving the field.
-          if (reason !== "input-change") return;
-          setLeft(false);
-          setOpen(true);
-          // Typed and deleted: it is the chosen one again.
-          if (next.trim()) setTyped(next === value?.name ? null : next);
-          else if (value) choose(null);
-          else setTyped(null);
-        }}
-        open={open && text !== ""}
-        onOpenChange={setOpen}
-        items={items}
-        filteredItems={items}
-        itemToStringLabel={({ name }) => name}
-        isItemEqualToValue={(a, b) => a.id === b.id}
-        autoHighlight
-        onItemHighlighted={(item) => {
-          highlighted.current = item;
-        }}
-        openOnInputClick={false}
-        disabled={disabled}
-        readOnly={readOnly}
-      >
-        <Combobox.Input
-          autoComplete="off"
-          {...props}
-          ref={input}
-          render={<Input className={className} />}
-          aria-invalid={wrong || props["aria-invalid"]}
-          onFocus={(event) => event.currentTarget.select()}
-          onKeyDown={(event) => {
-            onKeyDown?.(event);
-            if (event.key === "Tab" && !event.shiftKey && typed !== null && items.length > 0 && highlighted.current) {
-              choose(highlighted.current);
-            }
-            if (event.key === "Enter" && typed !== null && open && items[0] && !highlighted.current) {
-              // The pointer went over the list and took the highlight with it.
-              event.preventDefault();
-              event.preventBaseUIHandler();
-              choose(items[0]);
-            } else if (event.key === "Enter" && typed !== null && !(open && items.length > 0)) {
-              // Still searching, or nothing to take: the form must not go on, nor the list close, without it.
-              event.preventDefault();
-              event.preventBaseUIHandler();
-              if (ready && open && onCreate) return create();
-              setOpen(true);
-              if (ready) setLeft(true);
-            }
-            if (event.key !== "Escape") return;
-            // Base UI would delete the value. First back to it, then the key is for the dialog.
+    <Combobox.Root<Item>
+      value={null}
+      onValueChange={(item, { reason }) => {
+        if (reason !== "item-press" || item === null) return;
+        choose(item);
+      }}
+      inputValue={typed}
+      onInputValueChange={(next, { reason }) => {
+        // Base UI also writes here on its own, such as on leaving the field.
+        if (reason !== "input-change") return;
+        setTyped(next);
+        setEntered(null);
+      }}
+      open={open && wanted !== ""}
+      onOpenChange={setOpen}
+      items={items}
+      filteredItems={items}
+      itemToStringLabel={itemLabel}
+      autoHighlight
+      onItemHighlighted={(item) => {
+        highlighted.current = item;
+      }}
+      openOnInputClick
+    >
+      <Combobox.Input
+        id={id}
+        ref={inputRef}
+        aria-label={label}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
+        placeholder={placeholder}
+        autoComplete="off"
+        maxLength={100}
+        render={<Input className="h-11 lg:h-9" />}
+        onKeyDown={(event) => {
+          const chosen = current && open ? highlighted.current : undefined;
+          if (event.key === "Enter" && chosen && isExact?.(chosen, wanted)) {
             event.preventBaseUIHandler();
-            if (typed === null) return;
-            event.stopPropagation();
-            setTyped(null);
-          }}
-          onBlur={() => {
-            if (dropOnLeave) setTyped(null);
-            else setLeft(true);
-          }}
-        />
-        <Combobox.Portal>
-          <Combobox.Positioner sideOffset={4} className="z-50 w-(--anchor-width) min-w-72">
-            <Combobox.Popup className="max-h-72 overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground text-sm shadow-md ring-1 ring-foreground/10">
-              {items.length === 0 ? (
-                <p
-                  role="status"
-                  className={cn("px-2 py-2 text-muted-foreground", results.isError && "text-destructive")}
+            event.preventDefault();
+            choose(chosen, true);
+            return;
+          }
+          if (event.key === "Enter" && wanted && open && current && items.length === 0 && onCreate) {
+            event.preventBaseUIHandler();
+            event.preventDefault();
+            create();
+            return;
+          }
+          if (event.key === "Enter" && wanted && !chosen) {
+            // Base UI would close the list, and it would not open again with the results.
+            event.preventBaseUIHandler();
+            event.preventDefault();
+            setOpen(true);
+            setText(wanted);
+            setEntered(wanted);
+            if (text === wanted && results.isError) void results.refetch();
+            return;
+          }
+          if (event.key !== "Escape") return;
+          event.preventBaseUIHandler();
+          if (typed) event.stopPropagation();
+          setTyped("");
+        }}
+      />
+      <Combobox.Portal>
+        <Combobox.Positioner sideOffset={4} className="z-50 w-(--anchor-width) min-w-72">
+          <Combobox.Popup className="max-h-80 overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground text-sm shadow-md ring-1 ring-foreground/10">
+            <Combobox.Status className="px-2 py-2 text-muted-foreground empty:hidden">
+              {results.isError && text === wanted
+                ? apiErrorMessage(results.error)
+                : !current
+                  ? "Buscando…"
+                  : items.length === 0
+                    ? none
+                    : null}
+            </Combobox.Status>
+            {current && items.length === 0 && onCreate ? <CreateOption onCreate={create} /> : null}
+            <Combobox.List>
+              {(item: Item) => (
+                <Combobox.Item
+                  key={itemKey(item)}
+                  value={item}
+                  className="flex min-h-11 cursor-default items-center gap-3 rounded-md px-2 py-1.5 outline-none data-highlighted:bg-secondary data-highlighted:text-secondary-foreground lg:min-h-9"
                 >
-                  {ready ? empty : results.isError ? apiErrorMessage(results.error) : "Buscando…"}
-                </p>
-              ) : null}
-              {ready && items.length === 0 && onCreate ? (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  // Keeps the focus in the field, whose blur would close the list before the click.
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={create}
-                  className="flex min-h-9 w-full items-center rounded-md bg-secondary px-2 py-1 text-left text-secondary-foreground"
-                >
-                  Registrarlo ahora (Enter)
-                </button>
-              ) : null}
-              <Combobox.List>
-                {(item: Item) => (
-                  <Combobox.Item
-                    key={item.id}
-                    value={item}
-                    className="flex min-h-9 cursor-default items-center rounded-md px-2 py-1 outline-none data-highlighted:bg-secondary data-highlighted:text-secondary-foreground"
-                  >
-                    {children(item)}
-                  </Combobox.Item>
-                )}
-              </Combobox.List>
-            </Combobox.Popup>
-          </Combobox.Positioner>
-        </Combobox.Portal>
-      </Combobox.Root>
-      {wrong ? (
-        <p role="alert" className="mt-1.5 text-destructive text-xs">
-          {NOT_CHOSEN}
-        </p>
-      ) : null}
-    </div>
+                  {renderItem(item)}
+                </Combobox.Item>
+              )}
+            </Combobox.List>
+          </Combobox.Popup>
+        </Combobox.Positioner>
+      </Combobox.Portal>
+    </Combobox.Root>
   );
 }

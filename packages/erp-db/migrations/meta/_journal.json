@@ -141,6 +141,20 @@
       "when": 1798618759926,
       "tag": "20261230081919_supplier_credit_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798620032716,
+      "tag": "20261230084032_stock_transfers",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798620892512,
+      "tag": "20261230085452_collections",
+      "breakpoints": true
     }
   ]
 }

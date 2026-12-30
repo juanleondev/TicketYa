@@ -131,8 +131,7 @@ export function buildMessage(event: EventRow, sales: LoadedSales): Message {
             name: sale.customerName,
           }
         : null,
-      // Registers cannot ask for a boleta or a factura yet.
-      requestedDocument: null,
+      requestedDocument: sale.requestedDocument,
       currency: "PEN",
       pricesIncludeIgv: loaded.pricesIncludeIgv,
       items: loaded.items.map((row) => ({
