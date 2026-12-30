@@ -1,11 +1,11 @@
 import { TYPE_CODES } from "@ticketya/erp-api/qr-text";
-import type { SalesDocument } from "@ticketya/erp-api/schemas/sales-documents";
+import type { PrintableDocument } from "@ticketya/erp-api/schemas/document-links";
 import { toLimaDateString } from "@ticketya/shared";
 import { type DocumentStatus, documentNumber, isMoving } from "./document-status";
 
 export { qrText } from "@ticketya/erp-api/qr-text";
 
-type Type = SalesDocument["type"];
+type Type = PrintableDocument["type"];
 
 /** What the paper has to call it. */
 export const PRINTED_TYPES: Record<Type, string> = {
@@ -16,7 +16,7 @@ export const PRINTED_TYPES: Record<Type, string> = {
 };
 
 /** The name of its files for SUNAT, without extension. Browsers offer it when the paper is saved as a PDF. */
-export const fileName = (document: SalesDocument) =>
+export const fileName = (document: PrintableDocument) =>
   `${document.issuer.ruc}-${TYPE_CODES[document.type]}-${documentNumber(document)}`;
 
 /**

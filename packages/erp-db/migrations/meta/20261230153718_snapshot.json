@@ -1,6 +1,6 @@
 {
-  "id": "c069cbde-6d3a-4bd7-8f4f-c56ce5bf840d",
-  "prevId": "7c97b746-f85b-4fc1-8054-ba112be55e3f",
+  "id": "a2f308b1-6495-48c1-aa8c-685a6894bacd",
+  "prevId": "6554eeb2-7881-4da3-97b7-41bcc132ece2",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2013,7 +2013,149 @@
       "checkConstraints": {
         "document_delivery_method_check": {
           "name": "document_delivery_method_check",
-          "value": "\"document_delivery\".\"method\" in ('a4', '80mm')"
+          "value": "\"document_delivery\".\"method\" in ('a4', '80mm', 'link')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.document_link": {
+      "name": "document_link",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token": {
+          "name": "token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "document_link_current_idx": {
+          "name": "document_link_current_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"document_link\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "document_link_token_idx": {
+          "name": "document_link_token_idx",
+          "columns": [
+            {
+              "expression": "token",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"document_link\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "document_link_tenant_id_company_tenant_id_fk": {
+          "name": "document_link_tenant_id_company_tenant_id_fk",
+          "tableFrom": "document_link",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "document_link_document_fk": {
+          "name": "document_link_document_fk",
+          "tableFrom": "document_link",
+          "tableTo": "sales_document",
+          "columnsFrom": [
+            "tenant_id",
+            "document_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "document_link_token_check": {
+          "name": "document_link_token_check",
+          "value": "length(\"document_link\".\"token\") = 43"
         }
       },
       "isRLSEnabled": false
@@ -3385,7 +3527,7 @@
       "checkConstraints": {
         "payable_movement_reason_check": {
           "name": "payable_movement_reason_check",
-          "value": "\"payable_movement\".\"reason\" in ('purchase', 'supplier_credit_note', 'supplier_payment')"
+          "value": "\"payable_movement\".\"reason\" in ('purchase', 'supplier_credit_note', 'supplier_payment', 'supplier_refund')"
         }
       },
       "isRLSEnabled": false
@@ -11636,6 +11778,222 @@
         "supplier_payment_void_check": {
           "name": "supplier_payment_void_check",
           "value": "num_nulls(\"supplier_payment\".\"voided_at\", \"supplier_payment\".\"voided_by\", \"supplier_payment\".\"void_reason\") in (0, 3)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.supplier_refund": {
+      "name": "supplier_refund",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "branch_id": {
+          "name": "branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "purchase_id": {
+          "name": "purchase_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "numeric(14, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "method": {
+          "name": "method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refunded_date": {
+          "name": "refunded_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "voided_at": {
+          "name": "voided_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "voided_by": {
+          "name": "voided_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "void_reason": {
+          "name": "void_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "supplier_refund_purchase_idx": {
+          "name": "supplier_refund_purchase_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "purchase_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "supplier_refund_date_idx": {
+          "name": "supplier_refund_date_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "refunded_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "supplier_refund_tenant_id_company_tenant_id_fk": {
+          "name": "supplier_refund_tenant_id_company_tenant_id_fk",
+          "tableFrom": "supplier_refund",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "supplier_refund_branch_fk": {
+          "name": "supplier_refund_branch_fk",
+          "tableFrom": "supplier_refund",
+          "tableTo": "branch",
+          "columnsFrom": [
+            "tenant_id",
+            "branch_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "supplier_refund_purchase_fk": {
+          "name": "supplier_refund_purchase_fk",
+          "tableFrom": "supplier_refund",
+          "tableTo": "purchase",
+          "columnsFrom": [
+            "tenant_id",
+            "purchase_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "supplier_refund_tenant_id_key": {
+          "name": "supplier_refund_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "supplier_refund_check": {
+          "name": "supplier_refund_check",
+          "value": "\"supplier_refund\".\"amount\" > 0 and \"supplier_refund\".\"method\" in ('cash', 'wallet', 'card', 'transfer', 'other')"
+        },
+        "supplier_refund_void_check": {
+          "name": "supplier_refund_void_check",
+          "value": "num_nulls(\"supplier_refund\".\"voided_at\", \"supplier_refund\".\"voided_by\", \"supplier_refund\".\"void_reason\") in (0, 3)"
         }
       },
       "isRLSEnabled": false

@@ -32,6 +32,7 @@ import { explainRefusal } from "@/lib/sunat-errors";
 import { AttentionGuides } from "./attention-guides";
 import { AttentionVoids } from "./attention-voids";
 import { CloseDocumentDialog } from "./close-document";
+import { CloseGuideDialog, type GuideToClose } from "./close-guide";
 import { IssueAgain } from "./issue-again";
 import { RetrySending } from "./retry-sending";
 import { SendingPause } from "./sending-pause";
@@ -196,6 +197,7 @@ export function AttentionList() {
   // The owner writes in every branch, also in the closed ones, and here nothing depends on the one chosen.
   const mayClose = isOwner && (allBranches || readOnly === null);
   const [closing, setClosing] = useState<Row | null>(null);
+  const [closingGuide, setClosingGuide] = useState<GuideToClose | null>(null);
   const columns = useMemo(
     () => columnsOf(sending, { mayRetry, onCloseDocument: mayClose ? setClosing : null }, allBranches),
     [sending, mayRetry, mayClose, allBranches],
@@ -232,6 +234,7 @@ export function AttentionList() {
         <AttentionGuides
           guides={here.guides}
           mayRetry={readOnly === null && canIssueGuides(session.roles)}
+          onClose={mayClose ? setClosingGuide : null}
           branchName={allBranches ? nameOf : undefined}
         />
       ) : null}
@@ -244,6 +247,7 @@ export function AttentionList() {
           branchName={allBranches ? nameOf : undefined}
         />
       ) : null}
+      {closingGuide ? <CloseGuideDialog guide={closingGuide} onClose={() => setClosingGuide(null)} /> : null}
       <IssueAgain />
       {closing ? (
         <CloseDocumentDialog

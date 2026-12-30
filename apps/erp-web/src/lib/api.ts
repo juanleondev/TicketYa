@@ -19,6 +19,9 @@ export function createApi(session?: Session) {
   return hc<AppType>("/", { headers: session ? sessionHeaders(session) : {} }).api.v1;
 }
 
+/** What a customer opens with the link of a document, without a session. */
+export const publicApi = () => hc<AppType>("/").api["public-documents"];
+
 export type Api = ReturnType<typeof createApi>;
 
 /** Makes the API refuse the request if the session has changed since. */

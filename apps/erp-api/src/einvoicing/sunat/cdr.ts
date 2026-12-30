@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import type { Issue, Payload, Receipt, Registered } from "../provider";
-import { decodeXml, elements, textOf } from "./read-xml";
+import { decodeXml, elements, plainText, textOf } from "./read-xml";
 
 /** SUNAT's signed answer (CDR), read. */
 export type Cdr = {
@@ -27,21 +27,9 @@ export const zipPayload = ({ fileName, xml }: Payload): Uint8Array =>
 export function readCdr(content: string | null, sent?: string): Cdr | null {
   if (!content) return null;
   const zip = new Uint8Array(Buffer.from(content, "base64"));
-  let xml: string;
-  let entry: string;
-  try {
-    // Some bring an empty folder too.
-    const files = unzipSync(zip, {
-      filter: ({ name, originalSize }) => /\.xml$/i.test(name) && originalSize < MAX_BYTES,
-    });
-    const [file] = Object.entries(files);
-    if (!file) return null;
-    const [path, bytes] = file;
-    entry = path.replace(/^.*[/\\]|\.xml$/gi, "");
-    xml = decodeXml(bytes);
-  } catch {
-    return null;
-  }
+  const file = xmlIn(zip);
+  if (!file) return null;
+  const { entry, xml } = file;
 
   const [answer = ""] = elements(xml, "DocumentResponse");
   const [response = ""] = elements(answer, "Response");
@@ -69,6 +57,34 @@ export function readCdr(content: string | null, sent?: string): Cdr | null {
     receipt: { fileName: `${sent ? `R-${sent}` : entry}.zip`, zip },
   };
 }
+
+/** Null when it is not a ZIP with an XML. */
+function xmlIn(zip: Uint8Array): { entry: string; xml: string } | null {
+  try {
+    // Some bring an empty folder too.
+    const files = unzipSync(zip, {
+      filter: ({ name, originalSize }) => /\.xml$/i.test(name) && originalSize < MAX_BYTES,
+    });
+    const [file] = Object.entries(files);
+    if (!file) return null;
+    const [path, bytes] = file;
+    return { entry: path.replace(/^.*[/\\]|\.xml$/gi, ""), xml: decodeXml(bytes) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What the QR of a guide has to say: an address of SUNAT that comes in the CDR with which it accepts it (article 35 of
+ * its resolution 097-2012, as 000123-2022 left it). No document of SUNAT that we found names its element, so it is
+ * looked for by what it is. Null if it is not there.
+ */
+export function guideQrOf(zip: Uint8Array): string | null {
+  const file = xmlIn(zip);
+  const [address] = file ? (plainText(file.xml).match(QR_ADDRESS) ?? []) : [];
+  return address ?? null;
+}
+const QR_ADDRESS = /https:\/\/(?:[\w-]+\.)+sunat\.gob\.pe\/[^\s<>"']*\bhashqr=[^\s<>"']+/i;
 
 /** In base64, every ZIP starts like this. */
 export const isZip = (content: string) => content.startsWith("UEsD");

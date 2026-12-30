@@ -37,13 +37,13 @@ export const canRetryGuide = (
 export function describeGuide(
   guide: Guide,
   sending: SendingState,
-  mayRetry: boolean,
+  { mayRetry, mayClose }: { mayRetry: boolean; mayClose: boolean },
   now = new Date(),
 ): { title: string; help: string } {
   const status = actualStatus(guide, now);
   // Its goods left the stock when it was issued, and come back when it is closed. An adjustment would bring them twice.
   const stock = guide.movesStock
-    ? " El dueño debe cerrar esta e indicar dónde están los productos, para que su stock vuelva."
+    ? ` ${mayClose ? "Ciérrala e indica" : "El dueño debe cerrar esta e indicar"} dónde están los productos, para que su stock vuelva.`
     : "";
   if (status === "rejected") {
     return {
@@ -57,19 +57,20 @@ export function describeGuide(
   if (status === "needs_fix") {
     return {
       title: "SUNAT no la recibió por un dato errado",
-      help: `No es válida y no se puede corregir. Emite otra guía con el dato correcto.${stock}`,
+      // While it is open, its transfer or its document does not take another one.
+      help: `No es válida y no se puede corregir. ${mayClose ? "Ciérrala" : "Pide al dueño que la cierre"} y emite otra guía con el dato correcto.`,
     };
   }
   if (status === "conflict") {
     return {
       title: "SUNAT tiene otra guía con este número",
-      help: `Mira en el portal de SUNAT de quién es ese número antes de emitir otra.${stock}`,
+      help: `Mira en el portal de SUNAT de quién es ese número antes de emitir otra.${mayClose ? " Después ciérrala." : " El dueño puede cerrarla."}`,
     };
   }
   if (guide.lastDay < toLimaDateString(now)) {
     return {
       title: "Pasó su plazo y SUNAT no confirma que la aceptó",
-      help: "No emitas otra todavía: esta aún podría ser aceptada. Búscala en el portal de SUNAT.",
+      help: `No emitas otra todavía: esta aún podría ser aceptada. Búscala en el portal de SUNAT.${mayClose ? " Si no aparece, ciérrala." : ""}`,
     };
   }
   const title = {
