@@ -200,6 +200,49 @@ test("a credit note is taken off what was sold, and leads to what it credits", a
   await expect(page.getByRole("heading", { level: 1, name: "Factura F001-2" })).toBeVisible();
 });
 
+test("printed in A4 and in 80 mm, alone on the paper and only while it is worth something", async ({
+  page,
+  tenant,
+}) => {
+  await setUp(tenant);
+  // The dialog of the browser stops the page, so this only writes down what it would print.
+  await page.addInitScript(() => {
+    window.print = () => {
+      const rule = [...document.querySelectorAll("style")].find((style) => style.textContent?.startsWith("@page"));
+      document.body.setAttribute("data-printed", `${document.title} ${rule?.textContent}`);
+    };
+  });
+  const id = await issueFor(tenant, "accepted");
+  await page.goto(`/sales/${id}`);
+  const paper = page.locator(".print-job");
+  const printed = page.locator("body");
+  await page.getByRole("button", { name: "Imprimir A4 o guardar PDF" }).click({ timeout: 20_000 });
+  await expect(printed).toHaveAttribute("data-printed", /^\d{11}-03-B001-1 @page \{ size: A4/);
+  await page.emulateMedia({ media: "print" });
+  await expect(paper).toContainText("Boleta de venta electrónica");
+  await expect(paper).toContainText("SON CIENTO DIECIOCHO CON 00/100 SOLES");
+  await expect(paper).toContainText("Representación impresa de la boleta de venta electrónica.");
+  await expect(paper).toContainText(/Resumen: \S{20,}/);
+  await expect(paper.locator("svg")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeHidden();
+
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect(paper).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page).not.toHaveTitle(/B001-1/);
+  await page.emulateMedia({ media: null });
+  await page.getByRole("button", { name: "Imprimir en 80 mm" }).click();
+  await expect(printed).toHaveAttribute("data-printed", /size: 80mm \d{3}mm; margin: 0/);
+
+  await page.goto(`/sales/${await issueFor(tenant, "rejected")}`);
+  await expect(page.getByText("No es válido y su número")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: /Imprimir/ })).toHaveCount(0);
+  await tenant.signIn("warehouse");
+  await page.goto(`/sales/${id}`);
+  await expect(page.getByText("Movimientos de stock")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Imprimir/ })).toHaveCount(0);
+});
+
 test("what is not there, or not theirs, and a list that fails", async ({ page, tenant }) => {
   const { onCredit } = await setUp(tenant);
   await page.goto("/sales/x");

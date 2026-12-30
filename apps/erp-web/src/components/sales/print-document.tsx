@@ -1,0 +1,113 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import type { SalesDocument } from "@ticketya/erp-api/schemas/sales-documents";
+import { PrinterIcon, ReceiptTextIcon } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { logoQuery } from "@/components/company-logo";
+import { placesQuery } from "@/components/inventory/places";
+import { useWorkspace } from "@/components/shell/workspace";
+import { Button } from "@/components/ui/button";
+import { fileName, isPrintable } from "@/lib/printed-document";
+import { type Paper, PrintedDocument } from "./printed-document";
+import { readsSending, useSending } from "./use-sending";
+import { nameOfUser, useUserNames } from "./user-names";
+
+/** Prints a document, or saves it as a PDF from the same dialog of the browser. */
+export function PrintDocument({ document }: { document: SalesDocument }) {
+  const { api, session, company } = useWorkspace();
+  const places = useQuery(placesQuery(api));
+  const logo = useQuery(logoQuery(api, company?.logoId ?? null));
+  const users = useUserNames();
+  const sending = useSending(document);
+  const [paper, setPaper] = useState<Paper | null>(null);
+
+  if (!readsSending(session.roles) || !isPrintable(document.status)) return null;
+  // Without the digest of its signature, the paper would lack what SUNAT requires.
+  const hash = sending.data?.hash;
+  if (!hash) {
+    return sending.data ? (
+      <p className="self-center text-muted-foreground text-sm">Podrás imprimirlo cuando se prepare su envío a SUNAT.</p>
+    ) : null;
+  }
+  // The logo and the phone are worth a moment, but not leaving the customer without paper.
+  const waiting = places.isLoading || logo.isLoading;
+  return (
+    <>
+      <Button variant="outline" className="h-11 lg:h-8" disabled={waiting} onClick={() => setPaper("a4")}>
+        <PrinterIcon /> Imprimir A4 o guardar PDF
+      </Button>
+      <Button variant="outline" className="h-11 lg:h-8" disabled={waiting} onClick={() => setPaper("80mm")}>
+        <ReceiptTextIcon /> Imprimir en 80 mm
+      </Button>
+      {paper ? (
+        <PrintJob name={fileName(document)} paper={paper} onDone={() => setPaper(null)}>
+          <PrintedDocument
+            document={document}
+            hash={hash}
+            paper={paper}
+            logo={logo.data}
+            phone={places.data?.branches.find(({ id }) => id === document.branchId)?.phone}
+            seller={document.issuedBy ? nameOfUser(users, document.issuedBy) : null}
+          />
+        </PrintJob>
+      ) : null}
+    </>
+  );
+}
+
+const A4 = "@page { size: A4; margin: 12mm }";
+const PX_PER_MM = 96 / 25.4;
+
+/** Puts it alone on the paper (`.print-job` in globals.css), opens the dialog, and goes away once it closes. */
+function PrintJob({
+  name,
+  paper,
+  onDone,
+  children,
+}: {
+  name: string;
+  paper: Paper;
+  onDone: () => void;
+  children: ReactNode;
+}) {
+  const area = useRef<HTMLDivElement>(null);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    let title: string | null = null;
+    let cancelled = false;
+    const page = window.document.createElement("style");
+    const finish = () => done.current();
+    const print = async () => {
+      const element = area.current;
+      if (!element) return;
+      const images = [...element.querySelectorAll("img")].map((image) => image.decode().catch(() => undefined));
+      await Promise.all([...images, window.document.fonts.ready]);
+      if (cancelled) return;
+      // A roll has no length of its own: one page as long as the ticket, or it is cut in several.
+      const length = Math.ceil(element.getBoundingClientRect().height / PX_PER_MM) + 4;
+      page.textContent = paper === "a4" ? A4 : `@page { size: 80mm ${length}mm; margin: 0 }`;
+      window.document.head.appendChild(page);
+      title = window.document.title;
+      window.document.title = name;
+      // Not after `print()`: on Android it returns before the paper is ready.
+      window.addEventListener("afterprint", finish);
+      window.print();
+    };
+    print();
+    return () => {
+      cancelled = true;
+      window.removeEventListener("afterprint", finish);
+      page.remove();
+      if (title !== null) window.document.title = title;
+    };
+  }, [name, paper]);
+  return createPortal(
+    <div ref={area} aria-hidden className="print-job">
+      {children}
+    </div>,
+    window.document.body,
+  );
+}
