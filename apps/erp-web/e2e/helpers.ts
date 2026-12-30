@@ -16,7 +16,7 @@ export interface Tenant {
   /** Sends a write to the real API as the owner, and gives back what it answers. */
   write: <T>(method: "POST" | "PATCH" | "DELETE", path: string, data?: unknown) => Promise<T>;
   /** What the real API answers to the owner. */
-  read: (path: string) => Promise<unknown>;
+  read: <T = unknown>(path: string) => Promise<T>;
 }
 
 /** `tenant`: a business nobody else uses, since rows cannot be deleted. Signed in as its owner. */
