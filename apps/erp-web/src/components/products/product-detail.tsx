@@ -2,9 +2,12 @@
 
 import type { Product } from "@ticketya/erp-api/schemas/products";
 import { formatLimaDateTime } from "@ticketya/shared";
+import Link from "next/link";
 import { BackLink, Item, ItemSection, Notice, PageHeader } from "@/components/common";
 import { useWorkspace } from "@/components/shell/workspace";
+import { buttonVariants } from "@/components/ui/button";
 import { canEditProducts, costWarning, formatCost, formatPrice, IGV_TYPES, PRODUCTS_PATH } from "@/lib/products";
+import { cn } from "@/lib/utils";
 import { ProductActions } from "./product-actions";
 import { ProductLoader } from "./product-loader";
 import { useIgvRate } from "./queries";
@@ -27,7 +30,17 @@ function ProductData({ product }: { product: Product }) {
       <PageHeader
         title={product.name}
         description={`Código ${[product.sku, product.code].filter(Boolean).join(" · ")}`}
-        actions={canEditProducts(session) && !product.deletedAt ? <ProductActions product={product} /> : null}
+        actions={
+          <>
+            <Link
+              href={`/inventory/stock/${product.id}`}
+              className={cn(buttonVariants({ variant: "outline", size: "lg" }))}
+            >
+              Ver stock
+            </Link>
+            {canEditProducts(session) && !product.deletedAt ? <ProductActions product={product} /> : null}
+          </>
+        }
       />
       <div className="grid gap-4">
         {product.deletedAt ? (

@@ -150,3 +150,91 @@ test("without products it says so, and a failure can be retried", async ({ page,
   await page.getByRole("button", { name: "Reintentar" }).click();
   await expect(page.getByText("Todavía no hay productos")).toBeVisible();
 });
+
+test.describe("kardex", () => {
+  /** 10 tubes in Centro, a sale of 3 in Norte, and a boleta of 2 in Centro. */
+  async function moved(tenant: Tenant) {
+    const shop = await openShop(tenant);
+    const tube = await shop.add("Tubo PVC", { sku: "TUB-1" });
+    await shop.move(tube, shop.center.warehouseId, "purchase", "10");
+    await shop.move(tube, shop.north.warehouseId, "sale", "3");
+    const lines = [{ productId: tube, quantity: "2", unitPrice: "12.50" }];
+    await tenant.write("POST", "/api/v1/sales-documents", {
+      branchId: shop.center.id,
+      type: "boleta",
+      lines,
+      payment: { condition: "cash", payments: [{ method: "cash" }] },
+    });
+    return { ...shop, tube };
+  }
+
+  test("goes from the balance to the documents that explain it", async ({ page, tenant }) => {
+    await moved(tenant);
+    await page.goto("/inventory/stock");
+    await page.getByRole("link", { name: "Tubo PVC" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Tubo PVC" })).toBeVisible();
+    const now = page.getByRole("region", { name: "Lo que hay ahora" });
+    await expect(now).toContainText("Hay en total5");
+    await expect(now.getByRole("listitem")).toHaveText([/^Centro, .*8$/, /^Norte, .*-3$/]);
+    // Only the branch they work in, until they ask for all.
+    await expect(rows(page)).toHaveCount(2);
+    await expect(rows(page).nth(0)).toContainText(/Venta.*Boleta B\d{3}-1.*-28/);
+    await expect(rows(page).nth(1)).toContainText(/Compra.*\+1010/);
+    await pickBranch(page, "Todas las sucursales");
+    await expect(rows(page)).toHaveCount(3);
+    await page.getByLabel("Almacén", { exact: true }).selectOption({ index: 2 });
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page)).toContainText(/Venta.*-3-3/);
+    await page.getByRole("link", { name: "Stock" }).first().click();
+    await expect(page).toHaveURL(/\/inventory\/stock$/);
+  });
+
+  test("the quantities at the top follow the movements", async ({ page, tenant }) => {
+    const { tube, center, move } = await moved(tenant);
+    await page.goto(`/inventory/stock/${tube}`);
+    await expect(rows(page)).toHaveCount(2);
+    const { warehouse } = await tenant.write<{ warehouse: { id: string } }>("POST", "/api/v1/warehouses", {
+      branchId: center.id,
+      name: "Patio",
+    });
+    await move(tube, warehouse.id, "purchase", "500");
+    // Before the list knows about it, the file names the new warehouse.
+    expect((await exported(page)).sheet).toContain("Patio");
+    await expect(page.getByRole("region", { name: "Lo que hay ahora" })).toContainText("Patio500");
+  });
+
+  test("exports what came in, what went out and what was left", async ({ page, tenant }) => {
+    const { tube } = await moved(tenant);
+    await page.goto(`/inventory/stock/${tube}`);
+    await expect(rows(page)).toHaveCount(2);
+    const { name, sheet } = await exported(page);
+    expect(name).toMatch(/^kardex \d{6}\.xlsx$/);
+    for (const text of ["Entrada", "Salida", "Quedó", "Costo unitario", "Boleta B", "10.0000", "2.0000", "8.0000"]) {
+      expect(sheet).toContain(text);
+    }
+    await page.getByLabel("Hasta").fill("01/01/2026");
+    await page.getByLabel("Hasta").press("Enter");
+    await expect(page.getByText("No hay resultados")).toBeVisible();
+  });
+
+  test("a seller sees every quantity, but no cost and only the movements of their branch", async ({ page, tenant }) => {
+    const { tube, north } = await moved(tenant);
+    await tenant.signInAt([north.id], "sales");
+    await page.goto(`/inventory/stock/${tube}`);
+    await expect(page.getByRole("region", { name: "Lo que hay ahora" }).getByRole("listitem")).toHaveCount(2);
+    await expect(rows(page)).toHaveCount(1);
+    await expect(page.getByRole("columnheader", { name: "Cantidad" })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Costo unitario" })).toHaveCount(0);
+    expect((await exported(page)).sheet).not.toContain("Costo");
+  });
+
+  test("a product that never moved, and one that does not exist", async ({ page, tenant }) => {
+    const { add } = await openShop(tenant);
+    await page.goto(`/inventory/stock/${await add("Cinta")}`);
+    await expect(page.getByText("Todavía no hay movimientos")).toBeVisible();
+    for (const id of ["00000000-0000-4000-8000-000000000000", "otro", "movements"]) {
+      await page.goto(`/inventory/stock/${id}`);
+      await expect(page.getByText("No encontramos este producto")).toBeVisible();
+    }
+  });
+});

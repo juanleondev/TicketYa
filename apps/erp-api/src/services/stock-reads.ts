@@ -16,7 +16,7 @@ import type {
 } from "../schemas/stock";
 import { paddedCode, searchProducts } from "./products";
 
-const { product, stockBalance, stockMovement, unit, warehouse } = schema;
+const { product, salesDocument, stockBalance, stockMovement, unit, warehouse } = schema;
 
 type Reader = Pick<Database, "select">;
 type Place = Pick<StockQuery, "branchId" | "warehouseId">;
@@ -152,6 +152,43 @@ export async function getStock(
   return found ?? fail(404, "Producto no encontrado.");
 }
 
+type SourceType = (typeof stockMovement.$inferSelect)["sourceType"];
+type SourceDocument = StockMovementsResponse["movements"][number]["source"]["document"];
+
+/** How to find the number of a document. A new kind of document with a number adds itself here. */
+const DOCUMENTS: Partial<
+  Record<
+    SourceType,
+    (db: Reader, tenantId: string, ids: string[]) => Promise<(NonNullable<SourceDocument> & { id: string })[]>
+  >
+> = {
+  sales_document: async (db, tenantId, ids) => {
+    const { id, type, series, number } = salesDocument;
+    const rows = await db
+      .select({ id, type, series, number })
+      .from(salesDocument)
+      .where(and(eq(salesDocument.tenantId, tenantId), inArray(id, ids)));
+    return rows.map((row) => ({ ...row, number: String(row.number) }));
+  },
+};
+
+/** The document of each movement of a page, with one query for each kind. */
+async function findDocuments(
+  db: Reader,
+  tenantId: string,
+  rows: readonly Pick<typeof stockMovement.$inferSelect, "sourceType" | "sourceId">[],
+) {
+  const found = new Map<string, NonNullable<SourceDocument>>();
+  await Promise.all(
+    Object.entries(DOCUMENTS).map(async ([type, find]) => {
+      const ids = [...new Set(rows.flatMap((row) => (row.sourceType === type ? [row.sourceId] : [])))];
+      if (ids.length === 0) return;
+      for (const { id, ...document } of await find(db, tenantId, ids)) found.set(`${type} ${id}`, document);
+    }),
+  );
+  return (type: SourceType, id: string): SourceDocument => found.get(`${type} ${id}`) ?? null;
+}
+
 /** Newest first, in the order the balances changed. Only of the branches they read. */
 export async function listMovements(
   db: Database,
@@ -186,6 +223,11 @@ export async function listMovements(
       .limit(pageSize)
       .offset((page - 1) * pageSize),
   ]);
+  const documentOf = await findDocuments(
+    db,
+    tenantId,
+    rows.map(({ row }) => row),
+  );
   const seesCost = roles.some((role) => COST_ROLES.includes(role));
   return {
     page,
@@ -200,7 +242,12 @@ export async function listMovements(
       balance: row.balance,
       unit: { name: row.unitName, sunatCode: row.unitSunatCode },
       reason: row.reason,
-      source: { type: row.sourceType, id: row.sourceId, line: row.sourceLine },
+      source: {
+        type: row.sourceType,
+        id: row.sourceId,
+        line: row.sourceLine,
+        document: documentOf(row.sourceType, row.sourceId),
+      },
       reversesId: row.reversesId,
       occurredAt: row.occurredAt.toISOString(),
       createdAt: row.createdAt.toISOString(),

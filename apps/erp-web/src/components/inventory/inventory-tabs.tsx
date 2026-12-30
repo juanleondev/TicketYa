@@ -13,16 +13,17 @@ const TABS = [
 /** The screens of Inventario. */
 export function InventoryTabs() {
   const pathname = usePathname();
+  const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
   return (
     <nav aria-label="Inventario" className="mb-6 flex gap-1 overflow-x-auto border-b">
       {TABS.map(({ href, label }) => (
         <Link
           key={href}
           href={href}
-          aria-current={pathname === href ? "page" : undefined}
+          aria-current={isActive(href) ? "page" : undefined}
           className={cn(
             "flex h-11 items-center whitespace-nowrap border-transparent border-b-2 px-3 text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50",
-            (pathname === href || pathname.startsWith(`${href}/`)) && "border-primary font-medium text-primary",
+            isActive(href) && "border-primary font-medium text-primary",
           )}
         >
           {label}

@@ -171,6 +171,8 @@ test("registers a product with every field", async ({ page, tenant }) => {
   ]) {
     await expect(main).toContainText(text);
   }
+  await page.getByRole("link", { name: "Ver stock" }).click();
+  await expect(page.getByText("Todavía no hay movimientos")).toBeVisible();
   await page.getByRole("navigation", { name: "Inventario" }).getByRole("link", { name: "Productos" }).click();
   await expect(rows(page)).toHaveCount(3);
 });

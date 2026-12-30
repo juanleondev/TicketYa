@@ -250,7 +250,8 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
 - A movement keeps a copy of the unit and the cost. The cost only goes to `COST_ROLES`.
 - A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/stock.ts`); it needs
   no migration.
-- **Read** it with `src/services/stock-reads.ts`. The movements of a product in a warehouse are its kardex:
+- **Read** it with `src/services/stock-reads.ts`. A document with a number adds itself to `DOCUMENTS` there, so
+  that the kardex names it. The movements of a product in a warehouse are its kardex:
   `balance` is what was left after each one.
 - Every day at 12:00 in Lima `checkStock` compares the balances with the movements. If they differ, the run
   fails and the log names the business, the product and the warehouse. Nothing is corrected by itself.
