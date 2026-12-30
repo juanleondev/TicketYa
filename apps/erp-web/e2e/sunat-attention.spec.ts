@@ -254,7 +254,7 @@ test("a void that SUNAT refuses is shown, and its document is still valid", asyn
   const voids = page.getByRole("region", { name: "1 anulación por revisar" });
   await expect(voids).toContainText("SUNAT no aceptó anularlo");
   await expect(voids).toContainText("Respuesta de SUNAT");
-  await expect(page.getByText("Los demás están en orden")).toBeVisible();
+  await expect(page.getByText("Los comprobantes están en orden")).toBeVisible();
   await voids.getByRole("link", { name: "Boleta B001-1" }).click();
   await expect(page).toHaveURL(`/sales/${id}`);
   await expect(page.getByText("Aceptado", { exact: true }).first()).toBeVisible();

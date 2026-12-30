@@ -1,10 +1,10 @@
 import { schema } from "@ticketya/erp-db";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { FakeProvider, type FakeScenario } from "../src/einvoicing/fake";
 import { systemBranches } from "../src/lib/branch-access";
 import type { IssueCreditNoteRequest } from "../src/schemas/sales-documents";
-import { createBranch } from "../src/services/branches";
+import { createBranch, updateBranch } from "../src/services/branches";
 import { closeVoid } from "../src/services/close-void";
 import { issueCreditNote } from "../src/services/credit-notes";
 import { addInitialIgvRate } from "../src/services/igv-rates";
@@ -532,6 +532,30 @@ describe("what its owner must look at", () => {
     expect(await seen()).toEqual([]);
     pass(1);
     expect(await seen()).toEqual([[id, "pending"]]);
+  });
+
+  it("one without an answer for an hour when its days end", async () => {
+    const { id, request, seen, pass } = await watch();
+    await request(id);
+    pass(2 / 24);
+    expect(await seen()).toEqual([]);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`alter table sales_document disable trigger user`);
+      await tx.execute(sql`update sales_document set issue_date = issue_date - 6 where id = ${id}`);
+      await tx.execute(sql`alter table sales_document enable trigger user`);
+    });
+    expect(await seen()).toEqual([[id, "pending"]]);
+  });
+
+  it("its branch stays open until it is over", async () => {
+    const { as, branchId, voidWith, close } = await watch();
+    await as((w) => createBranch(w, { name: "Norte", establishmentCode: "0001" }));
+    await as((w) => w.tx.update(schema.stockBalance).set({ quantity: "0" }).where(eq(stockBalance.tenantId, w.tenantId)));
+    await voidWith("invalid");
+    const shut = () => as((w) => updateBranch(w, branchId, { active: false }));
+    await expect(shut()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("anulaciones") });
+    await close("late");
+    expect((await shut()).active).toBe(false);
   });
 
   it("nothing of one that SUNAT voided", async () => {

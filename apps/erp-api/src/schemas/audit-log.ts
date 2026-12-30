@@ -17,6 +17,7 @@ export const AUDIT_HIDDEN_FIELDS = [
   "customerId",
   "purchaseId",
   "documentId",
+  "creditId",
   "affectedId",
   "issuedBy",
   "sendNextAt",

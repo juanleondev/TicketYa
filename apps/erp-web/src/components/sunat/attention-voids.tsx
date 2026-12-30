@@ -2,10 +2,23 @@ import type { AttentionVoid } from "@ticketya/erp-api/schemas/sunat-attention";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { formatDate } from "@/lib/dates";
-import { countVoids, describeDeadline, describeIssues, describeVoid, TYPES } from "@/lib/sunat-attention";
+import { countVoids, describeDeadline, describeIssues, describeVoid, type Sending, TYPES } from "@/lib/sunat-attention";
 
 /** The voids that SUNAT did not take, above the documents. */
-export function AttentionVoids({ voids, total }: { voids: AttentionVoid[]; total: number }) {
+export function AttentionVoids({
+  voids,
+  total,
+  sending,
+  isOwner,
+  branchName,
+}: {
+  voids: AttentionVoid[];
+  total: number;
+  sending: Sending;
+  isOwner: boolean;
+  /** Only when the voids of several branches are together. */
+  branchName?: (id: string) => string;
+}) {
   return (
     <section aria-labelledby="voids" className="mb-6 rounded-xl border bg-card p-4 md:p-6">
       <h2 id="voids" className="font-semibold text-lg">
@@ -13,8 +26,9 @@ export function AttentionVoids({ voids, total }: { voids: AttentionVoid[]; total
       </h2>
       <ul className="mt-2 divide-y">
         {voids.map((row) => {
-          const { title, help } = describeVoid(row);
-          const over = row.status === "refused" || row.status === "late";
+          const { title, help } = describeVoid(row, sending, isOwner);
+          // The day only counts for a notice that SUNAT does not have yet.
+          const deadline = row.status === "pending" || row.status === "sending" || row.status === "needs_fix";
           return (
             <li key={row.documentId} className="grid gap-1 py-3 text-sm">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -26,8 +40,9 @@ export function AttentionVoids({ voids, total }: { voids: AttentionVoid[]; total
                 </Link>
                 <span className="text-muted-foreground">
                   {formatDate(row.issueDate)} · {row.customerName ?? "Sin identificar"}
+                  {branchName ? ` · ${branchName(row.branchId)}` : null}
                 </span>
-                {over ? null : <Badge variant="secondary">{describeDeadline(row)}</Badge>}
+                {deadline ? <Badge variant="secondary">{describeDeadline(row)}</Badge> : null}
               </div>
               <span className="font-medium">{title}</span>
               {row.issues.length > 0 ? <span>{describeIssues(row.issues)}</span> : null}

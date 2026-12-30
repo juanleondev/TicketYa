@@ -77,29 +77,36 @@ export function describeSituation(
 }
 
 /** What happened to a void, and what to do. Until SUNAT voids it, its document is valid. */
-export function describeVoid({ status }: Pick<AttentionVoid, "status">): { title: string; help: string } {
+export function describeVoid(
+  { status, lastDay }: Pick<AttentionVoid, "status" | "lastDay">,
+  sending: Sending,
+  isOwner: boolean,
+  now = new Date(),
+): { title: string; help: string } {
+  const credit = isOwner ? "emite una nota de crédito" : "pide al dueño que emita una nota de crédito";
   if (status === "refused") {
-    return {
-      title: "SUNAT no aceptó anularlo",
-      help: "Sigue siendo válido. Si no corresponde, emite una nota de crédito.",
-    };
+    return { title: "SUNAT no aceptó anularlo", help: `Sigue siendo válido. Si no corresponde, ${credit}.` };
   }
   if (status === "late") {
-    return {
-      title: "Pasó el plazo para anularlo",
-      help: "Sigue siendo válido. Si no corresponde, emite una nota de crédito.",
-    };
+    return { title: "No se anuló a tiempo", help: `Sigue siendo válido. Si no corresponde, ${credit}.` };
   }
   if (status === "needs_fix") {
+    const over = lastDay < toLimaDateString(now);
     return {
       title: "SUNAT no recibió la anulación por un dato errado",
-      help: "Sigue siendo válido. Avísanos para corregirlo.",
+      help: over
+        ? "Sigue siendo válido y ya pasó el plazo para anularlo. Avísanos para cerrar la anulación."
+        : "Sigue siendo válido. Avísanos para corregirlo.",
     };
   }
-  return {
-    title: "SUNAT todavía no confirma la anulación",
-    help: "Lo seguimos intentando. Mientras tanto, el comprobante sigue siendo válido.",
-  };
+  const title = "SUNAT todavía no confirma la anulación";
+  if (sending === "paused") return { title, help: "Seguirá cuando se reanude el envío." };
+  if (sending === "not_ready") return { title, help: "Seguirá cuando la conexión con SUNAT esté lista." };
+  // It may have voided it already.
+  if (status === "unknown") {
+    return { title, help: "Lo seguimos consultando. Mira en el portal de SUNAT si el comprobante ya figura anulado." };
+  }
+  return { title, help: "Lo seguimos intentando. Mientras no lo confirme, el comprobante sigue siendo válido." };
 }
 
 /** "1 anulación" or "3 anulaciones". */

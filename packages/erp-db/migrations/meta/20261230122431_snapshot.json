@@ -1,6 +1,6 @@
 {
-  "id": "7cffd7f7-c610-425f-9386-051ec39649f8",
-  "prevId": "d89afc71-0454-4ee3-8e40-a2b5e152c5e9",
+  "id": "2ef80e4b-2ed4-4ec4-a0b2-62124b6589c3",
+  "prevId": "f4aaf4f5-46d4-4ce9-b2ef-c966a12016db",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -942,6 +942,222 @@
         "company_logo_size_check": {
           "name": "company_logo_size_check",
           "value": "octet_length(\"company_logo\".\"data\") <= 262144"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.customer_refund": {
+      "name": "customer_refund",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "branch_id": {
+          "name": "branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "credit_id": {
+          "name": "credit_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "numeric(14, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "method": {
+          "name": "method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refunded_date": {
+          "name": "refunded_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "voided_at": {
+          "name": "voided_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "voided_by": {
+          "name": "voided_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "void_reason": {
+          "name": "void_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "customer_refund_credit_idx": {
+          "name": "customer_refund_credit_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "credit_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "customer_refund_date_idx": {
+          "name": "customer_refund_date_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "refunded_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "customer_refund_tenant_id_company_tenant_id_fk": {
+          "name": "customer_refund_tenant_id_company_tenant_id_fk",
+          "tableFrom": "customer_refund",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "customer_refund_branch_fk": {
+          "name": "customer_refund_branch_fk",
+          "tableFrom": "customer_refund",
+          "tableTo": "branch",
+          "columnsFrom": [
+            "tenant_id",
+            "branch_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "customer_refund_credit_fk": {
+          "name": "customer_refund_credit_fk",
+          "tableFrom": "customer_refund",
+          "tableTo": "receivable_credit",
+          "columnsFrom": [
+            "tenant_id",
+            "credit_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "customer_refund_tenant_id_key": {
+          "name": "customer_refund_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "customer_refund_check": {
+          "name": "customer_refund_check",
+          "value": "\"customer_refund\".\"amount\" > 0 and \"customer_refund\".\"method\" in ('cash', 'wallet', 'card', 'transfer', 'other')"
+        },
+        "customer_refund_void_check": {
+          "name": "customer_refund_void_check",
+          "value": "num_nulls(\"customer_refund\".\"voided_at\", \"customer_refund\".\"voided_by\", \"customer_refund\".\"void_reason\") in (0, 3)"
         }
       },
       "isRLSEnabled": false

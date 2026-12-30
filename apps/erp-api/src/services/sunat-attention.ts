@@ -1,4 +1,5 @@
 import { type Database, schema } from "@ticketya/erp-db";
+import { toLimaDateString } from "@ticketya/shared";
 import { and, asc, desc, eq, gte, inArray, isNotNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Issue } from "../einvoicing/provider";
@@ -15,7 +16,7 @@ import {
   type SunatDaysResponse,
 } from "../schemas/sunat-attention";
 import type { Bindings } from "../types";
-import { attentionReason, lastDay, WATCHED_STATUSES } from "./sunat-deadlines";
+import { attentionReason, lastDay, NORMAL_WAIT_MS, WATCHED_STATUSES } from "./sunat-deadlines";
 import { sendingState } from "./sunat-sending";
 
 const { auditLog, salesDocument, salesVoid, sunatAnswer, sunatAttempt, UNRESOLVED_STATUSES } = schema;
@@ -147,7 +148,14 @@ async function listVoids(
   );
   const silent = and(
     inArray(salesVoid.status, ["pending", "sending", "processing", "unknown"]),
-    lt(salesVoid.createdAt, new Date(now.getTime() - DAY_MS)),
+    or(
+      lt(salesVoid.createdAt, new Date(now.getTime() - DAY_MS)),
+      // Today or tomorrow is the last day: there is still time to do something.
+      and(
+        lt(salesVoid.createdAt, new Date(now.getTime() - NORMAL_WAIT_MS)),
+        sql`${salesDocument.issueDate} + ${sql.raw(String(VOID_DAYS))} <= ${toLimaDateString(now)}::date + 1`,
+      ),
+    ),
   );
   const rows = await db
     .select({

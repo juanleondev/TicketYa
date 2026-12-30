@@ -260,7 +260,7 @@ export const salesDocumentSchema = z.object({
       /** What is still owed. */
       balance: z.string(),
       dueDate: limaDateSchema,
-      /** Already paid and then credited: money to give back. */
+      /** Already paid and then credited: money of the customer. `GET /refunds/pending` says what is still to give back. */
       toReturn: z.string(),
       /** Of the first instalment that is not paid in full. Null when nothing is owed. */
       nextDueDate: limaDateSchema.nullable(),

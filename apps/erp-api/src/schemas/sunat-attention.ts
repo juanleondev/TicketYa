@@ -49,7 +49,7 @@ export const attentionVoidSchema = attentionDocumentSchema
     documentId: z.uuid(),
     /** Last Lima day on which SUNAT takes the void. */
     lastDay: limaDateSchema,
-    /** `refused` and `late` are over. In the first four, SUNAT has not answered for a day. */
+    /** `refused` and `late` are over. In the first four SUNAT has not answered for a day, or for an hour at the end of the days. */
     status: z.enum(["pending", "sending", "processing", "unknown", "needs_fix", "refused", "late"]),
   });
 export type AttentionVoid = z.infer<typeof attentionVoidSchema>;
