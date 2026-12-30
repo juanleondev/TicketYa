@@ -25,4 +25,5 @@ export * from "./sunat-account";
 export * from "./sunat-guide-account";
 export * from "./sunat-sending";
 export * from "./supplier-credit-note";
+export * from "./transport";
 export * from "./user-access";

@@ -115,6 +115,9 @@ for this machine.
 | POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
 | GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `transferId`, `status`, `number`, `from`, `to`. Also `/:id`.                 |
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
+| GET    | `/api/v1/carriers`                                | sales      | Also `/drivers` and `/vehicles`: saved to fill in guides. Not paged. Also for the warehouse, like the rest.                              |
+| POST   | the same three                                    | sales      | With the fields of a guide. 409 if it repeats the RUC, the identity document or the plate.                                               |
+| PATCH  | the same, `/:id`                                  | sales      | Partial. The `idType` and `idNumber` of a driver change together. `DELETE` is a soft delete, always allowed.                             |
 | GET    | `/api/v1/collections`                             | sales      | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
 | POST   | `/api/v1/collections`                             | sales      | For one or several documents of a customer, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
 | POST   | `/api/v1/collections/:id/void`                    | owner      | `{ reason }`. The documents owe again. Nothing is erased.                                                                                |
@@ -378,6 +381,8 @@ works like a sales document: a number, copies of everything it prints, born `pen
 - **Between branches the guide belongs to a transfer** (`saveTransferGuide`), which moves the stock. Its recipient is the
   company itself, and it has at most one guide that stands. Cancelling the transfer cancels a guide that nobody sent;
   if SUNAT may have it, it must be voided there first.
+- Saved carriers, drivers and vehicles (`src/services/transport.ts`) only fill in the form. The guide copies what is typed
+  and does not point to them, so changing or deleting one changes no guide.
 - Weight and packages are always asked for: there is no default.
 - The freeze trigger covers every column except the state of the sending, also those added later.
 - `toGuideRequest(saved)` builds what SUNAT gets, and issuing checks it before the commit.

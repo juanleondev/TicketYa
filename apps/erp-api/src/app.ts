@@ -31,6 +31,7 @@ import { sunatAccountRoutes } from "./routes/sunat-account";
 import { sunatAttentionRoutes } from "./routes/sunat-attention";
 import { sunatGuideAccountRoutes } from "./routes/sunat-guide-account";
 import { sunatSendingRoutes } from "./routes/sunat-sending";
+import { carrierRoutes, driverRoutes, vehicleRoutes } from "./routes/transport";
 import { userRoutes } from "./routes/users";
 import { warehouseRoutes } from "./routes/warehouses";
 import type { AppEnv } from "./types";
@@ -47,10 +48,12 @@ const app = new Hono<AppEnv>()
   .route("/v1/audit-log", auditLogRoutes)
   .route("/v1/branches", branchRoutes)
   .route("/v1/brands", brandRoutes)
+  .route("/v1/carriers", carrierRoutes)
   .route("/v1/collections", collectionRoutes)
   .route("/v1/company", companyRoutes)
   .route("/v1/despatch-guides", despatchGuideRoutes)
   .route("/v1/document-series", documentSeriesRoutes)
+  .route("/v1/drivers", driverRoutes)
   .route("/v1/exchange-rates", exchangeRateRoutes)
   .route("/v1/igv-rates", igvRateRoutes)
   .route("/v1/me", meRoutes)
@@ -73,6 +76,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/sunat-sending", sunatSendingRoutes)
   .route("/v1/units", unitRoutes)
   .route("/v1/users", userRoutes)
+  .route("/v1/vehicles", vehicleRoutes)
   .route("/v1/warehouses", warehouseRoutes);
 
 app.notFound((c) => c.json({ error: "Recurso no encontrado." }, 404));
