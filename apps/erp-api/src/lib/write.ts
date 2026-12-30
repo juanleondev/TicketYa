@@ -4,7 +4,7 @@ import type { AppEnv } from "../types";
 import { type AuditEntry, recordAudit } from "./audit";
 import type { BranchAccess } from "./branch-access";
 import { fail } from "./errors";
-import { runOnce, sha256 } from "./idempotency";
+import { hmacSha256, runOnce, sha256 } from "./idempotency";
 import { ticketya } from "./ticketya";
 import { inTransaction } from "./transaction";
 
@@ -20,6 +20,8 @@ export interface Write {
 export interface WriteOptions {
   /** Answer 400 without an `Idempotency-Key`: for writes that a retry would duplicate. */
   requireKey?: boolean;
+  /** For requests that carry a password: a Worker secret, so that what is saved of the request cannot be used to guess it. */
+  hashKey?: string | undefined;
 }
 
 /** Tables whose rows the registers have a copy of, see `services/catalog-feed.ts`. */
@@ -76,7 +78,8 @@ export async function write<T>(
     return result;
   }
   const { pathname, search } = new URL(c.req.url);
-  const requestHash = await sha256(JSON.stringify([userId, c.req.method, pathname + search, await c.req.text()]));
+  const request = JSON.stringify([userId, c.req.method, pathname + search, await c.req.text()]);
+  const requestHash = await (options.hashKey ? hmacSha256(options.hashKey, request) : sha256(request));
   const { result, replayed } = await inTransaction(c.get("db"), (tx) =>
     runOnce(tx, { tenantId, key, requestHash }, () => audited(tx)),
   );

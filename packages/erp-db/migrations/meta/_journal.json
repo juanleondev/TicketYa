@@ -89,8 +89,22 @@
     {
       "idx": 12,
       "version": "7",
-      "when": 1798614200619,
-      "tag": "20261230070320_catalog_changes",
+      "when": 1798613286867,
+      "tag": "20261230064806_sales_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798614663147,
+      "tag": "20261230071103_sunat_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798615463953,
+      "tag": "20261230072423_catalog_changes",
       "breakpoints": true
     }
   ]
