@@ -80,6 +80,17 @@ brings what follows. In a form of its own:
 back, and the request that carries them is forgotten when its dialog closes. Tests make their own certificate
 with `apps/erp-api/test/einvoicing/certificates.ts`; never use a real one.
 
+### Issuing documents
+
+`/sales/new` keeps what is being written and what was sent in `useIssuing` (`src/components/sales/use-issuing.ts`), outside
+of the screen. Its totals come from `@ticketya/erp-api/document-amounts`, the code that the API issues with.
+
+A document is saved in the browser with its `Idempotency-Key` before it is sent. If the answer is lost, nothing else can be
+issued until the same request, sent again, says what happened: a new key would issue a second document. An error only
+means "it was not issued" with the header `Idempotency-Not-Saved`, or on the first try.
+
+`SearchInput` (`src/components/form/search-input.tsx`) looks for a customer or a product while typing.
+
 ### Districts
 
 `@ticketya/shared/ubigeo` has the districts of Peru by INEI code, the one SUNAT asks for: `findDistrict`,
