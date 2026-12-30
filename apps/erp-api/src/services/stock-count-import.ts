@@ -11,7 +11,7 @@ import { lockOpenCount, saveCountLines } from "./stock-counts";
 const { product, stockBalance, stockCountLine, unit } = schema;
 type Problems = ImportCountResponse["problems"];
 
-/** Undoes the request, which leaves nothing, not even its key: the same one may go again with the rows fixed. */
+/** Undoes the request, which leaves nothing, not even its key: the same one may go again. None: nothing changed. */
 export class RowProblems extends Error {
   constructor(readonly problems: Problems) {
     super("Some rows cannot be imported");
@@ -165,6 +165,8 @@ export async function importCount(w: Write, id: string, input: ImportCountReques
   const lines = [...quantities]
     .filter(([productId, quantity]) => counted.get(productId)?.quantity !== quantity)
     .map(([productId, quantity]) => ({ productId, quantity, countedAt }));
+  // There is nothing to write.
+  if (lines.length === 0) throw new RowProblems([]);
   // The products are locked in the same order as everyone else, also between parts.
   lines.sort((a, b) => (a.productId < b.productId ? -1 : 1));
   for (const part of chunks(lines)) await saveCountLines(w, id, { lines: part });
