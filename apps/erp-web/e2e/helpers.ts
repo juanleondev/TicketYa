@@ -65,4 +65,7 @@ export async function comeBack(page: Page) {
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
 }
 
+/** Leaves a form with something typed, which asks first. */
+export const leaveUnsaved = (page: Page) => page.getByRole("button", { name: "Salir sin guardar" }).click();
+
 export { expect };
