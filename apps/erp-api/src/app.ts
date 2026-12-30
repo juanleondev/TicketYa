@@ -33,6 +33,7 @@ import { sunatAccountRoutes } from "./routes/sunat-account";
 import { sunatAttentionRoutes } from "./routes/sunat-attention";
 import { sunatGuideAccountRoutes } from "./routes/sunat-guide-account";
 import { sunatSendingRoutes } from "./routes/sunat-sending";
+import { supplierPaymentRoutes } from "./routes/supplier-payments";
 import { carrierRoutes, driverRoutes, vehicleRoutes } from "./routes/transport";
 import { userRoutes } from "./routes/users";
 import { warehouseRoutes } from "./routes/warehouses";
@@ -65,6 +66,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/product-groups", productGroupRoutes)
   .route("/v1/products", productRoutes)
   .route("/v1/purchases", purchaseRoutes)
+  .route("/v1/supplier-payments", supplierPaymentRoutes)
   .route("/v1/receivables", receivableRoutes)
   .route("/v1/register-sales", registerSaleRoutes)
   .route("/v1/refunds", refundRoutes)

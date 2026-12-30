@@ -12,7 +12,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { branch } from "./branch";
+import { branch, warehouse } from "./branch";
 import { amount, id, instant, quantity, timestamps, unitPrice } from "./columns";
 import { product } from "./product";
 import { salesDocument } from "./sales-document";
@@ -81,6 +81,8 @@ export const registerSale = pgTable(
     storeName: text("store_name").notNull(),
     /** The one its goods left from. Null until its store is linked to one. */
     branchId: uuid("branch_id"),
+    /** The one its goods left from. The main one of the branch may be another by now. */
+    warehouseId: uuid("warehouse_id"),
     status: text("status", { enum: REGISTER_SALE_STATUSES }).notNull(),
     waitingReason: text("waiting_reason", { enum: REGISTER_SALE_WAITING_REASONS }),
     /** Clock of the register. These four are null until the sale itself arrives. */
@@ -117,6 +119,11 @@ export const registerSale = pgTable(
       name: "register_sale_branch_fk",
       columns: [t.tenantId, t.branchId],
       foreignColumns: [branch.tenantId, branch.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "register_sale_warehouse_fk",
+      columns: [t.tenantId, t.warehouseId],
+      foreignColumns: [warehouse.tenantId, warehouse.id],
     }).onDelete("restrict"),
     foreignKey({
       name: "register_sale_document_fk",
@@ -161,6 +168,42 @@ export const registerSale = pgTable(
     check(
       "register_sale_document_check",
       sql`${t.requestedDocument} is null or ${t.requestedDocument} in ('boleta', 'factura')`,
+    ),
+  ],
+);
+
+/**
+ * Each time that someone in TicketYa linked a free-text line to a product, or said that it has none. A ledger: the
+ * newest `linkedAt` of a line counts. It may come before its sale, so it points to it only by its id in TicketYa.
+ */
+export const registerSaleLink = pgTable(
+  "register_sale_link",
+  {
+    /** Also the `source_line` of its stock movement: the same line may be linked, and move stock, several times. */
+    id: id(),
+    tenantId: tenantId(),
+    messageId: uuid("message_id").notNull(),
+    saleNoteId: uuid("sale_note_id").notNull(),
+    itemId: uuid("item_id").notNull(),
+    /** `none`: it is not a product. `other`: one that the ERP does not have. */
+    source: text("source", { enum: ["erp", "none", "other"] }).notNull(),
+    /** Null when it is not a product of this business, also with source `erp`. */
+    productId: uuid("product_id"),
+    linkedAt: instant("linked_at").notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    unique("register_sale_link_tenant_id_key").on(t.tenantId, t.id),
+    uniqueIndex("register_sale_link_message_idx").on(t.tenantId, t.messageId),
+    index("register_sale_link_item_idx").on(t.tenantId, t.saleNoteId, t.itemId, t.linkedAt, t.messageId),
+    foreignKey({
+      name: "register_sale_link_product_fk",
+      columns: [t.tenantId, t.productId],
+      foreignColumns: [product.tenantId, product.id],
+    }).onDelete("restrict"),
+    check(
+      "register_sale_link_source_check",
+      sql`${t.source} = 'erp' or (${t.source} in ('none', 'other') and ${t.productId} is null)`,
     ),
   ],
 );

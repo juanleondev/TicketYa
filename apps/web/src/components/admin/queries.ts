@@ -38,6 +38,18 @@ export function useErpDeliverySummary(enabled = true) {
   });
 }
 
+export const HELD_SALES_KEY = ["admin", "held-sale-notes"] as const;
+
+/** How many sales with a repeated number wait for a decision. */
+export function useHeldSummary(enabled = true) {
+  return useQuery({
+    queryKey: [...HELD_SALES_KEY, "summary"],
+    queryFn: () => parseResponse(adminApi.api.v1.admin["held-sale-notes"].summary.$get()),
+    enabled,
+    refetchInterval: 60_000,
+  });
+}
+
 /** Filters of the cash movements list; `""` means "any". */
 export interface CashMovementFilters {
   from: string;

@@ -1,15 +1,16 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { type DecimalInput, decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, count, eq, gt, isNull, lt, lte, ne, sql, sum as total } from "drizzle-orm";
-import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
+import { and, asc, count, eq, gt, inArray, isNull, lt, lte, ne, sql, sum as total } from "drizzle-orm";
+import type { BranchAccess } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import type { PayableListQuery, PayablesResponse } from "../schemas/payables";
 
 const { party, payable, payableMovement, purchase } = schema;
-type PayableRow = typeof payable.$inferSelect;
+export type PayableRow = typeof payable.$inferSelect;
 type Movement = Pick<typeof payableMovement.$inferInsert, "reason" | "sourceId" | "reversesId"> & {
+  before: PayableRow;
   amount: DecimalInput;
 };
 
@@ -39,38 +40,65 @@ export async function openPayable(
   });
 }
 
-/** Locks the debt of a purchase. Lock the purchase first. */
-export async function lockPayable(w: Write, purchaseId: string): Promise<PayableRow> {
-  const [found] = await w.tx
-    .select({ id: payable.id })
+/** The debts of some purchases, locked in id order. A draft has none. Whoever asks checks their branches. */
+export function lockPayables({ tx, tenantId }: Write, purchaseIds: string[]): Promise<PayableRow[]> {
+  return tx
+    .select()
     .from(payable)
-    .where(and(eq(payable.tenantId, w.tenantId), eq(payable.purchaseId, purchaseId), isNull(payable.deletedAt)));
-  if (!found) throw new Error("A registered purchase has no payable");
-  return lockBranchRow(w, payable, found.id);
+    .where(and(eq(payable.tenantId, tenantId), inArray(payable.purchaseId, purchaseIds), isNull(payable.deletedAt)))
+    .orderBy(asc(payable.id))
+    .for("no key update");
 }
 
-/** The only way to change a debt: with its movement. `before` must come from `lockPayable`. */
-async function movePayable({ tx, tenantId, userId }: Write, before: PayableRow, movement: Movement) {
-  const balance = toAmount(decimal(before.balance).plus(decimal(movement.amount)));
+/** Locks the debt of a purchase. Lock the purchase first. */
+export async function lockPayable(w: Write, purchaseId: string): Promise<PayableRow> {
+  const [found] = await lockPayables(w, [purchaseId]);
+  if (!found) throw new Error("A registered purchase has no payable");
+  w.branches.assertCanWrite(found.branchId);
+  return found;
+}
+
+/** The only way to change debts: with their movements. Each `before` must be locked, and appear once. */
+export async function movePayables({ tx, tenantId, userId }: Write, movements: Movement[]): Promise<void> {
   await tx
     .insert(payableMovement)
-    .values({ ...movement, amount: toAmount(movement.amount), tenantId, payableId: before.id, balance, userId })
+    .values(
+      movements.map(({ before, amount, ...movement }) => ({
+        ...movement,
+        tenantId,
+        payableId: before.id,
+        amount: toAmount(amount),
+        balance: toAmount(decimal(before.balance).plus(decimal(amount))),
+        userId,
+      })),
+    )
     .catch(onConflict);
   await tx
     .update(payable)
-    .set({ balance })
-    .where(and(eq(payable.tenantId, tenantId), eq(payable.id, before.id)));
+    .set({
+      balance: sql`(select sum(${payableMovement.amount}) from ${payableMovement}
+        where ${payableMovement.tenantId} = ${payable.tenantId} and ${payableMovement.payableId} = ${payable.id})`,
+    })
+    .where(
+      and(
+        eq(payable.tenantId, tenantId),
+        inArray(
+          payable.id,
+          movements.map(({ before }) => before.id),
+        ),
+      ),
+    );
 }
 
-/** Undoes what a document did to the debt, when it is voided. Both movements stay. */
-async function reversePayable(
+/** Undoes what a document did to every debt it changed, when it is voided. Both movements stay. */
+export async function reversePayables(
   w: Write,
-  before: PayableRow,
   source: Pick<typeof payableMovement.$inferSelect, "reason" | "sourceId">,
-) {
-  const [original] = await w.tx
-    .select()
+): Promise<void> {
+  const rows = await w.tx
+    .select({ movement: payableMovement, purchaseId: payable.purchaseId })
     .from(payableMovement)
+    .innerJoin(payable, and(eq(payable.tenantId, payableMovement.tenantId), eq(payable.id, payableMovement.payableId)))
     .where(
       and(
         eq(payableMovement.tenantId, w.tenantId),
@@ -79,12 +107,21 @@ async function reversePayable(
         isNull(payableMovement.reversesId),
       ),
     );
-  if (!original) throw new Error("The document did not change the debt");
-  await movePayable(w, before, {
-    ...source,
-    amount: decimal(original.amount).times("-1"),
-    reversesId: original.id,
-  });
+  if (rows.length === 0) throw new Error("The document did not change any debt");
+  const originals = new Map(rows.map(({ movement }) => [movement.payableId, movement]));
+  const debts = await lockPayables(
+    w,
+    rows.map(({ purchaseId }) => purchaseId),
+  );
+  await movePayables(
+    w,
+    debts.map((before) => {
+      const original = originals.get(before.id);
+      if (!original) throw new Error("A debt has no movement to undo");
+      w.branches.assertCanWrite(before.branchId);
+      return { ...source, before, amount: decimal(original.amount).times("-1"), reversesId: original.id };
+    }),
+  );
 }
 
 /**
@@ -111,17 +148,12 @@ export async function creditPayable(
   // The voided ones add up to zero.
   const rest = decimal(before.amount).plus(sum(credits.map((credit) => credit.amount)));
   const amount = isLast || rest.lt(decimal(total)) ? rest : decimal(total);
-  await movePayable(w, before, {
-    reason: "supplier_credit_note",
-    sourceId: noteId,
-    amount: amount.times("-1"),
-  });
+  await movePayables(w, [{ before, reason: "supplier_credit_note", sourceId: noteId, amount: amount.times("-1") }]);
 }
 
 /** When that credit note is voided. */
-export async function uncreditPayable(w: Write, purchaseId: string, noteId: string): Promise<void> {
-  await reversePayable(w, await lockPayable(w, purchaseId), { reason: "supplier_credit_note", sourceId: noteId });
-}
+export const uncreditPayable = (w: Write, noteId: string): Promise<void> =>
+  reversePayables(w, { reason: "supplier_credit_note", sourceId: noteId });
 
 /** When a purchase is voided. What else changed its debt must be voided first. */
 export async function closePayable(w: Write, purchaseId: string): Promise<void> {
@@ -129,7 +161,7 @@ export async function closePayable(w: Write, purchaseId: string): Promise<void> 
   if (!decimal(before.balance).eq(decimal(before.amount))) {
     fail(409, "La deuda de esta compra ya cambió por otros documentos. Anúlalos primero.");
   }
-  await reversePayable(w, before, { reason: "purchase", sourceId: purchaseId });
+  await reversePayables(w, { reason: "purchase", sourceId: purchaseId });
 }
 
 /** What is owed for the purchases that are not void, the first to pay first. */

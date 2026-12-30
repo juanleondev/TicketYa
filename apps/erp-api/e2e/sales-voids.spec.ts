@@ -106,6 +106,7 @@ for (const type of ["factura", "boleta"]) {
     // It is over: neither again, nor a credit note.
     expect((await ask(owner, id)).status()).toBe(409);
     expect((await send(owner, `sales-documents/${id}/credit-notes`, NOTE)).status()).toBe(409);
+    expect((await owner.get(`${PATH}/${id}/creditable`)).status()).toBe(409);
     expect((await owner.post(`${PATH}/${id}/void/sending/retry`)).status()).toBe(409);
   });
 }
@@ -121,6 +122,43 @@ test("one that SUNAT refuses leaves the document valid, and it can be credited",
     409,
     "Este comprobante tiene una nota de crédito, así que no se puede anular.",
   ]);
+});
+
+test("one that SUNAT refuses is in what has to be looked at, in the branches of each user", async ({
+  newClient,
+  newBranchClient,
+}) => {
+  const { tenantId, main, north, owner, accepted } = await setUp(newClient);
+  const id = await accepted();
+  await created(ask(owner, id, { ...VOID, reason: "Error [sunat:refused]" }));
+  await untilVoid(owner, id, "refused");
+  const look = async (client: APIRequestContext, query = "") => {
+    const { total, voidTotal, voids } = await (await client.get(`/api/v1/sunat-attention${query}`)).json();
+    expect([total, voidTotal]).toEqual([0, voids.length]);
+    return voids;
+  };
+  const mine = [
+    {
+      documentId: id,
+      branchId: main.id,
+      type: "factura",
+      series: "F001",
+      number: 1,
+      customerName: "Cliente S.A.",
+      issueDate: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
+      lastDay: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
+      status: "refused",
+      issues: [{ code: expect.any(String), message: expect.any(String) }],
+    },
+  ];
+  expect(await look(owner)).toEqual(mine);
+  expect(await look(await newBranchClient(tenantId, [main.id], "sales"))).toEqual(mine);
+  expect(await look(await newBranchClient(tenantId, [north.id], "sales"))).toEqual([]);
+  expect(await look(owner, `?branchId=${north.id}`)).toEqual([]);
+  expect(await look(await newClient(newTenantId(), "owner"))).toEqual([]);
+  // Credited: there is nothing more to do.
+  await created(send(owner, `sales-documents/${id}/credit-notes`, NOTE));
+  expect(await look(owner)).toEqual([]);
 });
 
 test("one with wrong data waits for the owner, who tries again", async ({ newClient }) => {
@@ -230,4 +268,53 @@ test("once: repeated and simultaneous requests", async ({ newClient }) => {
   const other = await accepted();
   const statuses = (await Promise.all([1, 2, 3].map(() => ask(owner, other)))).map((response) => response.status());
   expect(statuses.sort()).toEqual([201, 409, 409]);
+});
+
+test("the owner closes one by hand, and only the owner", async ({ request, newClient }) => {
+  const { tenantId, owner, accepted } = await setUp(newClient);
+  const id = await accepted();
+  const close = (client: APIRequestContext, data: object, document = id) =>
+    client.post(`${PATH}/${document}/void/close`, { data });
+  const reason = "SUNAT la muestra anulada";
+  const done = { as: "done", reason, checkedInSunat: true };
+  expect(await errorOf(await close(owner, done))).toEqual([404, "Este comprobante no tiene una anulación."]);
+  await created(ask(owner, id, { ...VOID, reason: "Error [sunat:invalid]" }));
+  await expect.poll(async () => (await read(owner, id)).void.status, { timeout: 20_000 }).toBe("needs_fix");
+
+  for (const role of ["accountant", "sales", "warehouse"] as const) {
+    expect((await close(await newClient(tenantId, role), done)).status(), role).toBe(403);
+  }
+  expect((await close(request, done)).status()).toBe(401);
+  expect((await close(await newClient(newTenantId(), "owner"), done)).status()).toBe(404);
+  for (const wrong of [
+    {},
+    { as: "done" },
+    { ...done, reason: "corto" },
+    { ...done, as: "refused" },
+    { ...done, x: 1 },
+  ]) {
+    expect((await close(owner, wrong)).status(), JSON.stringify(wrong)).toBe(400);
+  }
+  expect((await close(owner, done, "x")).status()).toBe(400);
+  expect((await close(owner, done, UNKNOWN)).status()).toBe(404);
+  expect(await errorOf(await close(owner, { as: "done", reason }))).toEqual([
+    409,
+    "Antes busca el comprobante en el portal de SUNAT y mira si está anulado.",
+  ]);
+  expect(await read(owner, id)).toMatchObject({ status: "accepted", void: { status: "needs_fix" } });
+
+  const both = await Promise.all([close(owner, done), close(owner, done)]);
+  expect(both.map((response) => response.status()).sort()).toEqual([200, 409]);
+  expect(await read(owner, id)).toMatchObject({
+    status: "voided",
+    void: { status: "done" },
+    payment: { credited: "30.00", balance: "0.00" },
+  });
+
+  const other = await accepted();
+  await created(ask(owner, other, { ...VOID, reason: "Error [sunat:invalid]" }));
+  await expect.poll(async () => (await read(owner, other)).void.status, { timeout: 20_000 }).toBe("needs_fix");
+  const { sending } = await (await close(owner, { as: "late", reason: "Ya no la vamos a anular" }, other)).json();
+  expect(sending).toMatchObject({ status: "late", nextTryAt: null });
+  await created(send(owner, `sales-documents/${other}/credit-notes`, NOTE));
 });

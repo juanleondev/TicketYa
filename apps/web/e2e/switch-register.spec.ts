@@ -158,7 +158,7 @@ test("a late answer of the previous register does not open the new one with its 
   await setupTwoRegisters(page);
   const office = await context.newPage();
   await office.goto("/admin");
-  const bootstrap = /\/api\/v1\/pos\/bootstrap$/;
+  const bootstrap = /\/api\/v1\/pos\/bootstrap\b/;
   await expect(page.getByRole("button", { name: "Sincronizar ahora" })).toBeEnabled();
   // The new register cannot download its own data yet.
   await context.route(bootstrap, (route) => route.fulfill({ status: 500, json: { error: "Error interno" } }));

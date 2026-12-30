@@ -71,7 +71,7 @@ const lastSend = (past: PastAttempt[]) => past.findLast(({ kind }) => kind === "
 const mayBeOurs = (past: PastAttempt[]) => past.some(mayArrive);
 
 /** Whether one that may have arrived has not been ruled out by asking SUNAT once it had the time to arrive. */
-function mayStillBeThere(past: PastAttempt[]): boolean {
+export function mayStillBeThere(past: PastAttempt[]): boolean {
   let sentAt: Date | null = null;
   for (const attempt of past) {
     if (mayArrive(attempt)) sentAt = attempt.at;
@@ -117,7 +117,14 @@ export function winningSend(past: PastAttempt[]): number {
  * of something else: a refused resend, or whoever else has the number.
  */
 export function decidingAnswer(status: string, past: PastAttempt[]): number {
-  const wanted = { accepted: "accepted", voided: "accepted", rejected: "rejected", superseded: "rejected" }[status];
+  const wanted = {
+    accepted: "accepted",
+    voided: "accepted",
+    rejected: "rejected",
+    // Closed by hand after it.
+    superseded: "rejected",
+    cancelled: "rejected",
+  }[status];
   return wanted ? past.findLastIndex(({ outcome }) => outcome === wanted) : -1;
 }
 
