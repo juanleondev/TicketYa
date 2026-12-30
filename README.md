@@ -128,7 +128,8 @@ in its config. The provider name selects a `CatalogProvider` in
 - **ERP (`erp`)**: `apps/api/src/connectors/erp-provider.ts`, chosen in `/admin/catalog` ("Usar el
   catálogo del ERP") by a business that [has the ERP](#enable-the-erp-for-a-business). It replaces the
   previous source. Changes arrive in about 10 minutes and everything is copied again at night
-  ([docs/ERP.md](docs/ERP.md), section 4).
+  ([docs/ERP.md](docs/ERP.md), section 4). "Volver a usar" on a paused SQL Server agent goes back to it,
+  with the products it had.
 - **Susii (`susii`)**: `apps/api/src/connectors/susii.ts`, connected from
   `/admin/catalog` ("Conectar Susii"). It also confirms prices and stock live, see
   [Live search](#live-search).

@@ -6,9 +6,11 @@ import type {
   AdminConnector,
   ConnectErpResponse,
   ConnectorsResponse,
+  CreateConnectorResponse,
   PosBootstrapResponse,
   PosLiveSearchResponse,
   RegisterResponse,
+  ResumeConnectorResponse,
   SaleNoteInput,
   SyncRunsResponse,
 } from "@ticketya/shared";
@@ -375,6 +377,184 @@ describe("using the catalog of the ERP", () => {
     expect(await active()).toEqual(["susii"]);
     expect([...(await copy()).keys()]).toEqual(["1"]);
     expect((await getConnector(db, tenantId, `erp_${tenantId}`)).status).toBe("paused");
+  });
+
+  describe("going back to the SQL Server agent", () => {
+    /** A business whose products came from an agent. */
+    async function withAgent() {
+      const business = await setup();
+      const { client } = business;
+      const created = await client.json<CreateConnectorResponse>(
+        "/v1/admin/connectors",
+        { method: "POST", json: { type: "sqlserver_agent", name: "Agente" } },
+        201,
+      );
+      const { id } = created.connector;
+      const push = (mode: "full" | "incremental", prices: Record<string, number>) => {
+        const products = Object.entries(prices).map(([externalId, price]) => ({ externalId, name: externalId, price }));
+        return deviceFetch(created.agentToken ?? "", `/v1/connectors/${id}/ingest`, {
+          method: "POST",
+          json: { mode, runId: crypto.randomUUID(), index: 0, final: true, totalBatches: 1, products },
+        });
+      };
+      const send = async (...args: Parameters<typeof push>) => {
+        expect((await push(...args)).status).toBe(202);
+        await deliver();
+      };
+      const resume = (connector = id) => client.fetch(`/v1/admin/connectors/${connector}/resume`, { method: "POST" });
+      const statuses = async () =>
+        Object.fromEntries((await business.connectors()).connectors.map((c) => [c.provider ?? "agent", c.status]));
+      const prices = async () => {
+        const all = [...(await business.copy()).values()].filter(({ name }) => !name.startsWith("Mock"));
+        return Object.fromEntries(all.map(({ externalId, price }) => [externalId, price]));
+      };
+      /** The sample catalog is not part of these tests. */
+      await env.DB.prepare("DELETE FROM product WHERE tenant_id = ?").bind(business.tenantId).run();
+      return { ...business, id, push, send, resume, statuses, prices };
+    }
+
+    it("returns to the products it had, at once and without waiting for the agent", async () => {
+      const { client, tenantId, id, connected, connectors, push, send, resume, statuses, prices } = await withAgent();
+      await send("full", { old: 100, wrench: 200, nail: 300 });
+      // The agent itself removed one, before the ERP: it does not come back.
+      await send("full", { wrench: 200, nail: 300 });
+      await send("incremental", { nail: 350, screw: 50 });
+      const before = (await connectors()).connectors.find((c) => c.id === id)?.lastSyncAt;
+      await connected();
+      expect(Object.keys(await prices()).sort()).toEqual([HAMMER, SAW, DRILL].sort());
+      expect((await push("incremental", { nail: 1 })).status).toBe(409);
+
+      const { products, cursor } = await pullProducts(db, tenantId, { cursor: 0, limit: 1000 });
+      expect(products.length).toBeGreaterThan(0);
+      const response = await resume();
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as ResumeConnectorResponse).connector).toMatchObject({
+        id,
+        status: "active",
+        lastRun: { status: "running" },
+      });
+      // Until the queue brings them back, registers keep selling what they had.
+      expect(Object.keys(await prices())).toHaveLength(3);
+      await deliver();
+      expect(await prices()).toEqual({ wrench: 200, nail: 350, screw: 50 });
+      expect(await statuses()).toEqual({ mock: "paused", erp: "paused", agent: "active" });
+
+      const agent = (await connectors()).connectors.find((c) => c.id === id);
+      expect(agent?.lastRun).toMatchObject({ status: "succeeded", received: 0, upserted: 3, deleted: 3 });
+      // The date of the prices is still the one of the agent.
+      expect(agent?.lastSyncAt).toBe(before);
+      // A register that was up to date learns all of it, a page at a time.
+      const seen = new Map<string, boolean>();
+      for (let at = cursor, more = true; more; ) {
+        const page = await pullProducts(db, tenantId, { cursor: at, limit: 2 });
+        for (const item of page.products) seen.set(item.externalId, item.deleted);
+        [at, more] = [page.cursor, page.hasMore];
+      }
+      expect(Object.fromEntries(seen)).toEqual({
+        ...{ wrench: false, nail: false, screw: false },
+        ...{ [HAMMER]: true, [SAW]: true, [DRILL]: true },
+      });
+      const { products: found } = await client.json<{ products: Array<{ externalId: string }> }>(
+        "/v1/admin/products?q=wrench",
+      );
+      expect(found.map(({ externalId }) => externalId)).toEqual(["wrench"]);
+    });
+
+    it("then takes what the agent sends, and nothing of the ERP, until the owner chooses it again", async () => {
+      const { connect, connected, told, cron, send, resume, statuses, prices } = await withAgent();
+      await send("full", { wrench: 200, nail: 300 });
+      await connected();
+      // The ERP still had products in the queue.
+      expect((await connect()).status).toBe(200);
+      expect((await resume()).status).toBe(200);
+      await deliver();
+      expect(await prices()).toEqual({ wrench: 200, nail: 300 });
+      await send("incremental", { nail: 310 });
+      put(HAMMER, { salePrice: 1 });
+      await told();
+      expect(await cron(NOON.getTime())).toEqual([]);
+      expect(await prices()).toEqual({ wrench: 200, nail: 310 });
+      await send("full", { nail: 320 });
+      expect(await prices()).toEqual({ nail: 320 });
+
+      await connected();
+      expect(await prices()).toEqual({ [HAMMER]: 1, [SAW]: 3990, [DRILL]: 0 });
+      expect((await resume()).status).toBe(200);
+      await deliver();
+      // Not the one that the agent removed in between.
+      expect(await prices()).toEqual({ nail: 320 });
+      expect(await statuses()).toMatchObject({ erp: "paused", agent: "active" });
+    });
+
+    it("keeps the products of the ERP until the first full copy of an agent that never finished one", async () => {
+      const { connected, send, resume, statuses, prices } = await withAgent();
+      await send("incremental", { nail: 300 });
+      await connected();
+      expect((await resume()).status).toBe(200);
+      await deliver();
+      expect(Object.keys(await prices())).toHaveLength(3);
+      expect(await statuses()).toMatchObject({ erp: "paused", agent: "active" });
+      await send("full", { nail: 310, screw: 50 });
+      expect(await prices()).toEqual({ nail: 310, screw: 50 });
+    });
+
+    it("changes nothing if the queue is down, and finishes what a failure left halfway", async () => {
+      const { connected, connectors, id, send, resume, statuses, prices } = await withAgent();
+      await send("full", { wrench: 200, nail: 300 });
+      await connected();
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const queue = vi.spyOn(env.INGEST_QUEUE, "send").mockRejectedValue(new Error("Queue is down"));
+      expect((await resume()).status).toBe(500);
+      queue.mockRestore();
+      expect(await statuses()).toMatchObject({ erp: "active", agent: "paused" });
+      expect(Object.keys(await prices())).toHaveLength(3);
+
+      expect((await resume()).status).toBe(200);
+      const [message] = sent;
+      if (!message) throw new Error("nothing queued");
+      // The products of the ERP cannot be removed.
+      await env.DB.prepare(
+        `CREATE TRIGGER fail_remove BEFORE UPDATE OF deleted_at ON product
+         WHEN new.deleted_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'disk'); END`,
+      ).run();
+      await deliver();
+      await env.DB.prepare("DROP TRIGGER fail_remove").run();
+      const run = async () => (await connectors()).connectors.find((c) => c.id === id)?.lastRun;
+      expect(await run()).toMatchObject({ status: "failed" });
+      sent.push(message);
+      await deliver();
+      expect(await prices()).toEqual({ wrench: 200, nail: 300 });
+      expect(await run()).toMatchObject({ status: "succeeded", error: null, deleted: 3 });
+    });
+
+    it("does nothing late when the owner already went back to the ERP", async () => {
+      const { connect, send, connected, resume, prices, statuses } = await withAgent();
+      await send("full", { nail: 300 });
+      await connected();
+      expect((await resume()).status).toBe(200);
+      expect((await connect()).status).toBe(200);
+      await deliver();
+      expect(Object.keys(await prices()).sort()).toEqual([HAMMER, SAW, DRILL].sort());
+      expect(await statuses()).toMatchObject({ erp: "active", agent: "paused" });
+    });
+
+    it("refuses other connectors, and changes nothing for one that is in use", async () => {
+      const [mine, other] = [await withAgent(), await withAgent()];
+      await mine.send("full", { nail: 300 });
+      expect((await mine.resume()).status).toBe(200);
+      expect(sent).toEqual([]);
+      await mine.connected();
+      expect((await mine.resume(mine.onboarding.connectorId)).status).toBe(400);
+      expect((await mine.resume(`erp_${mine.tenantId}`)).status).toBe(400);
+      expect((await mine.resume(crypto.randomUUID())).status).toBe(404);
+      expect((await other.resume(mine.id)).status).toBe(404);
+      const anonymous = await exports.default.fetch(`https://app.test/api/v1/admin/connectors/${mine.id}/resume`, {
+        method: "POST",
+        headers: { origin: "http://localhost:3000" },
+      });
+      expect(anonymous.status).toBe(401);
+      expect(await mine.statuses()).toMatchObject({ erp: "active", agent: "paused" });
+    });
   });
 
   it("keeps the sale notes of the previous catalog as they were", async () => {

@@ -33,6 +33,8 @@ export function ProductSearch({
     queryKey: ["admin", "products", q],
     queryFn: () => parseResponse(adminApi.api.v1.admin.products.$get({ query: { q, limit: "20" } })),
     placeholderData: (previous) => previous,
+    // Another source of the catalog, or a sync, may have changed it since the tab was last opened.
+    staleTime: 0,
   });
 
   return (

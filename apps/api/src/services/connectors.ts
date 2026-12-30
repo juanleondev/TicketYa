@@ -261,6 +261,48 @@ export async function saveSusiiConnector(
 }
 
 /**
+ * Goes back to an agent that the ERP replaced. The ERP is paused and the queue brings back the products that
+ * the agent had, because only its consumer may give them new versions. Other sources are not touched.
+ */
+export async function resumeAgent(
+  env: Pick<Bindings, "INGEST_QUEUE">,
+  db: Database,
+  tenantId: string,
+  id: string,
+): Promise<AdminConnector> {
+  const agent = await getConnector(db, tenantId, id);
+  if (agent.type !== "sqlserver_agent") fail(400, "Solo se puede volver a usar un agente SQL Server.");
+  if (agent.status === "paused") {
+    const erp = await findErpConnector(db, tenantId);
+    const setStatus = (row: ConnectorRow, status: ConnectorRow["status"]) =>
+      db
+        .update(connector)
+        .set({ status })
+        .where(and(eq(connector.tenantId, tenantId), eq(connector.id, row.id)));
+    const runId = newId();
+    await db.batch([
+      db.insert(syncRun).values({ id: runId, tenantId, connectorId: id, mode: "incremental", startedAt: new Date() }),
+      setStatus(agent, "active"),
+      ...(erp ? [setStatus(erp, "paused")] : []),
+    ]);
+    try {
+      await env.INGEST_QUEUE.send({
+        tenantId,
+        connectorId: id,
+        restore: true,
+        batch: { mode: "incremental", runId, index: 0, final: true, totalBatches: 1, products: [] },
+      });
+    } catch (error) {
+      // Nothing changed at the registers yet, so the owner can try again.
+      await db.batch([setStatus(agent, "paused"), ...(erp ? [setStatus(erp, erp.status)] : [])]);
+      await markRunFailed(db, tenantId, runId, error);
+      throw error;
+    }
+  }
+  return toAdminConnector(await getConnector(db, tenantId, id), await lastRunOf(db, tenantId, id));
+}
+
+/**
  * Pauses the connectors of these providers. Their products are removed when the new source finishes its
  * full copy (`removeReplacedProducts`), so that registers are never left without a catalog.
  */
