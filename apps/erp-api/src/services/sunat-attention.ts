@@ -10,7 +10,8 @@ import {
   type SunatAttentionQuery,
   type SunatAttentionResponse,
 } from "../schemas/sunat-attention";
-import { isPaused } from "./sunat-sending";
+import type { Bindings } from "../types";
+import { sendingState } from "./sunat-sending";
 
 const { salesDocument, sunatAnswer, sunatAttempt, UNRESOLVED_STATUSES } = schema;
 
@@ -20,11 +21,7 @@ const DAYS_TO_SEND = { factura: 3, boleta: 5 };
 const NORMAL_WAIT_MS = 60 * 60_000;
 
 const STOPPED = ["rejected", "needs_fix", "conflict"] as const;
-const WATCHED = [
-  ...UNRESOLVED_STATUSES,
-  "rejected",
-  "expired",
-] as const satisfies readonly AttentionDocument["status"][];
+const WATCHED = [...UNRESOLVED_STATUSES, "rejected"] as const satisfies readonly AttentionDocument["status"][];
 
 const lastDay = sql<string>`(${salesDocument.issueDate} + case ${salesDocument.type}
   when 'factura' then ${sql.raw(String(DAYS_TO_SEND.factura))} else ${sql.raw(String(DAYS_TO_SEND.boleta))} end)`;
@@ -35,6 +32,7 @@ const lastDay = sql<string>`(${salesDocument.issueDate} + case ${salesDocument.t
  */
 export async function listSunatAttention(
   db: Database,
+  env: Bindings,
   tenantId: string,
   branches: BranchAccess,
   { page, pageSize, branchId }: SunatAttentionQuery,
@@ -45,7 +43,7 @@ export async function listSunatAttention(
   // The first that matches. A rejected one is no longer waiting for its deadline.
   const reason = sql<AttentionReason | null>`case
     when ${eq(salesDocument.status, "rejected")} then 'stopped'
-    when ${eq(salesDocument.status, "expired")} or ${lastDay} < ${today} then 'late'
+    when ${lastDay} < ${today} then 'late'
     when ${lastDay} <= ${today} + 1 then 'due_soon'
     when ${inArray(salesDocument.status, [...STOPPED])} then 'stopped'
     when ${salesDocument.issuedAt} < ${issuedBefore.toISOString()}::timestamptz then 'delayed'
@@ -76,8 +74,8 @@ export async function listSunatAttention(
       ),
   );
   const urgency = sql`array_position(array[${sql.raw(ATTENTION_REASONS.map((name) => `'${name}'`).join(", "))}], ${watched.reason})`;
-  const [paused, counted, rows] = await Promise.all([
-    isPaused(db, tenantId),
+  const [sending, counted, rows] = await Promise.all([
+    sendingState(db, env, tenantId),
     db
       .with(watched)
       .select({ reason: watched.reason, documents: sql<number>`count(*)::int` })
@@ -107,7 +105,7 @@ export async function listSunatAttention(
     page,
     pageSize,
     total: counted.reduce((total, { documents }) => total + documents, 0),
-    paused,
+    sending,
     counts,
     documents: rows.map((row) => ({ ...row, issues: issues.get(row.id) ?? [] })) as AttentionDocument[],
   };

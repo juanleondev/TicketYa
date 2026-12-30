@@ -23,7 +23,7 @@ const NONE = { due_soon: 0, late: 0, stopped: 0, delayed: 0 };
 test("has what SUNAT rejected, with its reason, and not what it accepted", async ({ newClient }) => {
   const { owner, main, issue } = await setUp(newClient);
   const read = async () => (await owner.get(PATH)).json();
-  expect(await read()).toEqual({ page: 1, pageSize: 50, total: 0, paused: false, counts: NONE, documents: [] });
+  expect(await read()).toEqual({ page: 1, pageSize: 50, total: 0, sending: "on", counts: NONE, documents: [] });
   await issue("accepted");
   const id = await issue("rejected");
   await expect.poll(async () => (await read()).total, { timeout: 20_000 }).toBe(1);
@@ -31,7 +31,7 @@ test("has what SUNAT rejected, with its reason, and not what it accepted", async
     page: 1,
     pageSize: 50,
     total: 1,
-    paused: false,
+    sending: "on",
     counts: { ...NONE, stopped: 1 },
     documents: [
       {
@@ -57,8 +57,8 @@ test("everyone knows that the sending is paused, until the owner resumes it", as
   const { tenantId, owner, issue } = await setUp(newClient);
   const seller = await newClient(tenantId, "sales");
   await issue("account_blocked");
-  const paused = async () => (await (await seller.get(PATH)).json()).paused;
-  await expect.poll(paused, { timeout: 20_000 }).toBe(true);
+  const sending = async () => (await (await seller.get(PATH)).json()).sending;
+  await expect.poll(sending, { timeout: 20_000 }).toBe("paused");
   expect((await seller.get("/api/v1/sunat-sending")).status()).toBe(403);
   expect((await owner.post("/api/v1/sunat-sending/resume")).status()).toBe(200);
 });

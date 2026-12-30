@@ -1,6 +1,6 @@
 import { schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { FakeProvider } from "../src/einvoicing/fake";
 import { systemBranches } from "../src/lib/branch-access";
@@ -33,15 +33,22 @@ async function setUp() {
     if (status !== "pending") await db.update(salesDocument).set({ status }).where(eq(salesDocument.id, id));
     return id;
   };
+  /** As if it had been issued days before. The database refuses it, so only here and for a moment. */
+  const age = (id: string, days: number) =>
+    db.transaction(async (tx) => {
+      await tx.execute(sql`alter table sales_document disable trigger user`);
+      await tx.execute(sql`update sales_document set issue_date = issue_date - ${days}::int where id = ${id}`);
+      await tx.execute(sql`alter table sales_document enable trigger user`);
+    });
   /** In the Lima day that many days after today. */
   const list = (days: number, time = "12:00", query: { branchId?: string; page?: number; pageSize?: number } = {}) => {
     const day = toLimaDateString(new Date(Date.now() + days * 86_400_000));
     const now = new Date(`${day}T${time}:00-05:00`);
-    return listSunatAttention(db, tenantId, systemBranches(), { page: 1, pageSize: 50, ...query }, now);
+    return listSunatAttention(db, env, tenantId, systemBranches(), { page: 1, pageSize: 50, ...query }, now);
   };
   const reasonsOf = async (...when: Parameters<typeof list>) =>
     Object.fromEntries((await list(...when)).documents.map(({ id, reason }) => [id, reason]));
-  return { tenantId, main, north, issue, list, reasonsOf };
+  return { tenantId, main, north, issue, age, list, reasonsOf };
 }
 
 describe("when a document needs attention", () => {
@@ -51,7 +58,7 @@ describe("when a document needs attention", () => {
     const at = async (minutes: number) => {
       const now = new Date(Date.now() + minutes * 60_000);
       const page = { page: 1, pageSize: 50 };
-      return (await listSunatAttention(db, tenantId, systemBranches(), page, now)).total;
+      return (await listSunatAttention(db, env, tenantId, systemBranches(), page, now)).total;
     };
     expect([await at(0), await at(59), await at(61)]).toEqual([0, 0, 1]);
   });
@@ -86,24 +93,25 @@ describe("when a document needs attention", () => {
       needs_fix: "stopped",
       conflict: "stopped",
       rejected: "stopped",
-      expired: "late",
       accepted: undefined,
+      expired: undefined,
       cancelled: undefined,
       superseded: undefined,
       voided: undefined,
     });
     // The deadline of a rejected one says nothing.
     expect((await reasonsOf(30))[ids.rejected ?? ""]).toBe("stopped");
-    expect((await list(1)).counts).toEqual({ due_soon: 0, late: 1, stopped: 3, delayed: 4 });
+    expect((await list(1)).counts).toEqual({ due_soon: 0, late: 0, stopped: 3, delayed: 4 });
   });
 });
 
 describe("the list", () => {
   it("has the most urgent first, in pages, and counts all of them", async () => {
-    const { issue, list } = await setUp();
+    const { issue, age, list } = await setUp();
     const delayed = await issue("boleta");
     const stopped = await issue("factura", "rejected");
-    const late = await issue("boleta", "expired");
+    const late = await issue("factura", "unknown");
+    await age(late, 2);
     const dueSoon = await issue("factura");
     const all = await list(2);
     expect(all.documents.map(({ id }) => id)).toEqual([dueSoon, late, stopped, delayed]);
@@ -121,6 +129,14 @@ describe("the list", () => {
     const idsOf = async (branchId?: string) => (await list(0, "12:00", { branchId })).documents.map(({ id }) => id);
     expect([await idsOf(main), await idsOf(north)]).toEqual([[here], [there]]);
     expect((await idsOf()).sort()).toEqual([here, there].sort());
+  });
+
+  it("says when nothing can be sent, for lack of a certificate", async () => {
+    const { tenantId } = await setUp();
+    const query = { page: 1, pageSize: 50 };
+    const sending = async (ERP_ENV: string) =>
+      (await listSunatAttention(db, { ...env, ERP_ENV }, tenantId, systemBranches(), query)).sending;
+    expect([await sending("development"), await sending("staging")]).toEqual(["on", "not_ready"]);
   });
 
   it("says the last reason SUNAT gave, also when a later answer has none", async () => {

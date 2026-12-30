@@ -17,12 +17,15 @@ export function useRefreshSending() {
   };
 }
 
-/** How many documents need attention in the branch in use, and whether the sending is paused. */
-export function useAttention() {
+/** How many documents need attention, in one branch or in all the user may see, and whether they are being sent. */
+export function useAttention(branchId?: string) {
   const { api, company, branchFilter } = useWorkspace();
   return useQuery({
-    queryKey: [...ATTENTION_KEY, branchFilter?.branchId ?? "all"],
+    queryKey: [...ATTENTION_KEY, branchId ?? "all"],
     enabled: company !== null && branchFilter !== null,
-    queryFn: () => parseResponse(api["sunat-attention"].$get({ query: { ...branchFilter, page: "1", pageSize: "1" } })),
+    queryFn: () =>
+      parseResponse(
+        api["sunat-attention"].$get({ query: { ...(branchId && { branchId }), page: "1", pageSize: "1" } }),
+      ),
   });
 }

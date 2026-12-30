@@ -31,7 +31,7 @@ export const attentionDocumentSchema = z.object({
   /** Last Lima day on which SUNAT takes it. */
   lastDay: limaDateSchema,
   /** The states are in docs/erp/einvoicing.md. */
-  status: z.enum(["pending", "sending", "processing", "unknown", "needs_fix", "conflict", "rejected", "expired"]),
+  status: z.enum(["pending", "sending", "processing", "unknown", "needs_fix", "conflict", "rejected"]),
   reason: z.enum(ATTENTION_REASONS),
   /** What SUNAT said the last time it gave a reason. */
   issues: z.array(issueSchema),
@@ -39,8 +39,11 @@ export const attentionDocumentSchema = z.object({
 export type AttentionDocument = z.infer<typeof attentionDocumentSchema>;
 
 export const sunatAttentionResponseSchema = pageInfoSchema.extend({
-  /** Nothing is sent until the owner resumes it. Why is in `/sunat-sending`, only for the owner. */
-  paused: z.boolean(),
+  /**
+   * `paused`: nothing is sent until the owner resumes it. Why is in `/sunat-sending`, only for the owner.
+   * `not_ready`: nothing is even tried, usually without a certificate that works.
+   */
+  sending: z.enum(["on", "paused", "not_ready"]),
   /** How many there are of each reason. */
   counts: z.record(z.enum(ATTENTION_REASONS), z.number().int()),
   documents: z.array(attentionDocumentSchema),

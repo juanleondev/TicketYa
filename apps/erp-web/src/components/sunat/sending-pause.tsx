@@ -21,6 +21,8 @@ export function SendingPause() {
   const refresh = useRefreshSending();
   const sending = useQuery({
     queryKey: SENDING_KEY,
+    // Whoever comes from the notice must find it.
+    refetchOnMount: "always",
     enabled: company !== null && session.roles.includes("owner"),
     queryFn: async () => (await parseResponse(api["sunat-sending"].$get())).sending,
   });
@@ -57,7 +59,7 @@ export function SendingPause() {
           </Button>
           {pathname === SETTINGS_PATH ? null : <Link href={SETTINGS_PATH}>Ver conexión con SUNAT</Link>}
         </div>
-        {resume.isSuccess && !sending.isFetching ? (
+        {resume.isSuccess && !sending.isFetching && !sending.isError ? (
           <p role="alert" className="mt-2">
             Se volvió a pausar: SUNAT sigue sin aceptar tu certificado o tu usuario SOL.
           </p>

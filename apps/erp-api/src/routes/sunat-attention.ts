@@ -11,6 +11,7 @@ export const sunatAttentionRoutes = new Hono<AppEnv>()
   .get("/", validate("query", sunatAttentionQuerySchema), async (c) => {
     const body: SunatAttentionResponse = await listSunatAttention(
       c.get("db"),
+      c.env,
       c.get("tenantId"),
       c.get("branches"),
       c.req.valid("query"),

@@ -230,7 +230,8 @@ What this asks of the code:
 
 > "Provider" below means whoever is on the other side: today, SUNAT itself. Sending facturas and boletas is built
 > (`apps/erp-api/src/einvoicing/sending.ts` has the rules) and tested with the fake adapter, not against SUNAT.
-> Voids, credit notes, guides, alerts and closing a document as `expired`, `cancelled` or `superseded` are still a design.
+> What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`).
+> Voids, credit notes, guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs. Development and tests use a

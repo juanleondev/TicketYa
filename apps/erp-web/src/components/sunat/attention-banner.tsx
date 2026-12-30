@@ -10,7 +10,7 @@ import { ATTENTION_KEY, useAttention } from "./use-attention";
 
 export const ATTENTION_PATH = "/sales/attention";
 
-/** On every screen, while SUNAT has not accepted something and somebody has to know. */
+/** On every screen and for every branch the user may see, while SUNAT has not accepted something and somebody has to know. */
 export function AttentionBanner() {
   const pathname = usePathname();
   const queryClient = useQueryClient();
@@ -21,10 +21,12 @@ export function AttentionBanner() {
     queryClient.refetchQueries({ queryKey: ATTENTION_KEY, type: "active", stale: true });
   }, [pathname, queryClient]);
 
-  if (!data || pathname === ATTENTION_PATH || (data.total === 0 && !data.paused)) return null;
-  const { counts, paused, total } = data;
+  const paused = data?.sending === "paused";
+  if (!data || pathname === ATTENTION_PATH || (data.total === 0 && !paused)) return null;
+  const { counts, total } = data;
   const message = [
     paused ? "El envío a SUNAT está en pausa." : null,
+    data.sending === "not_ready" ? "La conexión con SUNAT no está lista." : null,
     total > 0 ? `Comprobantes que SUNAT no ha aceptado: ${describeCounts(counts)}.` : null,
   ]
     .filter(Boolean)

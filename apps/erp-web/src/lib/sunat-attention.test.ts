@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canRetry, describeCounts, describeDeadline, describeSituation } from "./sunat-attention";
+import { canRetry, describeCounts, describeDeadline, describeIssues, describeSituation } from "./sunat-attention";
 
 describe("describeCounts", () => {
   it("leaves out what has none, and joins the rest", () => {
@@ -26,17 +26,32 @@ describe("describeDeadline", () => {
 
 describe("what to do", () => {
   it("never offers to send what must not be sent again", () => {
-    for (const status of ["rejected", "conflict", "expired"] as const) {
-      expect(canRetry({ status, reason: "stopped" }, false)).toBe(false);
+    for (const status of ["rejected", "conflict", "needs_fix"] as const) {
+      expect(canRetry({ status, reason: "stopped" }, "on")).toBe(false);
     }
-    expect(canRetry({ status: "pending", reason: "late" }, false)).toBe(false);
-    expect(canRetry({ status: "pending", reason: "due_soon" }, true)).toBe(false);
-    expect(canRetry({ status: "needs_fix", reason: "stopped" }, false)).toBe(true);
-    expect(canRetry({ status: "pending", reason: "due_soon" }, false)).toBe(true);
+    expect(canRetry({ status: "pending", reason: "late" }, "on")).toBe(false);
+    expect(canRetry({ status: "pending", reason: "due_soon" }, "paused")).toBe(false);
+    expect(canRetry({ status: "pending", reason: "due_soon" }, "not_ready")).toBe(false);
+    expect(canRetry({ status: "pending", reason: "due_soon" }, "on")).toBe(true);
   });
-  it("what passed its deadline is not said to be still trying", () => {
-    expect(describeSituation({ status: "pending", reason: "late" }, false).title).toBe(
-      "Pasó el plazo y SUNAT no lo aceptó",
+  it("only one SUNAT rejected is to be issued again: any other may still be accepted", () => {
+    for (const status of ["pending", "unknown", "needs_fix", "conflict"] as const) {
+      expect(describeSituation({ status, reason: "late" }, "on", true).help).toMatch(/^No emitas otro/);
+    }
+    expect(describeSituation({ status: "rejected", reason: "stopped" }, "on", true).help).toContain("Emite otro");
+  });
+  it("never says that it is being tried when nothing is sent, nor offers what the user cannot do", () => {
+    const help = (sending: "on" | "paused" | "not_ready", mayRetry: boolean) =>
+      describeSituation({ status: "pending", reason: "delayed" }, sending, mayRetry).help;
+    expect(help("on", true)).toBe("Lo seguimos intentando. También puedes enviarlo ahora.");
+    expect(help("on", false)).toBe("Lo seguimos intentando.");
+    expect(help("paused", true)).not.toContain("intentando");
+    expect(help("not_ready", true)).not.toContain("intentando");
+  });
+  it("tells what SUNAT said from what we did", () => {
+    expect(describeIssues([{ code: "2017", message: "Dato no válido" }])).toBe(
+      "Respuesta de SUNAT: Dato no válido (código 2017)",
     );
+    expect(describeIssues([{ code: "NO_ANSWER", message: "SUNAT no respondió" }])).toBe("SUNAT no respondió");
   });
 });
