@@ -4,24 +4,31 @@ import { Printer } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { askDocument } from "@/lib/pos/document-print";
-import { runSync } from "@/lib/pos/sync-engine";
-import type { SaleWithDocument } from "./document-after-sale";
+import { useDeviceRegistration } from "@/lib/device";
+import { askDocument, sendNoteFirst } from "@/lib/pos/document-print";
 import { usePosSession } from "./pos-context";
 import { usePrintDocument } from "./print-provider";
+import type { SaleWithDocument } from "./sale-documents";
 
 /** Prints the boleta or factura of a sale of the history. It comes from the ERP, so it needs connection. */
 export function PrintDocumentButton({ note }: { note: SaleWithDocument }) {
+  const device = useDeviceRegistration();
   const { seller } = usePosSession();
   const printDocument = usePrintDocument();
   const [asking, setAsking] = useState(false);
   const name = note.requestedDocument;
 
   async function print() {
-    if (!seller) return;
+    if (device && device.registerId !== note.registerId) {
+      toast.error(`Es de otra caja. Para imprimir su ${name}, un administrador debe activar esa caja en este equipo.`);
+      return;
+    }
+    if (!seller) {
+      toast.error(`Para imprimir la ${name}, ingresa tu PIN en Vender.`);
+      return;
+    }
     setAsking(true);
-    // One that was not sent has no document: send it first.
-    if (note.syncStatus === "pending") await runSync();
+    if (note.syncStatus === "pending") await sendNoteFirst(note.id);
     const answer = await askDocument(note.id, seller.id);
     setAsking(false);
     if (answer.status === "ready") printDocument(answer.document, note);

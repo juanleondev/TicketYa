@@ -4,6 +4,7 @@ import type { AuditLogResponse } from "@ticketya/erp-api/schemas/audit-log";
 import { formatLimaDateTime, toLimaExcelSerial } from "@ticketya/shared";
 import { useCallback, useMemo } from "react";
 import { DataList } from "@/components/list/data-list";
+import { nameOfUser, useUserNames } from "@/components/sales/user-names";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,6 +41,7 @@ const summary = (entry: Entry) =>
 
 export function AuditLogList() {
   const { api, session } = useWorkspace();
+  const users = useUserNames();
   const fetchPage = useCallback(
     async (query: ListQuery) => {
       const { entries, names, total } = await parseResponse(api["audit-log"].search.$post({ json: query }));
@@ -48,7 +50,7 @@ export function AuditLogList() {
     [api],
   );
   const columns = useMemo((): Column<Entry>[] => {
-    const user = ({ userId }: Entry) => (userId === null ? "Sistema" : userId === session.user.id ? "Tú" : userId);
+    const user = ({ userId }: Entry) => (userId === session.user.id ? "Tú" : nameOfUser(users, userId));
     return [
       {
         header: "Fecha y hora",
@@ -57,7 +59,7 @@ export function AuditLogList() {
         width: 18,
       },
       // The file outlives the screen, so it never says "Tú".
-      { header: "Usuario", cell: user, excel: (entry) => entry.userId ?? "Sistema", width: 24 },
+      { header: "Usuario", cell: user, excel: ({ userId }) => nameOfUser(users, userId), width: 24 },
       {
         header: "Acción",
         cell: (entry) => describeAction(entry.action, entry.entity),
@@ -76,7 +78,7 @@ export function AuditLogList() {
         cell: (entry) => <ChangesDialog entry={entry} user={user(entry)} />,
       },
     ];
-  }, [session.user.id]);
+  }, [session.user.id, users]);
 
   return (
     <DataList

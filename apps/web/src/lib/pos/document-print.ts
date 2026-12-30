@@ -1,6 +1,7 @@
 import type { InferResponseType } from "hono/client";
-import { apiErrorMessage, apiErrorStatus, parseResponse, posApi } from "../api";
+import { apiErrorMessage, apiErrorStatus, apiErrorText, parseResponse, posApi } from "../api";
 import { type LocalSaleNote, localDb } from "../local-db";
+import { runSync } from "./sync-engine";
 
 type PrintRoute = ReturnType<typeof posApi>["api"]["v1"]["pos"]["sale-notes"][":id"]["document"]["print"]["$post"];
 type PrintAnswer = InferResponseType<PrintRoute, 200>;
@@ -21,26 +22,50 @@ const NOT_RECORDED: Partial<Record<LocalSaleNote["syncStatus"], string>> = {
   discarded: "Un administrador descartó esta nota, así que no tiene comprobante.",
 };
 
+const statusOf = async (noteId: string) => (await localDb.saleNotes.get(noteId))?.syncStatus;
+
 /** Asks for the document of a sale. When it is `ready`, it already counts as given to the customer: print it. Never rejects. */
 export async function askDocument(noteId: string, sellerId: string, signal?: AbortSignal): Promise<DocumentAnswer> {
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  // By hand: older iPads have no `AbortSignal.any`.
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, REQUEST_TIMEOUT_MS);
+  signal?.addEventListener("abort", abort);
+  // Before asking: the note may arrive while the answer is on its way.
+  let status: LocalSaleNote["syncStatus"] | undefined;
   try {
-    const status = (await localDb.saleNotes.get(noteId))?.syncStatus;
+    status = await statusOf(noteId);
     const reason = status && NOT_RECORDED[status];
     if (reason) return { status: "refused", reason };
     return await parseResponse(
       posApi().api.v1.pos["sale-notes"][":id"].document.print.$post(
         { param: { id: noteId }, json: { sellerId } },
-        { init: { signal: signal ? AbortSignal.any([signal, timeout]) : timeout } },
+        { init: { signal: controller.signal } },
       ),
     );
   } catch (error) {
-    if (timeout.aborted || signal?.aborted) return { status: "unavailable" };
+    if (controller.signal.aborted) return { status: "unavailable" };
     const code = apiErrorStatus(error);
     if (code === undefined) return { status: "offline" };
-    // Not there yet: the note is still in this register's outbox.
-    if (code === 404 && (await localDb.saleNotes.get(noteId))?.syncStatus === "pending") return { status: "pending" };
-    return code >= 500 ? { status: "unavailable" } : { status: "refused", reason: apiErrorMessage(error) };
+    if (code === 404 && status === "pending") return { status: "pending" };
+    if (code >= 500) return { status: "unavailable" };
+    // Of a deactivated register too, where the general message only talks about permissions.
+    return { status: "refused", reason: apiErrorText(error) ?? apiErrorMessage(error) };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
+/** Sends a note that waits in the outbox. Not until the sync ends: it may go on for long with the catalog. */
+export async function sendNoteFirst(noteId: string): Promise<void> {
+  let ended = false;
+  void runSync().finally(() => {
+    ended = true;
+  });
+  const deadline = Date.now() + REQUEST_TIMEOUT_MS;
+  while (!ended && Date.now() < deadline && (await statusOf(noteId)) === "pending") {
+    await new Promise((resolve) => setTimeout(resolve, 200));
   }
 }
 

@@ -53,7 +53,8 @@ async function sellWithBoleta(page: Page) {
   await expect(payment).toBeHidden();
 }
 
-const panel = (page: Page) => page.getByRole("region", { name: "Comprobante de la última venta" });
+const panel = (page: Page, number = 1) =>
+  page.getByRole("region", { name: `Comprobante de la nota NV01-0000000${number}` });
 const paper = (page: Page) => page.locator(".pos-print-area");
 
 test("the boleta is printed by itself after the sale, and again from the history", async ({ page }) => {
@@ -104,19 +105,95 @@ test("a slow ERP does not stop the next sale, nor prints in the middle of it", a
   await panel(page).getByRole("button", { name: "Imprimir boleta" }).click();
   await expect.poll(() => printCalls(page)).toBe(1);
 
-  // The next one never comes: the seller has the note, and can ask again.
+  // The button does not keep the focus: a scanner ends with Enter, which would press it again.
+  await expect(page.getByRole("searchbox", { name: "Buscar producto" })).toBeFocused();
+
+  // The next one never comes, so its customer takes the note, and the seller can ask again.
   erp.answer = { status: "unavailable" };
   const payment = await openPayment(page);
   await payment.getByText("Boleta", { exact: true }).click();
   await payment.getByRole("button", { name: "Emitir nota de venta" }).click();
-  await expect(panel(page)).toContainText("La boleta todavía no está lista", { timeout: 25_000 });
-  await panel(page).getByRole("button", { name: "Imprimir nota" }).click();
-  await expect(paper(page)).toContainText("Boleta solicitada");
+  // The first one is already on paper.
+  await expect(panel(page)).toHaveCount(0);
+  await expect(panel(page, 2)).toContainText("La boleta todavía no está lista", { timeout: 25_000 });
+  await expect(panel(page, 2)).toContainText("Se imprimió la nota.");
   await expect.poll(() => printCalls(page)).toBe(2);
+  await expect(paper(page)).toContainText("Boleta solicitada");
   erp.answer = { status: "refused", reason: "No se pudo emitir. Falta el nombre del cliente." };
-  await panel(page).getByRole("button", { name: "Intentar de nuevo" }).click();
-  await expect(panel(page)).toContainText("Falta el nombre del cliente.");
+  await panel(page, 2).getByRole("button", { name: "Intentar de nuevo" }).click();
+  await expect(panel(page, 2)).toContainText("Falta el nombre del cliente.");
   expect(await printCalls(page)).toBe(2);
+});
+
+test("a boleta is not lost in another screen, nor with the next sale", async ({ page }) => {
+  const erp = await setup(page, "Eva Seller");
+  const goTo = (name: string) =>
+    page.getByRole("navigation", { name: "Caja" }).getByRole("link", { name, exact: true }).click();
+  await sellWithBoleta(page);
+  await goTo("Historial");
+  await expect(page.getByRole("heading", { level: 1, name: "Historial de notas" })).toBeVisible();
+  erp.answer = READY;
+  await expect.poll(() => printCalls(page)).toBe(1);
+  await expect(paper(page)).toContainText("Boleta de venta electrónica");
+  await goTo("Vender");
+  await expect(panel(page)).toContainText("Enviada a la impresora.");
+
+  // It arrives while the seller types, and then another sale is made: it still waits for its customer.
+  erp.answer = { status: "pending" };
+  await sellWithBoleta(page);
+  const search = page.getByRole("searchbox", { name: "Buscar producto" });
+  await search.fill("Paint bru");
+  erp.answer = READY;
+  await expect(panel(page, 2)).toContainText("Imprímela cuando quieras.");
+  expect(await printCalls(page)).toBe(1);
+  await search.fill("");
+  await addFreeItem(page, "Paint brush", "5.00");
+  const payment = await openPayment(page);
+  await payment.getByRole("button", { name: "Emitir nota de venta" }).click();
+  await expect.poll(() => printCalls(page)).toBe(2);
+  await panel(page, 2).getByRole("button", { name: "Imprimir boleta" }).click();
+  await expect.poll(() => printCalls(page)).toBe(3);
+
+  // Without a seller, the history says what is missing.
+  await page.getByRole("button", { name: "Cambiar vendedor" }).click();
+  await goTo("Historial");
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "NV01-00000001" })
+    .getByRole("button", { name: "Imprimir boleta" })
+    .click();
+  await expect(page.getByText("ingresa tu PIN en Vender")).toBeVisible();
+  expect(await printCalls(page)).toBe(3);
+});
+
+test("when the network is there but the server does not answer, the note is printed", async ({ page }) => {
+  await setup(page, "Noa Seller");
+  await page.route("**/api/v1/pos/**", (route) => route.abort());
+  await sellWithBoleta(page);
+  await expect.poll(() => printCalls(page)).toBe(1);
+  await expect(paper(page)).toContainText("Boleta solicitada");
+  await expect(panel(page)).toContainText("Se imprimió la nota.");
+});
+
+test("the last sale of a deactivated register prints its note", async ({ page }) => {
+  await setup(page, "Leo Seller");
+  await addFreeItem(page, "Steel hinge", "11.80");
+  await page.evaluate(async () => {
+    const response = await fetch("/api/v1/admin/registers");
+    const { registers } = (await response.json()) as { registers: { id: string }[] };
+    await fetch(`/api/v1/admin/registers/${registers[0]?.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ active: false }),
+    });
+  });
+  await page.getByRole("button", { name: /Sincronizar/ }).click();
+  await expect(page.getByText("Termina esta venta.")).toBeVisible();
+  const payment = await openPayment(page);
+  await payment.getByText("Boleta", { exact: true }).click();
+  await payment.getByRole("button", { name: "Emitir nota de venta" }).click();
+  await expect.poll(() => printCalls(page)).toBe(1);
+  await expect(paper(page)).toContainText("Boleta solicitada");
 });
 
 test("without connection the note is printed, as always", async ({ page, context }) => {

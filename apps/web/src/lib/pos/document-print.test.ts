@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 
 vi.mock("../local-db", () => ({ localDb: {} }));
 vi.mock("../api", () => ({}));
+vi.mock("./sync-engine", () => ({}));
 
 import { type DocumentAnswer, waitForDocument } from "./document-print";
 

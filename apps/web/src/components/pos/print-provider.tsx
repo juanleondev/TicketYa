@@ -24,11 +24,11 @@ interface Printers {
   printDocument: PrintDocument;
 }
 
-type PrintJob = { id: number } & (
+type PrintContent =
   | { kind: "note"; ticket: TicketData }
   | { kind: "cash"; voucher: CashVoucherData }
-  | { kind: "document"; ticket: DocumentTicketData }
-);
+  | { kind: "document"; ticket: DocumentTicketData };
+type PrintJob = PrintContent & { id: number; printed?: boolean };
 
 const PrintContext = createContext<Printers | null>(null);
 
@@ -40,7 +40,14 @@ const PrintContext = createContext<Printers | null>(null);
 export function PrintProvider({ children }: { children: ReactNode }) {
   const bootstrap = useBootstrap();
   const logoDataUrl = useLogoDataUrl();
-  const [job, setJob] = useState<PrintJob | null>(null);
+  /** One after the other. The last one stays: some browsers draw the paper after `print()` returned. */
+  const [jobs, setJobs] = useState<PrintJob[]>([]);
+  const job = jobs[0];
+  const lastId = useRef(0);
+  const enqueue = useCallback((content: PrintContent) => {
+    const added = { ...content, id: ++lastId.current };
+    setJobs((queue) => [...queue.filter(({ printed }) => !printed), added]);
+  }, []);
   const areaRef = useRef<HTMLDivElement>(null);
 
   const contextFor = useCallback(
@@ -61,9 +68,9 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       const ticketContext = contextFor(note);
       if (!ticketContext) return;
       const ticket = buildTicketData(note, ticketContext);
-      setJob((previous) => ({ id: (previous?.id ?? 0) + 1, kind: "note", ticket }));
+      enqueue({ kind: "note", ticket });
     },
-    [contextFor],
+    [contextFor, enqueue],
   );
 
   const printCashMovement = useCallback<PrintCashMovement>(
@@ -73,9 +80,9 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       // Movements recorded while activated for another register keep that register out of the voucher.
       const registerName = bootstrap?.register.id === movement.registerId ? bootstrap.register.name : null;
       const voucher = buildCashVoucherData(movement, { ...ticketContext, registerName });
-      setJob((previous) => ({ id: (previous?.id ?? 0) + 1, kind: "cash", voucher }));
+      enqueue({ kind: "cash", voucher });
     },
-    [contextFor, bootstrap],
+    [contextFor, bootstrap, enqueue],
   );
 
   const printDocument = useCallback<PrintDocument>(
@@ -83,18 +90,20 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       const ticketContext = contextFor(note);
       if (!ticketContext) return;
       const ticket = buildDocumentTicket(document, note, ticketContext);
-      setJob((previous) => ({ id: (previous?.id ?? 0) + 1, kind: "document", ticket }));
+      enqueue({ kind: "document", ticket });
     },
-    [contextFor],
+    [contextFor, enqueue],
   );
 
   useEffect(() => {
-    if (!job) return;
+    if (!job || job.printed) return;
     let cancelled = false;
     // Wait for the logo so it is not missing from the first print.
     const images = [...(areaRef.current?.querySelectorAll("img") ?? [])];
     Promise.all(images.map((image) => image.decode().catch(() => undefined))).then(() => {
-      if (!cancelled) window.print();
+      if (cancelled) return;
+      window.print();
+      setJobs(([done, ...next]) => (next.length > 0 || !done ? next : [{ ...done, printed: true }]));
     });
     return () => {
       cancelled = true;
