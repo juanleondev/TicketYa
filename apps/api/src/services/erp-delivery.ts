@@ -37,12 +37,12 @@ const RETRY = {
 };
 
 /**
- * How it ended and when to try again. Attempts in a row with the same outcome are counted, or a
+ * How it ended and when to try again. Only finished attempts in a row with the same outcome count, or a
  * queue that was down for hours would leave its sales without a repeat for days. A dead letter was
  * queued like any other, so it does not start the count again.
  */
 function outcome({ first, max }: { first: number; max: number }, startsAgain: SQL) {
-  const attempts = sql`case when ${startsAgain} then 1 else ${domainEvent.deliveryAttempts} end`;
+  const attempts = sql`case when ${startsAgain} then 1 else ${domainEvent.deliveryAttempts} + 1 end`;
   return {
     deliveryAttempts: attempts,
     nextDeliveryAt: sql`${Date.now()} + min(${max}, ${first} << (2 * min(${attempts} - 1, 10)))`,
@@ -132,10 +132,7 @@ async function claim(db: Database, tenantId: string): Promise<EventRow[]> {
     .limit(BATCH_SIZE);
   return db
     .update(domainEvent)
-    .set({
-      deliveryAttempts: sql`${domainEvent.deliveryAttempts} + 1`,
-      nextDeliveryAt: new Date(now + LEASE_MS),
-    })
+    .set({ nextDeliveryAt: new Date(now + LEASE_MS) })
     .where(inArray(domainEvent.id, due))
     .returning();
 }

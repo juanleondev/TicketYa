@@ -230,6 +230,7 @@ describe("delivery", () => {
     await deliver();
     expect(sent).toHaveLength(2);
     expect(sent[1]).toEqual(sent[0]);
+    expect((await events(note))[0].delivery_attempts).toBe(1);
     expect((await events(note))[0].published_at).not.toBeNull();
   });
 
