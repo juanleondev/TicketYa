@@ -1,7 +1,7 @@
 import type { Bindings } from "../types";
 
-/** "Look at this document, or this void". The database says what to do with it, so a repeated or late message does no harm. */
-export type SendJob = { tenantId: string; documentId: string } | { tenantId: string; voidId: string };
+/** "Look at this document, this void or this guide". The database says what to do with it, so a repeated or late message does no harm. */
+export type SendJob = { tenantId: string } & ({ documentId: string } | { voidId: string } | { guideId: string });
 
 const MAX_BATCH = 100;
 const MAX_DELAY_SECONDS = 86_400;

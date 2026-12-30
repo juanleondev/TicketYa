@@ -5,7 +5,7 @@ import { write } from "../lib/write";
 import { requireRole } from "../middleware/session";
 import { type SunatAccountResponse, saveSunatAccountRequestSchema } from "../schemas/sunat-account";
 import { deleteSunatAccount, getSunatAccount, openCertificate, saveSunatAccount } from "../services/sunat-account";
-import { wakeDocuments } from "../services/sunat-sending";
+import { wakeDocuments, wakeGuides } from "../services/sunat-sending";
 import type { AppEnv } from "../types";
 
 /** The certificate and the SOL login of the business. Only its owner, and nobody reads the secrets back. */
@@ -23,7 +23,7 @@ export const sunatAccountRoutes = new Hono<AppEnv>()
       c,
       async (w) => {
         const sunatAccount = await saveSunatAccount(w, c.env, request, opened);
-        return { sunatAccount, jobs: await wakeDocuments(w) };
+        return { sunatAccount, jobs: [...(await wakeDocuments(w)), ...(await wakeGuides(w))] };
       },
       { hashKey: c.env.ERP_SECRETS_KEY },
     );
