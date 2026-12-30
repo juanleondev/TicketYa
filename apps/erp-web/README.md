@@ -40,6 +40,20 @@ complete example. The endpoint takes `pageQuerySchema` plus `q`, the names of yo
 - In `excel`, send amounts and quantities as `{ type: "decimal", value }`, with the exact text of the
   API, and dates as `{ type: "date", value: toLimaExcelSerial(date) }`.
 
+### Forms
+
+`FormDialog`, `TextField` and `Field` (`src/components/form/fields.tsx`) are the pieces; `FormDialog` already
+brings what follows. In a form of its own:
+
+- `onKeyDown={moveWithKeys}`: Enter goes to the next field and from the last one to the button that saves,
+  and Ctrl+Enter saves from anywhere.
+- `useLeaveGuard(changed)`: asks before a link, the back button, a reload or `ask(close)` loses what was
+  typed. Render its `dialog` too.
+- `AmountInput` for money, unit prices (`kind="price"`, 7 decimals) and quantities (`kind="quantity"`, 4).
+  Its value is exact text, never a number. What it cannot read, or has more decimals, stays as it was
+  typed: check it with `parseAmount` before sending, which gives null.
+- `useSaveKey` for the `Idempotency-Key` of what a retry would duplicate.
+
 ### Districts
 
 `@ticketya/shared/ubigeo` has the districts of Peru by INEI code, the one SUNAT asks for: `findDistrict`,

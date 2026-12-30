@@ -12,6 +12,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
+/** Those with something typed. With a form over another, only the one on top asks, once for both. */
+const guards: symbol[] = [];
+
 /** The link of this app that a click opens in this tab, or null. */
 function linkOf(event: MouseEvent): string | null {
   if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return null;
@@ -40,13 +43,15 @@ export function useLeaveGuard(changed: boolean): { ask: (leave: () => void) => v
   useEffect(() => {
     if (!changed) return;
     leaving.current = false;
+    const guard = Symbol();
+    guards.push(guard);
     const askFor = (action: () => void) => setLeave(() => action);
 
     const onUnload = (event: BeforeUnloadEvent) => {
       if (!leaving.current) event.preventDefault();
     };
     const onClick = (event: MouseEvent) => {
-      const href = linkOf(event);
+      const href = guards.at(-1) === guard && linkOf(event);
       if (!href) return;
       event.preventDefault();
       // Before Next sees it.
@@ -54,7 +59,8 @@ export function useLeaveGuard(changed: boolean): { ask: (leave: () => void) => v
       askFor(() => router.push(href));
     };
     const onNavigate = (event: NavigateEvent) => {
-      if (leaving.current || event.navigationType !== "traverse" || !event.cancelable) return;
+      if (guards.at(-1) !== guard || leaving.current || event.navigationType !== "traverse" || !event.cancelable)
+        return;
       event.preventDefault();
       const { key } = event.destination;
       askFor(() => window.navigation.traverseTo(key));
@@ -64,6 +70,7 @@ export function useLeaveGuard(changed: boolean): { ask: (leave: () => void) => v
     window.addEventListener("click", onClick, true);
     window.navigation?.addEventListener("navigate", onNavigate);
     return () => {
+      guards.splice(guards.indexOf(guard), 1);
       window.removeEventListener("beforeunload", onUnload);
       window.removeEventListener("click", onClick, true);
       window.navigation?.removeEventListener("navigate", onNavigate);
