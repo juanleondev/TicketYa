@@ -58,6 +58,7 @@ const VERBS: Record<string, string> = {
   retried: "Reintentó el envío",
   resumed: "Reanudó",
   settled: "Descontó el stock",
+  delivered: "Imprimió",
 };
 
 const FIELDS: Record<string, string> = {
@@ -192,6 +193,7 @@ const FIELDS: Record<string, string> = {
   reasonCode: "Tipo de nota de crédito",
   customer: "Cliente",
   method: "Medio de pago",
+  paper: "Papel",
   documents: "Comprobantes",
   solUser: "Usuario SOL",
   clientId: "ID de las credenciales",
