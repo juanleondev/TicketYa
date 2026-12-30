@@ -5,6 +5,7 @@ import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import type { CompanyResponse, CreateCompanyRequest, LogoRequest, UpdateCompanyRequest } from "../schemas/company";
 import { createBranch } from "./branches";
+import { hasIssued } from "./document-series";
 import { addInitialIgvRate } from "./igv-rates";
 
 const { company, companyLogo } = schema;
@@ -41,7 +42,7 @@ export async function getCompany(db: Database, tenantId: string) {
   return toResponse(db, await findCompany(db, tenantId));
 }
 
-/** The company ready to work: with its first branch, a warehouse and the IGV rate. */
+/** The company ready to work: with its first branch, a warehouse, series and the IGV rate. */
 export async function createCompany(w: Write, input: CreateCompanyRequest) {
   const { tx, tenantId, audit } = w;
   const [row] = await tx
@@ -60,6 +61,9 @@ export async function createCompany(w: Write, input: CreateCompanyRequest) {
 export async function updateCompany(w: Write, input: UpdateCompanyRequest) {
   const { tx, audit } = w;
   const before = await lockCompany(w);
+  if (input.ruc !== undefined && input.ruc !== before.ruc && (await hasIssued(tx, w.tenantId))) {
+    fail(409, "No puedes cambiar el RUC: tu empresa ya emitió comprobantes.");
+  }
   const [after] = await tx.update(company).set(input).where(eq(company.id, before.id)).returning();
   if (!after) throw new Error("The company was not updated");
   await audit({ action: "company.updated", entity: "company", entityId: before.id, before, after });

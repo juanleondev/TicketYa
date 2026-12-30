@@ -28,7 +28,7 @@ export const test = base.extend<{ newClient: NewClient }>({
   },
 });
 
-export { expect };
+export { type APIRequestContext, expect };
 
 export const COMPANY = { ruc: "20999999991", legalName: "Ferretería Prueba S.A.C." };
 

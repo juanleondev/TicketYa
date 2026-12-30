@@ -3,5 +3,6 @@ export * from "./audit";
 export * from "./branch";
 export * from "./company";
 export * from "./company-logo";
+export * from "./document-series";
 export * from "./idempotency";
 export * from "./igv-rate";

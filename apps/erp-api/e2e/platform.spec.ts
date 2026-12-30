@@ -27,7 +27,17 @@ test.describe("sessions", () => {
     });
   });
 
-  for (const path of ["me", "company", "company/logo", "branches", "warehouses", "igv-rates", "audit-log", "unknown"]) {
+  for (const path of [
+    "me",
+    "company",
+    "company/logo",
+    "branches",
+    "warehouses",
+    "igv-rates",
+    "document-series",
+    "audit-log",
+    "unknown",
+  ]) {
     test(`/v1/${path} needs a session`, async ({ request }) => {
       const response = await request.get(`/api/v1/${path}`);
       expect(response.status()).toBe(401);
