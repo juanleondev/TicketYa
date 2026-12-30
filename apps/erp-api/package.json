@@ -19,6 +19,7 @@
     "typecheck": "wrangler types && tsc",
     "test": "vitest run",
     "test:e2e": "tsx scripts/e2e.ts",
+    "sample-data": "tsx scripts/sample-data/index.ts",
     "cf-typegen": "wrangler types"
   },
   "dependencies": {

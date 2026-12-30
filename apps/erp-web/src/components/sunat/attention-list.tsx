@@ -16,6 +16,7 @@ import { branchColumn } from "@/lib/branches";
 import { formatDate } from "@/lib/dates";
 import type { Column, ListQuery } from "@/lib/list";
 import { canRetry, describeDeadline, describeIssues, describeSituation, type Sending } from "@/lib/sunat-attention";
+import { explainRefusal } from "@/lib/sunat-errors";
 import { RetrySending } from "./retry-sending";
 import { SendingPause } from "./sending-pause";
 import { useAttention } from "./use-attention";
@@ -77,6 +78,7 @@ function columnsOf(sending: Sending, mayRetry: boolean, allBranches: boolean): C
         return (
           <div className="grid min-w-64 gap-1 whitespace-normal">
             <span className="font-medium">{title}</span>
+            <Explained document={row} />
             {row.issues.length > 0 ? <span>{describeIssues(row.issues)}</span> : null}
             <span className="text-muted-foreground">{help}</span>
             {mayRetry && canRetry(row, sending) ? <RetrySending id={row.id} name={formatNumber(row)} /> : null}
@@ -87,6 +89,7 @@ function columnsOf(sending: Sending, mayRetry: boolean, allBranches: boolean): C
       width: 44,
       className: "w-full",
     },
+    { header: "Explicación", excel: (row) => explainRefusal(row)?.problem, width: 50 },
     { header: "Detalle", excel: ({ issues }) => describeIssues(issues), width: 60 },
     {
       header: "Cliente",
@@ -108,6 +111,30 @@ function columnsOf(sending: Sending, mayRetry: boolean, allBranches: boolean): C
   ];
 }
 
+const FIX_LINK = "w-fit py-1 font-medium text-primary underline underline-offset-4";
+
+function Explained({ document }: { document: AttentionDocument }) {
+  const explained = explainRefusal(document);
+  if (!explained) return null;
+  const { problem, fix, where } = explained;
+  return (
+    <>
+      <span>
+        {problem} {fix}
+      </span>
+      {where === "customer" ? (
+        <Link href={`/customers/${document.customerId}`} className={FIX_LINK}>
+          Ver cliente
+        </Link>
+      ) : null}
+      {where === "new_customer" ? (
+        <Link href="/customers" className={FIX_LINK}>
+          Ir a clientes
+        </Link>
+      ) : null}
+    </>
+  );
+}
 export function AttentionList() {
   const { api, session, company, branches, allBranches, branchFilter, readOnly } = useWorkspace();
   const isOwner = session.roles.includes("owner");
