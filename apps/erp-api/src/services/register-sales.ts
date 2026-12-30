@@ -4,20 +4,22 @@ import { centsToAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { type AuditEntry, recordAudit } from "../lib/audit";
 import { systemBranches } from "../lib/branch-access";
-import { describeError } from "../lib/errors";
+import { describeError, fail } from "../lib/errors";
 import { inTransaction } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import { isServiceUnit } from "../schemas/product-catalogs";
+import type { RegisterSale } from "../schemas/register-sales";
 import { holdActiveBranch } from "./branches";
 import { holdProducts } from "./products";
+import { getRegisterSale, SALE_NOT_FOUND } from "./register-sale-reads";
 import { defaultWarehouse } from "./sales-documents";
 import { moveStock, reverseStock } from "./stock";
 
 const { branch, product, registerSale, registerSaleItem, ticketyaMessage } = schema;
 type Sale = typeof registerSale.$inferSelect;
 type Item = typeof registerSaleItem.$inferSelect;
-/** The `w` of a write made by the system. */
-type Hold = Omit<Write, "userId"> & { userId: null };
+/** The `w` of a write, also of one made by the system. */
+type Hold = Omit<Write, "userId"> & { userId: string | null };
 
 export type SaleMessage = Message<"sale_note.issued" | "sale_note.voided">;
 export const isSaleMessage = (message: Message): message is SaleMessage =>
@@ -242,13 +244,36 @@ export async function settleWaitingSales(db: Database, tenantId?: string): Promi
   if (failed > 0) throw new Error(`${failed} register sales could not take their stock`);
 }
 
-async function settle(hold: Hold, id: string): Promise<void> {
-  const { tx, tenantId } = hold;
+async function lockSale({ tx, tenantId }: Hold, id: string): Promise<Sale | undefined> {
   const [sale] = await tx
     .select()
     .from(registerSale)
     .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.id, id)))
     .for("no key update");
+  return sale;
+}
+
+/** Someone tries a waiting sale again, without waiting for the scheduled run. */
+export async function retrySale(w: Write, id: string): Promise<RegisterSale> {
+  const sale = await lockSale(w, id);
+  if (!sale) fail(404, SALE_NOT_FOUND);
+  // It is of no branch yet, so only who works in all of them can touch it.
+  const branchId = sale.branchId ?? (await findBranch(w, sale.storeId));
+  if (branchId) w.branches.assertCanWrite(branchId, SALE_NOT_FOUND);
+  else if (w.branches.scope.read !== "all") fail(404, SALE_NOT_FOUND);
+  if (sale.status !== "waiting") fail(409, "Esta venta no está en espera.");
+  if (!branchId)
+    fail(
+      409,
+      `La tienda "${sale.storeName}" no está enlazada a ninguna sucursal. Enlázala y la venta se registra sola.`,
+    );
+  await settle(w, id);
+  return getRegisterSale(w.tx, w.tenantId, w.branches, id);
+}
+
+async function settle(hold: Hold, id: string): Promise<void> {
+  const { tx, tenantId } = hold;
+  const sale = await lockSale(hold, id);
   // Voided or settled meanwhile.
   if (sale?.status !== "waiting") return;
   const items = await tx

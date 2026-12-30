@@ -344,6 +344,13 @@ export const samples = {
     },
   },
 
+  /** `saleWithFactura`, if it had hundreds of lines. */
+  largeSale: {
+    ...envelope(15, "2026-12-02T15:00:30.000Z"),
+    type: "message.large",
+    data: { type: "sale_note.issued" },
+  },
+
   /** The sale reached the ERP but its RUC is wrong. */
   receiptInReview: {
     ...envelope(9, "2026-12-02T15:00:40.000Z"),
