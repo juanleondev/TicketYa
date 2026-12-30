@@ -95,8 +95,7 @@ export type UnpaidDocument = Pick<
   SalesDocumentSummary,
   "id" | "branchId" | "type" | "series" | "number" | "currency"
 > & {
-  payment: Pick<NonNullable<SalesDocumentSummary["payment"]>, "balance">;
-  nextDueDate: string | null;
+  payment: Pick<NonNullable<SalesDocumentSummary["payment"]>, "balance" | "nextDueDate">;
 };
 
 export const documentName = ({ type, series, number }: Pick<SalesDocumentSummary, "type" | "series" | "number">) =>
@@ -107,7 +106,7 @@ export function unpaidAccounts<T extends UnpaidDocument>(documents: readonly T[]
   const accounts = new Map<string, { branchId: string; currency: Currency; documents: T[] }>();
   const sorted = [...documents].sort(
     (a, b) =>
-      (a.nextDueDate ?? "").localeCompare(b.nextDueDate ?? "") ||
+      (a.payment.nextDueDate ?? "").localeCompare(b.payment.nextDueDate ?? "") ||
       a.series.localeCompare(b.series) ||
       a.number - b.number,
   );

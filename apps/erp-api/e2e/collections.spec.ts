@@ -351,3 +351,30 @@ test("a payment gives the customer its credit back, and voiding it takes it agai
   expect((await cancel(id)).status()).toBe(200);
   expect((await sellMore()).status()).toBe(409);
 });
+
+test("the next date to pay moves on as the instalments are paid, in the list and in the document", async ({
+  newClient,
+}) => {
+  const { owner, sell, pay, paymentOf, cancel } = await setUp(newClient);
+  const [soon, later] = [daysAgo(-10), daysAgo(-20)];
+  const instalments = [
+    { amount: "40", dueDate: soon },
+    { amount: "60", dueDate: later },
+  ];
+  const sale = await sell({ payment: { condition: "credit", instalments } });
+  const expectNext = async (nextDueDate: string | null, balance: string) => {
+    const { documents, totals } = await (await owner.get("/api/v1/sales-documents")).json();
+    expect(documents[0].payment).toMatchObject({ nextDueDate, balance });
+    expect(await paymentOf(sale)).toMatchObject({ nextDueDate, balance });
+    expect(totals).toEqual([{ currency: "PEN", documents: 1, total: "100.00", balance }]);
+  };
+  await expectNext(soon, "100.00");
+  await received(owner, pay([[sale, "39.99"]]));
+  await expectNext(soon, "60.01");
+  const cent = await received(owner, pay([[sale, "0.01"]]));
+  await expectNext(later, "60.00");
+  expect((await cancel(cent.id)).status()).toBe(200);
+  await expectNext(soon, "60.01");
+  await received(owner, pay([[sale, "60.01"]]));
+  await expectNext(null, "0.00");
+});

@@ -1,7 +1,7 @@
 import { type Database, newId, schema } from "@ticketya/erp-db";
-import { decimal, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
+import { decimal, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { isValidRuc, toLimaDateString } from "@ticketya/shared";
-import { and, asc, desc, eq, gte, isNull, lte, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte, notInArray, or, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/request";
@@ -14,6 +14,7 @@ import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
 import {
   ANONYMOUS_LIMIT,
   type CreditNoteReason,
+  INVALID_STATUSES,
   type IssueSalesDocumentRequest,
   type IssueSalesDocumentResponse,
   type SalesDocument,
@@ -25,6 +26,7 @@ import { holdActiveBranch } from "./branches";
 import { takeNumber } from "./document-series";
 import { rateForOperation } from "./exchange-rates";
 import { findIgvRate } from "./igv-rates";
+import { normalize } from "./parties";
 import { holdProducts } from "./products";
 import {
   agreeCredit,
@@ -369,12 +371,23 @@ export function toIssueRequest({
   return { type: "factura", ...common, payment, detraction: null };
 }
 
+/** Payments go to the instalments in order. */
+function nextDueDate({ paid }: Pick<ReceivableRow, "paid">, instalments: InstalmentRow[]): string | null {
+  let upTo = decimal("0");
+  for (const { amount, dueDate } of instalments) {
+    upTo = upTo.plus(decimal(amount));
+    if (upTo.gt(paid)) return dueDate;
+  }
+  return null;
+}
+
 /** What the list and the document share. */
 function toSummary(
   row: SalesDocumentRow,
   { receivable: debt, affected }: Pick<SavedDocument, "receivable" | "affected">,
+  nextDueDate: string | null,
   hasFreeText: boolean,
-): Omit<SalesDocumentSummary, "nextDueDate"> {
+): SalesDocumentSummary {
   const { id, branchId, type, series, number, status, issueDate, currency, exchangeRate, igvPercentage } = row;
   const { taxed, exempt, unaffected, igv, total } = row;
   const { customerId, customerDocType, customerDocNumber, customerName } = row;
@@ -388,6 +401,7 @@ function toSummary(
     issuedAt: row.issuedAt.toISOString(),
     issueDate,
     soldAt: row.soldAt.toISOString(),
+    issuedBy: row.issuedBy,
     customer:
       customerId && customerDocType && customerDocNumber && customerName
         ? {
@@ -424,6 +438,7 @@ function toSummary(
       paid: debt.paid,
       balance: balanceOf(debt),
       dueDate: debt.dueDate,
+      nextDueDate,
     },
   };
 }
@@ -431,7 +446,12 @@ function toSummary(
 export function toResponse(saved: SavedDocument): SalesDocument {
   const { document, lines, instalments, payments } = saved;
   const hasFreeText = lines.some((line) => line.productId === null);
-  const summary = toSummary(document, saved, hasFreeText);
+  const summary = toSummary(
+    document,
+    saved,
+    saved.receivable && nextDueDate(saved.receivable, instalments),
+    hasFreeText,
+  );
   // A voided collection keeps its payments and what undid them: neither is a payment any more.
   const undone = new Set(payments.map(({ reversesId }) => reversesId));
   return {
@@ -518,14 +538,26 @@ export async function listSalesDocuments(
   const freeText = sql<boolean>`exists (select 1 from ${salesDocumentLine}
     where ${salesDocumentLine.tenantId} = ${salesDocument.tenantId}
       and ${salesDocumentLine.documentId} = ${salesDocument.id} and ${salesDocumentLine.productId} is null)`;
-  // What is paid is taken from the first instalments.
-  const nextDueDate = sql<string | null>`(select min(due.due_date) from (
-    select ${receivableInstalment.dueDate}, sum(${receivableInstalment.amount})
-      over (order by ${receivableInstalment.position}) as until
-    from ${receivableInstalment}
-    where ${receivableInstalment.tenantId} = ${receivable.tenantId}
-      and ${receivableInstalment.receivableId} = ${receivable.id}
-  ) due where due.until > ${settled})`;
+  const words = normalize(query.q ?? "")
+    .split(" ")
+    .filter(Boolean);
+  // As it is now and as it was when it was issued. `strpos`, not `like`: nothing to escape.
+  const customerText = sql`concat_ws(' ', ${party.searchText}, regexp_replace(lower(normalize(${salesDocument.customerName}, NFD)), '[\\u0300-\\u036f.''’]', '', 'g'), ${salesDocument.customerDocNumber})`;
+  const [, qSeries, qNumber] = query.q?.toUpperCase().match(/^(?:([FB][0-9A-Z]{3})-?)?0*(\d{1,8})?$/) ?? [];
+  const numbered = and(
+    qSeries ? eq(salesDocument.series, qSeries) : undefined,
+    qNumber ? eq(salesDocument.number, Number(qNumber)) : undefined,
+  );
+  // A few digits are a number: they would also be inside of many documents of customers.
+  const onlyNumber = /^\d{1,4}$/.test(query.q ?? "");
+  const found = query.q
+    ? or(
+        numbered,
+        words.length > 0 && !onlyNumber
+          ? and(...words.map((word) => sql`strpos(${customerText}, ${word}) > 0`))
+          : sql`false`,
+      )
+    : undefined;
   const is = (value: "true" | "false" | undefined, condition: SQL) =>
     value && (value === "true" ? condition : sql`not (${condition})`);
   const where = and(
@@ -541,17 +573,38 @@ export async function listSalesDocuments(
     query.to ? lte(salesDocument.issueDate, query.to) : undefined,
     is(query.unpaid, isOwed),
     is(query.needsReview, sql`(${salesDocument.affectedId} is null and ${freeText})`),
+    query.issuedBy ? eq(salesDocument.issuedBy, query.issuedBy) : undefined,
+    found,
   );
-  const [[count], rows] = await Promise.all([
+  const ofCustomer = and(eq(party.tenantId, salesDocument.tenantId), eq(party.id, salesDocument.customerId));
+  const valid = sql`filter (where ${notInArray(salesDocument.status, [...INVALID_STATUSES])})`;
+  // The same as `nextDueDate`.
+  const nextDue = sql<string | null>`(select min(due_date)::text from (
+    select ${receivableInstalment.dueDate} as due_date,
+      sum(${receivableInstalment.amount}) over (order by ${receivableInstalment.position}) as up_to
+    from ${receivableInstalment}
+    where ${receivableInstalment.tenantId} = ${receivable.tenantId} and ${receivableInstalment.receivableId} = ${receivable.id}
+  ) as instalments where up_to > ${settled})`;
+  const [sums, rows] = await Promise.all([
     db
-      .select({ total: sql<number>`count(*)::int` })
+      .select({
+        currency: salesDocument.currency,
+        all: sql<number>`count(*)::int`,
+        documents: sql<number>`count(*) ${valid}::int`,
+        total: sql<string>`coalesce(sum(case when ${salesDocument.affectedId} is null then ${salesDocument.total} else -${salesDocument.total} end) ${valid}, 0)::text`,
+        balance: sql<string>`coalesce(sum(${receivable.amount} - ${receivable.paid}), 0)::text`,
+      })
       .from(salesDocument)
       .leftJoin(receivable, withReceivable)
-      .where(where),
+      .leftJoin(party, ofCustomer)
+      .where(where)
+      .groupBy(salesDocument.currency)
+      .orderBy(salesDocument.currency),
     db
-      .select({ document: salesDocument, receivable, affected, freeText, nextDueDate })
+      .select({ document: salesDocument, receivable, affected, freeText, nextDueDate: nextDue })
       .from(salesDocument)
       .leftJoin(receivable, withReceivable)
+      .leftJoin(party, ofCustomer)
       .leftJoin(affected, withAffected)
       .where(where)
       .orderBy(desc(salesDocument.issuedAt), desc(salesDocument.id))
@@ -561,10 +614,13 @@ export async function listSalesDocuments(
   return {
     page,
     pageSize,
-    total: count?.total ?? 0,
-    documents: rows.map((row) => ({
-      ...toSummary(row.document, row, row.freeText),
-      nextDueDate: row.nextDueDate,
+    total: sums.reduce((total, { all }) => total + all, 0),
+    totals: sums.map(({ currency, documents, total, balance }) => ({
+      currency,
+      documents,
+      total: toAmount(decimal(total)),
+      balance: toAmount(decimal(balance)),
     })),
+    documents: rows.map((row) => toSummary(row.document, row, row.nextDueDate, row.freeText)),
   };
 }

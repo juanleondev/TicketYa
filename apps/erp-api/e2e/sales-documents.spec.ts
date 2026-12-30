@@ -72,6 +72,7 @@ test.describe("issue", () => {
     ];
     const { document, shortages, notice } = await issued(owner, factura({ lines }));
     expect(document).toEqual({
+      issuedBy: "user-owner",
       id: expect.any(String),
       branchId: main.id,
       type: "factura",
@@ -131,6 +132,7 @@ test.describe("issue", () => {
         paid: "118.00",
         balance: "0.00",
         dueDate: document.issueDate,
+        nextDueDate: null,
         instalments: [],
         payments: [{ method: "cash", amount: "118.00", reference: null, paidAt: document.soldAt, collectionId: null }],
       },
@@ -504,6 +506,7 @@ test.describe("payment", () => {
       paid: "0.00",
       balance: "25.00",
       dueDate: inDays(30),
+      nextDueDate: inDays(30),
       instalments: [{ amount: "25.00", dueDate: inDays(30) }],
       payments: [],
     });
@@ -515,6 +518,7 @@ test.describe("payment", () => {
     expect((await issued(owner, sell({ instalments }))).document.payment).toMatchObject({
       instalments,
       dueDate: inDays(30),
+      nextDueDate: inDays(15),
     });
     const refused: [object, number, string][] = [
       [{ days: 31 }, 409, '"Con Crédito S.A." tiene 30 días para pagar, y esta venta vence después.'],
@@ -577,7 +581,7 @@ test.describe("read", () => {
   test("the list, newest first, with each filter", async ({ newClient }) => {
     const { owner, main, north, person, add, sale, factura } = await setUp(newClient);
     const { id: customerId } = await add({ ...CREDIT_CUSTOMER, paymentTermDays: 15, creditLimit: "100" });
-    expect(await list(owner)).toEqual({ page: 1, pageSize: expect.any(Number), total: 0, documents: [] });
+    expect(await list(owner)).toEqual({ page: 1, pageSize: expect.any(Number), total: 0, documents: [], totals: [] });
     const first = (await issued(owner, sale())).document;
     const lines = [{ description: "Servicio", quantity: "1", unitPrice: "9" }];
     const second = (await issued(owner, sale({ branchId: north.id, customerId: person.id, lines }))).document;
@@ -589,7 +593,7 @@ test.describe("read", () => {
     expect(all.total).toBe(3);
     const { lines: _lines, issuer: _issuer, payment, ...summary } = third;
     const { instalments: _instalments, payments: _payments, ...debt } = payment;
-    expect(all.documents[0]).toEqual({ ...summary, status: "accepted", payment: debt, nextDueDate: debt.dueDate });
+    expect(all.documents[0]).toEqual({ ...summary, status: "accepted", payment: debt });
     const today = inDays(0);
     const cases: [string, { id: string }[]][] = [
       ["", [third, second, first]],
@@ -611,6 +615,7 @@ test.describe("read", () => {
       ["needsReview=false", [third, first]],
       ["pageSize=2&page=2", [first]],
     ];
+    cases.push([`issuedBy=${third.issuedBy}`, [third, second, first]], ["issuedBy=nobody", []]);
     for (const [query, expected] of cases) {
       const { documents } = await list(owner, query);
       expect(
@@ -633,6 +638,61 @@ test.describe("read", () => {
     ]) {
       expect((await owner.get(`${PATH}?${query}`)).status(), query).toBe(400);
     }
+  });
+
+  test("a search by number or customer, with the totals of every page", async ({ newClient }) => {
+    const { owner, north, person, add, sale, factura } = await setUp(newClient);
+    const { id: customerId } = await add({ ...CREDIT_CUSTOMER, paymentTermDays: 15, creditLimit: "100" });
+    const lines = [{ description: "Servicio", quantity: "1", unitPrice: "9" }];
+    const first = (await issued(owner, sale({ lines }))).document;
+    const second = (await issued(owner, sale({ branchId: north.id, customerId: person.id, lines }))).document;
+    const credit = { customerId, lines, payment: { condition: "credit" } };
+    const third = (await issued(owner, factura(credit))).document;
+    const search = async (data: object) => {
+      const response = await owner.post(`${PATH}/search`, { data });
+      expect(response.status(), await response.text()).toBe(200);
+      return response.json();
+    };
+    const cases: [string, { id: string }[]][] = [
+      [third.customer.name.toLowerCase(), [third]],
+      [third.customer.docNumber, [third]],
+      [person.docNumber as string, [second]],
+      ["f001-1", [third]],
+      ["F001-00000001", [third]],
+      ["f001", [third]],
+      ["1", [third, second, first]],
+      ["7", []],
+      ["nadie", []],
+      ["---", []],
+      ["100%", []],
+    ];
+    for (const [q, expected] of cases) {
+      expect(
+        (await search({ q })).documents.map(({ id }: { id: string }) => id),
+        q,
+      ).toEqual(expected.map(({ id }) => id));
+    }
+    const old = third.customer.name;
+    const renamed = await owner.patch(`/api/v1/parties/${customerId}`, { data: { name: "Inversiones Nuevas" } });
+    expect(renamed.status()).toBe(200);
+    for (const q of [old, "inversiones"]) expect((await search({ q })).total, q).toBe(1);
+    const halves = [15, 10].map((days) => ({ amount: "4.50", dueDate: inDays(days) })).reverse();
+    const inParts = (await issued(owner, factura({ ...credit, payment: { condition: "credit", instalments: halves } })))
+      .document;
+    const [listed] = (await search({ q: "F001-2" })).documents;
+    expect([listed.id, listed.payment.nextDueDate, listed.payment.dueDate]).toEqual([
+      inParts.id,
+      inDays(10),
+      inDays(15),
+    ]);
+    const page = await search({ page: "2", pageSize: "2" });
+    expect([page.total, page.documents.length]).toEqual([4, 2]);
+    expect(page.totals).toEqual([{ currency: "PEN", documents: 4, total: "36.00", balance: "18.00" }]);
+    expect((await search({ q: person.docNumber, unpaid: "true" })).totals).toEqual([]);
+    expect((await owner.post(`${PATH}/search`, { data: { q: "x".repeat(101) } })).status()).toBe(400);
+    // What it moved: nothing, as it only has free text.
+    const moved = await owner.get(`/api/v1/stock/movements?sourceId=${first.id}`);
+    expect((await moved.json()).total).toBe(0);
   });
 
   test("every role, and only the documents of their branches and business", async ({ newClient, newBranchClient }) => {

@@ -164,7 +164,7 @@ test("debts of each customer, first the oldest, with instalments", async ({ newC
   const nextDue = async () => {
     const response = await owner.get("/api/v1/sales-documents", { params: { customerId: customer.id } });
     const { documents } = await response.json();
-    return documents.find(({ id }: Data) => id === parts.id).nextDueDate;
+    return documents.find(({ id }: Data) => id === parts.id).payment.nextDueDate;
   };
   expect(await nextDue()).toBe(daysAgo(-10));
   // The first instalment is paid first.

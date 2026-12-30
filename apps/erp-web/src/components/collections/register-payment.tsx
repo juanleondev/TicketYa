@@ -230,14 +230,14 @@ function PaymentDialog({
         <p className="text-muted-foreground text-xs">Empezamos por el que vence primero. Puedes cambiarlo.</p>
         <ul className="grid divide-y rounded-lg border">
           {documents.map((document) => {
-            const { id, payment, nextDueDate } = document;
+            const { id, payment } = document;
             const error = errors[id];
             return (
               <li key={id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
                 <label htmlFor={id} className="text-sm">
                   <span className="block font-medium">{documentName(document)}</span>
                   <span className="block text-muted-foreground text-xs tabular-nums">
-                    {`Vence el ${formatDate(nextDueDate ?? "")} · Debe ${formatMoney(payment.balance, currency)}`}
+                    {`Vence el ${formatDate(payment.nextDueDate ?? "")} · Debe ${formatMoney(payment.balance, currency)}`}
                   </span>
                 </label>
                 <AmountInput

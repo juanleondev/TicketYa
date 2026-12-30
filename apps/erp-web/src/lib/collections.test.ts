@@ -76,8 +76,7 @@ test("the warehouse does not see debts", () => {
 
 const debt = (id: string, balance: string, dueDate: string, more: Partial<UnpaidDocument> = {}): UnpaidDocument => ({
   ...{ id, branchId: "a", type: "factura", series: "F001", number: Number(id), currency: "PEN" },
-  payment: { balance },
-  nextDueDate: dueDate,
+  payment: { balance, nextDueDate: dueDate },
   ...more,
 });
 
