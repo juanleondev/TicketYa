@@ -14,6 +14,15 @@ export const sessionSchema = z.object({
 export type Role = (typeof ROLES)[number];
 export type Session = z.infer<typeof sessionSchema>;
 
+/**
+ * Header with the session a screen was opened with. The cookie is shared by all tabs, so signing in
+ * as someone else in one of them would make the others save their work in the wrong business, or
+ * under another user's name. With this header, the API refuses instead.
+ */
+export const ACTING_AS_HEADER = "x-erp-acting-as";
+
+export const actingAs = ({ tenantId, user }: Session) => encodeURIComponent(JSON.stringify([tenantId, user.id]));
+
 /** Who sent the request, or null without a valid session. */
 export type SessionResolver = (request: Request) => Promise<Session | null>;
 
