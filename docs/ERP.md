@@ -125,18 +125,11 @@ Rules:
 - **Delivery is at least once and unordered.** The receiver stores the id in the
   same transaction as its effect and does not apply it twice. Repeats can also have
   different ids, so a sale is recorded once, and voided once unless the earlier void was refused.
-- **One live document at most per sale note.** A new one may only replace one that SUNAT
-  rejected, that missed its deadline, or that was voided or fully credited only to correct it while
-  the sale stands; that void or credit note reverses neither stock nor debt. It takes over the old
-  one's debt and payments and does not move stock again; if quantities or amounts differ, only
-  the difference moves. Which cases allow it is decided in
-  `docs/erp/einvoicing.md`.
-- **Each effect of a sale is recorded once.** Goods move with the first of the sale, the guide
-  or the document. Debt and payments come from the sale note or, for a document that has none,
-  from the document; never from a guide. A document that names a sale note
-  never records them itself, not even while that sale has not arrived. If the sale was left
-  out for being from before the ERP, the document is issued all the same and moves no stock
-  unless the goods left after the opening count.
+- **One live document at most per sale note.** When a document may be replaced, for example
+  after SUNAT rejects it, is decided in `docs/erp/einvoicing.md`.
+- **Everything counts once.** Each unit moves stock once and each amount becomes debt or
+  payment once, however many records mention it: the sale, its guides, its document and the
+  one that replaces it. Tasks D2, D4, D6 and E3 design which record carries what.
 - A void or a link that arrives before its sale is kept and applied when the sale arrives.
 - **Older news never replaces newer.** Two different messages about the same thing can
   arrive in the wrong order: a document accepted, then pending; a free-text item linked to
@@ -163,7 +156,8 @@ Rules:
   decide, never skipped in silence: it may have been offline, or that clock may be wrong.
   While it waits for that decision, its voids and links wait with it.
   A branch is enabled **before** its opening count starts, so that no sale falls in between.
-- Voids and links of a sale left out for good are not sent. For a void, TicketYa tells
+- Voids and links of a sale left out for good are not sent, except the void of a sale the ERP
+  issued a document for later: that document has to be voided too. Otherwise, TicketYa tells
   the user to enter the goods in the ERP if they came back after the opening count. A link
   needs nothing: those goods had left before it.
 - **A count already includes every movement of goods that happened before it.** Whatever the
