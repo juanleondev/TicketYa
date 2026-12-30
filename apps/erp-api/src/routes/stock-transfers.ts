@@ -1,8 +1,10 @@
 import { Hono } from "hono";
+import { inSnapshot } from "../lib/transaction";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
+import { type DespatchGuideResponse, transferGuideRequestSchema } from "../schemas/despatch-guides";
 import { idParamSchema } from "../schemas/fields";
 import {
   cancelTransferRequestSchema,
@@ -13,7 +15,14 @@ import {
   type TransfersResponse,
   transferListQuerySchema,
 } from "../schemas/stock-transfers";
-import { cancelTransfer, getTransfer, listTransfers, receiveTransfer, sendTransfer } from "../services/stock-transfers";
+import {
+  cancelTransfer,
+  getTransfer,
+  issueTransferGuide,
+  listTransfers,
+  receiveTransfer,
+  sendTransfer,
+} from "../services/stock-transfers";
 import type { AppEnv } from "../types";
 
 const idParam = validate("param", idParamSchema);
@@ -33,7 +42,9 @@ export const stockTransferRoutes = new Hono<AppEnv>()
   })
   .get("/:id", idParam, async (c) => {
     const body: TransferResponse = {
-      transfer: await getTransfer(c.get("db"), c.get("tenantId"), c.get("branches"), c.req.valid("param").id),
+      transfer: await inSnapshot(c.get("db"), (tx) =>
+        getTransfer(tx, c.get("tenantId"), c.get("branches"), c.req.valid("param").id),
+      ),
     };
     return c.json(body);
   })
@@ -41,6 +52,14 @@ export const stockTransferRoutes = new Hono<AppEnv>()
     const body = await write<SendTransferResponse>(c, (w) => sendTransfer(w, c.req.valid("json")), {
       requireKey: true,
     });
+    return c.json(body, 201);
+  })
+  .post("/:id/guide", canWrite, idParam, validate("json", transferGuideRequestSchema), async (c) => {
+    const body = await write<DespatchGuideResponse>(
+      c,
+      async (w) => ({ guide: await issueTransferGuide(w, c.req.valid("param").id, c.req.valid("json")) }),
+      { requireKey: true },
+    );
     return c.json(body, 201);
   })
   .post("/:id/receive", canWrite, idParam, validate("json", receiveTransferRequestSchema), async (c) => {
