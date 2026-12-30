@@ -1,5 +1,7 @@
 import { type Database, schema } from "@ticketya/erp-db";
+import { toLimaDateString } from "@ticketya/shared";
 import { and, asc, eq } from "drizzle-orm";
+import { lastDayOf } from "../einvoicing/sending";
 import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import type { Write } from "../lib/write";
@@ -25,7 +27,7 @@ export async function addDelivery(
   { method }: AddDeliveryRequest,
 ): Promise<Delivery> {
   const [document] = await tx
-    .select({ status: salesDocument.status })
+    .select({ status: salesDocument.status, type: salesDocument.type, issueDate: salesDocument.issueDate })
     .from(salesDocument)
     .where(
       and(
@@ -36,7 +38,9 @@ export async function addDelivery(
     )
     .for("no key update");
   if (!document) fail(404, NOT_FOUND);
-  if (!isDeliverable(document.status)) {
+  // Sent now, it would no longer be valid.
+  const late = document.status !== "accepted" && lastDayOf(document) < toLimaDateString(new Date());
+  if (late || !isDeliverable(document.status)) {
     fail(409, "Este comprobante ya no se puede entregar. Actualiza la página para ver qué pasó.");
   }
   const [row] = await tx

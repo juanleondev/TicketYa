@@ -21,8 +21,8 @@ async function setUp(newClient: Parameters<typeof createTwoBranches>[0]) {
   };
   return { ...tenant, issue };
 }
-const give = (client: APIRequestContext, id: string, data: object = { method: "a4" }, key?: string) =>
-  client.post(`${PATH}/${id}/deliveries`, { data, ...(key && { headers: { "Idempotency-Key": key } }) });
+const give = (client: APIRequestContext, id: string, data: object = { method: "a4" }, key: string = randomUUID()) =>
+  client.post(`${PATH}/${id}/deliveries`, { data, headers: { "Idempotency-Key": key } });
 const listed = async (client: APIRequestContext, id: string) => {
   const response = await client.get(`${PATH}/${id}/deliveries`);
   expect(response.status(), await response.text()).toBe(200);
@@ -57,6 +57,7 @@ test("what is not valid is not given", async ({ newClient }) => {
     "Este comprobante ya no se puede entregar. Actualiza la página para ver qué pasó.",
   ]);
   expect(await listed(owner, id)).toEqual([]);
+  expect((await owner.post(`${PATH}/${id}/deliveries`, { data: { method: "a4" } })).status()).toBe(400);
   for (const data of [{}, { method: "fax" }, { method: "a4", at: "2026-01-01" }]) {
     expect((await give(owner, id, data)).status()).toBe(400);
   }

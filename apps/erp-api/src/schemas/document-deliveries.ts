@@ -20,6 +20,6 @@ export type DeliveryResponse = { delivery: Delivery };
 /** Oldest first. Empty: as far as the ERP knows, the customer does not have it. */
 export type DeliveriesResponse = { deliveries: Delivery[] };
 
-/** Those that nobody should be given: not valid, or that SUNAT cannot take as they are. */
+/** Whether it may be given to the customer: never one that is not valid, or that SUNAT cannot take as it is. */
 export const isDeliverable = (status: SalesDocument["status"]) =>
   !(["needs_fix", "conflict", ...INVALID_STATUSES] as string[]).includes(status);

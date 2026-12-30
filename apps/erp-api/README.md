@@ -138,7 +138,7 @@ for this machine.
 | POST   | `…/:id/receive`                                   | warehouse  | Of the branch it goes to. Every line; a `note` if something differs. 409 if it is not on the road.                                       |
 | POST   | `…/:id/cancel`                                    | warehouse  | Of the branch it left, with a `reason`: the goods go back. 409 if it is not on the road.                                                 |
 | GET    | `/api/v1/sales-documents/:id/deliveries`          | all        | Each time it was printed for the customer, oldest first. One that was given is credited, not voided.                                     |
-| POST   | `/api/v1/sales-documents/:id/deliveries`          | sales      | `{ method }`: `a4` or `80mm`. Before printing it. The accountant too. 409 when it is not valid any more.                                 |
+| POST   | `/api/v1/sales-documents/:id/deliveries`          | sales      | `{ method }`: `a4` or `80mm`. Before printing it. Needs `Idempotency-Key`. The accountant too. 409 when it is not valid any more.        |
 | GET    | `/api/v1/sales-documents/:id/sending`             | sales      | Where it is with SUNAT: attempts, answers, last day and which files there are. The accountant too, like the next two.                    |
 | GET    | `/api/v1/sales-documents/:id/sending/xml`         | sales      | The signed file that SUNAT has, or else the last one sent. 404 before the first.                                                         |
 | GET    | `/api/v1/sales-documents/:id/sending/cdr`         | sales      | The answer with which SUNAT accepted or rejected it, the zip as it came. 404 without.                                                    |
@@ -169,7 +169,8 @@ One file of each kind per area, so branches rarely touch the same lines:
 4. `src/routes/<area>.ts`, plus its import and its `.route()` line in `src/app.ts`. Everything
    under `/v1` already needs a session; add `requireRole("sales")` where only some roles may enter
    (the owner always may). The accountant only reads and exports: never add it to a write. The only
-   exceptions are exchange rates, credit terms and the deletion of customers and suppliers.
+   exceptions are exchange rates, credit terms, the deletion of customers and suppliers, and saving that a
+   sales document was printed, in every branch.
 5. `e2e/<area>.spec.ts`: success, invalid data, no session, wrong role, other tenant, not found,
    conflict, repeated request and, where it matters, concurrency.
 
@@ -240,8 +241,10 @@ test every endpoint with `newBranchClient` (`e2e/helpers.ts`).
 | -------------------- | ------------------ | ------------------ |
 | `owner`              | every branch       | every branch       |
 | `sales`, `warehouse` | the branches given | the branches given |
-| `accountant`         | every branch       | none               |
+| `accountant`         | every branch       | none (1)           |
 | both kinds           | every branch       | the branches given |
+
+(1) Except that a sales document was printed: whoever may read it may give it to the customer.
 
 Nothing is cached: taking a branch away counts from the next request. Queues and scheduled jobs act for
 the whole business: they pass `systemBranches()`.

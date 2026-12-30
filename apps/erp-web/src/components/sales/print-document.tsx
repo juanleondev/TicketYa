@@ -26,16 +26,42 @@ export function PrintDocument({ document }: { document: SalesDocument }) {
   const sending = useSending(document);
   const queryClient = useQueryClient();
   const [paper, setPaper] = useState<Paper | null>(null);
+  /** Already saved as given, and waiting for one more touch. */
+  const [ready, setReady] = useState<Paper | null>(null);
+  const key = useRef<string>(null);
   // Before the paper comes out: one that was given can no longer be voided, so it must never be missing.
   const deliver = useMutation({
-    mutationFn: (method: Paper) =>
-      parseResponse(api["sales-documents"][":id"].deliveries.$post({ param: { id: document.id }, json: { method } })),
-    onSuccess: (_, method) => setPaper(method),
-    onError: () => queryClient.invalidateQueries({ queryKey: ["sales-document", document.id] }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: deliveriesQuery(api, document.id).queryKey }),
+    mutationFn: (method: Paper) => {
+      // The same one until it is known to be saved: a lost answer must not count as two.
+      key.current ??= crypto.randomUUID();
+      return parseResponse(
+        api["sales-documents"][":id"].deliveries.$post(
+          { param: { id: document.id }, json: { method } },
+          { headers: { "Idempotency-Key": `${key.current}-${method}` } },
+        ),
+      );
+    },
+    onSuccess: (_, method) => {
+      key.current = null;
+      // Browsers only let a page print just after a touch, and Safari is the strictest.
+      if (navigator.userActivation?.isActive === false) setReady(method);
+      else setPaper(method);
+    },
+    // Without waiting for them: whoever is without internet must know now.
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: ["sales-document", document.id] });
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: deliveriesQuery(api, document.id).queryKey });
+    },
   });
 
-  if (!readsSending(session.roles) || !isPrintable(document.status, sending.data?.lastDay)) return null;
+  const problem = deliver.error ? (
+    <p role="alert" className="w-full text-destructive text-sm">
+      No se imprimió. {apiErrorMessage(deliver.error)}
+    </p>
+  ) : null;
+  if (!readsSending(session.roles) || !isPrintable(document.status, sending.data?.lastDay)) return problem;
   // Without the digest of its signature, the paper would lack what SUNAT requires.
   const hash = sending.data?.hash;
   if (!hash) {
@@ -45,19 +71,24 @@ export function PrintDocument({ document }: { document: SalesDocument }) {
   }
   // The logo and the phone are worth a moment, but not leaving the customer without paper.
   const waiting = places.isLoading || logo.isLoading || deliver.isPending;
+  const printNow = () => {
+    setReady(null);
+    setPaper(ready);
+  };
   return (
     <>
+      {ready ? (
+        <Button className="h-11 lg:h-8" onClick={printNow}>
+          <PrinterIcon /> Imprimir ahora
+        </Button>
+      ) : null}
       <Button variant="outline" className="h-11 lg:h-8" disabled={waiting} onClick={() => deliver.mutate("a4")}>
         <PrinterIcon /> Imprimir A4 o guardar PDF
       </Button>
       <Button variant="outline" className="h-11 lg:h-8" disabled={waiting} onClick={() => deliver.mutate("80mm")}>
         <ReceiptTextIcon /> Imprimir en 80 mm
       </Button>
-      {deliver.error ? (
-        <p role="alert" className="w-full text-destructive text-sm">
-          No se imprimió. {apiErrorMessage(deliver.error)}
-        </p>
-      ) : null}
+      {problem}
       {paper ? (
         <PrintJob
           name={fileName(document)}

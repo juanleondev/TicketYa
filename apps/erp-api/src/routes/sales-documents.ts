@@ -89,7 +89,9 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     validate("param", idParamSchema),
     validate("json", addDeliveryRequestSchema),
     async (c) => {
-      const delivery = await write(c, (w) => addDelivery(w, c.req.valid("param").id, c.req.valid("json")));
+      const delivery = await write(c, (w) => addDelivery(w, c.req.valid("param").id, c.req.valid("json")), {
+        requireKey: true,
+      });
       const body: DeliveryResponse = { delivery };
       return c.json(body, 201);
     },

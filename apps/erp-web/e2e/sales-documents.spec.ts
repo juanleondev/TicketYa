@@ -244,6 +244,17 @@ test("printed in A4 and in 80 mm, alone on the paper and only while it is worth 
 
   await expect(page.getByText("impreso en A4, y 2 veces más")).toBeVisible();
 
+  // After a slow answer the browser would refuse, so it asks for another touch.
+  await page.evaluate(() => {
+    document.body.removeAttribute("data-printed");
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: false }, configurable: true });
+  });
+  await page.getByRole("button", { name: "Imprimir en 80 mm" }).click();
+  await expect(page.getByRole("button", { name: "Imprimir ahora" })).toBeVisible();
+  await expect(printed).not.toHaveAttribute("data-printed");
+  await page.getByRole("button", { name: "Imprimir ahora" }).click();
+  await expect(printed).toHaveAttribute("data-printed", /size: 80mm/);
+
   // What cannot be written down is not printed.
   await page.evaluate(() => document.body.removeAttribute("data-printed"));
   await page.route("**/deliveries", (route) =>
