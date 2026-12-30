@@ -6,6 +6,9 @@ export const ATTENTION_KEY = ["sunat-attention"];
 
 export const SENDING_KEY = ["sunat-sending"];
 
+/** The calls to SUNAT for one document. */
+export const DOCUMENT_SENDING_KEY = ["document-sending"];
+
 /** SUNAT answers a moment after sending: what it usually takes. */
 export const waitForAnswer = () => new Promise((resolve) => setTimeout(resolve, 4000));
 
@@ -13,7 +16,8 @@ export const waitForAnswer = () => new Promise((resolve) => setTimeout(resolve, 
 export function useRefreshSending() {
   const queryClient = useQueryClient();
   return () => {
-    for (const queryKey of [SENDING_KEY, ATTENTION_KEY, ["list"]]) queryClient.invalidateQueries({ queryKey });
+    for (const queryKey of [SENDING_KEY, ATTENTION_KEY, ["list"], ["sales-document"], DOCUMENT_SENDING_KEY])
+      queryClient.invalidateQueries({ queryKey });
   };
 }
 

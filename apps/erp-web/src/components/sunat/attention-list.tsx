@@ -1,6 +1,5 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
 import type { AttentionDocument } from "@ticketya/erp-api/schemas/sunat-attention";
 import { toLimaExcelSerial } from "@ticketya/shared";
 import { TriangleAlertIcon } from "lucide-react";
@@ -11,16 +10,16 @@ import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { formatAmount } from "@/lib/amounts";
-import { apiErrorMessage, parseResponse } from "@/lib/api";
+import { parseResponse } from "@/lib/api";
 import { branchColumn } from "@/lib/branches";
 import { formatDate } from "@/lib/dates";
 import type { Column, ListQuery } from "@/lib/list";
 import { canRetry, describeDeadline, describeIssues, describeSituation, type Sending } from "@/lib/sunat-attention";
 import { explainRefusal } from "@/lib/sunat-errors";
+import { RetrySending } from "./retry-sending";
 import { SendingPause } from "./sending-pause";
-import { useAttention, useRefreshSending, waitForAnswer } from "./use-attention";
+import { useAttention } from "./use-attention";
 
 const TYPES = {
   factura: "Factura",
@@ -41,7 +40,12 @@ function columnsOf(sending: Sending, mayRetry: boolean, allBranches: boolean): C
       header: "Comprobante",
       cell: (row) => (
         <>
-          <span className="block whitespace-nowrap font-medium tabular-nums">{formatNumber(row)}</span>
+          <Link
+            href={`/sales/${row.id}`}
+            className="block whitespace-nowrap font-medium text-primary tabular-nums underline-offset-4 hover:underline"
+          >
+            {formatNumber(row)}
+          </Link>
           <span className="block whitespace-nowrap text-muted-foreground">
             {TYPES[row.type]} del {formatDate(row.issueDate)}
           </span>
@@ -77,7 +81,7 @@ function columnsOf(sending: Sending, mayRetry: boolean, allBranches: boolean): C
             <Explained document={row} />
             {row.issues.length > 0 ? <span>{describeIssues(row.issues)}</span> : null}
             <span className="text-muted-foreground">{help}</span>
-            {mayRetry && canRetry(row, sending) ? <Retry id={row.id} name={formatNumber(row)} /> : null}
+            {mayRetry && canRetry(row, sending) ? <RetrySending id={row.id} name={formatNumber(row)} /> : null}
           </div>
         );
       },
@@ -131,37 +135,6 @@ function Explained({ document }: { document: AttentionDocument }) {
     </>
   );
 }
-
-function Retry({ id, name }: { id: string; name: string }) {
-  const { api } = useWorkspace();
-  const refresh = useRefreshSending();
-  const retry = useMutation({
-    mutationFn: async () => {
-      await parseResponse(api["sales-documents"][":id"].sending.retry.$post({ param: { id } }));
-      await waitForAnswer();
-    },
-    onSettled: refresh,
-  });
-  return (
-    <div className="mt-1 flex flex-wrap items-center gap-2">
-      <Button
-        variant="outline"
-        className="h-11 lg:h-8"
-        aria-label={`Enviar ${name} otra vez`}
-        disabled={retry.isPending}
-        onClick={() => retry.mutate()}
-      >
-        {retry.isPending ? "Enviando…" : "Enviar otra vez"}
-      </Button>
-      {retry.error ? (
-        <span role="alert" className="text-destructive">
-          {apiErrorMessage(retry.error)}
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
 export function AttentionList() {
   const { api, session, company, branches, allBranches, branchFilter, readOnly } = useWorkspace();
   const isOwner = session.roles.includes("owner");
