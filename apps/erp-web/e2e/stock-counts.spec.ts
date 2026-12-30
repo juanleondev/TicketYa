@@ -99,9 +99,10 @@ test("reads codes one after another, and says when something was already counted
   await page.getByRole("button", { name: `Corregir ${NAIL}` }).click();
   await page.keyboard.type("4");
   await expect(pending(page)).toContainText("Ya se contó 2: esto lo reemplaza.");
-  // One Enter too many does not save it.
+  // One Enter too many neither saves it nor leaves the search.
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
+  await expect(search(page)).toBeFocused();
   await expect(quantity(page, NAIL)).toHaveValue("4");
   // Not until what is typed is saved.
   await expect(apply(page)).toBeDisabled();
@@ -189,6 +190,30 @@ test("codes read while it saves are not lost", async ({ page, tenant }) => {
   await save(page);
   await expect(page.getByText("Se guardaron 2 productos.")).toBeVisible();
   await expect(row(page, NAIL)).toContainText("-98");
+
+  // The save is answered before the code: it is one more, not the only one.
+  await page.getByRole("button", { name: `Corregir ${NAIL}` }).click();
+  await page.keyboard.type("40");
+  let find = () => {};
+  const looked = new Promise<void>((resolve) => {
+    find = resolve;
+  });
+  await page.route("**/api/v1/stock?*", async (route) => {
+    await looked;
+    await route.fallback();
+  });
+  const reading = page.waitForRequest(/stock\?code=/);
+  await page.route("**/lines", async (route) => {
+    if (route.request().method() === "PUT") await reading;
+    await route.fallback();
+  });
+  await save(page);
+  await read("7750000000017");
+  await expect(row(page, NAIL)).toContainText("-60");
+  find();
+  await expect(quantity(page, NAIL)).toHaveValue("41");
+  await save(page);
+  await expect(row(page, NAIL)).toContainText("-59");
 });
 
 test("nothing typed is lost: a wrong quantity, no connection, or leaving", async ({ page, tenant }) => {

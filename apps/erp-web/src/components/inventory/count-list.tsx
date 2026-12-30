@@ -161,7 +161,11 @@ function StartDialog({ branch, onClose }: { branch: Branch; onClose: () => void 
       error={start.error ?? failed?.error}
       onClose={onClose}
       onSubmit={(data) => {
-        if (loading) return;
+        if (loading) {
+          if (warehouses.isError) warehouses.refetch();
+          if (families.isError) families.refetch();
+          return;
+        }
         const json = {
           warehouseId: text(data, "warehouseId"),
           familyId: optionalText(data, "familyId"),

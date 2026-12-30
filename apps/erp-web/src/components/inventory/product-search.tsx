@@ -76,14 +76,14 @@ export function ProductSearch({
   function choose(product: ProductStock) {
     const code = returned.current;
     returned.current = null;
-    if (code) {
+    const taken = onPick(product, false) !== false;
+    if (code && taken) {
       setMissed((codes) => {
         const last = codes.lastIndexOf(code);
         return codes.filter((_, index) => index !== last);
       });
     }
     restart("");
-    onPick(product, false);
   }
 
   async function read(code: string) {

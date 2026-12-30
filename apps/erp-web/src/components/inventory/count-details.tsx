@@ -286,6 +286,8 @@ function ApplyDialog({ count, onClose }: { count: CountDetail; onClose: () => vo
     queryFn: async () => (await parseResponse(api["stock-counts"][":id"].$get({ param: { id: count.id } }))).count,
     gcTime: 0,
     staleTime: 0,
+    // Others may go on counting while they read it.
+    refetchInterval: 5_000,
   });
   const { counted, different, pending } = latest.data ?? count;
   return (
@@ -306,7 +308,7 @@ function ApplyDialog({ count, onClose }: { count: CountDetail; onClose: () => vo
             ? "No pudimos revisar lo contado. Cierra e inténtalo de nuevo."
             : "Revisando lo contado…"
       }
-      pending={apply.isPending || latest.isFetching}
+      pending={apply.isPending || (latest.isFetching && !latest.data)}
       error={apply.error ?? latest.error}
       onClose={onClose}
       onSubmit={() => (latest.data ? apply.mutate(undefined, { onSuccess: onClose }) : latest.refetch())}
