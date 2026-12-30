@@ -154,7 +154,15 @@ const columnsOf = (places: readonly Place[], seesCost: boolean): Column<Movement
         <>
           <span className="block font-medium">{describeReason(row)}</span>
           {row.source.document ? (
-            <span className="block text-muted-foreground tabular-nums">{describeSource(row.source)}</span>
+            <span className="block text-muted-foreground tabular-nums">
+              {row.source.type === "sales_document" ? (
+                <Link href={`/sales/${row.source.id}`} className="text-primary underline-offset-4 hover:underline">
+                  {describeSource(row.source)}
+                </Link>
+              ) : (
+                describeSource(row.source)
+              )}
+            </span>
           ) : null}
         </>
       ),

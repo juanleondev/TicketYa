@@ -1,6 +1,7 @@
 import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { formatDate } from "./dates";
+import { DOCUMENT_STATUSES } from "./document-status";
 import { describeRoles } from "./users";
 
 /** Spanish names of what the audit log records. Whatever is missing here is shown as it comes. */
@@ -165,18 +166,7 @@ const VALUES: Record<string, Record<string, string>> = {
   documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },
   paymentCondition: { cash: "Al contado", credit: "Al crédito" },
   status: {
-    pending: "Por enviar a SUNAT",
-    sending: "Enviando a SUNAT",
-    processing: "En proceso en SUNAT",
-    unknown: "Sin respuesta de SUNAT",
-    needs_fix: "Por corregir",
-    conflict: "En conflicto con SUNAT",
-    accepted: "Aceptado",
-    rejected: "Rechazado",
-    expired: "Fuera de plazo",
-    cancelled: "Cancelado",
-    superseded: "Reemplazado",
-    voided: "Anulado",
+    ...DOCUMENT_STATUSES,
     draft: "Borrador",
     registered: "Registrada",
     void: "Anulada",

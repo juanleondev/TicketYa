@@ -10,6 +10,7 @@ import {
   type SalesDocumentResponse,
   type SalesDocumentsResponse,
   salesDocumentListQuerySchema,
+  searchSalesDocumentsRequestSchema,
 } from "../schemas/sales-documents";
 import type { DocumentSendingResponse } from "../schemas/sunat-sending";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
@@ -24,6 +25,15 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
       c.get("tenantId"),
       c.get("branches"),
       c.req.valid("query"),
+    );
+    return c.json(body);
+  })
+  .post("/search", validate("json", searchSalesDocumentsRequestSchema), async (c) => {
+    const body: SalesDocumentsResponse = await listSalesDocuments(
+      c.get("db"),
+      c.get("tenantId"),
+      c.get("branches"),
+      c.req.valid("json"),
     );
     return c.json(body);
   })

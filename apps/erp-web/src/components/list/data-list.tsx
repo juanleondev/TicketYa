@@ -140,6 +140,7 @@ function DataListContent<Row>({
     const first = (list.data.page - 1) * PAGE_SIZE + 1;
     return (
       <>
+        {list.data.summary}
         <div
           className={cn(
             "overflow-hidden rounded-xl border bg-card shadow-sm transition-opacity",

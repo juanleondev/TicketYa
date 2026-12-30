@@ -11,6 +11,8 @@ export interface ListPage<Row> {
   rows: Row[];
   /** Rows matching the filters, in all pages. */
   total: number;
+  /** Something about all of them, shown above the table: their totals. */
+  summary?: ReactNode;
 }
 
 export interface Column<Row> {

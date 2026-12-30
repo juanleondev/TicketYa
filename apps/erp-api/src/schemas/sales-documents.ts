@@ -38,6 +38,14 @@ export const SALES_DOCUMENT_STATUSES = [
   "superseded",
   "voided",
 ] as const;
+/** They have no value for SUNAT: their totals count for nothing. */
+export const INVALID_STATUSES = [
+  "rejected",
+  "expired",
+  "cancelled",
+  "superseded",
+  "voided",
+] as const satisfies readonly (typeof SALES_DOCUMENT_STATUSES)[number][];
 const PAYMENT_CONDITIONS = ["cash", "credit"] as const;
 const UNIT_CODES = Object.keys(SUNAT_UNITS) as (keyof typeof SUNAT_UNITS)[];
 
@@ -145,6 +153,8 @@ export const salesDocumentSchema = z.object({
   /** In Lima. */
   issueDate: limaDateSchema,
   soldAt: isoDateTimeSchema,
+  /** User id of who issued it, whose name is at `GET /users/names`; null when the system did. */
+  issuedBy: z.string().nullable(),
   issuer: z.object({
     ruc: z.string(),
     name: z.string(),
@@ -206,33 +216,50 @@ export const salesDocumentResponseSchema = z.object({ document: salesDocumentSch
 export type SalesDocumentResponse = z.infer<typeof salesDocumentResponseSchema>;
 
 const flag = z.enum(["true", "false"]).optional();
-export const salesDocumentListQuerySchema = pageQuerySchema
+const filtersSchema = pageQuerySchema.extend({
+  branchId: uuid.optional(),
+  type: z.enum(SALES_DOCUMENT_TYPES).optional(),
+  status: z.enum(SALES_DOCUMENT_STATUSES).optional(),
+  customerId: uuid.optional(),
+  /** `F001` or `F001-12`. To search by customer, find them first: names never go in a URL. */
+  number: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[FB][0-9A-Z]{3}(-\d{1,8})?$/)
+    .optional(),
+  /** Issue dates, both included. */
+  from: daySchema.optional(),
+  to: daySchema.optional(),
+  /** Whether something is still owed. */
+  unpaid: flag,
+  needsReview: flag,
+  issuedBy: z.string().min(1).max(128).optional(),
+});
+const inOrder = ({ from, to }: { from?: string; to?: string }) => !from || !to || from <= to;
+
+export const salesDocumentListQuerySchema = filtersSchema.refine(inOrder, { path: ["to"] });
+
+/** Sent in the body, never in the URL: Cloudflare logs URLs, and names and documents are personal data. */
+export const searchSalesDocumentsRequestSchema = filtersSchema
   .extend({
-    branchId: uuid.optional(),
-    type: z.enum(SALES_DOCUMENT_TYPES).optional(),
-    status: z.enum(SALES_DOCUMENT_STATUSES).optional(),
-    customerId: uuid.optional(),
-    /** `F001` or `F001-12`. To search by customer, find them first: names never go in a URL. */
-    number: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^[FB][0-9A-Z]{3}(-\d{1,8})?$/)
-      .optional(),
-    /** Issue dates, both included. */
-    from: daySchema.optional(),
-    to: daySchema.optional(),
-    /** Whether something is still owed. */
-    unpaid: flag,
-    needsReview: flag,
+    /** A number (`F001-12`, `F001` or `12`), or words of the name or the document of the customer. */
+    q: z.string().trim().min(1).max(100).optional(),
   })
-  .refine(({ from, to }) => !from || !to || from <= to, { path: ["to"] });
-export type SalesDocumentListQuery = z.infer<typeof salesDocumentListQuerySchema>;
+  .refine(inOrder, { path: ["to"] });
+/** Both ways of asking: only a search has `q`. */
+export type SalesDocumentListQuery = z.infer<typeof searchSalesDocumentsRequestSchema>;
 
 /** A row of the list: the document without its lines, issuer or payments. */
 export const salesDocumentSummarySchema = salesDocumentSchema
   .omit({ lines: true, issuer: true, payment: true })
   .extend({ payment: salesDocumentSchema.shape.payment.omit({ instalments: true, payments: true }) });
 export type SalesDocumentSummary = z.infer<typeof salesDocumentSummarySchema>;
-export const salesDocumentsResponseSchema = pageInfoSchema.extend({ documents: z.array(salesDocumentSummarySchema) });
+export const salesDocumentsResponseSchema = pageInfoSchema.extend({
+  documents: z.array(salesDocumentSummarySchema),
+  /** Of every page, by currency. Without those in `INVALID_STATUSES`. */
+  totals: z.array(
+    z.object({ currency: z.enum(CURRENCIES), documents: z.number().int(), total: z.string(), balance: z.string() }),
+  ),
+});
 export type SalesDocumentsResponse = z.infer<typeof salesDocumentsResponseSchema>;

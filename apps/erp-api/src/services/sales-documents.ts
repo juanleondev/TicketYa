@@ -1,7 +1,7 @@
 import { type Database, newId, schema } from "@ticketya/erp-db";
 import { decimal, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { isValidRuc, toLimaDateString } from "@ticketya/shared";
-import { and, asc, desc, eq, gte, isNull, lt, lte, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lt, lte, notInArray, or, type SQL, sql } from "drizzle-orm";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/request";
 import type { BranchAccess } from "../lib/branch-access";
@@ -12,6 +12,7 @@ import type { Write } from "../lib/write";
 import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
 import {
   ANONYMOUS_LIMIT,
+  INVALID_STATUSES,
   type IssueSalesDocumentRequest,
   type IssueSalesDocumentResponse,
   type SalesDocument,
@@ -23,6 +24,7 @@ import { holdActiveBranch } from "./branches";
 import { takeNumber } from "./document-series";
 import { rateForOperation } from "./exchange-rates";
 import { findIgvRate } from "./igv-rates";
+import { normalize } from "./parties";
 import { holdProducts } from "./products";
 import { agreeCredit, createReceivable, type InstalmentRow, type PaymentRow, type ReceivableRow } from "./receivables";
 import { moveStock } from "./stock";
@@ -341,6 +343,7 @@ function toSummary(row: SalesDocumentRow, debt: ReceivableRow, needsReview: bool
     issuedAt: row.issuedAt.toISOString(),
     issueDate,
     soldAt: row.soldAt.toISOString(),
+    issuedBy: row.issuedBy,
     customer:
       customerId && customerDocType && customerDocNumber && customerName
         ? {
@@ -440,6 +443,22 @@ export async function listSalesDocuments(
   const freeText = sql<boolean>`exists (select 1 from ${salesDocumentLine}
     where ${salesDocumentLine.tenantId} = ${salesDocument.tenantId}
       and ${salesDocumentLine.documentId} = ${salesDocument.id} and ${salesDocumentLine.productId} is null)`;
+  const words = normalize(query.q ?? "")
+    .split(" ")
+    .filter(Boolean);
+  // As it is now and as it was when it was issued. `strpos`, not `like`: nothing to escape.
+  const customerText = sql`concat_ws(' ', ${party.searchText}, lower(${salesDocument.customerName}), ${salesDocument.customerDocNumber})`;
+  const [, qSeries, qNumber] = query.q?.toUpperCase().match(/^(?:([FB][0-9A-Z]{3})-?)?0*(\d{1,8})?$/) ?? [];
+  const numbered = and(
+    qSeries ? eq(salesDocument.series, qSeries) : undefined,
+    qNumber ? eq(salesDocument.number, Number(qNumber)) : undefined,
+  );
+  const found = query.q
+    ? or(
+        numbered,
+        words.length > 0 ? and(...words.map((word) => sql`strpos(${customerText}, ${word}) > 0`)) : sql`false`,
+      )
+    : undefined;
   const is = (value: "true" | "false" | undefined, condition: SQL) =>
     value && (value === "true" ? condition : sql`not (${condition})`);
   const where = and(
@@ -454,14 +473,32 @@ export async function listSalesDocuments(
     query.to ? lte(salesDocument.issueDate, query.to) : undefined,
     is(query.unpaid, lt(receivable.paid, receivable.amount)),
     is(query.needsReview, freeText),
+    query.issuedBy ? eq(salesDocument.issuedBy, query.issuedBy) : undefined,
+    found,
   );
   const ofDocument = and(eq(receivable.tenantId, salesDocument.tenantId), eq(receivable.documentId, salesDocument.id));
-  const [[count], rows] = await Promise.all([
-    db.select({ total: sql<number>`count(*)::int` }).from(salesDocument).innerJoin(receivable, ofDocument).where(where),
+  const ofCustomer = and(eq(party.tenantId, salesDocument.tenantId), eq(party.id, salesDocument.customerId));
+  const valid = sql`filter (where ${notInArray(salesDocument.status, [...INVALID_STATUSES])})`;
+  const [sums, rows] = await Promise.all([
+    db
+      .select({
+        currency: salesDocument.currency,
+        all: sql<number>`count(*)::int`,
+        documents: sql<number>`count(*) ${valid}::int`,
+        total: sql<string>`coalesce(sum(${salesDocument.total}) ${valid}, 0)::text`,
+        balance: sql<string>`coalesce(sum(${receivable.amount} - ${receivable.paid}) ${valid}, 0)::text`,
+      })
+      .from(salesDocument)
+      .innerJoin(receivable, ofDocument)
+      .leftJoin(party, ofCustomer)
+      .where(where)
+      .groupBy(salesDocument.currency)
+      .orderBy(salesDocument.currency),
     db
       .select({ document: salesDocument, receivable, needsReview: freeText })
       .from(salesDocument)
       .innerJoin(receivable, ofDocument)
+      .leftJoin(party, ofCustomer)
       .where(where)
       .orderBy(desc(salesDocument.issuedAt), desc(salesDocument.id))
       .limit(pageSize)
@@ -470,7 +507,15 @@ export async function listSalesDocuments(
   return {
     page,
     pageSize,
-    total: count?.total ?? 0,
+    total: sums.reduce((total, { all }) => total + all, 0),
+    totals: sums
+      .filter(({ documents }) => documents > 0)
+      .map(({ currency, documents, total, balance }) => ({
+        currency,
+        documents,
+        total: toAmount(decimal(total)),
+        balance: toAmount(decimal(balance)),
+      })),
     documents: rows.map((row) => toSummary(row.document, row.receivable, row.needsReview)),
   };
 }

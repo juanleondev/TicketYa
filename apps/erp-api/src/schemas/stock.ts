@@ -44,6 +44,8 @@ export const stockMovementsQuerySchema = pageQuerySchema
     productId: uuid.optional(),
     branchId: uuid.optional(),
     warehouseId: uuid.optional(),
+    /** Id of the document that moved it. */
+    sourceId: uuid.optional(),
     /** Lima days it was recorded, both included. */
     from: daySchema.optional(),
     to: daySchema.optional(),
