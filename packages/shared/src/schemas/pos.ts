@@ -4,7 +4,13 @@
  */
 import { z } from "zod";
 import { posOpenLoanSchema } from "./cash-movement";
-import { isoDateTimeSchema, paymentMethodSchema, requestedDocumentSchema, ticketSettingsSchema } from "./common";
+import {
+  isoDateTimeSchema,
+  paymentMethodSchema,
+  requestedDocumentSchema,
+  saleDocumentSchema,
+  ticketSettingsSchema,
+} from "./common";
 import { productSchema } from "./product";
 import { syncPullQuerySchema, syncPullResponseSchema, syncPushRequestSchema, syncPushResponseSchema } from "./sync";
 
@@ -131,6 +137,24 @@ export const posPrintDocumentRequestSchema = z.strictObject({
   onlyCheck: z.boolean().optional(),
 });
 export type PosPrintDocumentRequest = z.infer<typeof posPrintDocumentRequestSchema>;
+
+/** `POST /pos/documents`: how the boletas and facturas of some sales of this register are going. */
+export const posDocumentsRequestSchema = z.strictObject({ saleNoteIds: z.array(z.uuid()).min(1).max(100) });
+export type PosDocumentsRequest = z.infer<typeof posDocumentsRequestSchema>;
+
+/** Only the sales that this register made and the server has. */
+export const posDocumentsResponseSchema = z.object({
+  documents: z.array(
+    z.object({
+      saleNoteId: z.string(),
+      /** The sale is void, which only the panel can do. */
+      voided: z.boolean(),
+      /** Null while the ERP has said nothing of it. */
+      document: saleDocumentSchema.nullable(),
+    }),
+  ),
+});
+export type PosDocumentsResponse = z.infer<typeof posDocumentsResponseSchema>;
 
 /** Always registered in the server, so a sale note can reference its `id` right away. */
 export const liveProductSchema = productSchema.omit({ version: true, deleted: true, active: true }).extend({

@@ -213,8 +213,9 @@ Known limits of phase 1:
 
 - The POS "Caja de hoy" summary only counts the notes and movements recorded
   in that browser; the admin panel has the full figure per register.
-- Voids do not reach the POS: like voided sale notes, a movement voided by an
-  admin keeps counting on the device until there is a server-to-device sync.
+- Voids do not change the totals of the POS: a sale note or movement voided by
+  an admin keeps counting in "Caja de hoy" until there is a server-to-device
+  sync. With connection, the history says which sale notes are void.
   A voided loan simply drops out of the bootstrap `openLoans`.
 - Loans of other registers refresh with the bootstrap; an offline register
   sees the open loans it had cached plus its own.
@@ -266,7 +267,7 @@ Risks found while building the MVP:
    production launch.
 7. **Device token lifecycle** — the token lives in the browser's IndexedDB and
    is cut off by activating the register on another device. A deactivated register
-   can only send what it already recorded.
+   can only send what it already recorded, and ask which of its sales are void.
 8. **Synchronous Excel export** — exports are built inside one Worker request.
    Large date ranges may hit Worker CPU or memory limits; move them to Queues
    (as planned above) when that happens.

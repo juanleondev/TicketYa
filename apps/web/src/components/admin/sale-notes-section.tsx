@@ -31,6 +31,7 @@ import { DOCUMENT_NAMES, documentNotice, documentNumber } from "@/lib/sale-docum
 import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, Field, LoadingRows, limaToday, PageHeader, Spinner } from "./common";
 import { CASH_SUMMARY_KEY, useErpDeliverySummary, useSellers } from "./queries";
+import { SaleDocumentDialog } from "./sale-document-dialog";
 import { StoreFilter, StoresError, useStoreOptions } from "./store-filter";
 
 type DocumentFilter = NonNullable<SaleNotesQuery["document"]>;
@@ -70,8 +71,14 @@ function NoteDocument({ note: { document, requestedDocument } }: { note: SaleNot
   );
 }
 
+/** One that is not valid, or of a voided sale, is not given to anybody. */
+const canBeGiven = ({ document, status }: SaleNoteSummary) =>
+  status === "issued" && document?.number != null && (document.state === "accepted" || document.state === "pending");
+
 function DocumentPanel({ note }: { note: SaleNoteSummary }) {
   const { document } = note;
+  const [viewing, setViewing] = useState(false);
+  const hasErp = useErpDeliverySummary().data?.enabled === true;
   if (!document) return null;
   const notice = documentNotice({ ...document, void: isVoidPending(note) ? "pending" : document.void });
   return (
@@ -81,6 +88,11 @@ function DocumentPanel({ note }: { note: SaleNoteSummary }) {
           {DOCUMENT_NAMES[document.type]} <span className="font-mono">{documentNumber(document)}</span>
         </h3>
         <DocumentStateBadge state={document.state} />
+        {hasErp && canBeGiven(note) ? (
+          <Button variant="outline" size="sm" className="ml-auto" onClick={() => setViewing(true)}>
+            Ver o imprimir
+          </Button>
+        ) : null}
       </div>
       {notice ? <p className="text-muted-foreground">{notice}</p> : null}
       {document.creditNotes.map((credit) => (
@@ -89,6 +101,7 @@ function DocumentPanel({ note }: { note: SaleNoteSummary }) {
           {credit.state === "pending" ? ". SUNAT todavía no responde." : null}
         </p>
       ))}
+      {viewing ? <SaleDocumentDialog note={note} onClose={() => setViewing(false)} /> : null}
     </section>
   );
 }

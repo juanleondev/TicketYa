@@ -2,6 +2,7 @@ import type {
   CashMovementInput,
   PaymentMethod,
   PosBootstrapResponse,
+  PosDocumentsResponse,
   PosSeller,
   Product,
   SaleNoteInput,
@@ -85,6 +86,9 @@ export interface DeviceRegistration {
   activatedAt: string;
 }
 
+/** What `POST /api/v1/pos/documents` last said of a sale. */
+export type LocalNoteDocument = PosDocumentsResponse["documents"][number];
+
 /** Typed values of the `meta` key/value table. */
 export interface MetaValues {
   device: DeviceRegistration;
@@ -124,6 +128,8 @@ export class LocalDb extends Dexie {
   sellers!: EntityTable<LocalSeller, "id">;
   paymentMethods!: EntityTable<LocalPaymentMethod, "id">;
   vouchers!: EntityTable<LocalVoucher, "id">;
+  /** The last that the server said of each sale: whether it is void, and how its document is going. */
+  noteDocuments!: EntityTable<LocalNoteDocument, "saleNoteId">;
 
   constructor() {
     super("ticketya");
@@ -161,6 +167,7 @@ export class LocalDb extends Dexie {
       vouchers: "id, createdAt",
       cashMovements: "id, occurredAt, syncStatus, relatedMovementId",
     });
+    this.version(5).stores({ noteDocuments: "saleNoteId" });
   }
 }
 

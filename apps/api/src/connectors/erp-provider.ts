@@ -5,6 +5,8 @@ import {
   type PrintDocumentRequest,
   parseMessage,
   printDocumentAnswerSchema,
+  type ShareDocumentAnswer,
+  shareDocumentAnswerSchema,
 } from "@ticketya/contracts";
 import type { ProductInput } from "@ticketya/shared";
 import { type CatalogProvider, type ProviderContext, ProviderNotConfiguredError, SourceError } from "./types";
@@ -65,14 +67,25 @@ export async function lookupErpProducts(
   return message.data.products;
 }
 
-/** The boleta or factura of a sale, for its paper. Throws when the ERP does not answer in time. */
+/** The boleta or factura of a sale, for its paper. With `preview` it is not given to anybody. Throws when the ERP does not answer in time. */
 export async function printErpDocument(
   { env }: Pick<ProviderContext, "env">,
   request: PrintDocumentRequest,
-  timeoutMs: number,
+  { preview, timeoutMs }: { preview: boolean; timeoutMs: number },
 ): Promise<PrintDocumentAnswer> {
   const { erp, secret } = openErp({ env });
-  return printDocumentAnswerSchema.parse(await withTimeout(erp.printDocument(secret, request), timeoutMs));
+  const answer = preview ? erp.previewDocument(secret, request) : erp.printDocument(secret, request);
+  return printDocumentAnswerSchema.parse(await withTimeout(answer, timeoutMs));
+}
+
+/** A link to a boleta or factura for the customer. Throws when the ERP does not answer in time. */
+export async function shareErpDocument(
+  { env }: Pick<ProviderContext, "env">,
+  request: PrintDocumentRequest,
+  timeoutMs: number,
+): Promise<ShareDocumentAnswer> {
+  const { erp, secret } = openErp({ env });
+  return shareDocumentAnswerSchema.parse(await withTimeout(erp.shareDocument(secret, request), timeoutMs));
 }
 
 async function readPage(context: ProviderContext, cursor: string | null) {

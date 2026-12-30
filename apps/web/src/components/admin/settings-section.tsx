@@ -19,6 +19,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea";
 import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
 import { ErrorState, Field, LoadingRows, PageHeader, Spinner } from "./common";
+import { useSettings } from "./queries";
 
 const KIND_LABEL: Record<PaymentMethodKind, string> = {
   cash: "Efectivo",
@@ -27,13 +28,6 @@ const KIND_LABEL: Record<PaymentMethodKind, string> = {
   transfer: "Transferencia",
   other: "Otro",
 };
-
-function useSettings() {
-  return useQuery({
-    queryKey: ["admin", "settings"],
-    queryFn: () => parseResponse(adminApi.api.v1.admin.settings.$get()),
-  });
-}
 
 export function SettingsSection() {
   const settings = useSettings();

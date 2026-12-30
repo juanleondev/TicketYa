@@ -4,6 +4,7 @@ import type {
   CompanionStatus,
   PosBootstrapResponse,
   PosCashMovementsResponse,
+  PosDocumentsResponse,
   PosElsewhereResponse,
   PosLiveSearchResponse,
   PosSaleNotesResponse,
@@ -15,6 +16,7 @@ import {
   posBootstrapQuerySchema,
   posCashMovementsRequestSchema,
   posCatalogQuerySchema,
+  posDocumentsRequestSchema,
   posLiveProductsRequestSchema,
   posLiveSearchQuerySchema,
   posPrintDocumentRequestSchema,
@@ -39,7 +41,8 @@ import { getLiveSearchSettings, liveProducts, liveSearch } from "../services/liv
 import { listPaymentMethods } from "../services/payment-methods";
 import { listSynonyms } from "../services/products";
 import { saveLastSync } from "../services/registers";
-import { type PosPrintDocumentResponse, printSaleDocument } from "../services/sale-document-print";
+import { printSaleDocument, type SaleDocumentPrintResponse } from "../services/sale-document-print";
+import { registerDocuments } from "../services/sale-documents";
 import { pushSaleNotes } from "../services/sale-notes";
 import { semanticSearch } from "../services/semantic";
 import { listPosSellers } from "../services/team";
@@ -108,11 +111,20 @@ export const posRoutes = new Hono<AppEnv>()
   })
   // To the ERP and back: the paper has what only the ERP knows. Nothing else of a sale waits for it.
   .post("/sale-notes/:id/document/print", validate("json", posPrintDocumentRequestSchema), async (c) => {
-    const body: PosPrintDocumentResponse = await printSaleDocument(c.env, c.get("db"), {
+    const body: SaleDocumentPrintResponse = await printSaleDocument(c.env, c.get("db"), {
       tenantId: c.get("tenantId"),
       registerId: c.get("registerId"),
       saleNoteId: c.req.param("id"),
-      ...c.req.valid("json"),
+      userId: c.req.valid("json").sellerId,
+      onlyCheck: c.req.valid("json").onlyCheck,
+    });
+    return c.json(body);
+  })
+  .post("/documents", validate("json", posDocumentsRequestSchema), async (c) => {
+    const body: PosDocumentsResponse = await registerDocuments(c.get("db"), {
+      tenantId: c.get("tenantId"),
+      registerId: c.get("registerId"),
+      saleNoteIds: c.req.valid("json").saleNoteIds,
     });
     return c.json(body);
   })

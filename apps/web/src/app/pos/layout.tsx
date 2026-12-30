@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { PosShell } from "@/components/pos/pos-shell";
+import "@/components/pos/print-area.css";
 import "./print.css";
 
 export const metadata: Metadata = {

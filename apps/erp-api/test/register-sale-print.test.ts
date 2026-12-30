@@ -1,19 +1,19 @@
 import type { SaleIssuedV1 } from "@ticketya/contracts";
-import { printDocumentAnswerSchema } from "@ticketya/contracts";
+import { printDocumentAnswerSchema, shareDocumentAnswerSchema } from "@ticketya/contracts";
 import { schema } from "@ticketya/erp-db";
 import { and, eq } from "drizzle-orm";
 import { afterEach, expect, it, vi } from "vitest";
 import { FakeProvider } from "../src/einvoicing/fake";
 import { ErpCatalog } from "../src/entrypoints/catalog";
 import { issueRequestedDocuments } from "../src/services/register-sale-documents";
-import { printRegisterDocument } from "../src/services/register-sale-print";
+import { printRegisterDocument, shareRegisterDocument } from "../src/services/register-sale-print";
 import type { SaleMessage } from "../src/services/register-sales";
 import { requestVoid } from "../src/services/sales-voids";
 import { dispatchJob, getSignature } from "../src/services/sunat-sending";
 import { env, useDb } from "./helpers";
 import { setUpSales } from "./register-sale-data";
 
-const { auditLog, documentDelivery, salesDocument } = schema;
+const { auditLog, documentDelivery, documentLink, salesDocument } = schema;
 const db = useDb();
 afterEach(() => {
   vi.useRealTimers();
@@ -27,9 +27,13 @@ async function setUp() {
   const base = await setUpSales(db);
   const { tenantId, drill, sale, receive, saved } = base;
   const sunat = new FakeProvider();
-  const print = async (message: SaleMessage, business = tenantId, onlyCheck?: boolean) => {
+  const print = async (
+    message: SaleMessage,
+    business = tenantId,
+    { onlyCheck, preview }: { onlyCheck?: boolean; preview?: boolean } = {},
+  ) => {
     const request = { tenantId: business, saleNoteId: message.data.saleNoteId, userId: SELLER, onlyCheck };
-    const answer = await printRegisterDocument(db, request);
+    const answer = await printRegisterDocument(db, request, { preview });
     expect(printDocumentAnswerSchema.parse(answer)).toEqual(answer);
     return answer;
   };
@@ -97,14 +101,66 @@ it("gives everything the paper needs, and saves once that the customer got it", 
   expect(audited).toMatchObject([{ userId: SELLER, entityId: documentId }]);
 });
 
+it("a preview gives the same paper without counting it as given", async () => {
+  const { tenantId, print, ready, deliveries } = await setUp();
+  const { message, documentId } = await ready();
+  const seen = await print(message, tenantId, { preview: true });
+  expect(seen).toMatchObject({ status: "ready" });
+  expect(await deliveries(documentId)).toEqual([]);
+  expect(await print(message)).toEqual(seen);
+  expect(await deliveries(documentId)).toHaveLength(1);
+});
+
 it("only to know if it can be printed, it saves nothing", async () => {
   const { tenantId, print, newSale, ready, issue, deliveries } = await setUp();
   const unsigned = newSale();
   await issue(unsigned);
-  expect(await print(unsigned, tenantId, true)).toEqual({ status: "pending" });
+  expect(await print(unsigned, tenantId, { onlyCheck: true })).toEqual({ status: "pending" });
   const { message, documentId } = await ready();
-  const answer = await print(message, tenantId, true);
+  const answer = await print(message, tenantId, { onlyCheck: true });
   expect(answer).toEqual({ status: "available", type: "factura", series: "F001", number: expect.any(Number) });
+  expect(await deliveries(documentId)).toEqual([]);
+});
+
+it("shares one link, which counts as given, until it is turned off or its key changes", async () => {
+  const { tenantId, print, ready, newSale, issue, deliveries } = await setUp();
+  const share = async (message: SaleMessage, on = env) => {
+    const request = { tenantId, saleNoteId: message.data.saleNoteId, userId: SELLER };
+    const answer = await shareRegisterDocument(db, on, request);
+    expect(shareDocumentAnswerSchema.parse(answer)).toEqual(answer);
+    return answer;
+  };
+  const unsigned = newSale();
+  await issue(unsigned);
+  expect(await share(unsigned)).toEqual({ status: "pending" });
+  const { message, documentId } = await ready();
+  const [first, again] = await Promise.all([share(message), share(message)]);
+  expect(first).toEqual({ status: "ready", url: expect.stringContaining(`${env.ERP_APP_URL}/d/`) });
+  expect(again).toEqual(first);
+  expect(await deliveries(documentId)).toMatchObject([{ method: "link", deliveredBy: SELLER }]);
+  // The customer already has it, so its paper does not count again.
+  await print(message);
+  expect(await deliveries(documentId)).toHaveLength(1);
+
+  await db.update(documentLink).set({ deletedAt: new Date() }).where(eq(documentLink.documentId, documentId));
+  const second = await share(message);
+  expect(second).toMatchObject({ status: "ready" });
+  expect(second).not.toEqual(first);
+  const otherKey = { ...env, ERP_SECRETS_KEY: Buffer.alloc(32, 7).toString("base64") };
+  const third = await share(message, otherKey);
+  expect(third).toMatchObject({ status: "ready" });
+  expect(third).not.toEqual(second);
+  const links = await db.select().from(documentLink).where(eq(documentLink.documentId, documentId));
+  expect(links).toHaveLength(3);
+  expect(links.filter(({ deletedAt }) => !deletedAt)).toHaveLength(1);
+});
+
+it("does not share the document of a void sale", async () => {
+  const { tenantId, ready, setDocument, deliveries } = await setUp();
+  const { message, documentId } = await ready();
+  await setDocument(documentId, { status: "voided" });
+  const request = { tenantId, saleNoteId: message.data.saleNoteId, userId: SELLER };
+  expect(await shareRegisterDocument(db, env, request)).toMatchObject({ status: "refused" });
   expect(await deliveries(documentId)).toEqual([]);
 });
 
@@ -232,6 +288,8 @@ it("the entrypoint asks for the shared secret and a whole request", async () => 
   const request = { tenantId, saleNoteId: message.data.saleNoteId, userId: SELLER };
   await expect(erp.printDocument("wrong", request)).rejects.toThrow("Wrong ERP_SERVICE_SECRET");
   await expect(erp.printDocument("secret", { ...request, saleNoteId: "x" })).rejects.toThrow();
+  await expect(erp.previewDocument("wrong", request)).rejects.toThrow("Wrong ERP_SERVICE_SECRET");
+  expect(await erp.previewDocument("secret", request)).toMatchObject({ status: "ready" });
   expect(await erp.printDocument("secret", request)).toMatchObject({ status: "ready" });
   await Promise.all(waiting);
 });

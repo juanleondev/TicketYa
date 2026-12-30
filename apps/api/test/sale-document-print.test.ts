@@ -20,6 +20,8 @@ const document = {
 };
 
 let asked: PrintDocumentRequest[];
+let previewed: PrintDocumentRequest[];
+let shared: PrintDocumentRequest[];
 let answer: () => unknown;
 const erp = {
   async printDocument(secret: string, request: PrintDocumentRequest) {
@@ -27,9 +29,21 @@ const erp = {
     asked.push(request);
     return answer();
   },
+  async previewDocument(secret: string, request: PrintDocumentRequest) {
+    if (secret !== "erp-service-secret") throw new Error("Wrong ERP_SERVICE_SECRET");
+    previewed.push(request);
+    return answer();
+  },
+  async shareDocument(secret: string, request: PrintDocumentRequest) {
+    if (secret !== "erp-service-secret") throw new Error("Wrong ERP_SERVICE_SECRET");
+    shared.push(request);
+    return answer();
+  },
 };
 beforeEach(() => {
   asked = [];
+  previewed = [];
+  shared = [];
   // A cost sent by mistake must not go further.
   answer = () => ({ status: "ready", document: { ...document, cost: 3 } });
   Object.assign(env, { ERP_CATALOG: erp });
@@ -170,5 +184,60 @@ describe("printing the document of a sale at its register", () => {
     });
     expect(anonymous.status).toBe(401);
     expect(asked).toEqual([]);
+  });
+});
+
+describe("the document of a sale in the panel", () => {
+  const path = (id: string) => `/v1/admin/sale-notes/${id}/document/print`;
+
+  it("is shown without giving it, and given by who prints it", async () => {
+    const { client, tenantId, userId, sell } = await setup();
+    const id = await sell();
+    expect(await client.json(path(id), { method: "POST", json: { preview: true } })).toEqual({
+      status: "ready",
+      document,
+    });
+    expect(await client.json(path(id), { method: "POST", json: {} })).toMatchObject({ status: "ready" });
+    const request = { tenantId, saleNoteId: id, userId };
+    expect({ asked, previewed }).toEqual({ asked: [request], previewed: [request] });
+  });
+
+  it("is only of its own business, and refused when the sale is void", async () => {
+    const [mine, other] = [await setup(), await setup()];
+    const id = await mine.sell();
+    await other.client.json(path(id), { method: "POST", json: {} }, 404);
+    await mine.client.json(path(id), { method: "POST", json: { preview: "yes" } }, 400);
+    await mine.client.json(`/v1/admin/sale-notes/${id}/void`, { method: "POST", json: { reason: "Error de prueba" } });
+    expect(await mine.client.json(path(id), { method: "POST", json: { preview: true } })).toMatchObject({
+      status: "refused",
+    });
+    const anonymous = await exports.default.fetch(`https://app.test/api${path(id)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+      body: "{}",
+    });
+    expect(anonymous.status).toBe(401);
+    expect([...asked, ...previewed]).toEqual([]);
+  });
+
+  it("gets a link for the customer, only of its own business and of a sale that stands", async () => {
+    const [mine, other] = [await setup(), await setup()];
+    const id = await mine.sell();
+    const share = `/v1/admin/sale-notes/${id}/document/share`;
+    answer = () => ({ status: "ready", url: "https://erp.test/d/abc", token: "abc" });
+    expect(await mine.client.json(share, { method: "POST" })).toEqual({
+      status: "ready",
+      url: "https://erp.test/d/abc",
+    });
+    expect(shared).toEqual([{ tenantId: mine.tenantId, saleNoteId: id, userId: mine.userId }]);
+    answer = () => ({ status: "ready", url: "not a link" });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await mine.client.json(share, { method: "POST" })).toEqual({ status: "unavailable" });
+    log.mockRestore();
+    shared = [];
+    await other.client.json(share, { method: "POST" }, 404);
+    await mine.client.json(`/v1/admin/sale-notes/${id}/void`, { method: "POST", json: { reason: "Error de prueba" } });
+    expect(await mine.client.json(share, { method: "POST" })).toMatchObject({ status: "refused" });
+    expect(shared).toEqual([]);
   });
 });
