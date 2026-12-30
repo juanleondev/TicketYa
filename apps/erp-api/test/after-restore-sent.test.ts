@@ -26,8 +26,15 @@ const closing: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const close of closing.splice(0).reverse()) await close();
 });
-function open(url: string): Database {
+/** Its database is dropped while the last connections close, which is not a failure. */
+function poolOf(url: string): Pool {
   const pool = new Pool({ connectionString: url });
+  pool.on("error", () => {});
+  pool.on("connect", (client) => client.on("error", () => {}));
+  return pool;
+}
+function open(url: string): Database {
+  const pool = poolOf(url);
   closing.push(() => pool.end());
   return createDb(pool);
 }
@@ -62,7 +69,7 @@ const command = (url: string, ...args: string[]) =>
 async function business() {
   const database = await createTestDatabase();
   closing.push(database.drop);
-  const pool = new Pool({ connectionString: database.url });
+  const pool = poolOf(database.url);
   const db = createDb(pool);
   const [sunat, guides] = [new FakeProvider(), new FakeGuideProvider()];
   const clock = { now: Date.now() + 60_000 };
