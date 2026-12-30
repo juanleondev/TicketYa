@@ -213,8 +213,9 @@ Known limits of phase 1:
 
 - The POS "Caja de hoy" summary only counts the notes and movements recorded
   in that browser; the admin panel has the full figure per register.
-- Voids do not reach the POS: like voided sale notes, a movement voided by an
-  admin keeps counting on the device until there is a server-to-device sync.
+- Voids do not change the totals of the POS: a sale note or movement voided by
+  an admin keeps counting in "Caja de hoy" until there is a server-to-device
+  sync. With connection, the history says which sale notes are void.
   A voided loan simply drops out of the bootstrap `openLoans`.
 - Loans of other registers refresh with the bootstrap; an offline register
   sees the open loans it had cached plus its own.

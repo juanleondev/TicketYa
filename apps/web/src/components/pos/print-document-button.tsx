@@ -12,7 +12,14 @@ import { useIsPrinting, usePrintDocument } from "./print-provider";
 import { isTyping, type SaleWithDocument, useSaleDocuments } from "./sale-documents";
 
 /** Prints the boleta or factura of a sale of the history. It comes from the ERP, so it needs connection. */
-export function PrintDocumentButton({ note }: { note: SaleWithDocument }) {
+export function PrintDocumentButton({
+  note,
+  type: name,
+}: {
+  note: SaleWithDocument;
+  /** What the ERP issued, which can be other than what was asked for. */
+  type: SaleWithDocument["requestedDocument"];
+}) {
   const device = useDeviceRegistration();
   const { seller } = usePosSession();
   const printDocument = usePrintDocument();
@@ -29,7 +36,6 @@ export function PrintDocumentButton({ note }: { note: SaleWithDocument }) {
       here.current = false;
     };
   }, []);
-  const name = note.requestedDocument;
 
   const open = (document: PrintableDocument) =>
     printDocument(document, note, () => {

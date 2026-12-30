@@ -62,7 +62,11 @@ test("the history shows how each boleta is going, and prints only those that can
     await nav.getByRole("link", { name: "Historial" }).click();
   };
   await come();
-  const note = (number: number) => page.getByRole("listitem").filter({ hasText: `NV01-0000000${number}` });
+  const note = (number: number) =>
+    page
+      .getByRole("main")
+      .getByRole("listitem")
+      .filter({ hasText: `NV01-0000000${number}` });
   const printButton = (number: number) => note(number).getByRole("button", { name: "Imprimir boleta" });
   await expect(note(3)).toContainText("Sincronizada");
   await expect(note(1)).toContainText("Boleta pedida");
@@ -92,6 +96,26 @@ test("the history shows how each boleta is going, and prints only those that can
   await come();
   await expect(note(3)).toContainText("B001-00000014");
   await expect(note(3)).not.toContainText("sigue vigente");
+
+  await expect(note(3).getByRole("button", { name: "Reimprimir nota" })).toHaveCount(0);
+
+  // The server fails with another list: what was known stays, and it asks again by itself.
+  await page.route("**/api/v1/pos/documents", (route) => route.fulfill({ status: 503, json: {} }));
+  await nav.getByRole("link", { name: "Vender" }).click();
+  await addFreeItem(page, "Paint brush", "5.00");
+  const last = await openPayment(page);
+  await last.getByRole("button", { name: "Emitir nota de venta" }).click();
+  await expect(last).toBeHidden();
+  await nav.getByRole("link", { name: "Historial" }).click();
+  await expect(note(4)).toContainText("Sincronizada");
+  await expect(note(1)).toContainText("Aceptada");
+  await expect(note(3)).toContainText("Nota anulada");
+  await page.waitForTimeout(8000);
+  await expect(note(3)).toContainText("Nota anulada");
+  await sql(page, `UPDATE sale_note SET status = 'voided' WHERE tenant_id = '${tenantId}' AND number = 4`);
+  await page.unroute("**/api/v1/pos/documents");
+  // One without a boleta too.
+  await expect(note(4)).toContainText("Nota anulada", { timeout: 40_000 });
 
   // Without connection it keeps what it knew, and the note can be printed.
   await context.setOffline(true);

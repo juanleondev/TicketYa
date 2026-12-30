@@ -129,7 +129,7 @@ export function HistoryList() {
       ) : (
         <ul className="grid gap-2">
           {visible.map((note) => (
-            <HistoryRow key={note.id} note={note} document={documents?.get(note.id)} onReprint={() => print(note)} />
+            <HistoryRow key={note.id} note={note} document={documents.get(note.id)} onReprint={() => print(note)} />
           ))}
         </ul>
       )}
@@ -224,11 +224,19 @@ function HistoryRow({
           record={note}
           summary={`${formatSaleNoteNumber(note.series, note.number)} · ${formatPEN(total)} · ${formatLimaDateTime(note.issuedAt)}`}
         />
-        {requestedDocument && canPrint(entry) && <PrintDocumentButton note={{ ...note, requestedDocument }} />}
-        <Button variant="outline" className="h-11 px-4" onClick={onReprint}>
-          <Printer aria-hidden />
-          {requestedDocument ? "Reimprimir nota" : "Reimprimir"}
-        </Button>
+        {requestedDocument && canPrint(entry) && (
+          <PrintDocumentButton
+            note={{ ...note, requestedDocument }}
+            type={entry?.document?.type ?? requestedDocument}
+          />
+        )}
+        {/* A copy of a void sale would look like a good one. */}
+        {!entry?.voided && (
+          <Button variant="outline" className="h-11 px-4" onClick={onReprint}>
+            <Printer aria-hidden />
+            {requestedDocument ? "Reimprimir nota" : "Reimprimir"}
+          </Button>
+        )}
       </div>
     </li>
   );
