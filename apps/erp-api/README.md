@@ -50,7 +50,7 @@ answer is 409 and nothing is read or saved.
 | DELETE | `/api/v1/company/logo`          | owner      | Soft delete.                                                                                                   |
 | GET    | `/api/v1/branches`              | all        | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                            |
 | POST   | `/api/v1/branches`              | owner      | Also creates its default warehouse and series.                                                                 |
-| PATCH  | `/api/v1/branches/:id`          | owner      | Partial. `storeId` links the TicketYa store. `active: false` answers 409 for the last active one.              |
+| PATCH  | `/api/v1/branches/:id`          | owner      | Partial. `storeId` links a TicketYa store, only one branch each. `active: false`: 409 for the last active one. |
 | GET    | `/api/v1/warehouses`            | all        | Filter `branchId`; `includeInactive` as above.                                                                 |
 | POST   | `/api/v1/warehouses`            | owner      | The branch never changes afterwards.                                                                           |
 | PATCH  | `/api/v1/warehouses/:id`        | owner      | `isDefault: true` replaces the default of the branch, which cannot be deactivated.                             |
@@ -82,6 +82,7 @@ answer is 409 and nothing is read or saved.
 | DELETE | `/api/v1/products/:id`          | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                         |
 | GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.           |
 | POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                            |
+| GET    | `/api/v1/stores`                | owner      | TicketYa stores of the business, `active: false` ones too, to link each one to a branch.                       |
 | GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.     |
 | PUT    | `/api/v1/users/:userId/roles`   | owner      | Replaces roles and, if sent, `branches` (ids or `"all"`). No roles: no access. 404 before the company exists.  |
 

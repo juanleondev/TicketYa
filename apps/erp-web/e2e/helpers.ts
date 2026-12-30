@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { test as base, expect, type Page } from "@playwright/test";
+import { test as base, expect, type FullConfig, type Page } from "@playwright/test";
 import { DEV_SESSION_HEADER, type Role } from "@ticketya/erp-api/session";
 import { DEV_SESSION_COOKIE, encodeDevSession } from "../src/lib/dev-session";
 
@@ -17,6 +17,29 @@ export interface Tenant {
   write: <T>(method: "POST" | "PATCH" | "DELETE", path: string, data?: unknown) => Promise<T>;
   /** What the real API answers to the owner. */
   read: (path: string) => Promise<unknown>;
+}
+
+/** `database_id` of the local D1 in apps/api/wrangler.jsonc. */
+const TICKETYA_DB = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * The business and its stores in TicketYa: a development session does not make them. Written through
+ * the local explorer of its `wrangler dev`, since another process on the file makes it fail.
+ */
+export async function addTicketyaStores(config: FullConfig, tenant: Tenant, names: string[]): Promise<string[]> {
+  const stores = names.map((name) => ({ id: randomUUID(), name }));
+  const values = stores.map(({ id, name }) => `('${id}', '${tenant.id}', '${name}', 0, 0)`).join(", ");
+  const sql = `INSERT INTO organization (id, name, slug, created_at) VALUES ('${tenant.id}', 'Prueba', '${tenant.id}', 0);
+    INSERT INTO store (id, tenant_id, name, created_at, updated_at) VALUES ${values}`;
+  const url = `${config.metadata.ticketyaUrl}/cdn-cgi/local/explorer/api/d1/database/${TICKETYA_DB}/raw`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sql }),
+  });
+  const text = await response.text();
+  if (!response.ok || JSON.parse(text).success !== true) throw new Error(`${response.status}: ${text}`);
+  return stores.map(({ id }) => id);
 }
 
 /** `tenant`: a business nobody else uses, since rows cannot be deleted. Signed in as its owner. */

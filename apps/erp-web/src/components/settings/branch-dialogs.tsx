@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { BranchResponse } from "@ticketya/erp-api/schemas/branches";
 import {
   type DocumentType,
@@ -50,8 +50,62 @@ function useSave(run: (data: FormData) => Promise<unknown>, onClose: () => void)
   return { onSubmit: (data: FormData) => mutate(data), pending: isPending, error, onClose };
 }
 
+/** The TicketYa stores, only for owners. The screen works without them. */
+export function useStores(enabled: boolean) {
+  const { api } = useWorkspace();
+  return useQuery({
+    enabled,
+    queryKey: ["stores"],
+    queryFn: async () => (await parseResponse(api.stores.$get())).stores,
+  });
+}
+
+/** Its value is not sent while the stores are unknown, so the link stays as it is. */
+function StoreField({ branch, branches, saving }: { branch?: Branch; branches: Branch[]; saving: boolean }) {
+  const { data: stores, isError } = useStores(true);
+  const linked = branch?.storeId ?? "";
+  return (
+    <Field
+      label="Tienda de TicketYa"
+      htmlFor="storeId"
+      hint={
+        stores
+          ? "Las ventas de sus cajas entran a esta sucursal."
+          : isError
+            ? "No pudimos leer tus tiendas de TicketYa. Puedes guardar lo demás y enlazarla después."
+            : "Buscando tus tiendas…"
+      }
+    >
+      {stores ? (
+        <NativeSelect id="storeId" name="storeId" className="w-full" defaultValue={linked} disabled={saving}>
+          <option value="">Sin enlazar</option>
+          {linked && !stores.some(({ id }) => id === linked) ? <option value={linked}>Tienda enlazada</option> : null}
+          {stores.map(({ id, name, active }) => {
+            const other = branches.find((row) => row.storeId === id && row.id !== branch?.id);
+            return (
+              <option key={id} value={id} disabled={other !== undefined}>
+                {[name, active ? "" : " (desactivada)", other ? ` · enlazada a ${other.name}` : ""].join("")}
+              </option>
+            );
+          })}
+        </NativeSelect>
+      ) : (
+        <NativeSelect id="storeId" className="w-full" disabled />
+      )}
+    </Field>
+  );
+}
+
 /** Without `branch`, a new one. */
-export function BranchDialog({ branch, onClose }: { branch?: Branch; onClose: () => void }) {
+export function BranchDialog({
+  branch,
+  branches,
+  onClose,
+}: {
+  branch?: Branch;
+  branches: Branch[];
+  onClose: () => void;
+}) {
   const { api } = useWorkspace();
   const save = useSave(async (data) => {
     const values = {
@@ -60,6 +114,7 @@ export function BranchDialog({ branch, onClose }: { branch?: Branch; onClose: ()
       address: optionalText(data, "address"),
       ubigeo: optionalText(data, "ubigeo"),
       phone: optionalText(data, "phone"),
+      ...(data.has("storeId") ? { storeId: optionalText(data, "storeId") } : {}),
     };
     if (!branch) return parseResponse(api.branches.$post({ json: values }));
     const json = changesFrom(branch, values);
@@ -88,6 +143,7 @@ export function BranchDialog({ branch, onClose }: { branch?: Branch; onClose: ()
         <UbigeoField defaultValue={branch?.ubigeo} />
         <TextField name="phone" label="Teléfono" type="tel" defaultValue={branch?.phone ?? ""} maxLength={50} />
       </div>
+      <StoreField branch={branch} branches={branches} saving={save.pending} />
     </FormDialog>
   );
 }

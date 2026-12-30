@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { COMPANY, expect, type Tenant, test } from "./helpers";
+import { addTicketyaStores, COMPANY, expect, type Tenant, test } from "./helpers";
 
 const PATH = "/settings/branches";
 const FIRST = "Sucursal principal";
@@ -54,6 +54,60 @@ test("adds a branch with its own series, edits it, and the header offers it", as
   await dialog.getByRole("button", { name: "Guardar cambios" }).click();
   await expect(section(page, "Tienda Surco")).toContainText("Establecimiento 0001 · Tel. 01 555 0100");
   await page.getByRole("banner").getByLabel("Sucursal").selectOption("Tienda Surco");
+});
+
+test("links a branch to its TicketYa store, and to no other branch's", async ({ page, tenant }, info) => {
+  const [center] = await addTicketyaStores(info.config, tenant, ["Centro", "Mercado"]);
+  await openWithCompany(page, tenant);
+  await tenant.write("POST", "/api/v1/branches", { name: "Norte", establishmentCode: "0001" });
+  await page.reload();
+  const dialog = page.getByRole("dialog");
+  const store = dialog.getByLabel("Tienda de TicketYa");
+  const edit = (name: string) => section(page, name).getByRole("button", { name: "Editar", exact: true }).click();
+  const save = async () => {
+    await dialog.getByRole("button", { name: "Guardar cambios" }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+
+  await edit(FIRST);
+  await expect(store.locator("option:checked")).toHaveText("Sin enlazar");
+  await store.selectOption("Centro");
+  await save();
+  await expect(section(page, FIRST)).toContainText("Tienda de TicketYa: Centro");
+
+  await edit("Norte");
+  await expect(store.locator(`option[value="${center}"]`)).toBeDisabled();
+  await expect(store.locator(`option[value="${center}"]`)).toHaveText(`Centro · enlazada a ${FIRST}`);
+  await store.selectOption("Mercado");
+  await save();
+  await expect(section(page, "Norte")).toContainText("Tienda de TicketYa: Mercado");
+
+  // Unlinked, it is free for another.
+  await edit(FIRST);
+  await expect(store).toHaveValue(center ?? "");
+  await store.selectOption("Sin enlazar");
+  await save();
+  await expect(section(page, FIRST)).not.toContainText("Tienda de TicketYa");
+});
+
+test("a branch can be edited while TicketYa does not answer, and keeps its store", async ({ page, tenant }, info) => {
+  const [center] = await addTicketyaStores(info.config, tenant, ["Centro"]);
+  await openWithCompany(page, tenant);
+  const { branches } = (await tenant.read("/api/v1/branches")) as { branches: { id: string }[] };
+  const path = `/api/v1/branches/${branches[0]?.id}`;
+  await tenant.write("PATCH", path, { storeId: center });
+  const error = "No pudimos leer tus tiendas de TicketYa. Inténtalo de nuevo en unos minutos.";
+  await page.route("**/api/v1/stores", (route) => route.fulfill({ status: 503, json: { error } }));
+  await page.reload();
+
+  const dialog = page.getByRole("dialog");
+  await section(page, FIRST).getByRole("button", { name: "Editar", exact: true }).click();
+  await expect(dialog).toContainText("No pudimos leer tus tiendas de TicketYa.");
+  await expect(dialog.getByLabel("Tienda de TicketYa")).toBeDisabled();
+  await dialog.getByLabel("Teléfono").fill("01 555 0100");
+  await dialog.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(section(page, FIRST)).toContainText("Tel. 01 555 0100");
+  expect(await tenant.read(path)).toMatchObject({ branch: { phone: "01 555 0100", storeId: center } });
 });
 
 test("closes a branch and opens it again, but never the last one", async ({ page, tenant }) => {

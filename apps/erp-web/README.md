@@ -49,7 +49,7 @@ complete example. The endpoint takes `pageQuerySchema` plus `q`, the names of yo
 
 ```sh
 pnpm --filter @ticketya/erp-web test        # logic, in Node
-pnpm --filter @ticketya/erp-web test:e2e    # screens on desktop and tablet, with the real API
+pnpm --filter @ticketya/erp-web test:e2e    # screens on desktop and tablet, with the real APIs
 ```
 
 The e2e suite needs the local Postgres and ports 3001 and 8788 free. It creates its own database and

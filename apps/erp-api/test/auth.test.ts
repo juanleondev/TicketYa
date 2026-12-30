@@ -88,3 +88,24 @@ it("a session of one tenant has no role in another", async () => {
   expect(await (await me(a.tenantId)).json()).toMatchObject({ roles: ["sales"] });
   expect((await me(b.tenantId)).status).toBe(403);
 });
+
+describe("when TicketYa cannot give the stores", () => {
+  const broken = ticketya({
+    getIdentity: async () => ({ tenantId: `t-${crypto.randomUUID()}`, user: { id: "u", name: "Ana" }, isOwner: true }),
+    listStores: async () => {
+      throw new Error("not deployed yet");
+    },
+  });
+  const headers = { Cookie: "__Host-ticketya_erp=token", Origin: "https://erp.test" };
+  const message = { error: "No pudimos leer tus tiendas de TicketYa. Inténtalo de nuevo en unos minutos." };
+
+  it("says so, and links nothing", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const stores = await request("/api/v1/stores", { headers }, broken);
+    expect([stores.status, await stores.json()]).toEqual([503, message]);
+    const body = JSON.stringify({ name: "Norte", establishmentCode: "0001", storeId: "s" });
+    const json = { ...headers, "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() };
+    const created = await request("/api/v1/branches", { method: "POST", headers: json, body }, broken);
+    expect([created.status, await created.json()]).toEqual([503, message]);
+  });
+});

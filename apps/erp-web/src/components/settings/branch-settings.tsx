@@ -20,6 +20,7 @@ import {
   NewSeriesDialog,
   type Series,
   SeriesNumberDialog,
+  useStores,
   type Warehouse,
   WarehouseDialog,
 } from "./branch-dialogs";
@@ -52,6 +53,7 @@ export function BranchSettings() {
     queryKey: ["document-series", "all"],
     queryFn: async () => (await parseResponse(api["document-series"].$get(ALL))).series,
   });
+  const stores = useStores(enabled && canEdit);
   // Also when there is an older list: it may lack what was just saved.
   const failed = [branches, warehouses, series].filter((query) => query.isError);
 
@@ -66,7 +68,10 @@ export function BranchSettings() {
         description="Cada sucursal tiene sus almacenes y sus propias series de comprobantes."
         actions={
           canEdit && company ? (
-            <Button size="lg" onClick={() => open((onClose) => <BranchDialog onClose={onClose} />)}>
+            <Button
+              size="lg"
+              onClick={() => open((onClose) => <BranchDialog branches={branches.data ?? []} onClose={onClose} />)}
+            >
               Agregar sucursal
             </Button>
           ) : null
@@ -91,6 +96,8 @@ export function BranchSettings() {
             <BranchSection
               key={branch.id}
               branch={branch}
+              branches={branches.data}
+              store={stores.data?.find(({ id }) => id === branch.storeId)?.name}
               warehouses={warehouses.data.filter(({ branchId }) => branchId === branch.id)}
               series={series.data.filter(({ branchId }) => branchId === branch.id)}
               canEdit={canEdit}
@@ -112,12 +119,17 @@ export function BranchSettings() {
 
 function BranchSection({
   branch,
+  branches,
+  store,
   warehouses,
   series,
   canEdit,
   open,
 }: {
   branch: Branch;
+  branches: Branch[];
+  /** Name of its TicketYa store, when it is known. */
+  store: string | undefined;
   warehouses: Warehouse[];
   series: Series[];
   canEdit: boolean;
@@ -144,6 +156,7 @@ function BranchSection({
         branch.address,
         branch.ubigeo && `Ubigeo ${branch.ubigeo}`,
         branch.phone && `Tel. ${branch.phone}`,
+        store && `Tienda de TicketYa: ${store}`,
       ]
         .filter(Boolean)
         .join(" · ")}
@@ -153,7 +166,7 @@ function BranchSection({
             <Button
               variant="outline"
               size="lg"
-              onClick={() => open((onClose) => <BranchDialog branch={branch} onClose={onClose} />)}
+              onClick={() => open((onClose) => <BranchDialog branch={branch} branches={branches} onClose={onClose} />)}
             >
               Editar
             </Button>

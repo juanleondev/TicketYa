@@ -21,6 +21,7 @@ export const env: Bindings = {
     getIdentity: async () => null,
     signOut: async () => {},
     listMembers: async () => [],
+    listStores: async () => [],
   },
 };
 
