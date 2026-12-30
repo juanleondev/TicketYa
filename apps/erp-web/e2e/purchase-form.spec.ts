@@ -401,3 +401,115 @@ test("opens after the settings looked for a rate that does not exist", async ({ 
   await expect(page.getByText(/tipo de cambio/).first()).toBeVisible();
   await expect(field(page, "Tipo de cambio")).toBeVisible();
 });
+
+test("a draft whose answer was lost is registered once", async ({ page, tenant }) => {
+  const { buy } = await openBuyer(tenant);
+  const draft = await buy({ draft: true, series: "F001", number: "61" });
+  await page.goto(`/purchases/${draft.id}/edit`);
+  await expect(line(page, /Clavo/)).toBeVisible();
+  await page.route(`**/api/v1/purchases/${draft.id}`, async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Registrar compra" }).click();
+  await expect(page.getByText("No hay conexión con el servidor. Revisa tu internet.")).toBeVisible();
+  await page.unroute(`**/api/v1/purchases/${draft.id}`);
+  await page.getByRole("button", { name: "Registrar compra" }).click();
+  await expect(heading(page, "Factura F001-61")).toBeVisible();
+  expect(await saved(tenant, page)).toMatchObject({ status: "registered" });
+});
+
+test("a draft of a closed warehouse asks for another one", async ({ page, tenant }) => {
+  const { buy, center } = await openBuyer(tenant);
+  const data = { branchId: center.id, name: "Depósito 2" };
+  const { warehouse } = await tenant.write<{ warehouse: { id: string } }>("POST", "/api/v1/warehouses", data);
+  const draft = await buy({ draft: true, warehouseId: warehouse.id });
+  await tenant.write("PATCH", `/api/v1/warehouses/${warehouse.id}`, { active: false });
+  await page.goto(`/purchases/${draft.id}/edit`);
+  await expect(page.getByText("El de este borrador está cerrado: elige otro.")).toBeVisible();
+  await page.getByRole("button", { name: "Registrar compra" }).click();
+  await expect(page.getByText("Elige el almacén.")).toBeVisible();
+  await expect(field(page, "Almacén")).toBeFocused();
+  await field(page, "Almacén").selectOption({ label: "Almacén principal" });
+  await page.getByRole("button", { name: "Registrar compra" }).click();
+  await expect(page.getByText("Ingreso al almacén")).toBeVisible();
+  expect(await saved(tenant, page)).toMatchObject({ status: "registered", warehouseId: center.warehouseId });
+});
+
+test("asks whether a count already had the goods", async ({ page, tenant }) => {
+  const { nail, center } = await openBuyer(tenant);
+  const stock = async () => {
+    const { warehouses } = await tenant.read<{ warehouses: { warehouseId: string; quantity: string }[] }>(
+      `/api/v1/stock/${nail}`,
+    );
+    return Number(warehouses.find(({ warehouseId }) => warehouseId === center.warehouseId)?.quantity ?? 0);
+  };
+  const { count: started } = await tenant.write<{ count: { id: string } }>("POST", "/api/v1/stock-counts", {
+    warehouseId: center.warehouseId,
+  });
+  await tenant.write("PUT", `/api/v1/stock-counts/${started.id}/lines`, {
+    lines: [{ productId: nail, quantity: "10" }],
+  });
+  await tenant.write("POST", `/api/v1/stock-counts/${started.id}/apply`);
+  const dialog = page.getByRole("dialog", { name: "¿El conteo ya incluía estos productos?" });
+  const fill = async (number: string) => {
+    await openForm(page);
+    await pick(page, "importadora", /Importadora/);
+    await field(page, "Serie").fill("F001");
+    await field(page, "Número").fill(number);
+    await field(page, "Fecha de emisión").fill(display(dayAgo(0)));
+    await search(page).click();
+    await pick(page, "clavo", /Clavo/);
+    await enter(page, "10", "2");
+    await page.getByRole("button", { name: "Registrar compra" }).click();
+    await expect(dialog.getByText(/se contó en el conteo 1/)).toBeVisible();
+  };
+  await fill("1");
+  await dialog.getByLabel(/Clavo/).check();
+  await dialog.getByRole("button", { name: "Registrar" }).click();
+  await expect(heading(page, "Factura F001-1")).toBeVisible();
+  expect(await stock()).toBe(10);
+  // Those that came after it do add up.
+  await fill("2");
+  await dialog.getByRole("button", { name: "Registrar" }).click();
+  await expect(heading(page, "Factura F001-2")).toBeVisible();
+  expect(await stock()).toBe(20);
+});
+
+test("a result that comes late does not take the keyboard from another field", async ({ page, tenant }) => {
+  await openBuyer(tenant);
+  await openForm(page);
+  await page.route("**/api/v1/products?*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await search(page).click();
+  await page.keyboard.type("clavo");
+  const answered = page.waitForResponse(/\/products\?q=clavo/);
+  await page.keyboard.press("Enter");
+  await field(page, "Descuento sin IGV").focus();
+  await answered;
+  await page.keyboard.type("1234");
+  await expect(field(page, "Descuento sin IGV")).toHaveValue("1234");
+  await expect(line(page, /Clavo/)).toHaveCount(0);
+});
+
+test("a draft is registered before its warehouses load", async ({ page, tenant }) => {
+  const { buy } = await openBuyer(tenant);
+  const draft = await buy({ draft: true });
+  let load = () => {};
+  const held = new Promise<void>((resolve) => {
+    load = resolve;
+  });
+  await page.route(/\/api\/v1\/warehouses(\?|$)/, async (route) => {
+    await held;
+    await route.continue().catch(() => {});
+  });
+  await page.goto(`/purchases/${draft.id}/edit`);
+  await expect(line(page, /Clavo/)).toBeVisible();
+  await expect(field(page, "Almacén").locator("option", { hasText: "principal" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Registrar compra" }).click();
+  await expect(page.getByText("Ingreso al almacén")).toBeVisible();
+  load();
+  expect(await saved(tenant, page)).toMatchObject({ status: "registered" });
+});

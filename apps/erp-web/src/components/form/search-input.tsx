@@ -132,6 +132,8 @@ export function SearchInput<Item>({
         autoComplete="off"
         maxLength={100}
         render={<Input className="h-11 lg:h-9" />}
+        // Its results may come when they are already typing somewhere else.
+        onBlur={() => setEntered(null)}
         onKeyDown={(event) => {
           const chosen = current && open ? highlighted.current : undefined;
           if (event.key === "Enter" && chosen && isExact?.(chosen, wanted)) {

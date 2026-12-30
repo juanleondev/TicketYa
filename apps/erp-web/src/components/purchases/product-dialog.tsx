@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Product } from "@ticketya/erp-api/schemas/products";
 import { useState } from "react";
 import { ErrorState } from "@/components/common";
@@ -24,6 +24,7 @@ export function ProductDialog({
 }) {
   const { api } = useWorkspace();
   const units = useUnits();
+  const client = useQueryClient();
   const cache = useProductCache();
   // The same for every attempt. With a new one after a lost answer, correcting the name would register a second one.
   const [key] = useState(() => crypto.randomUUID());
@@ -47,7 +48,11 @@ export function ProductDialog({
     },
     onSuccess: (product) => cache.saved(product),
     // It may have been saved, with only the answer lost.
-    onError: () => cache.reload(),
+    onError: () => {
+      cache.reload();
+      // The search behind says that there is none.
+      client.invalidateQueries({ queryKey: ["search"] });
+    },
   });
   return (
     <FormDialog

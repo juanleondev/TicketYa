@@ -15,6 +15,7 @@ export interface Choice {
 
 interface ChoiceInputProps<Item extends Choice>
   extends Omit<ComponentProps<"input">, "value" | "onChange" | "onBlur" | "defaultValue" | "children"> {
+  /** The same object while it is the same choice: another one takes away what is being typed. */
   value: Item | null;
   onChange: (item: Item | null) => void;
   /** Identifies what is searched in the cache. */
@@ -61,9 +62,9 @@ export function ChoiceInput<Item extends Choice>({
   const input = useRef<HTMLInputElement>(null);
   const highlighted = useRef<Item | undefined>(undefined);
   // Someone else chose another one, such as the one that was just registered.
-  const [last, setLast] = useState(value?.id);
-  if (value?.id !== last) {
-    setLast(value?.id);
+  const [last, setLast] = useState(value);
+  if (value !== last) {
+    setLast(value);
     setTyped(null);
   }
 
@@ -156,6 +157,7 @@ export function ChoiceInput<Item extends Choice>({
               if (ready && open && onCreate) return create();
               setOpen(true);
               if (ready) setLeft(true);
+              if (wanted === text && results.isError) void results.refetch();
             }
             if (event.key !== "Escape") return;
             // Base UI would delete the value. First back to it, then the key is for the dialog.

@@ -15,6 +15,7 @@ import { Field, FormError, SaveButton, Section } from "@/components/form/fields"
 import { moveWithKeys } from "@/components/form/form-keys";
 import { useLeaveGuard } from "@/components/form/leave-guard";
 import { SearchInput } from "@/components/form/search-input";
+import { asksAboutCounts, CountedDialog } from "@/components/inventory/counted-dialog";
 import { placesQuery } from "@/components/inventory/places";
 import { PartyDialog } from "@/components/parties/party-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
@@ -27,6 +28,7 @@ import { apiErrorMessage, apiErrorStatus, InputError, parseResponse } from "@/li
 import { formatDate, isIsoDate } from "@/lib/dates";
 import { CURRENCIES } from "@/lib/parties";
 import {
+  changeCurrency,
   checkPurchase,
   costChange,
   EMPTY_PURCHASE,
@@ -40,6 +42,7 @@ import {
   valuesOfDraft,
 } from "@/lib/purchase-form";
 import { DOCUMENT_TYPES, formatPurchase, IGV_LABELS, isDocumentText } from "@/lib/purchases";
+import { useSaveKey } from "@/lib/save-key";
 import { ProductDialog } from "./product-dialog";
 import { canBuy, canBuyIn } from "./purchase-list";
 import { type Supplier, SupplierInput } from "./supplier-input";
@@ -122,6 +125,8 @@ export function EditPurchase({ id }: { id: string }) {
   }
 }
 
+type Request = NonNullable<ReturnType<typeof checkPurchase>["request"]>;
+
 const WRONG = "[aria-invalid=true], input:invalid";
 const CONTROL = "h-11 lg:h-9";
 const DATE = "w-full [&_input]:h-11 lg:[&_input]:h-9";
@@ -139,7 +144,8 @@ function PurchaseForm({
   const form = useRef<HTMLFormElement>(null);
   // As it was opened: with a newer `updatedAt`, saving would undo what someone else changed meanwhile.
   const [draft] = useState(latest);
-  // The same for every attempt. With a new one after a lost answer, a draft without a number would be saved twice.
+  const keyOf = useSaveKey();
+  // The same for every attempt of a new one. With another after a lost answer, a draft without a number would be saved twice.
   const [key] = useState(() => crypto.randomUUID());
   const [initial] = useState(() => (draft ? valuesOfDraft(draft, products) : EMPTY_PURCHASE));
   const [values, setValues] = useState(initial);
@@ -148,7 +154,13 @@ function PurchaseForm({
   const [choseCurrency, setChoseCurrency] = useState(draft !== undefined);
   const [dialog, setDialog] = useState<{ kind: "supplier" | "product"; text: string } | null>(null);
   // Nothing is marked as wrong before the first attempt. Each one looks for what is.
-  const [attempt, setAttempt] = useState<{ draft: boolean; pendingText: boolean } | null>(null);
+  const [attempt, setAttempt] = useState<{
+    draft: boolean;
+    /** How many lines there were, with a product typed and not chosen. */
+    pendingAt: number | null;
+  } | null>(null);
+  /** The counts of stock that the API asked about, with what was sent. */
+  const [asking, setAsking] = useState<{ request: Request; question: string } | null>(null);
 
   // A draft stays in its branch, whatever one is chosen above.
   const branchId = draft?.branchId ?? branch?.id;
@@ -158,7 +170,10 @@ function PurchaseForm({
   const warehouses = (places.data?.warehouses ?? []).filter((one) => one.branchId === branchId && one.active);
   const [chosenWarehouse, setChosenWarehouse] = useState(draft?.warehouseId);
   const warehouse =
-    warehouses.find(({ id }) => id === chosenWarehouse) ?? warehouses.find((one) => one.isDefault) ?? warehouses[0];
+    warehouses.find(({ id }) => id === chosenWarehouse) ??
+    // The one of a draft may be closed. Another one is their choice, not ours.
+    (draft ? undefined : (warehouses.find((one) => one.isDefault) ?? warehouses[0]));
+  const closed = draft !== undefined && places.data !== undefined && !warehouse;
 
   const today = toLimaDateString(new Date());
   const day = isIsoDate(values.issueDate) ? values.issueDate : today;
@@ -185,19 +200,21 @@ function PurchaseForm({
     checkPurchase(values, {
       draft: asDraft,
       supplierId: supplier?.id ?? null,
-      warehouseId: warehouse?.id ?? "",
+      // Before they load, the one of the draft: the API checks it.
+      warehouseId: warehouse?.id ?? (places.data ? "" : (chosenWarehouse ?? "")),
       today,
       igvRate,
     });
   const errors: PurchaseErrors = attempt ? check(attempt.draft).errors : {};
-  if (attempt?.pendingText) errors.lines = "Elige un producto de la lista, o borra lo que escribiste.";
+  if (attempt?.pendingAt === values.lines.length)
+    errors.lines = "Elige un producto de la lista, o borra lo que escribiste.";
   const repeated = useRepeated({ values, supplierId: supplier?.id, ownId: draft?.id });
 
   const save = useMutation({
-    mutationFn: async (json: NonNullable<ReturnType<typeof check>["request"]>) => {
+    mutationFn: async (json: Request) => {
       if (draft) {
         const body = { ...json, updatedAt: draft.updatedAt };
-        return parseResponse(api.purchases[":id"].$put({ param: { id: draft.id }, json: body }));
+        return parseResponse(api.purchases[":id"].$put({ param: { id: draft.id }, json: body }, keyOf(body)));
       }
       try {
         return await parseResponse(api.purchases.$post({ json }, { headers: { "Idempotency-Key": key } }));
@@ -228,8 +245,8 @@ function PurchaseForm({
   function chooseSupplier(next: Supplier | null) {
     setSupplier(next);
     // The one it invoices in, while nothing says another.
-    const follows = next?.supplierCurrency && !choseCurrency && values.lines.length === 0;
-    set(follows ? { currency: next.supplierCurrency } : {});
+    const follows = next?.supplierCurrency !== undefined && !choseCurrency && values.lines.length === 0;
+    set(follows ? changeCurrency(values, next.supplierCurrency as PurchaseValues["currency"]) : {});
   }
 
   const search = useRef<HTMLInputElement>(null);
@@ -239,6 +256,8 @@ function PurchaseForm({
     set({ lines: [...values.lines, line] });
     setAdded({ key: line.key, registered });
   }
+  const askForSupplier = () =>
+    setDialog({ kind: "supplier", text: form.current?.querySelector<HTMLInputElement>("#supplierId")?.value ?? "" });
   const askForProduct = () => setDialog({ kind: "product", text: search.current?.value.trim() ?? "" });
   // From the product to its quantity.
   useEffect(() => {
@@ -256,15 +275,24 @@ function PurchaseForm({
     if (saving || blocked) return;
     // A product that was typed and not chosen would be left out.
     const pendingText = Boolean(search.current?.value.trim());
-    setAttempt({ draft: asDraft, pendingText });
+    setAttempt({ draft: asDraft, pendingAt: pendingText ? values.lines.length : null });
+    save.reset();
     const { request } = check(asDraft);
     if (pendingText) return;
     // Nor is a supplier that was typed and not chosen in the values.
     if (!request || form.current?.querySelector("input:invalid")) return;
+    send(request);
+  }
+  function send(request: Request) {
     save.mutate(request, {
       onSuccess: ({ purchase }) => {
         client.setQueryData(["purchase", purchase.id], purchase);
         router.replace(`/purchases/${purchase.id}`);
+      },
+      onError: (error) => {
+        if (asksAboutCounts(error)) return setAsking({ request, question: apiErrorMessage(error) });
+        // Without an answer the question stays open: sending the same again never registers it twice.
+        if ((apiErrorStatus(error) ?? 500) < 500) setAsking(null);
       },
     });
   }
@@ -299,6 +327,8 @@ function PurchaseForm({
         ref={form}
         noValidate
         onKeyDown={moveWithKeys}
+        // Also what is typed in a search and not chosen yet.
+        onChange={() => setChanged(true)}
         onSubmit={(event: FormEvent) => {
           event.preventDefault();
           submit(false);
@@ -321,7 +351,7 @@ function PurchaseForm({
                         onCreate={(text) => setDialog({ kind: "supplier", text })}
                       />
                     </div>
-                    <NewButton label="Nuevo proveedor" onClick={() => setDialog({ kind: "supplier", text: "" })} />
+                    <NewButton label="Nuevo proveedor" onClick={askForSupplier} />
                   </div>
                 </Field>
               </div>
@@ -364,7 +394,7 @@ function PurchaseForm({
                   value={values.currency}
                   onChange={({ target }) => {
                     setChoseCurrency(true);
-                    set({ currency: target.value as PurchaseValues["currency"] });
+                    set(changeCurrency(values, target.value as PurchaseValues["currency"]));
                   }}
                 />
               </Field>
@@ -379,10 +409,19 @@ function PurchaseForm({
                   />
                 </Field>
               ) : null}
-              <Field {...field("warehouseId", "Almacén", branchName && `Sucursal ${branchName}.`)}>
+              <Field
+                {...field(
+                  "warehouseId",
+                  "Almacén",
+                  closed ? "El de este borrador está cerrado: elige otro." : branchName && `Sucursal ${branchName}.`,
+                )}
+              >
                 <Select
                   {...control("warehouseId")}
-                  options={Object.fromEntries(warehouses.map(({ id, name }) => [id, name]))}
+                  options={Object.fromEntries([
+                    ...(warehouse ? [] : [["", "Elige uno"]]),
+                    ...warehouses.map(({ id, name }) => [id, name]),
+                  ])}
                   value={warehouse?.id ?? ""}
                   onChange={({ target }) => {
                     setChosenWarehouse(target.value);
@@ -487,7 +526,7 @@ function PurchaseForm({
           </Section>
 
           {igvRates.isError ? <FormError error={igvRates.error} /> : null}
-          <FormError error={save.error} />
+          {asking ? null : <FormError error={save.error} />}
           <div className="flex flex-wrap items-center gap-3">
             <SaveButton pending={saving && !attempt?.draft}>Registrar compra</SaveButton>
             <Button
@@ -521,10 +560,24 @@ function PurchaseForm({
           }}
         />
       ) : null}
+      {asking ? (
+        <CountedDialog
+          question={asking.question}
+          products={values.lines.map(({ product }) => product)}
+          pending={save.isPending}
+          error={asksAboutCounts(save.error) ? null : save.error}
+          onClose={() => setAsking(null)}
+          onAnswer={(countedProductIds) => send({ ...asking.request, countedProductIds })}
+        />
+      ) : null}
       {dialog?.kind === "product" ? (
         <ProductDialog
           name={dialog.text}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            setDialog(null);
+            // They may have registered it without knowing: the next search asks again.
+            client.invalidateQueries({ queryKey: ["search"] });
+          }}
           onDone={(product) => {
             setDialog(null);
             addProduct(product, true);

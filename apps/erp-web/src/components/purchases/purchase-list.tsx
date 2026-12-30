@@ -196,7 +196,10 @@ function SupplierFilter({ id, onChange }: { id: string; onChange: (id: string) =
     queryFn: async () => (await parseResponse(api.parties[":id"].$get({ param: { id } }))).party,
     enabled: id !== "" && !known,
   });
-  const supplier = known ? chosen : (data ?? { id, name: isError ? "Proveedor desconocido" : "", docNumber: "" });
+  const supplier = useMemo(
+    () => (known ? chosen : (data ?? { id, name: isError ? "Proveedor desconocido" : "", docNumber: "" })),
+    [known, chosen, data, id, isError],
+  );
   return (
     <div className="flex items-center gap-2">
       <label htmlFor={field} className="text-muted-foreground text-sm">

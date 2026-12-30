@@ -7,6 +7,7 @@ import {
   savePurchaseRequestSchema,
 } from "@ticketya/erp-api/schemas/purchases";
 import { decimal, toAmount } from "@ticketya/erp-db/decimal";
+import { type AmountKind, parseAmount } from "./amounts";
 import { formatCost } from "./products";
 
 type IgvType = Product["igvType"];
@@ -81,6 +82,18 @@ export function valuesOfDraft(draft: Purchase, products: ReadonlyMap<string, Lin
       const product = products.get(productId);
       return product ? [{ key: id, product, quantity: plain(quantity), unitCost: plain(unitCost), igvType }] : [];
     }),
+  };
+}
+
+/** What was written with the symbol of a currency is read again in the new one. */
+export function changeCurrency(values: PurchaseValues, currency: PurchaseValues["currency"]): PurchaseValues {
+  const read = (text: string, kind: AmountKind) => parseAmount(text, kind, currency) ?? text;
+  return {
+    ...values,
+    currency,
+    discount: read(values.discount, "amount"),
+    igv: read(values.igv, "amount"),
+    lines: values.lines.map((line) => ({ ...line, unitCost: read(line.unitCost, "price") })),
   };
 }
 

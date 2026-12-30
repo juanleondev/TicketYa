@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  changeCurrency,
   checkPurchase,
   costChange,
   EMPTY_PURCHASE,
@@ -76,6 +77,14 @@ describe("what is sent", () => {
     expect(check(purchase({ discount: "21" })).errors).toHaveProperty("discount");
     expect(check(purchase({ igv: "3.65" })).errors).toEqual({});
     expect(check(purchase({ igv: "3.66" })).errors).toHaveProperty("igv");
+  });
+});
+
+describe("another currency", () => {
+  it("reads again what was written with its symbol", () => {
+    const { currency, lines } = changeCurrency(purchase({ lines: [line({ unitCost: "US$ 2.5" })] }), "USD");
+    expect([currency, lines[0]?.unitCost]).toEqual(["USD", "2.50"]);
+    expect(changeCurrency(purchase({ discount: "x" }), "USD").discount).toBe("x");
   });
 });
 
