@@ -55,6 +55,8 @@ const UNCHECKED_SERVICES: Record<string, string> = {
   "parties.ts": "shared by the company, see above; only asks whether a draft uses one",
   "products.ts": "the same",
   "purchase-drafts.ts": "answers yes or no for the whole company",
+  "sunat-alerts.ts": "a job of the system, answers nobody",
+  "sunat-deadlines.ts": "only what makes a document urgent; whoever reads them checks the branch",
   "sendable.ts": "only for the queue, which acts for the whole business",
   "users.ts": "gives the access",
   "warehouses.ts": "shared by the company, see above",

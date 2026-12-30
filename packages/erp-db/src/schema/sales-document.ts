@@ -125,11 +125,12 @@ export const salesDocument = pgTable(
     index("sales_document_customer_idx").on(t.tenantId, t.customerId),
     index("sales_document_affected_idx").on(t.tenantId, t.affectedId).where(sql`${t.affectedId} is not null`),
     index("sales_document_send_idx").on(t.sendNextAt).where(sql`${t.sendNextAt} is not null`),
+    // Rejected ones too: somebody has to know about them.
     index("sales_document_unresolved_idx")
       .on(t.tenantId, t.status, t.branchId)
       .where(
         sql`${t.status} in (${sql.join(
-          UNRESOLVED_STATUSES.map((status) => sql.raw(`'${status}'`)),
+          [...UNRESOLVED_STATUSES, "rejected"].map((status) => sql.raw(`'${status}'`)),
           sql`, `,
         )})`,
       ),

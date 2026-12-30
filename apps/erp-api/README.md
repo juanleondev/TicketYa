@@ -379,7 +379,8 @@ during the count, before or after reaching the product, is not a difference. Onl
   count made at about that time: whoever receives its sales asks someone first.
 - **What says a day without its hour asks**, only when someone counted one of its products at about that time: a
   purchase and a return to the supplier, on their day; a transfer that is received or cancelled, since it was sent.
-  `movedBetween` answers 409 until `countedProductIds` says which products the last count already included.
+  `movedBetween` answers 409, with the `countedProducts` to ask about, until `countedProductIds` says which of them the last count
+  already included. With its `countsSeen`, it asks again if someone counted meanwhile.
 - A void says whether goods come back: with `neverMoved`, as a purchase, who counted after it had already seen
   the shelf without it.
 - What someone typed late is refused if that product was counted later in another applied count, or if something without
@@ -473,7 +474,7 @@ API on 8797 and a Worker made for the tests (`e2e/sunat`) on 8796; all must be f
 
 ## Scheduled work
 
-`scheduled` in `src/index.ts` loads the exchange rate, sends the documents that were left behind, takes the stock of the register sales that waited for a branch and, at 12:00 in Lima, checks the stock. `wrangler dev` does not
+`scheduled` in `src/index.ts` loads the exchange rate, sends the documents that were left behind, saves the alerts of those SUNAT has not accepted, takes the stock of the register sales that waited for a branch and, at 12:00 in Lima, checks the stock. `wrangler dev` does not
 run it by itself: `curl localhost:8788/cdn-cgi/local/scheduled`. Add `?time=<milliseconds>`, at 17:00 UTC of
 any day, to also check the stock.
 
