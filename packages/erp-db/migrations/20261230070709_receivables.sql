@@ -88,3 +88,12 @@ BEGIN
   RETURN NEW;
 END
 $$;
+--> statement-breakpoint
+-- The documents issued before this were all cash sales. How each was paid was not kept.
+INSERT INTO "receivable" ("id", "tenant_id", "branch_id", "document_id", "customer_id", "currency", "exchange_rate", "amount", "paid", "due_date")
+SELECT gen_random_uuid(), "tenant_id", "branch_id", "id", "customer_id", "currency", "exchange_rate", "total", "total", "issue_date"
+FROM "sales_document";
+--> statement-breakpoint
+INSERT INTO "receivable_payment" ("id", "tenant_id", "receivable_id", "method", "amount", "paid_at", "user_id")
+SELECT gen_random_uuid(), r."tenant_id", r."id", 'other', r."amount", d."sold_at", d."issued_by"
+FROM "receivable" r JOIN "sales_document" d ON d."tenant_id" = r."tenant_id" AND d."id" = r."document_id";

@@ -34,6 +34,31 @@ test("opens from the settings and shows each change", async ({ page, tenant }) =
   await expect(dialog).toHaveCount(0);
 });
 
+test("names the branch of a sale, also after coming from the branches", async ({ page, tenant }) => {
+  await tenant.write("POST", "/api/v1/company", COMPANY);
+  const { branch } = await tenant.write<{ branch: { id: string } }>("POST", "/api/v1/branches", {
+    name: "Norte",
+    establishmentCode: "0001",
+  });
+  await tenant.write("POST", "/api/v1/sales-documents", {
+    branchId: branch.id,
+    type: "boleta",
+    lines: [{ description: "Servicio", quantity: "1", unitPrice: "5" }],
+    payment: { condition: "cash", payments: [{ method: "cash" }] },
+  });
+  await page.goto(`${PATH}?entity=sales_document`);
+  const settings = page.getByRole("link", { name: "Configuración" }).first();
+  for (const _ of [1, 2]) {
+    await expect(rows(page).first()).toContainText("Sucursal: Norte");
+    await expect(rows(page).first()).toContainText("Forma de pago: Al contado");
+    await settings.click();
+    await page.getByRole("link", { name: "Sucursales" }).click();
+    await expect(page.getByRole("region", { name: "Norte", exact: true })).toBeVisible();
+    await settings.click();
+    await page.getByRole("link", { name: "Historial de cambios" }).click();
+  }
+});
+
 test("says what was deleted", async ({ page, tenant }) => {
   await tenant.write("POST", "/api/v1/company", COMPANY);
   const { rate } = await tenant.write<{ rate: { id: string } }>("POST", "/api/v1/igv-rates", {

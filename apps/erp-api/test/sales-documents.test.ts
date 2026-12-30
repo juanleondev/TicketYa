@@ -22,6 +22,7 @@ import { createTenant, useDb, writeAs } from "./helpers";
 const {
   auditLog,
   documentSeries,
+  party,
   receivable,
   receivableInstalment,
   receivablePayment,
@@ -296,12 +297,25 @@ describe("credit", () => {
   });
 
   it("a sale already made passes the limit and the days", async () => {
-    const { customer, issue } = await setUp();
+    const { tenantId, customer, issue } = await setUp();
+    const soldAt = new Date("2026-01-02T15:00:00.000Z");
     const { document } = await issue(
       { customerId: customer.id, lines: owed("5000"), payment: { condition: "credit", days: 60 } },
-      { soldAt: new Date("2026-01-02T15:00:00.000Z") },
+      { soldAt },
     );
     expect(document.payment).toMatchObject({ balance: "5000.00", dueDate: inDays(60) });
+
+    // Not even without credit any more, or with what is already due.
+    await db.update(party).set({ paymentTermDays: 0, creditLimit: "0" }).where(eq(party.tenantId, tenantId));
+    const factura = { type: "factura" as const, customerId: customer.id, lines: owed("30") };
+    const now = (await issue({ ...factura, ...onCredit }, { soldAt })).document.payment;
+    expect(now.instalments).toEqual([{ amount: "30.00", dueDate: inDays(1) }]);
+    const instalments = [
+      { amount: "10", dueDate: "2026-01-09" },
+      { amount: "20", dueDate: inDays(5) },
+    ];
+    const old = await issue({ ...factura, payment: { condition: "credit", instalments } }, { soldAt });
+    expect(old.document.payment.instalments.map(({ dueDate }) => dueDate)).toEqual([inDays(1), inDays(5)]);
   });
 
   it("a debt cannot be deleted, nor its instalments or payments edited", async () => {

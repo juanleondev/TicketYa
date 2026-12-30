@@ -35,7 +35,8 @@ async function debtOf({ tx, tenantId }: Write, customerId: string): Promise<Deci
 
 /**
  * When a credit sale is paid. The customer must be locked, so that two sales at once cannot both fit in
- * what is left of the limit. `late` sales were already made: neither the terms nor the limit refuse them.
+ * what is left of the limit. `late` sales were already made: neither the terms nor the limit refuse them,
+ * and what was due before the document is due the day after it, the first that SUNAT accepts.
  */
 export async function agreeCredit(
   w: Write,
@@ -49,11 +50,14 @@ export async function agreeCredit(
   if (!late && (paymentTermDays === 0 || decimal(creditLimit).eq("0"))) {
     fail(409, `"${name}" no tiene crédito. El dueño o el contador puede dárselo.`);
   }
-  const agreed = instalments?.map(({ amount, dueDate }) => ({ amount: toAmount(amount), dueDate })) ?? [
-    { amount: sale.total, dueDate: addDays(sale.issueDate, days ?? paymentTermDays) },
-  ];
+  const asked = instalments ?? [{ amount: sale.total, dueDate: addDays(sale.issueDate, days ?? paymentTermDays) }];
+  const first = addDays(sale.issueDate, 1);
+  const agreed = asked.map(({ amount, dueDate }) => ({
+    amount: toAmount(amount),
+    dueDate: late && dueDate < first ? first : dueDate,
+  }));
   const last = agreed.at(-1) as Instalment;
-  if ((agreed[0] as Instalment).dueDate <= sale.issueDate) {
+  if ((agreed[0] as Instalment).dueDate < first) {
     fail(400, "Las cuotas deben vencer después de la fecha de emisión.");
   }
   if (!late && last.dueDate > addDays(sale.issueDate, paymentTermDays)) {
@@ -63,9 +67,9 @@ export async function agreeCredit(
     fail(400, `Las cuotas deben sumar el total del comprobante: ${sale.total}.`);
   }
   if (!late) {
-    const debt = (await debtOf(w, customer.id)).plus(inSoles(decimal(sale.total), sale.exchangeRate));
-    if (debt.gt(creditLimit)) {
-      fail(409, `Con esta venta "${name}" debería S/ ${toAmount(debt)} y su límite de crédito es S/ ${creditLimit}.`);
+    const debt = toAmount((await debtOf(w, customer.id)).plus(inSoles(decimal(sale.total), sale.exchangeRate)));
+    if (decimal(debt).gt(creditLimit)) {
+      fail(409, `Con esta venta "${name}" debería S/ ${debt} y su límite de crédito es S/ ${creditLimit}.`);
     }
   }
   return agreed;

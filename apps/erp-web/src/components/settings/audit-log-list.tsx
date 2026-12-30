@@ -23,6 +23,8 @@ import type { Column, ListQuery } from "@/lib/list";
 type Entry = AuditLogResponse["entries"][number];
 /** Names by id. */
 type Branches = Record<string, string> | undefined;
+// Out of the component, so that the names only change with the data.
+const namesById = (rows: { id: string; name: string }[]) => Object.fromEntries(rows.map(({ id, name }) => [id, name]));
 
 /** A deletion without data, like the logo's file. Any other: saved again with the same data. */
 const noChanges = ({ action }: Entry) => (action.endsWith(".deleted") ? "Se eliminó" : "Sin cambios");
@@ -47,11 +49,10 @@ export function AuditLogList() {
   );
   // Also the closed ones. While it loads, or if it fails, their ids are shown.
   const { data: branches } = useQuery({
+    // As in the settings of the branches: the same key always keeps the same thing.
     queryKey: ["branches", "all"],
-    queryFn: async () => {
-      const rows = (await parseResponse(api.branches.$get({ query: { includeInactive: "true" } }))).branches;
-      return Object.fromEntries(rows.map(({ id, name }) => [id, name]));
-    },
+    queryFn: async () => (await parseResponse(api.branches.$get({ query: { includeInactive: "true" } }))).branches,
+    select: namesById,
   });
   const columns = useMemo((): Column<Entry>[] => {
     const user = ({ userId }: Entry) => (userId === null ? "Sistema" : userId === session.user.id ? "Tú" : userId);
