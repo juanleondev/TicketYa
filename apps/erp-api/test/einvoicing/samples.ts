@@ -133,11 +133,12 @@ export const voidBoletas = (): VoidRequestInput => ({
   sequence: 1,
   currency: "PEN",
   documents: [
-    { series: "B001", number: 1, customer: null, totals: common.totals },
+    { series: "B001", number: 1, customer: null, igvPercentage: "18.00", totals: common.totals },
     {
       series: "B001",
       number: 2,
       customer: person,
+      igvPercentage: "18.00",
       totals: { taxed: "0.00", exempt: "20.00", unaffected: "5.00", free: "1.00", igv: "0.00", total: "25.00" },
     },
   ],

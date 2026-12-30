@@ -14,6 +14,7 @@ import { customerDocLabel } from "@/lib/pos/customer";
 import { documentLabel } from "@/lib/pos/document";
 import { OtherRegisterNotice } from "./other-register-notice";
 import { usePrintNote } from "./print-provider";
+import { ResendButton } from "./resend-button";
 
 type StatusFilter = "all" | LocalSaleNote["syncStatus"];
 
@@ -155,8 +156,13 @@ function HistoryRow({ note, onReprint }: { note: LocalSaleNote; onReprint: () =>
           </p>
         )}
       </div>
-      <div className="flex items-center justify-between gap-3 sm:justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
         <span className="font-semibold text-lg tabular-nums">{formatPEN(total)}</span>
+        <ResendButton
+          type="sale_note.push"
+          record={note}
+          summary={`${formatSaleNoteNumber(note.series, note.number)} · ${formatPEN(total)} · ${formatLimaDateTime(note.issuedAt)}`}
+        />
         <Button variant="outline" className="h-11 px-4" onClick={onReprint}>
           <Printer aria-hidden />
           Reimprimir

@@ -16,17 +16,38 @@ export type Answer =
   | { kind: "no_answer" };
 
 export type Transport = { fetch: typeof fetch; timeoutMs: number };
+export type SoapTransport = Transport & {
+  /** How long to wait before each new try of a call that SUNAT's gateway did not let in. */
+  busyDelaysMs: number[];
+};
 
 const WSSE = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd";
 const PASSWORD_TEXT = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordText";
 
-/** Calls a method of SUNAT's web services. It never throws: not knowing what happened is an answer too. */
-export async function callSunat(
+/**
+ * Calls a method of SUNAT's web services. It never throws: not knowing what happened is an answer too.
+ *
+ * With many calls at once, the gateway in front of SUNAT answers some with a bare HTTP 401, without SOAP. That one
+ * never reached SUNAT, so it goes again. If it lasts, it is taken for a wrong login, which stops the whole business.
+ */
+export async function callSunat(...call: Parameters<typeof callOnce>): Promise<Answer> {
+  const { busyDelaysMs } = call[4];
+  let answer = await callOnce(...call);
+  for (const delay of busyDelaysMs) {
+    if (answer.kind !== "http" || answer.status !== 401) break;
+    // Not all of them at the same time again.
+    await new Promise((resolve) => setTimeout(resolve, delay * (1 + Math.random())));
+    answer = await callOnce(...call);
+  }
+  return answer;
+}
+
+async function callOnce(
   url: string,
   method: string,
   parameters: Record<string, string>,
   login: SolLogin,
-  transport: Transport,
+  transport: SoapTransport,
 ): Promise<Answer> {
   // Outside the `try`: a mistake of ours must not look like SUNAT's silence.
   const init: RequestInit = {
