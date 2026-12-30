@@ -266,8 +266,8 @@ Risks found while building the MVP:
    Large date ranges may hit Worker CPU or memory limits; move them to Queues
    (as planned above) when that happens.
 9. **Catalog providers are snapshot-based** — `CatalogProvider.fetchProducts`
-   returns the whole catalog in memory (the Susii adapter pages through it). An
-   incremental `fetchChanges(since)` and rate limits are needed before large
+   returns the whole catalog in memory (the Susii adapter pages through it). Only the
+   ERP has an incremental `fetchChanges`; the others need it, and rate limits, before large
    catalogs or the second customer go live.
 10. **Semantic search backfill** — products indexed before the Vectorize index
     exists stay `pending` until their next change or a connector sync. Run a sync

@@ -49,6 +49,7 @@ describe("SUNAT account", () => {
     await save(tenantId, { sol: { user: "USUARIO2", password: "otra" } });
     const second = await openSunatAccount(db, env, tenantId);
     expect(second).toEqual({
+      id: expect.any(String),
       login: { ruc: RUC, user: "USUARIO2", password: "otra" },
       certificate: first?.certificate,
     });

@@ -15,8 +15,8 @@
   // Users, sessions and businesses: `ErpService` in apps/api/src/entrypoints/erp.ts. Both Workers
   // need the same ERP_SERVICE_SECRET (see the README); `pnpm dev` passes a local one.
   "services": [{ "binding": "TICKETYA", "service": "ticketya-api", "entrypoint": "ErpService" }],
-  // Loads the exchange rate at 7:00, 9:00 and 12:00 in Lima: SUNAT is sometimes late. Few runs on
-  // purpose, because each one wakes Neon. Environments inherit it.
+  // Loads the exchange rate at 7:00, 9:00 and 12:00 in Lima: SUNAT is sometimes late. The
+  // last one also checks the stock (src/index.ts). Few runs on purpose, because each one wakes Neon. Environments inherit it.
   "triggers": { "crons": ["0 12,14,17 * * *"] },
   // Top-level config is used by `wrangler dev`, which connects straight to the local Postgres of
   // packages/erp-db/compose.yaml. To use another one, set
@@ -28,6 +28,20 @@
       "localConnectionString": "postgres://erp:erp@127.0.0.1:5432/erp_dev"
     }
   ],
+  // Documents to send to SUNAT. Without a dead letter queue: Postgres has the state of each document,
+  // and the scheduled run finds those whose message was lost.
+  "queues": {
+    "producers": [{ "binding": "ERP_SENDS", "queue": "ticketya-erp-sends-dev" }],
+    "consumers": [
+      {
+        "queue": "ticketya-erp-sends-dev",
+        "max_batch_size": 10,
+        "max_batch_timeout": 1,
+        "max_retries": 10,
+        "max_concurrency": 5
+      }
+    ]
+  },
   // Bindings are not inherited by environments: keep the blocks in sync.
   // The placeholders are the ids that `wrangler hyperdrive create` prints (see the README). Always
   // create the configuration with --caching-disabled: stock and numbering must never be stale.
@@ -40,7 +54,19 @@
         "TICKETYA_APP_URL": "https://ticketya-web-staging.jjleoncamilo.workers.dev"
       },
       "services": [{ "binding": "TICKETYA", "service": "ticketya-api-staging", "entrypoint": "ErpService" }],
-      "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_STAGING_HYPERDRIVE_ID__" }]
+      "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_STAGING_HYPERDRIVE_ID__" }],
+      "queues": {
+        "producers": [{ "binding": "ERP_SENDS", "queue": "ticketya-erp-sends-staging" }],
+        "consumers": [
+          {
+            "queue": "ticketya-erp-sends-staging",
+            "max_batch_size": 10,
+            "max_batch_timeout": 1,
+            "max_retries": 10,
+            "max_concurrency": 5
+          }
+        ]
+      }
     },
     "production": {
       "name": "ticketya-erp-api",
@@ -50,7 +76,19 @@
         "TICKETYA_APP_URL": "https://ticketya-web.jjleoncamilo.workers.dev"
       },
       "services": [{ "binding": "TICKETYA", "service": "ticketya-api", "entrypoint": "ErpService" }],
-      "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_PRODUCTION_HYPERDRIVE_ID__" }]
+      "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_PRODUCTION_HYPERDRIVE_ID__" }],
+      "queues": {
+        "producers": [{ "binding": "ERP_SENDS", "queue": "ticketya-erp-sends" }],
+        "consumers": [
+          {
+            "queue": "ticketya-erp-sends",
+            "max_batch_size": 10,
+            "max_batch_timeout": 1,
+            "max_retries": 10,
+            "max_concurrency": 5
+          }
+        ]
+      }
     },
     // One per pull request that touches the ERP. .github/scripts/preview-erp-stack.sh replaces
     // `pr-xxx` and the placeholder before deploying.
@@ -62,7 +100,19 @@
         "TICKETYA_APP_URL": "https://ticketya-web-pr-xxx.jjleoncamilo.workers.dev"
       },
       "services": [{ "binding": "TICKETYA", "service": "ticketya-api-pr-xxx", "entrypoint": "ErpService" }],
-      "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_PREVIEW_HYPERDRIVE_ID__" }]
+      "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_PREVIEW_HYPERDRIVE_ID__" }],
+      "queues": {
+        "producers": [{ "binding": "ERP_SENDS", "queue": "ticketya-erp-sends-pr-xxx" }],
+        "consumers": [
+          {
+            "queue": "ticketya-erp-sends-pr-xxx",
+            "max_batch_size": 10,
+            "max_batch_timeout": 1,
+            "max_retries": 10,
+            "max_concurrency": 5
+          }
+        ]
+      }
     }
   }
 }
