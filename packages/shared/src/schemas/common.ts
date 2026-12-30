@@ -48,6 +48,23 @@ export type SaleNoteStatus = z.infer<typeof saleNoteStatusSchema>;
 export const requestedDocumentSchema = z.enum(["boleta", "factura"]);
 export type RequestedDocument = z.infer<typeof requestedDocumentSchema>;
 
+/** The boleta or factura of a sale, as the ERP last said (`document.status` of `@ticketya/contracts`). */
+export const saleDocumentSchema = z.object({
+  type: requestedDocumentSchema,
+  /** Null until the ERP issues it. */
+  series: z.string().nullable(),
+  number: z.number().int().nullable(),
+  /** `in_review`: someone has to look at it in the ERP. `cancelled`: SUNAT never got it, and the sale is void. */
+  state: z.enum(["pending", "in_review", "accepted", "rejected", "voided", "cancelled"]),
+  /** Why it was rejected or is in review, in Spanish. */
+  reason: z.string().nullable(),
+  /** Where the void of its sale is. Null: the ERP knows of none. */
+  void: z.enum(["pending", "accepted", "rejected"]).nullable(),
+  /** Credit notes that SUNAT did not reject. */
+  creditNotes: z.array(z.object({ series: z.string(), number: z.number().int(), amount: centsSchema })),
+});
+export type SaleDocument = z.infer<typeof saleDocumentSchema>;
+
 /** A boleta above this total must identify the customer (docs/erp/einvoicing.md, R8). Exactly S/ 700.00 does not. */
 export const BOLETA_ANONYMOUS_MAX = 70_000;
 

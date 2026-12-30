@@ -1,6 +1,7 @@
 import { type DocumentStatusV1, MAX_STATUSES, type Message, parseMessage } from "@ticketya/contracts";
 import { type Database, schema } from "@ticketya/db";
-import { and, inArray, sql } from "drizzle-orm";
+import type { SaleDocument, SaleNotesQuery } from "@ticketya/shared";
+import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { filterOnly } from "../lib/sql";
 
 const { saleDocument, saleNote } = schema;
@@ -97,3 +98,32 @@ export async function documentStatuses(
   }
   return found;
 }
+
+/** What the panel and the register show of a status. Null when the sale has no document. */
+export function toSaleDocument(status: DocumentStatusV1 | undefined): SaleDocument | null {
+  if (!status?.document) return null;
+  const { type, series, number, state, reason } = status.document;
+  return {
+    ...{ type, series, number, state, reason },
+    void: status.void?.state ?? null,
+    creditNotes: status.creditNotes.flatMap((note) =>
+      note.state !== "rejected" && note.series !== null && note.number !== null
+        ? [{ series: note.series, number: note.number, amount: note.amount }]
+        : [],
+    ),
+  };
+}
+
+const FILTERS: Record<NonNullable<SaleNotesQuery["document"]>, SaleDocument["state"][]> = {
+  pending: ["pending"],
+  accepted: ["accepted"],
+  review: ["in_review", "rejected"],
+  voided: ["voided", "cancelled"],
+};
+
+/** Sale notes whose document is in one of the states of a filter. */
+export const hasDocument = (tenantId: string, filter: keyof typeof FILTERS): SQL =>
+  sql`${saleNote.id} in (select ${saleDocument.saleNoteId} from ${saleDocument} where ${and(
+    eq(saleDocument.tenantId, tenantId),
+    inArray(saleDocument.state, FILTERS[filter]),
+  )})`;
