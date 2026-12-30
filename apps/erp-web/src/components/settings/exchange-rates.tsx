@@ -8,6 +8,7 @@ import { useCallback, useMemo, useState } from "react";
 import { ErrorState, PageHeader } from "@/components/common";
 import { DateInput } from "@/components/form/date-input";
 import { Field, FormDialog, TextField } from "@/components/form/fields";
+import { type Confirmation, ConfirmDialog, useSave } from "@/components/form/save-dialog";
 import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Badge } from "@/components/ui/badge";
@@ -19,7 +20,6 @@ import { parseRates } from "@/lib/exchange-rates";
 import { text } from "@/lib/forms";
 import type { Column, ListQuery } from "@/lib/list";
 import { useSaveKey } from "@/lib/save-key";
-import { type Confirmation, ConfirmDialog, useSave } from "./branch-dialogs";
 
 const SOURCES: Record<ExchangeRate["source"], string> = { sunat: "SUNAT", manual: "A mano" };
 const both = ({ buy, sell }: ExchangeRate) => `compra ${buy}, venta ${sell}`;
