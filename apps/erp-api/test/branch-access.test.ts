@@ -81,7 +81,7 @@ describe("no endpoint can forget the branch", () => {
       .filter(([, table]) => is(table, PgTable))
       .filter(([, table]) => {
         const columns = Object.values(getTableColumns(table as PgTable)).map(({ name }) => name);
-        return columns.includes("branch_id") || columns.includes("warehouse_id");
+        return columns.some((name) => /(^|_)(branch|warehouse)_id$/.test(name));
       })
       .map(([name]) => name);
     expect(tables).toContain("documentSeries");

@@ -14,6 +14,7 @@ export const ENTITIES: Record<string, string> = {
   party: "Cliente o proveedor",
   party_address: "Dirección de entrega",
   product: "Producto",
+  stock_transfer: "Traslado",
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
@@ -31,8 +32,11 @@ const VERBS: Record<string, string> = {
   deleted: "Eliminó",
   restored: "Recuperó",
   loaded: "Cargó",
+  received: "Recibió",
+  cancelled: "Anuló",
   reloaded: "Volvió a cargar",
   sent: "Envió a SUNAT",
+  "stock_transfer.sent": "Envió",
   retried: "Reintentó el envío",
   resumed: "Reanudó",
 };
@@ -116,6 +120,21 @@ const FIELDS: Record<string, string> = {
   total: "Total",
   movesStock: "Mueve stock",
   status: "Estado",
+  fromWarehouseId: "Almacén de salida",
+  toWarehouseId: "Almacén de llegada",
+  fromBranchId: "Sucursal de salida",
+  toBranchId: "Sucursal de llegada",
+  note: "Nota",
+  sentAt: "Enviado",
+  sentBy: "Envió",
+  receivedAt: "Recibido",
+  receivedBy: "Recibió",
+  receivedNote: "Nota de llegada",
+  hasDifferences: "Llegó distinto",
+  cancelledAt: "Anulado",
+  cancelledBy: "Anuló",
+  cancelReason: "Motivo de la anulación",
+  lines: "Productos",
   branchId: "Sucursal",
   paymentCondition: "Forma de pago",
   document: "Comprobante",
@@ -143,6 +162,8 @@ const VALUES: Record<string, Record<string, string>> = {
   },
   paymentCondition: { cash: "Al contado", credit: "Al crédito" },
   status: {
+    sent: "En camino",
+    received: "Recibido",
     pending: "Por enviar a SUNAT",
     sending: "Enviando a SUNAT",
     processing: "En proceso en SUNAT",
@@ -164,7 +185,7 @@ const HIDDEN = new Set<string>([...AUDIT_HIDDEN_FIELDS, "allBranches"]);
 /** `company.updated`: "Cambió · Empresa". */
 export function describeAction(action: string, entity: string): string {
   const verb = action.slice(action.lastIndexOf(".") + 1);
-  return `${VERBS[verb] ?? verb} · ${ENTITIES[entity] ?? entity}`;
+  return `${VERBS[action] ?? VERBS[verb] ?? verb} · ${ENTITIES[entity] ?? entity}`;
 }
 
 export interface Change {
@@ -187,6 +208,9 @@ function text(field: string, value: unknown, branchNames: BranchNames): string {
     if (name) return name;
   }
   if (field === "branches" && Array.isArray(value)) return value.map((id) => branchNames[id] ?? id).join(", ") || "—";
+  if (/BranchId$/.test(field) && typeof value === "string") return branchNames[value] ?? value;
+  if (field === "lines" && Array.isArray(value) && value.every((item) => typeof item === "string"))
+    return value.join(", ") || "—";
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "Sí" : "No";
   if (typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value)) return formatLimaDateTime(value);

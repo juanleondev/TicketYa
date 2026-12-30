@@ -127,6 +127,20 @@
       "when": 1798617274544,
       "tag": "20261230075434_receivables",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798618519871,
+      "tag": "20261230081519_purchases",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798618632818,
+      "tag": "20261230081712_stock_transfers",
+      "breakpoints": true
     }
   ]
 }

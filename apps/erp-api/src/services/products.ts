@@ -22,13 +22,14 @@ const { brand, company, party, product, productFamily, productGroup, unit } = sc
 export type ProductRow = typeof product.$inferSelect;
 type Reader = Pick<Database, "select">;
 
-const NOT_FOUND = "Producto no encontrado.";
+export const PRODUCT_NOT_FOUND = "Producto no encontrado.";
 
 const onConflict = conflicts({
   product_sku_idx: "Ya tienes un producto activo con ese código comercial.",
   product_barcode_idx: "Ya tienes un producto activo con ese código de barras.",
 });
 
+/** How people see the internal code. */
 export const paddedCode = (code: number) => String(code).padStart(6, "0");
 
 /** A code without separators or accents. Not `normalizeText`, which rewrites fractions and units. */
@@ -168,7 +169,7 @@ export async function listProducts(
 /** Also finds deleted ones: documents keep pointing to them. */
 export async function getProduct(db: Reader, tenantId: string, roles: readonly Role[], id: string): Promise<Product> {
   const [row] = await selectProducts(db).where(and(eq(product.tenantId, tenantId), eq(product.id, id)));
-  return row ? toProduct(row, roles) : fail(404, NOT_FOUND);
+  return row ? toProduct(row, roles) : fail(404, PRODUCT_NOT_FOUND);
 }
 
 /** Reads what a product points to so that nobody deletes it meanwhile; products do not wait for each other. */
@@ -271,7 +272,7 @@ export async function updateProduct(
   input: UpdateProductRequest,
 ): Promise<Product> {
   const { tx, tenantId, audit } = w;
-  const before = await lockRow(tx, product, tenantId, id, NOT_FOUND);
+  const before = await lockRow(tx, product, tenantId, id, PRODUCT_NOT_FOUND);
   const familyId = await familyOf(w, input);
   const changes = Object.fromEntries(
     Object.entries({ ...input, familyId }).filter(([, value]) => value !== undefined),
@@ -295,7 +296,7 @@ export async function updateProduct(
 
 /** Soft delete, only for a product that was never used. The others are deactivated. */
 export async function deleteProduct({ tx, tenantId, userId, audit }: Write, id: string): Promise<void> {
-  const before = await lockRow(tx, product, tenantId, id, NOT_FOUND);
+  const before = await lockRow(tx, product, tenantId, id, PRODUCT_NOT_FOUND);
   if (await isReferenced(tx, product, tenantId, id)) {
     fail(409, "No puedes eliminar el producto porque ya tiene movimientos. Desactívalo.");
   }
@@ -335,7 +336,7 @@ export async function holdProducts(
     )
     .orderBy(product.id)
     .for(lock);
-  if (rows.length !== wanted.length) fail(404, NOT_FOUND);
+  if (rows.length !== wanted.length) fail(404, PRODUCT_NOT_FOUND);
   const inactive = includeInactive ? undefined : rows.find((row) => !row.active);
   if (inactive) fail(409, `El producto "${inactive.name}" está desactivado.`);
   // Not a join: if the unit changed while waiting for the lock, Postgres would leave the product out.
@@ -367,7 +368,7 @@ export async function recordLastCost(
   id: string,
   cost: { pen: string | null; usd: string | null },
 ): Promise<void> {
-  const before = await lockRow(tx, product, tenantId, id, NOT_FOUND);
+  const before = await lockRow(tx, product, tenantId, id, PRODUCT_NOT_FOUND);
   const [after] = await tx
     .update(product)
     .set({
