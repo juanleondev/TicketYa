@@ -16,7 +16,7 @@ export const sessionSchema = z.object({
   branches: branchesSchema.default([]),
 });
 
-export type { Role };
+export { ROLES, type Role };
 export type Session = z.infer<typeof sessionSchema>;
 
 export interface BranchScope {
