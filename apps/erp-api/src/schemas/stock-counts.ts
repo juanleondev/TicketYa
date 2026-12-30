@@ -130,8 +130,16 @@ export const importCountResponseSchema = z.object({
       /** Position in the request, from 0. */
       row: z.number().int(),
       code: z.string(),
-      /** `ambiguous`: it is the code of several products. `repeated`: another row before it is of the same product. `already_counted`: with another quantity. */
-      problem: z.enum(["unknown", "ambiguous", "repeated", "service", "in_another_count", "already_counted"]),
+      /** `ambiguous`: it is the code of several products. `repeated`: another row before it is of the same product. `already_counted`: with another quantity. `count_again`: something came in after that time, or a later count saw it. */
+      problem: z.enum([
+        "unknown",
+        "ambiguous",
+        "repeated",
+        "service",
+        "in_another_count",
+        "already_counted",
+        "count_again",
+      ]),
       /** What the count has of it, if it is `already_counted`. */
       counted: z.string().optional(),
     }),

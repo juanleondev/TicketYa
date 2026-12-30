@@ -52,7 +52,8 @@ export function ImportDialog({
 }: {
   count: CountDetail;
   onClose: () => void;
-  onSaved: (products: number) => void;
+  /** `kept`: those that already had that quantity, which stay with the time they were counted. */
+  onSaved: (products: number, kept: number) => void;
 }) {
   const { api } = useWorkspace();
   const client = useQueryClient();
@@ -81,8 +82,8 @@ export function ImportDialog({
   const save = useMutation({
     mutationFn: ({ json }: { json: ImportCountRequest; numbers: readonly number[] }) =>
       parseResponse(api["stock-counts"][":id"].import.$post({ param: { id: count.id }, json }, keyOf(json))),
-    onSuccess: ({ saved, problems }) => {
-      if (problems.length === 0) onSaved(saved);
+    onSuccess: ({ saved, problems }, { json }) => {
+      if (problems.length === 0) onSaved(saved, json.rows.length - saved);
     },
     onSettled: () => {
       refreshStock(client);
@@ -96,7 +97,7 @@ export function ImportDialog({
     : answer
       ? problemsOf(answer, save.variables?.numbers ?? [])
       : [];
-  const counted = answer?.problems.some(({ problem }) => problem === "already_counted") ?? false;
+  const counted = answer?.problems.filter(({ problem }) => problem === "already_counted").length ?? 0;
   const tooMany = read !== null && read.rows.length > MAX_ROWS;
 
   function submit() {
@@ -220,6 +221,7 @@ export function ImportDialog({
           {read.rows.length === 0
             ? "Ninguna fila tiene código y cantidad."
             : `${rowsText(read.rows.length)} para importar.`}
+          {read.header !== null ? ` La fila ${read.header} se tomó como encabezado.` : ""}
           {read.blank > 0 ? ` ${rowsText(read.blank)} sin cantidad: esos productos siguen como están.` : ""}
         </p>
       ) : null}
@@ -234,7 +236,7 @@ export function ImportDialog({
         </p>
       ) : null}
       {problems.length > 0 ? <Problems problems={problems} /> : null}
-      {counted ? (
+      {counted > 0 ? (
         <label className="flex min-h-11 items-center gap-2 text-sm">
           <input
             type="checkbox"
@@ -242,7 +244,8 @@ export function ImportDialog({
             checked={replace}
             onChange={({ target }) => setReplace(target.checked)}
           />
-          Reemplazar lo que ya se contó con lo del archivo
+          Reemplazar con lo del archivo lo que ya se contó de{" "}
+          {counted === 1 ? "1 producto" : `${counted.toLocaleString("es-PE")} productos`}
         </label>
       ) : null}
     </FormDialog>

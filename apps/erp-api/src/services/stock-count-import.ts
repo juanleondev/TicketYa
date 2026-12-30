@@ -137,6 +137,7 @@ export async function importCount(w: Write, id: string, input: ImportCountReques
   const productsOf = await findByCode(w, warehouseId, input);
   const counted = await alreadyCounted(w, warehouseId);
   const quantities = new Map<string, string>();
+  const rowOf = new Map<string, number>();
   const problemOf = ([found, another]: Candidate[]): Problems[number]["problem"] | null => {
     if (!found) return "unknown";
     if (another) return "ambiguous";
@@ -153,6 +154,7 @@ export async function importCount(w: Write, id: string, input: ImportCountReques
       problems.push({ row, code, problem: problem ?? "unknown" });
       continue;
     }
+    rowOf.set(found[0].id, row);
     quantities.set(found[0].id, toQuantity(quantity));
     const before = counted.get(found[0].id)?.quantity;
     if (before && before !== toQuantity(quantity) && before !== (replaces && toQuantity(replaces))) {
@@ -169,6 +171,14 @@ export async function importCount(w: Write, id: string, input: ImportCountReques
   if (lines.length === 0) throw new RowProblems([]);
   // The products are locked in the same order as everyone else, also between parts.
   lines.sort((a, b) => (a.productId < b.productId ? -1 : 1));
-  for (const part of chunks(lines)) await saveCountLines(w, id, { lines: part });
+  const again = new Set<string>();
+  for (const part of chunks(lines)) {
+    await saveCountLines(w, id, { lines: part }, (productId) => again.add(productId));
+  }
+  for (const productId of again) {
+    const row = rowOf.get(productId) ?? 0;
+    problems.push({ row, code: input.rows[row]?.code ?? "", problem: "count_again" });
+  }
+  if (problems.length > 0) throw new RowProblems(problems.sort((a, b) => a.row - b.row));
   return { saved: lines.length, problems: [] };
 }

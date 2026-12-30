@@ -83,7 +83,10 @@ function dateText(serial: number): string {
 function numberText(value: string): string {
   const number = Number(value);
   if (value.trim() === "" || !Number.isFinite(number)) return value;
-  const short = Number(number.toPrecision(15));
+  const digits = Number(number.toPrecision(15));
+  // A long sum has more noise than that: `99.9999999999986`.
+  const rounded = Number(digits.toFixed(9));
+  const short = Math.abs(digits) < 1e9 && Math.abs(digits - rounded) < 1e-10 ? rounded : digits;
   // Never as `1e-7`.
   return Math.abs(short) < 1e-6 && short !== 0 ? short.toFixed(20).replace(/0+$/, "") : String(short);
 }

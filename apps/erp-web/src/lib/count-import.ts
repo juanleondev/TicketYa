@@ -83,7 +83,12 @@ export function readTable({ rows }: Sheet): Table {
       codeType: codeTypeOf(headers, code),
     };
   }
-  return { names: letters, rows, code: null, quantity: null, codeType: "any" };
+  // To tell them apart, what the first row says, which is usually the header.
+  const names = letters.map((name, index) => {
+    const text = rows[0]?.cells[index]?.trim().slice(0, 40);
+    return text ? `${name}: ${text}` : name;
+  });
+  return { names, rows, code: null, quantity: null, codeType: "any" };
 }
 
 export interface RowProblem {
@@ -100,22 +105,29 @@ export interface CountRows {
   problems: RowProblem[];
   /** Products without a quantity: nobody counted them. */
   blank: number;
+  /** The row that was taken for the header, for being the first one and its quantity not a number. */
+  header: number | null;
 }
+
+/** Without what nobody sees, which the API does not take for a code. */
+const visible = (text = "") => text.replace(/\p{Cf}/gu, "").trim();
 
 /** What is sent, and what is wrong before sending it. Nothing with something written is left out in silence. */
 export function countRows(table: Pick<Table, "rows" | "code">, columns: Columns): CountRows {
-  const result: CountRows = { rows: [], numbers: [], problems: [], blank: 0 };
-  for (const { number, cells } of table.rows) {
-    const code = cells[columns.code]?.trim() ?? "";
-    const typed = cells[columns.quantity]?.trim() ?? "";
+  const result: CountRows = { rows: [], numbers: [], problems: [], blank: 0, header: null };
+  for (const [position, { number, cells }] of table.rows.entries()) {
+    const code = visible(cells[columns.code]);
+    const typed = visible(cells[columns.quantity]);
     if (!typed) {
       if (code) result.blank += 1;
       continue;
     }
     const wrong = checkQuantity(typed, { zero: true });
     // Chosen by hand, the header may still be there.
-    const isFirst = result.rows.length + result.problems.length === 0;
-    if (table.code === null && isFirst && wrong && !/\d/.test(typed + code)) continue;
+    if (table.code === null && position === 0 && wrong) {
+      result.header = number;
+      continue;
+    }
     if (!code) result.problems.push({ number, code, problem: "Falta el código." });
     else if (code.length > 100) result.problems.push({ number, code, problem: "El código es demasiado largo." });
     else if (wrong) result.problems.push({ number, code, problem: `La cantidad no es válida: ${typed.slice(0, 40)}` });
@@ -134,6 +146,7 @@ export const PROBLEMS: Record<ImportCountResponse["problems"][number]["problem"]
   service: "Es un servicio: no tiene stock.",
   in_another_count: "Ya se contó en otro conteo abierto.",
   already_counted: "Ya se contó en este conteo.",
+  count_again: "Después de esa hora entró stock, o lo contó otro conteo. Cuéntalo de nuevo.",
 };
 
 /** What the API found, with the rows as Excel numbers them. */

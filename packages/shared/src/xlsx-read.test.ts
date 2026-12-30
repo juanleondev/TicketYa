@@ -47,14 +47,14 @@ it("reads the first visible sheet of a file saved by Excel", () => {
     excel(
       '<row r="2" spans="1:3"><c r="A2" t="s"><v>0</v></c><c r="C2" t="s"><v>1</v></c><c r="D2" s="2"/></row>' +
         '<row r="3"/><row r="5"><c r="AA5"><v>7750000000017</v></c></row>' +
-        "<row><c><v>7.750000000017E12</v></c><c><v>0.30000000000000004</v></c><c><v>1E-7</v></c><c><v>-3</v></c></row>",
+        "<row><c><v>7.750000000017E12</v></c><c><v>0.30000000000000004</v></c><c><v>1E-7</v></c><c><v>-3</v></c><c><v>99.9999999999986</v></c><c><v>-2.78E-17</v></c></row>",
     ),
   );
   expect(name).toBe("Conteo & más");
   expect(rows.map(({ number }) => number)).toEqual([2, 5, 6]);
   expect(rows[0]?.cells).toEqual(["Código", "", "Ca <ja>"]);
   expect(rows[1]?.cells[26]).toBe("7750000000017");
-  expect(rows[2]?.cells).toEqual(["7750000000017", "0.3", "0.0000001", "-3"]);
+  expect(rows[2]?.cells).toEqual(["7750000000017", "0.3", "0.0000001", "-3", "100", "0"]);
 });
 
 it("never takes for a number what is not one", () => {

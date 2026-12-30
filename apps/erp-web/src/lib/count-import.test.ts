@@ -19,8 +19,13 @@ test("recognizes what we export, and a file with a title above", () => {
 });
 
 test("without names it knows, they are chosen", () => {
-  const table = readTable(sheet(["Item", "Total"], ["A-1", "3"], ["A-2", "4"]));
-  expect(table).toMatchObject({ code: null, quantity: null, codeType: "any", names: ["Columna A", "Columna B"] });
+  const table = readTable(sheet(["Item", "Conteo 1"], ["A-1", "3"], ["A-2", "4"]));
+  expect(table).toMatchObject({
+    code: null,
+    quantity: null,
+    codeType: "any",
+    names: ["Columna A: Item", "Columna B: Conteo 1"],
+  });
   // The header is not a row with a problem.
   expect(countRows(table, { code: 0, quantity: 1 })).toEqual({
     rows: [
@@ -30,6 +35,7 @@ test("without names it knows, they are chosen", () => {
     numbers: [2, 3],
     problems: [],
     blank: 0,
+    header: 1,
   });
 });
 
@@ -39,7 +45,7 @@ test("says every row that cannot be read, and leaves alone those nobody counted"
     ["A-2"],
     ["", "", "nota"],
     ["A-3", "1,5"],
-    ["", "30"],
+    ["\u200b", "30"],
     ["A-4", "-1"],
     ["A-5", " 1,200 "],
   );
@@ -50,6 +56,7 @@ test("says every row that cannot be read, and leaves alone those nobody counted"
   ]);
   expect(read.numbers).toEqual([1, 7]);
   expect(read.blank).toBe(1);
+  expect(read.header).toBeNull();
   expect(read.problems).toEqual([
     { number: 4, code: "A-3", problem: "La cantidad no es válida: 1,5" },
     { number: 5, code: "", problem: "Falta el código." },
