@@ -19,10 +19,10 @@ The rule: IGV uses the average sell rate published on the day of the operation (
 118-2016][i118]), and the last one published when there is none that day ([article 5, 17][rule]).
 Confirm with the accountant.
 
-**Not verified:** SUNAT publishes no terms for this file that we found, and it could not be called
-from the development container, so the format comes from [people who use it][gist] (last seen
-working in September 2026). Check the first run in staging. If it changes or blocks Cloudflare, the
-run fails with a clear log and the rate is typed by hand.
+Its format was checked against the real file on 2026-12-30 (`30/12/2026|3.5|3.506|`), and it is the one
+that [people who use it][gist] describe. **Not verified:** SUNAT publishes no terms for it that we found, and
+it was not called from Cloudflare. Check the first run in staging. If it changes or blocks Cloudflare,
+the run fails with a clear log and the rate is typed by hand.
 
 ## How it works
 
