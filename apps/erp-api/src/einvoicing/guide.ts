@@ -165,8 +165,14 @@ export type GuideSendOutcome =
   | { kind: "received"; ticket: string }
   | Exclude<SendOutcome, { kind: "accepted" | "processing" }>;
 
-/** What became of a ticket. `not_found`: SUNAT does not know it. */
-export type GuideTicketOutcome = SendOutcome | { kind: "not_found"; issues: Issue[] };
+/**
+ * What became of a ticket. `not_found`: SUNAT does not know it. `ended`: the login was good, and it is the ticket what
+ * finished with a problem of the account, which it will repeat forever.
+ */
+export type GuideTicketOutcome =
+  | Exclude<SendOutcome, { kind: "account_blocked" }>
+  | { kind: "account_blocked"; issues: Issue[]; ended?: true }
+  | { kind: "not_found"; issues: Issue[] };
 
 /** There is no way to ask for a guide by its number: without a ticket, the same file is sent again. */
 export interface GuideProvider {

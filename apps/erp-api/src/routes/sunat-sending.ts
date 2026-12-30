@@ -18,4 +18,10 @@ export const sunatSendingRoutes = new Hono<AppEnv>()
     await trySendSoon(c.env, jobs);
     const body: SunatSendingResponse = { sending: await getSending(c.get("db"), c.get("tenantId")) };
     return c.json(body);
+  })
+  .post("/guides/resume", async (c) => {
+    const { jobs } = await write(c, async (w) => ({ jobs: await resumeSending(w, "guides") }));
+    await trySendSoon(c.env, jobs);
+    const body: SunatSendingResponse = { sending: await getSending(c.get("db"), c.get("tenantId")) };
+    return c.json(body);
   });

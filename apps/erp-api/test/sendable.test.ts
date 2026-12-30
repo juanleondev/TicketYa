@@ -6,7 +6,7 @@ import { systemBranches } from "../src/lib/branch-access";
 import { createBranch } from "../src/services/branches";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { issueSalesDocument } from "../src/services/sales-documents";
-import { SALES_DOCUMENT, type Sendable } from "../src/services/sendable";
+import { type BaseFacts, SALES_DOCUMENT, type Sendable } from "../src/services/sendable";
 import { dispatch, getDocumentSending } from "../src/services/sunat-sending";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
@@ -22,10 +22,10 @@ type Answer =
 /** Something that SUNAT answers with a ticket, as voids and guides, on the rows of a document. */
 function ticketed(answers: Answer[]) {
   const asked: (string | undefined)[] = [];
-  const kind: Sendable<object, { issuerRuc: string; documentId: string }, Answer> = {
+  const kind: Sendable<object, BaseFacts, Answer> = {
     ...SALES_DOCUMENT,
     connect: () => ({}),
-    load: async (_tx, _tenantId, id) => ({ issuerRuc: "20999999991", documentId: id }),
+    load: async (_tx, _tenantId, id) => ({ issuerRuc: "20999999991", pausedBy: { documentId: id } }),
     firstStep: ({ progress }) => ({ do: progress.past.some(({ ticket }) => ticket) ? "lookup" : "send" }),
     needsNewFile: () => true,
     prepare: async () => ({ fileName: "file", xml: "<a></a>", hash: "hash" }),

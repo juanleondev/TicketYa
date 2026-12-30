@@ -10,6 +10,7 @@ import { invoiceSale, issueRequestedDocuments, spreadDiscount } from "../src/ser
 import { getRegisterSale, listRegisterSales } from "../src/services/register-sale-reads";
 import { type SaleMessage, settleWaitingSales } from "../src/services/register-sales";
 import { readSalesDocument } from "../src/services/sales-documents";
+import { listSunatAttention } from "../src/services/sunat-attention";
 import { env, useDb } from "./helpers";
 import { setUpSales } from "./register-sale-data";
 
@@ -46,6 +47,15 @@ async function setUp() {
 
 const boleta: Partial<SaleIssuedV1> = { requestedDocument: "boleta" };
 const factura: Partial<SaleIssuedV1> = { requestedDocument: "factura", customer: RUC };
+
+it("the panel of SUNAT knows which document is of a register sale", async () => {
+  const { tenantId, drill, sale, process } = await setUp();
+  const { sale: row } = await process(sale([{ productId: drill, quantity: 1, unitPrice: 1000 }], boleta));
+  const later = new Date(Date.now() + 2 * 3_600_000);
+  const read = async () =>
+    (await listSunatAttention(db, env, tenantId, systemBranches(), { page: 1, pageSize: 50 }, later)).documents;
+  expect(await read()).toMatchObject([{ id: row?.documentId, fromRegister: true }]);
+});
 
 describe("issuing", () => {
   it("gives the exact total of the sale, with its discounts and céntimos, and moves no more stock", async () => {

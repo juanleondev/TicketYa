@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { download } from "../lib/download";
 import { trySendSoon } from "../lib/send-queue";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
@@ -42,13 +43,6 @@ import {
   retryVoid,
 } from "../services/sunat-sending";
 import type { AppEnv } from "../types";
-
-const download = (contentType: string, fileName: string) => ({
-  "Content-Type": contentType,
-  "Content-Disposition": `attachment; filename="${fileName}"`,
-  "Cache-Control": "private, no-store",
-  "X-Content-Type-Options": "nosniff",
-});
 
 export const salesDocumentRoutes = new Hono<AppEnv>()
   .use(requireBranch)
