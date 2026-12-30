@@ -42,6 +42,18 @@ export const attentionDocumentSchema = z.object({
 });
 export type AttentionDocument = z.infer<typeof attentionDocumentSchema>;
 
+/** One that its owner must look at. Its document is still valid, so it can be credited once the void is over. */
+export const attentionVoidSchema = attentionDocumentSchema
+  .pick({ branchId: true, type: true, series: true, number: true, customerName: true, issueDate: true, issues: true })
+  .extend({
+    documentId: z.uuid(),
+    /** Last Lima day on which SUNAT takes the void. */
+    lastDay: limaDateSchema,
+    /** `refused` and `late` are over. In the first four SUNAT has not answered for a day, or for an hour at the end of the days. */
+    status: z.enum(["pending", "sending", "processing", "unknown", "needs_fix", "refused", "late"]),
+  });
+export type AttentionVoid = z.infer<typeof attentionVoidSchema>;
+
 export const sunatAttentionResponseSchema = pageInfoSchema.extend({
   /**
    * `paused`: nothing is sent until the owner resumes it. Why is in `/sunat-sending`, only for the owner.
@@ -51,6 +63,10 @@ export const sunatAttentionResponseSchema = pageInfoSchema.extend({
   /** How many there are of each reason. */
   counts: z.record(z.enum(ATTENTION_REASONS), z.number().int()),
   documents: z.array(attentionDocumentSchema),
+  /** Apart from `total`, which is of the documents. */
+  voidTotal: z.number().int(),
+  /** The first 50, whatever the page. */
+  voids: z.array(attentionVoidSchema),
 });
 export type SunatAttentionResponse = z.infer<typeof sunatAttentionResponseSchema>;
 
