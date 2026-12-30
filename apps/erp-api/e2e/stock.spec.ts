@@ -185,7 +185,7 @@ test.describe("movements", () => {
       balance: "6.0000",
       unit: { name: unit.name, sunatCode: unit.sunatCode },
       reason: "sale",
-      source: { ...sale, line: "1" },
+      source: { ...sale, line: "1", document: null },
       reversesId: null,
       occurredAt: expect.any(String),
       createdAt: expect.any(String),
@@ -203,6 +203,27 @@ test.describe("movements", () => {
     expect((await get(owner, "/movements", { from: today, to: today })).total).toBe(5);
     expect((await get(owner, "/movements", { to: "2026-01-01" })).total).toBe(0);
     expect((await get(owner, "/movements", { from: "2099-01-01" })).total).toBe(0);
+  });
+
+  test("a sale says its series and number", async ({ newClient, db }) => {
+    const { owner, main, add } = await setUp(newClient, db);
+    const { id: productId } = await add("Clavo");
+    const lines = [{ productId, quantity: "2", unitPrice: "12.50" }];
+    for (const number of [1, 2]) {
+      const response = await owner.post("/api/v1/sales-documents", {
+        data: { branchId: main.id, type: "boleta", lines },
+        headers: { "Idempotency-Key": randomUUID() },
+      });
+      expect(response.status(), await response.text()).toBe(201);
+      const { document } = await response.json();
+      const { movements } = await get(owner, "/movements", { productId });
+      expect(movements).toHaveLength(number);
+      expect(movements[0].source).toMatchObject({
+        type: "sales_document",
+        id: document.id,
+        document: { type: "boleta", series: document.series, number: String(number) },
+      });
+    }
   });
 
   test("simultaneous ones come in the order the balance changed", async ({ newClient, db }) => {
