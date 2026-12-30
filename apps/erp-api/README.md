@@ -465,9 +465,6 @@ queue as the documents, with the rules of `src/einvoicing/voiding.ts`.
 - SUNAT answers with a ticket, and the queue asks for it a minute later. `POST /:id/void/sending/retry` asks now.
 - Order of the locks: the void, then its document. `requestVoid` only inserts, so it locks the document alone.
 
-Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
-`recordAudit` (with `userId: null`), and close the database at the end.
-
 ## Send to SUNAT
 
 `src/einvoicing` builds, signs and sends documents. `createProvider` chooses who is on the other side:
