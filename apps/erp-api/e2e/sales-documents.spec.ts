@@ -225,6 +225,13 @@ test("a service does not have stock", async ({ newClient }) => {
   await owner.patch("/api/v1/company", { data: { allowNegativeStock: false } });
   const lines = [{ productId: cut.id, quantity: "1", unitPrice: "5" }];
   expect(await issued(owner, sale({ lines }))).toMatchObject({ shortages: [], document: { needsReview: false } });
+  // Changing the unit would leave its products without stock control, or with it from one day to the next.
+  const change = await owner.patch(`/api/v1/units/${unit.id}`, { data: { sunatCode: "NIU" } });
+  expect(await errorOf(change)).toEqual([
+    409,
+    "La unidad ya tiene productos: no puede pasar de bienes a servicios ni al revés. Crea otra.",
+  ]);
+  expect((await owner.patch(`/api/v1/units/${unit.id}`, { data: { sunatCode: "HUR" } })).status()).toBe(200);
 });
 
 test.describe("refuse", () => {

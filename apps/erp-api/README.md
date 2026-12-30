@@ -180,7 +180,7 @@ the whole business: they pass `systemBranches()`.
   `branchBlockers`; what is kept per warehouse (stock), to `warehouseBlockers`. Whatever creates
   that data calls `holdActiveBranch` or `holdActiveWarehouse` first, so nobody can deactivate them
   meanwhile. Both take the `w` of the write.
-- The address of a branch is its own: the first one starts with the company's and does not follow it.
+- The address of a branch is its own: the first one starts with the company's and does not follow it. But documents of the establishment `0000`, the fiscal address, print the company's.
 - `takeNumber(w, branchId, type)` gives the next number of a document, inside the
   transaction that saves it. Nothing else may write `lastNumber`. A database trigger refuses to
   lower the numbers of a used series, delete it or move it.
@@ -250,9 +250,9 @@ or a boleta: stock, number, document and lines in one transaction.
 - **Amounts** come from the price with IGV. The base of the document is its total without IGV, and each line gets
   its part of it: see `src/lib/igv.ts`. Do not round lines on their own.
 - `movesStock: false` is for goods that already left with something else, such as a guide. `soldAt` is for a sale
-  made earlier, which neither stock nor a deactivated product can stop: the document has the date of today and keeps both.
+  made earlier, which nothing that changed since then can stop: the document has the date of today and keeps both.
 - A line without a product is free text: with IGV, no stock, `needsReview` in the answer. A product in the unit
-  `ZZ` is a service and moves no stock either.
+  `ZZ`, `HUR` or `DAY` is a service (`isServiceUnit`) and moves no stock either.
 - A branch with documents that are not resolved cannot be deactivated.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and

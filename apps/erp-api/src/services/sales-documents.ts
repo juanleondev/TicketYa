@@ -8,7 +8,7 @@ import { fail } from "../lib/errors";
 import { splitIgv, withoutIgv } from "../lib/igv";
 import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
-import { SUNAT_UNITS } from "../schemas/product-catalogs";
+import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
 import type { IssueSalesDocumentRequest, IssueSalesDocumentResponse, SalesDocument } from "../schemas/sales-documents";
 import { holdActiveBranch } from "./branches";
 import { takeNumber } from "./document-series";
@@ -26,13 +26,12 @@ type LineAmounts = Pick<SalesDocumentLineRow, "igvType" | "value" | "igv" | "tot
 const ANONYMOUS_LIMIT = "700";
 /** Longest code SUNAT accepts in a line. */
 const MAX_CODE_LENGTH = 30;
-/** Unit of the products that are services, which have no stock. */
-const SERVICE_UNIT = "ZZ";
 
 export interface IssueOptions {
   /**
    * When the sale was made, if it was before: a register without internet. The document has today's date.
-   * As the goods already left, neither missing stock nor a product deactivated since then stops it.
+   * As the goods already left, nothing that changed since then stops it: the stock, a product or a branch
+   * that was deactivated, or a customer that was deleted.
    */
   soldAt?: Date;
   /** False when the goods already left with something else that moved the stock, such as a despatch guide. */
@@ -52,22 +51,19 @@ export async function issueSalesDocument(
   const { branchId, type, currency } = input;
   // Before anything else, so that nobody learns from the errors what another branch has.
   w.branches.assertCanWrite(branchId);
-
-  const customer = input.customerId
-    ? await lockRow(tx, party, tenantId, input.customerId, "Cliente no encontrado.")
-    : null;
-  if (customer && !customer.isCustomer) fail(409, `"${customer.name}" no está registrado como cliente.`);
-  if (type === "factura" && !(customer?.docType === "ruc" && isValidRuc(customer.docNumber))) {
-    fail(409, "Para emitir una factura el cliente debe tener un RUC válido.");
-  }
+  const late = soldAt !== undefined;
 
   const products = await holdProducts(
     tx,
     tenantId,
     input.lines.flatMap(({ productId }) => productId ?? []),
-    { includeInactive: !movesStock || soldAt !== undefined },
+    { includeInactive: !movesStock || late },
   );
-  const place = await holdActiveBranch(w, branchId);
+  const customer = input.customerId ? await holdCustomer(w, input.customerId, late) : null;
+  if (type === "factura" && !(customer?.docType === "ruc" && isValidRuc(customer.docNumber))) {
+    fail(409, "Para emitir una factura el cliente debe tener un RUC válido.");
+  }
+  const place = await holdActiveBranch(w, branchId, { includeInactive: late });
 
   const issuedAt = new Date();
   const issueDate = toLimaDateString(issuedAt);
@@ -109,7 +105,7 @@ export async function issueSalesDocument(
 
   const id = newId();
   const toMove = copies.flatMap(({ productId, unitSunatCode, quantity }, index) =>
-    movesStock && productId && unitSunatCode !== SERVICE_UNIT ? [{ productId, quantity, line: String(index + 1) }] : [],
+    movesStock && productId && !isServiceUnit(unitSunatCode) ? [{ productId, quantity, line: String(index + 1) }] : [],
   );
   let shortages: IssueSalesDocumentResponse["shortages"] = [];
   if (toMove.length > 0) {
@@ -118,11 +114,11 @@ export async function issueSalesDocument(
       w,
       { type: "sales_document", id, occurredAt: soldAt ?? issuedAt },
       toMove.map((line) => ({ ...line, warehouseId, reason: "sale" as const })),
-      { alreadyHappened: soldAt !== undefined },
+      { alreadyHappened: late },
     ));
   }
 
-  const { ruc, seriesId, series, number } = await takeNumber(w, branchId, type);
+  const { ruc, seriesId, series, number } = await takeNumber(w, branchId, type, { includeInactive: late });
   // `takeNumber` holds the company, so this is still the one of that RUC.
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
   if (!issuer) throw new Error("The company is missing");
@@ -178,6 +174,19 @@ export async function issueSalesDocument(
   assertSunatTakesIt(document, lines);
   await w.audit({ action: "sales_document.created", entity: "sales_document", entityId: id, after: document });
   return { document: toResponse(document, lines), shortages, notice: rate?.notice ?? null };
+}
+
+/** Locks the customer, whose debt may change. `late`: also one that was deleted, or stopped being one, since the sale. */
+async function holdCustomer({ tx, tenantId }: Write, id: string, late: boolean) {
+  const notFound = "Cliente no encontrado.";
+  if (late) {
+    const mine = and(eq(party.tenantId, tenantId), eq(party.id, id));
+    const [row] = await tx.select().from(party).where(mine).for("no key update");
+    return row ?? fail(404, notFound);
+  }
+  const row = await lockRow(tx, party, tenantId, id, notFound);
+  if (!row.isCustomer) fail(409, `"${row.name}" no está registrado como cliente.`);
+  return row;
 }
 
 /** The sales of a branch take their stock from here. Its branch is held, so it cannot change. */

@@ -4,6 +4,7 @@ import type { PgTable } from "drizzle-orm/pg-core";
 import { conflicts, fail } from "../lib/errors";
 import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
+import { isServiceUnit } from "../schemas/product-catalogs";
 
 const { brand, product, productFamily, productGroup, unit } = schema;
 type CatalogTable = typeof productFamily | typeof productGroup | typeof brand | typeof unit;
@@ -119,7 +120,7 @@ export const brands = catalogOf({
   isUsed: hasProducts(product.brandId),
 });
 
-export const units = catalogOf({
+const unitCatalog = catalogOf({
   table: unit,
   entity: "unit",
   notFound: "Unidad no encontrada.",
@@ -127,6 +128,20 @@ export const units = catalogOf({
   inUse: "No puedes eliminar la unidad porque tiene productos.",
   isUsed: hasProducts(product.unitId),
 });
+
+export const units: typeof unitCatalog = {
+  ...unitCatalog,
+  /** Goods have stock and services do not, so the products of a unit cannot go from one to the other. */
+  async update(w, id, values) {
+    const before = await lockRow(w.tx, unit, w.tenantId, id, unitCatalog.notFound);
+    const { sunatCode = before.sunatCode } = values;
+    const changes = isServiceUnit(sunatCode) !== isServiceUnit(before.sunatCode);
+    if (changes && (await hasProducts(product.unitId)(w.tx, w.tenantId, id))) {
+      fail(409, "La unidad ya tiene productos: no puede pasar de bienes a servicios ni al revés. Crea otra.");
+    }
+    return unitCatalog.update(w, id, values);
+  },
+};
 
 export const listGroups = (db: Database, tenantId: string, familyId?: string) =>
   groups.list(db, tenantId, familyId ? eq(productGroup.familyId, familyId) : undefined);

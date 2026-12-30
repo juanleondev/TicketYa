@@ -6,7 +6,7 @@ import type { Write } from "../src/lib/write";
 import type { IssueSalesDocumentRequest } from "../src/schemas/sales-documents";
 import { createBranch, updateBranch } from "../src/services/branches";
 import { addInitialIgvRate } from "../src/services/igv-rates";
-import { createParty } from "../src/services/parties";
+import { createParty, deleteParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
 import { createProduct, deleteProduct, updateProduct } from "../src/services/products";
 import { type IssueOptions, issueSalesDocument, toIssueRequest } from "../src/services/sales-documents";
@@ -202,11 +202,17 @@ describe("where the sale came from", () => {
   });
 
   it("nothing stops a sale that a register already made", async () => {
-    const { tenantId, as, nail, issue } = await setUp();
+    const { tenantId, as, main, nail, customer, issue } = await setUp();
     await db.update(schema.company).set({ allowNegativeStock: false }).where(eq(schema.company.tenantId, tenantId));
     await expect(issue()).rejects.toMatchObject({ status: 409 });
     await as((w) => updateProduct(w, ["owner"], nail, { active: false }));
-    const { shortages } = await issue({}, { soldAt: new Date("2026-01-02T15:00:00.000Z") });
+    await as((w) => deleteParty(w, customer.id));
+    await as((w) => updateBranch(w, main, { active: false }));
+    const { document, shortages } = await issue(
+      { type: "factura", customerId: customer.id },
+      { soldAt: new Date("2026-01-02T15:00:00.000Z") },
+    );
+    expect(document).toMatchObject({ series: "F001", number: 1, customer: { id: customer.id } });
     expect(shortages).toMatchObject([{ productId: nail, balance: "-2.0000" }]);
   });
 
