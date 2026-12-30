@@ -20,6 +20,7 @@ import { documentSeries } from "./document-series";
 import { party } from "./party";
 import { product } from "./product";
 import { SALES_DOCUMENT_STATUSES, salesDocument, UNRESOLVED_STATUSES } from "./sales-document";
+import { stockTransfer } from "./stock-transfer";
 import { tenantId } from "./tenant";
 
 /** How the goods travel, as the guide prints it. */
@@ -71,15 +72,18 @@ export const despatchGuide = pgTable(
     issuerUbigeo: text("issuer_ubigeo"),
     establishmentCode: text("establishment_code").notNull(),
 
-    reason: text("reason", { enum: ["sale", "other"] }).notNull(),
+    reason: text("reason", { enum: ["sale", "branch_transfer", "other"] }).notNull(),
     /** Only for `other`. */
     reasonText: text("reason_text"),
-    recipientId: uuid("recipient_id").notNull(),
+    /** Null in a transfer: it is the company itself. */
+    recipientId: uuid("recipient_id"),
     recipientDocType: text("recipient_doc_type", { enum: ["ruc", "dni", "ce", "passport"] }).notNull(),
     recipientDocNumber: text("recipient_doc_number").notNull(),
     recipientName: text("recipient_name").notNull(),
     /** The factura or boleta of these goods, if it was issued before. */
     salesDocumentId: uuid("sales_document_id"),
+    /** The transfer between branches that carries these goods, and moves their stock. */
+    transferId: uuid("transfer_id"),
 
     /** Day the goods leave, or the day the carrier gets them. */
     transportDate: date("transport_date").notNull(),
@@ -92,6 +96,8 @@ export const despatchGuide = pgTable(
     originUbigeo: text("origin_ubigeo").notNull(),
     destinationAddress: text("destination_address").notNull(),
     destinationUbigeo: text("destination_ubigeo").notNull(),
+    /** Code of the branch they go to, only in a transfer. */
+    destinationEstablishmentCode: text("destination_establishment_code"),
     note: text("note"),
 
     /** False when the goods already left with something else, such as its factura. */
@@ -107,6 +113,7 @@ export const despatchGuide = pgTable(
     index("despatch_guide_issued_idx").on(t.tenantId, t.issuedAt, t.id),
     index("despatch_guide_recipient_idx").on(t.tenantId, t.recipientId),
     index("despatch_guide_sales_document_idx").on(t.tenantId, t.salesDocumentId),
+    index("despatch_guide_transfer_idx").on(t.tenantId, t.transferId),
     index("despatch_guide_send_idx").on(t.sendNextAt).where(sql`${t.sendNextAt} is not null`),
     index("despatch_guide_unresolved_idx")
       .on(t.tenantId, t.status, t.branchId)
@@ -131,11 +138,23 @@ export const despatchGuide = pgTable(
       columns: [t.tenantId, t.salesDocumentId],
       foreignColumns: [salesDocument.tenantId, salesDocument.id],
     }).onDelete("restrict"),
+    foreignKey({
+      name: "despatch_guide_transfer_fk",
+      columns: [t.tenantId, t.transferId],
+      foreignColumns: [stockTransfer.tenantId, stockTransfer.id],
+    }).onDelete("restrict"),
     check("despatch_guide_number_check", sql`left(${t.series}, 1) = 'T' and ${t.number} between 1 and 99999999`),
     check(
       "despatch_guide_reason_check",
-      sql`${t.reason} in ('sale', 'other') and (${t.reason} = 'other') = (${t.reasonText} is not null)
+      sql`${t.reason} in ('sale', 'branch_transfer', 'other') and (${t.reason} = 'other') = (${t.reasonText} is not null)
         and (${t.reason} = 'sale' or ${t.salesDocumentId} is null)`,
+    ),
+    check(
+      "despatch_guide_transfer_check",
+      sql`(${t.reason} = 'branch_transfer') = (${t.transferId} is not null)
+        and (${t.reason} = 'branch_transfer') = (${t.recipientId} is null)
+        and (${t.reason} = 'branch_transfer') = (${t.destinationEstablishmentCode} is not null)
+        and not (${t.reason} = 'branch_transfer' and ${t.movesStock})`,
     ),
     check(
       "despatch_guide_transport_check",
