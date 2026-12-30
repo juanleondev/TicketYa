@@ -337,16 +337,22 @@ export async function movedBetween(
   const counts = await countsBetween(hold, { ...range, until });
   const countsOf = Map.groupBy(counts, ({ id }) => id);
   const isAnswered =
-    seenIn || (countedProductIds && !countedProductIds.some((id) => (countsOf.get(id)?.length ?? 0) > 1));
+    (seenIn && countsSeen) ||
+    (countedProductIds && !countedProductIds.some((id) => (countsOf.get(id)?.length ?? 0) > 1));
   const [first] = counts;
   if (first) {
     const asked = counts.map(({ countedAt, ...row }) => ({ ...row, countedAt: countedAt.toISOString() }));
-    const current = await sha256(JSON.stringify(asked.map((row) => [row.id, row.countNumber, row.countedAt]).sort()));
+    // Of the last count of each one: applying it drops the one before from the list, and changes no answer.
+    const last = new Map(asked.map(({ id, countNumber, countedAt }) => [id, [id, countNumber, countedAt]]));
+    const current = await sha256(JSON.stringify([...last.values()].sort()));
+    const numbers = countsOf.get(first.id)?.map(({ countNumber }) => countNumber) ?? [];
     // Counted again while they were answering: the answer was about another count.
     if (!isAnswered || (countsSeen && countsSeen !== current)) {
       fail(
         409,
-        `"${first.name}" se contó en el conteo ${first.countNumber} por esas fechas. Indica si ese conteo ya incluía este movimiento.`,
+        numbers.length > 1
+          ? `"${first.name}" se contó en los conteos ${numbers.join(" y ")} por esas fechas. Indica cuáles ya incluían este movimiento.`
+          : `"${first.name}" se contó en el conteo ${first.countNumber} por esas fechas. Indica si ese conteo ya incluía este movimiento.`,
         { countsSeen: current, countedProducts: asked } satisfies CountedProducts,
       );
     }

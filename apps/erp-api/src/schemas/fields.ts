@@ -42,7 +42,7 @@ export function changesOf<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {
  * time, and without it the answer is a 409 with `countedProductsSchema`.
  */
 export const countedAnswer = {
-  /** Which of the counts of the 409 already included it, `[]` for none. */
+  /** Which of the counts of the 409 already included it, `[]` for none. With its `countsSeen`. */
   seenIn: z
     .array(z.strictObject({ productId: z.uuid().toLowerCase(), countNumber: z.number().int().positive() }))
     .max(1000)

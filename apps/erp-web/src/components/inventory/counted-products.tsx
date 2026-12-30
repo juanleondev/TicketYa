@@ -76,10 +76,13 @@ export function CountedProductsDialog({
           return (
             <li key={keyOf(product)} className="py-3 first:pt-0 last:pb-0">
               <fieldset disabled={pending}>
-                <legend className="font-medium">{name}</legend>
-                <p className="text-muted-foreground text-sm tabular-nums">
-                  {code} · Conteo N.º {countNumber}, {formatLimaDateTime(countedAt)}
-                </p>
+                {/* All in the legend: a product may be here with two counts. */}
+                <legend>
+                  <span className="block font-medium">{name}</span>
+                  <span className="block text-muted-foreground text-sm tabular-nums">
+                    {code} · Conteo N.º {countNumber}, {formatLimaDateTime(countedAt)}
+                  </span>
+                </legend>
                 <div className="mt-1 flex flex-wrap gap-x-6">
                   {ANSWERS.map(({ value, label }) => (
                     <label key={value} className="flex min-h-11 items-center gap-2">
