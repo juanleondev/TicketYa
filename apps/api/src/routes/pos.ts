@@ -4,6 +4,7 @@ import type {
   CompanionStatus,
   PosBootstrapResponse,
   PosCashMovementsResponse,
+  PosDocumentsResponse,
   PosElsewhereResponse,
   PosLiveSearchResponse,
   PosSaleNotesResponse,
@@ -15,6 +16,7 @@ import {
   posBootstrapQuerySchema,
   posCashMovementsRequestSchema,
   posCatalogQuerySchema,
+  posDocumentsRequestSchema,
   posLiveProductsRequestSchema,
   posLiveSearchQuerySchema,
   posPrintDocumentRequestSchema,
@@ -40,6 +42,7 @@ import { listPaymentMethods } from "../services/payment-methods";
 import { listSynonyms } from "../services/products";
 import { saveLastSync } from "../services/registers";
 import { type PosPrintDocumentResponse, printSaleDocument } from "../services/sale-document-print";
+import { registerDocuments } from "../services/sale-documents";
 import { pushSaleNotes } from "../services/sale-notes";
 import { semanticSearch } from "../services/semantic";
 import { listPosSellers } from "../services/team";
@@ -113,6 +116,14 @@ export const posRoutes = new Hono<AppEnv>()
       registerId: c.get("registerId"),
       saleNoteId: c.req.param("id"),
       ...c.req.valid("json"),
+    });
+    return c.json(body);
+  })
+  .post("/documents", validate("json", posDocumentsRequestSchema), async (c) => {
+    const body: PosDocumentsResponse = await registerDocuments(c.get("db"), {
+      tenantId: c.get("tenantId"),
+      registerId: c.get("registerId"),
+      saleNoteIds: c.req.valid("json").saleNoteIds,
     });
     return c.json(body);
   })
