@@ -142,6 +142,9 @@ test("the goods come back and the debt goes down when SUNAT accepts, not before"
   const part = { ...SOME, lines: [{ position: 1, quantity: "2" }] };
   await settled(await created(credit(owner, id, part)), "accepted");
   expect(await now()).toEqual(["20.00", "60.00", ["2.0000", "-3.0000"]]);
+  // The kardex names the note.
+  const { movements } = await (await owner.get(`/api/v1/stock/movements?productId=${nail.id}`)).json();
+  expect(movements[0].source.document).toEqual({ type: "factura_credit_note", series: "FC01", number: "2" });
   const { entries } = await (await owner.get("/api/v1/audit-log?entity=receivable")).json();
   expect(entries).toMatchObject([
     {

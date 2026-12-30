@@ -38,7 +38,7 @@ import { applyCreditNote } from "./credit-notes";
 import { readSalesDocument, type SalesDocumentRow, toIssueRequest } from "./sales-documents";
 import { openSunatAccount } from "./sunat-account";
 
-const { salesDocument, sunatAccount, sunatAnswer, sunatAttempt, sunatFake, sunatFile, sunatPause } = schema;
+const { company, salesDocument, sunatAccount, sunatAnswer, sunatAttempt, sunatFake, sunatFile, sunatPause } = schema;
 type Reader = Pick<Database, "select">;
 
 const NOT_FOUND = "Comprobante no encontrado.";
@@ -112,8 +112,11 @@ function take(run: Run, wanted: "send" | "lookup" | null, held: Date | null): Pr
   const { db, tenantId, documentId, provider, account } = run;
   return inTransaction(db, async (tx) => {
     const now = run.now();
-    const row = await lockDocument(tx, run);
-    const { status, sendNextAt } = row;
+    const row = await findDocument(tx, run);
+    // Another database: a preview keeps its queue and gets a new copy of staging.
+    if (!row) return { retryAt: null };
+    const { sendNextAt } = row;
+    let { status } = row;
     if (!sendNextAt || !isWaiting(status)) return { retryAt: null };
     if (held) {
       if (sendNextAt.getTime() !== held.getTime()) return { retryAt: null };
@@ -124,10 +127,20 @@ function take(run: Run, wanted: "send" | "lookup" | null, held: Date | null): Pr
       return { retryAt: mine ? sendNextAt : null };
     }
     if (await isPaused(tx, tenantId)) return { retryAt: null };
+    if (status === "sending" && !held) {
+      // Its worker is gone, and nobody knows if it arrived.
+      status = "unknown";
+      await auditStatus(tx, run, row.status, status);
+    }
     if (!provider || (account && account.login.ruc !== row.issuerRuc)) {
       // No message: the scheduled run or whoever saves the certificate looks at it again.
-      await update(tx, row, { sendNextAt: new Date(now.getTime() + NOT_READY_MS) });
+      await update(tx, row, { status, sendNextAt: new Date(now.getTime() + NOT_READY_MS) });
       return { retryAt: null };
+    }
+    if (account && account.id !== (await currentAccountId(tx, tenantId))) {
+      // The owner has just replaced it: start again with the new one.
+      await update(tx, row, { status, sendNextAt: now });
+      return { retryAt: now };
     }
 
     const past = await pastAttempts(tx, row);
@@ -138,18 +151,18 @@ function take(run: Run, wanted: "send" | "lookup" | null, held: Date | null): Pr
       .orderBy(asc(sunatFile.id));
     const { series, number, type, issuerRuc, total, issueDate } = row;
     const situation: Situation = {
-      // Its worker is gone, and nobody knows if it arrived.
-      status: status === "sending" && !held ? "unknown" : status,
+      status,
       past,
       canLookUp: provider.canLookUp({ series }),
       hashes: files.map(({ hash }) => hash),
       total,
       issueDate,
+      customerId: row.customerDocNumber,
       now,
     };
     const step = wanted ? { do: wanted } : firstStep(situation);
     if (step.do === "wait") {
-      await update(tx, row, { status: situation.status, sendNextAt: step.until });
+      await update(tx, row, { status, sendNextAt: step.until });
       return { retryAt: step.until };
     }
 
@@ -174,7 +187,7 @@ function take(run: Run, wanted: "send" | "lookup" | null, held: Date | null): Pr
       .values({ tenantId, documentId, kind: step.do, fileId: file?.id, createdAt: now })
       .returning();
     if (!attempt) throw new Error("The attempt was not inserted");
-    await update(tx, row, { status: step.do === "send" ? "sending" : situation.status, sendNextAt: lease });
+    await update(tx, row, { status: step.do === "send" ? "sending" : status, sendNextAt: lease });
     return {
       provider,
       step: step.do,
@@ -237,9 +250,14 @@ function settle(
   { step, attemptId, situation, lease, signedBy }: Hold,
   outcome: SendOutcome | StatusOutcome,
 ): Promise<{ next: "send" | "lookup" } | { retryAt: Date | null }> {
-  const { db, tenantId, documentId } = run;
+  const { db, tenantId } = run;
   return inTransaction(db, async (tx) => {
     const now = run.now();
+    const blamesAccount = outcome.kind === "account_blocked" || (outcome.kind === "rejected" && outcome.accountProblem);
+    // Waits for whoever is replacing the account. Before the document, in the same order as they do.
+    if (blamesAccount) {
+      await tx.select({ id: company.id }).from(company).where(eq(company.tenantId, tenantId)).for("no key update");
+    }
     const row = await lockDocument(tx, run);
     const { receipt, ...detail } = { receipt: null, ...outcome };
     const [answer] = await tx
@@ -264,11 +282,13 @@ function settle(
     let { next } = decision;
     if (decision.pause && "issues" in outcome) {
       // A rejection is about the certificate of the file; the rest, about the login of the call.
-      const guilty = outcome.kind === "rejected" ? signedBy : (run.account?.id ?? null);
-      if (guilty === (await currentAccountId(tx, tenantId))) await pause(tx, run, outcome.issues);
+      const guilty = outcome.kind === "rejected" ? signedBy : run.account?.id;
+      // Without one, it is the fake.
+      if (!guilty || guilty === (await currentAccountId(tx, tenantId))) await pause(tx, run, outcome.issues);
       // The owner already replaced it.
       else if (isWaiting(status)) next = "later";
     }
+    if (situation.status !== status) await auditStatus(tx, run, situation.status, status, attemptId);
     if (next === "send" || next === "lookup") {
       await update(tx, row, { status });
       return { next };
@@ -285,22 +305,28 @@ function settle(
       const audit = (entry: AuditEntry) => recordAudit(tx, { tenantId, userId: null }, entry);
       await applyCreditNote({ tx, tenantId, userId: null, branches: systemBranches(), audit }, row);
     }
-    if (situation.status !== status) {
-      await recordAudit(
-        tx,
-        { tenantId, userId: null },
-        {
-          action: "sales_document.sent",
-          entity: "sales_document",
-          entityId: documentId,
-          before: { status: situation.status },
-          after: { status, attemptId },
-        },
-      );
-    }
     return { retryAt };
   });
 }
+
+const auditStatus = (
+  tx: Transaction,
+  { tenantId, documentId }: Pick<Run, "tenantId" | "documentId">,
+  before: string,
+  after: string,
+  attemptId?: string,
+) =>
+  recordAudit(
+    tx,
+    { tenantId, userId: null },
+    {
+      action: "sales_document.sent",
+      entity: "sales_document",
+      entityId: documentId,
+      before: { status: before },
+      after: { status: after, attemptId },
+    },
+  );
 
 async function currentAccountId(tx: Reader, tenantId: string): Promise<string | null> {
   const [row] = await tx
@@ -322,6 +348,12 @@ const isWaiting = (status: string): status is WaitingStatus => WAITING_STATUSES.
 
 const lockDocument = (tx: Transaction, { tenantId, documentId }: Pick<Run, "tenantId" | "documentId">) =>
   lockRow(tx, salesDocument, tenantId, documentId, NOT_FOUND);
+
+async function findDocument(tx: Transaction, run: Pick<Run, "tenantId" | "documentId">) {
+  const mine = and(eq(salesDocument.tenantId, run.tenantId), eq(salesDocument.id, run.documentId));
+  const [row] = await tx.select().from(salesDocument).where(mine).for("no key update");
+  return row;
+}
 
 async function update(
   tx: Transaction,

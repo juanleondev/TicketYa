@@ -14,7 +14,8 @@ export interface Write {
   userId: string;
   /** Where the user may write. */
   branches: BranchAccess;
-  audit: (entry: AuditEntry) => Promise<void>;
+  /** Several at once when a request changes many rows: each query is a trip to the database. */
+  audit: (...entries: AuditEntry[]) => Promise<void>;
 }
 
 export interface WriteOptions {
@@ -61,10 +62,10 @@ export async function write<T>(
       tenantId,
       userId,
       branches,
-      audit: async (entry) => {
-        await recordAudit(tx, { tenantId, userId }, entry);
-        entries++;
-        if (CATALOG_ENTITIES.has(entry.entity)) catalogChanged = true;
+      audit: async (...added) => {
+        await recordAudit(tx, { tenantId, userId }, ...added);
+        entries += added.length;
+        if (added.some(({ entity }) => CATALOG_ENTITIES.has(entity))) catalogChanged = true;
       },
     });
     if (entries === 0) throw new Error(`${c.req.method} ${c.req.path} wrote without an audit row`);

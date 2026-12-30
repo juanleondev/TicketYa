@@ -1,0 +1,86 @@
+import type { OkResponse } from "@ticketya/shared";
+import { Hono } from "hono";
+import { validate } from "../lib/validator";
+import { type Write, write } from "../lib/write";
+import { requireBranch } from "../middleware/branch";
+import { requireRole } from "../middleware/session";
+import { idParamSchema } from "../schemas/fields";
+import {
+  type PurchaseResponse,
+  type PurchasesResponse,
+  purchaseListQuerySchema,
+  type SavePurchaseResponse,
+  savePurchaseRequestSchema,
+  supplierCreditNoteParamSchema,
+  supplierCreditNoteRequestSchema,
+  updatePurchaseRequestSchema,
+  type VoidPurchaseResponse,
+  voidRequestSchema,
+} from "../schemas/purchases";
+import { deletePurchase, getPurchase, listPurchases, savePurchase, voidPurchase } from "../services/purchases";
+import { registerSupplierCreditNote, voidSupplierCreditNote } from "../services/supplier-credit-notes";
+import type { AppEnv } from "../types";
+
+const idParam = validate("param", idParamSchema);
+const canRead = requireRole("warehouse", "accountant");
+const canWrite = requireRole("warehouse");
+const OK: OkResponse = { ok: true };
+
+/** Sales never gets in: every answer has costs. */
+export const purchaseRoutes = new Hono<AppEnv>()
+  .use(requireBranch)
+  .get("/", canRead, validate("query", purchaseListQuerySchema), async (c) => {
+    const body: PurchasesResponse = await listPurchases(
+      c.get("db"),
+      c.get("tenantId"),
+      c.get("branches"),
+      c.req.valid("query"),
+    );
+    return c.json(body);
+  })
+  .get("/:id", canRead, idParam, async (c) => {
+    const body: PurchaseResponse = {
+      purchase: await getPurchase(c.get("db"), c.get("tenantId"), c.get("branches"), c.req.valid("param").id),
+    };
+    return c.json(body);
+  })
+  .post("/", canWrite, validate("json", savePurchaseRequestSchema), async (c) => {
+    const body = await write<SavePurchaseResponse>(c, (w) => savePurchase(w, c.req.valid("json")), {
+      requireKey: true,
+    });
+    return c.json(body, 201);
+  })
+  .put("/:id", canWrite, idParam, validate("json", updatePurchaseRequestSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const { updatedAt, ...input } = c.req.valid("json");
+    return c.json(await write<SavePurchaseResponse>(c, (w) => savePurchase(w, input, { id, updatedAt })));
+  })
+  .delete("/:id", canWrite, idParam, async (c) => {
+    return c.json(await write(c, (w) => deletePurchase(w, c.req.valid("param").id).then(() => OK)));
+  })
+  .post("/:id/void", canWrite, idParam, validate("json", voidRequestSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    return c.json(await write<VoidPurchaseResponse>(c, (w) => voidPurchase(w, id, c.req.valid("json"))));
+  })
+  .post("/:id/credit-notes", canWrite, idParam, validate("json", supplierCreditNoteRequestSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const run = async (w: Write) => {
+      const { shortages } = await registerSupplierCreditNote(w, id, c.req.valid("json"));
+      return { purchase: await getPurchase(w.tx, w.tenantId, w.branches, id), shortages };
+    };
+    return c.json(await write<VoidPurchaseResponse>(c, run, { requireKey: true }), 201);
+  })
+  .post(
+    "/:id/credit-notes/:noteId/void",
+    canWrite,
+    validate("param", supplierCreditNoteParamSchema),
+    validate("json", voidRequestSchema),
+    async (c) => {
+      const { id, noteId } = c.req.valid("param");
+      const run = async (w: Write) => {
+        const { shortages } = await voidSupplierCreditNote(w, id, noteId, c.req.valid("json"));
+        return { purchase: await getPurchase(w.tx, w.tenantId, w.branches, id), shortages };
+      };
+      return c.json(await write<VoidPurchaseResponse>(c, run));
+    },
+  );
