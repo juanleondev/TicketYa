@@ -639,6 +639,12 @@ test.describe("invoice", () => {
     const read = async (id: string) => (await (await owner.get(`/api/v1/sales-documents/${id}`)).json()).document;
     const { id } = (await response.json()).document;
     await expect.poll(async () => (await read(id)).status, { timeout: 20_000 }).toBe("accepted");
+    const { lines: creditable } = await (await owner.get(`/api/v1/sales-documents/${id}/creditable`)).json();
+    const warehouseId = expect.stringMatching(/^[0-9a-f-]{36}$/);
+    expect(creditable.map((row: { stock: object | null }) => row.stock)).toEqual([
+      { warehouseId, quantity: "-5.0000" },
+      { warehouseId, quantity: "-3.0000" },
+    ]);
     const note = await post(owner, `sales-documents/${id}/credit-notes`, {
       ...{ reasonCode: "07", reason: "Devolvió una parte", returnsGoods: true },
       lines: [
