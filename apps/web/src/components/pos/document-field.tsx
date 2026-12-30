@@ -98,7 +98,9 @@ export function DocumentField({
             </p>
           ) : null}
           <p className="text-muted-foreground text-sm">
-            La {documentLabel(document).toLowerCase()} se emite después. Ahora se imprime la nota de venta.
+            {hasFreeLine
+              ? "Ahora se imprime la nota de venta."
+              : `La ${documentLabel(document).toLowerCase()} se imprime en unos segundos. Si no está lista, se imprime la nota de venta.`}
           </p>
         </>
       )}

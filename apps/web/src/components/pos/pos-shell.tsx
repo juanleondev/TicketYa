@@ -32,6 +32,7 @@ import { cn } from "@/lib/utils";
 import { OtherRegisterNotice } from "./other-register-notice";
 import { PosSessionProvider, usePosSession } from "./pos-context";
 import { PrintProvider } from "./print-provider";
+import { SaleDocumentsProvider } from "./sale-documents";
 import { ServiceWorkerRegistration } from "./service-worker";
 import { SyncIndicator } from "./sync-indicator";
 
@@ -80,11 +81,13 @@ function RegisteredPos({ children }: { children: ReactNode }) {
   return (
     <PosSessionProvider>
       <PrintProvider>
-        <div className="flex min-h-dvh flex-col">
-          <PosHeader businessName={bootstrap.settings.businessName} registerName={bootstrap.register.name} />
-          {sync.unauthorized && !deactivated && <UnauthorizedBanner />}
-          <PosContent deactivated={deactivated}>{children}</PosContent>
-        </div>
+        <SaleDocumentsProvider>
+          <div className="flex min-h-dvh flex-col">
+            <PosHeader businessName={bootstrap.settings.businessName} registerName={bootstrap.register.name} />
+            {sync.unauthorized && !deactivated && <UnauthorizedBanner />}
+            <PosContent deactivated={deactivated}>{children}</PosContent>
+          </div>
+        </SaleDocumentsProvider>
       </PrintProvider>
     </PosSessionProvider>
   );

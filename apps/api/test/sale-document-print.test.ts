@@ -120,6 +120,26 @@ describe("printing the document of a sale at its register", () => {
     expect(asked).toEqual([]);
   });
 
+  it("says that a sale is kept out of the ERP, without asking it", async () => {
+    const { tenantId, sell, print } = await setup();
+    const id = await sell();
+    const hold = (value: string | null) =>
+      env.DB.prepare("UPDATE domain_event SET delivery_hold = ? WHERE tenant_id = ? AND aggregate_id = ?")
+        .bind(value, tenantId, id)
+        .run();
+    for (const [value, reason] of [
+      ["review", "tiene que decidir"],
+      ["left_out", "no se envió"],
+      ["skipped", "no se envió"],
+    ] as const) {
+      await hold(value);
+      expect((await print(id)).body).toEqual({ status: "refused", reason: expect.stringContaining(reason) });
+    }
+    expect(asked).toEqual([]);
+    await hold(null);
+    expect((await print(id)).body).toMatchObject({ status: "ready" });
+  });
+
   it("is only for the register that sold it, of its own business", async () => {
     const [mine, other] = [await setup(), await setup()];
     const id = await mine.sell();
@@ -133,7 +153,7 @@ describe("printing the document of a sale at its register", () => {
     expect((await other.print(id)).status).toBe(404);
     expect((await mine.print(crypto.randomUUID())).status).toBe(404);
     // Someone of another business cannot be who gives it.
-    expect((await mine.print(id, { sellerId: other.userId })).status).toBe(403);
+    expect((await mine.print(id, { sellerId: other.userId })).status).toBe(409);
     expect((await mine.print(id, {})).status).toBe(400);
     expect((await mine.print(id, { sellerId: mine.userId, method: "a4" })).status).toBe(400);
     const anonymous = await exports.default.fetch(`https://app.test/api/v1/pos/sale-notes/${id}/document/print`, {

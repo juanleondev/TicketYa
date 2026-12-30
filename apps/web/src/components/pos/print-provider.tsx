@@ -5,20 +5,30 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import type { LocalCashMovement, LocalSaleNote } from "@/lib/local-db";
 import { buildCashVoucherData, type CashVoucherData } from "@/lib/pos/cash";
+import type { PrintableDocument } from "@/lib/pos/document-print";
+import { buildDocumentTicket, type DocumentTicketData } from "@/lib/pos/document-ticket";
 import { useBootstrap, useLogoDataUrl } from "@/lib/pos/hooks";
 import { buildTicketData, type TicketData } from "@/lib/pos/ticket";
 import { CashVoucher } from "./cash-voucher";
+import { DocumentTicket } from "./document-ticket";
 import { Ticket } from "./ticket";
 
 type PrintNote = (note: LocalSaleNote) => void;
 type PrintCashMovement = (movement: LocalCashMovement) => void;
+/** The boleta or factura of a sale. */
+type PrintDocument = (document: PrintableDocument, note: LocalSaleNote) => void;
 
 interface Printers {
   printNote: PrintNote;
   printCashMovement: PrintCashMovement;
+  printDocument: PrintDocument;
 }
 
-type PrintJob = { id: number } & ({ kind: "note"; ticket: TicketData } | { kind: "cash"; voucher: CashVoucherData });
+type PrintContent =
+  | { kind: "note"; ticket: TicketData }
+  | { kind: "cash"; voucher: CashVoucherData }
+  | { kind: "document"; ticket: DocumentTicketData };
+type PrintJob = PrintContent & { id: number; printed?: boolean };
 
 const PrintContext = createContext<Printers | null>(null);
 
@@ -30,7 +40,14 @@ const PrintContext = createContext<Printers | null>(null);
 export function PrintProvider({ children }: { children: ReactNode }) {
   const bootstrap = useBootstrap();
   const logoDataUrl = useLogoDataUrl();
-  const [job, setJob] = useState<PrintJob | null>(null);
+  /** One after the other. The last one stays: some browsers draw the paper after `print()` returned. */
+  const [jobs, setJobs] = useState<PrintJob[]>([]);
+  const job = jobs[0];
+  const lastId = useRef(0);
+  const enqueue = useCallback((content: PrintContent) => {
+    const added = { ...content, id: ++lastId.current };
+    setJobs((queue) => [...queue.filter(({ printed }) => !printed), added]);
+  }, []);
   const areaRef = useRef<HTMLDivElement>(null);
 
   const contextFor = useCallback(
@@ -51,9 +68,9 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       const ticketContext = contextFor(note);
       if (!ticketContext) return;
       const ticket = buildTicketData(note, ticketContext);
-      setJob((previous) => ({ id: (previous?.id ?? 0) + 1, kind: "note", ticket }));
+      enqueue({ kind: "note", ticket });
     },
-    [contextFor],
+    [contextFor, enqueue],
   );
 
   const printCashMovement = useCallback<PrintCashMovement>(
@@ -63,25 +80,40 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       // Movements recorded while activated for another register keep that register out of the voucher.
       const registerName = bootstrap?.register.id === movement.registerId ? bootstrap.register.name : null;
       const voucher = buildCashVoucherData(movement, { ...ticketContext, registerName });
-      setJob((previous) => ({ id: (previous?.id ?? 0) + 1, kind: "cash", voucher }));
+      enqueue({ kind: "cash", voucher });
     },
-    [contextFor, bootstrap],
+    [contextFor, bootstrap, enqueue],
+  );
+
+  const printDocument = useCallback<PrintDocument>(
+    (document, note) => {
+      const ticketContext = contextFor(note);
+      if (!ticketContext) return;
+      const ticket = buildDocumentTicket(document, note, ticketContext);
+      enqueue({ kind: "document", ticket });
+    },
+    [contextFor, enqueue],
   );
 
   useEffect(() => {
-    if (!job) return;
+    if (!job || job.printed) return;
     let cancelled = false;
     // Wait for the logo so it is not missing from the first print.
     const images = [...(areaRef.current?.querySelectorAll("img") ?? [])];
     Promise.all(images.map((image) => image.decode().catch(() => undefined))).then(() => {
-      if (!cancelled) window.print();
+      if (cancelled) return;
+      window.print();
+      setJobs(([done, ...next]) => (next.length > 0 || !done ? next : [{ ...done, printed: true }]));
     });
     return () => {
       cancelled = true;
     };
   }, [job]);
 
-  const printers = useMemo<Printers>(() => ({ printNote, printCashMovement }), [printNote, printCashMovement]);
+  const printers = useMemo<Printers>(
+    () => ({ printNote, printCashMovement, printDocument }),
+    [printNote, printCashMovement, printDocument],
+  );
 
   return (
     <PrintContext value={printers}>
@@ -89,11 +121,9 @@ export function PrintProvider({ children }: { children: ReactNode }) {
       {job &&
         createPortal(
           <div className="pos-print-area" ref={areaRef}>
-            {job.kind === "note" ? (
-              <Ticket key={job.id} data={job.ticket} />
-            ) : (
-              <CashVoucher key={job.id} data={job.voucher} />
-            )}
+            {job.kind === "note" && <Ticket key={job.id} data={job.ticket} />}
+            {job.kind === "cash" && <CashVoucher key={job.id} data={job.voucher} />}
+            {job.kind === "document" && <DocumentTicket key={job.id} data={job.ticket} />}
           </div>,
           document.body,
         )}
@@ -109,6 +139,10 @@ function usePrinters(): Printers {
 
 export function usePrintNote(): PrintNote {
   return usePrinters().printNote;
+}
+
+export function usePrintDocument(): PrintDocument {
+  return usePrinters().printDocument;
 }
 
 export function usePrintCashMovement(): PrintCashMovement {

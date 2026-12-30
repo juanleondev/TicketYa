@@ -3,6 +3,7 @@ import { type Database, schema } from "@ticketya/erp-db";
 import { formatAddress } from "@ticketya/shared/ubigeo";
 import { and, eq } from "drizzle-orm";
 import { amountInWords } from "../lib/amount-in-words";
+import { recordAudit } from "../lib/audit";
 import { qrText } from "../lib/qr-text";
 import type { SalesDocument } from "../schemas/sales-documents";
 import { saveDelivery, whyNotDeliverable } from "./document-deliveries";
@@ -27,9 +28,13 @@ export const printRegisterDocument = (
     const [sale] = await hold.tx
       .select()
       .from(registerSale)
-      .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.saleNoteId, saleNoteId)));
+      .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.saleNoteId, saleNoteId)))
+      // A void of the sale that is being saved counts. The sale first and then its document, as whoever voids it does.
+      .for("share");
     // Its message is on its way.
-    if (!sale || sale.status === "awaiting_sale" || sale.status === "waiting") return PENDING;
+    if (!sale || sale.status === "awaiting_sale") return PENDING;
+    if (sale.status === "waiting")
+      return refused("La tienda de esta caja todavía no está unida a una sucursal del ERP.");
     if (sale.status === "void_pending" || sale.status === "voided") {
       return refused("Esta venta está anulada, así que su comprobante no se entrega.");
     }
@@ -69,7 +74,11 @@ async function printLocked(hold: Hold, documentId: string, userId: string): Prom
     .where(and(eq(documentDelivery.tenantId, tenantId), eq(documentDelivery.documentId, documentId)))
     .limit(1);
   // The roll of a register, also when it is one of 58 mm.
-  if (!given) await saveDelivery({ ...hold, userId }, documentId, "80mm");
+  if (!given) {
+    // By the seller, and not by the system.
+    const audit: Hold["audit"] = (...entries) => recordAudit(tx, { tenantId, userId }, ...entries);
+    await saveDelivery({ tx, tenantId, userId, audit }, documentId, "80mm");
+  }
   const document = toResponse(await readSalesDocument(tx, tenantId, branches, documentId));
   return { status: "ready", document: toPrintable(document, hash) };
 }
