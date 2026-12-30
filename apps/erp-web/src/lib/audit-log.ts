@@ -36,6 +36,7 @@ const VERBS: Record<string, string> = {
   sent: "Envió a SUNAT",
   retried: "Reintentó el envío",
   resumed: "Reanudó",
+  credited: "Acreditó",
 };
 
 const FIELDS: Record<string, string> = {
@@ -122,6 +123,7 @@ const FIELDS: Record<string, string> = {
   document: "Comprobante",
   amount: "Importe",
   paid: "Pagado",
+  credited: "Acreditado",
   dueDate: "Vence",
   affected: "Comprobante que modifica",
   reasonCode: "Motivo",

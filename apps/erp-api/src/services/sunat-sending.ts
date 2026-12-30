@@ -26,7 +26,7 @@ import {
   type WaitingStatus,
   winningSend,
 } from "../einvoicing/sending";
-import { recordAudit } from "../lib/audit";
+import { type AuditEntry, recordAudit } from "../lib/audit";
 import { type BranchAccess, lockBranchRow, systemBranches } from "../lib/branch-access";
 import { describeError, fail } from "../lib/errors";
 import type { SendJob } from "../lib/send-queue";
@@ -34,6 +34,7 @@ import { inTransaction, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import type { DocumentSending, SunatSending } from "../schemas/sunat-sending";
 import type { Bindings } from "../types";
+import { applyCreditNote } from "./credit-notes";
 import { readSalesDocument, type SalesDocumentRow, toIssueRequest } from "./sales-documents";
 import { openSunatAccount } from "./sunat-account";
 
@@ -280,6 +281,10 @@ function settle(
       sendNextAt: retryAt ?? (isWaiting(status) ? now : null),
       sendTries: retryAt ? row.sendTries + 1 : 0,
     });
+    if (status === "accepted") {
+      const audit = (entry: AuditEntry) => recordAudit(tx, { tenantId, userId: null }, entry);
+      await applyCreditNote({ tx, tenantId, userId: null, branches: systemBranches(), audit }, row);
+    }
     if (situation.status !== status) {
       await recordAudit(
         tx,

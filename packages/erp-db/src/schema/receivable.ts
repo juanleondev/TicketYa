@@ -27,6 +27,8 @@ export const receivable = pgTable(
     exchangeRate: exchangeRateValue("exchange_rate"),
     amount: amount("amount").notNull(),
     paid: amount("paid").notNull(),
+    /** What its credit notes took off the debt: the sum of `reduces` in `receivable_credit`. */
+    credited: amount("credited").notNull().default("0.00"),
     /** Of the last instalment; for a cash sale, the day it was issued. */
     dueDate: date("due_date").notNull(),
     ...timestamps,
@@ -34,7 +36,7 @@ export const receivable = pgTable(
   (t) => [
     unique("receivable_tenant_id_key").on(t.tenantId, t.id),
     uniqueIndex("receivable_document_idx").on(t.tenantId, t.documentId),
-    index("receivable_debt_idx").on(t.tenantId, t.customerId).where(sql`${t.paid} < ${t.amount}`),
+    index("receivable_debt_idx").on(t.tenantId, t.customerId).where(sql`${t.paid} + ${t.credited} < ${t.amount}`),
     foreignKey({
       name: "receivable_branch_fk",
       columns: [t.tenantId, t.branchId],
@@ -50,7 +52,10 @@ export const receivable = pgTable(
       columns: [t.tenantId, t.customerId],
       foreignColumns: [party.tenantId, party.id],
     }).onDelete("restrict"),
-    check("receivable_amount_check", sql`${t.amount} > 0 and ${t.paid} between 0 and ${t.amount}`),
+    check(
+      "receivable_amount_check",
+      sql`${t.amount} > 0 and least(${t.paid}, ${t.credited}) >= 0 and ${t.paid} + ${t.credited} <= ${t.amount}`,
+    ),
     check("receivable_customer_check", sql`${t.customerId} is not null or ${t.paid} = ${t.amount}`),
     check(
       "receivable_currency_check",
@@ -80,6 +85,45 @@ export const receivableInstalment = pgTable(
       foreignColumns: [receivable.tenantId, receivable.id],
     }).onDelete("restrict"),
     check("receivable_instalment_amount_check", sql`${t.position} > 0 and ${t.amount} > 0`),
+  ],
+);
+
+/**
+ * What a credit note did to the debt once SUNAT accepted it. A ledger: one row says that the note was
+ * applied, so it is never applied twice.
+ */
+export const receivableCredit = pgTable(
+  "receivable_credit",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    receivableId: uuid("receivable_id").notNull(),
+    /** The credit note. */
+    documentId: uuid("document_id").notNull(),
+    /** What was still owed and is not any more. */
+    reduces: amount("reduces").notNull(),
+    /** What was already paid: money of the customer. */
+    toReturn: amount("to_return").notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    unique("receivable_credit_tenant_id_key").on(t.tenantId, t.id),
+    uniqueIndex("receivable_credit_document_idx").on(t.tenantId, t.documentId),
+    index("receivable_credit_receivable_idx").on(t.tenantId, t.receivableId),
+    foreignKey({
+      name: "receivable_credit_receivable_fk",
+      columns: [t.tenantId, t.receivableId],
+      foreignColumns: [receivable.tenantId, receivable.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "receivable_credit_document_fk",
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [salesDocument.tenantId, salesDocument.id],
+    }).onDelete("restrict"),
+    check(
+      "receivable_credit_amount_check",
+      sql`least(${t.reduces}, ${t.toReturn}) >= 0 and ${t.reduces} + ${t.toReturn} > 0`,
+    ),
   ],
 );
 

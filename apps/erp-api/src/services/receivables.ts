@@ -1,15 +1,16 @@
 import { schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
-import { and, eq, lt } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import type { PaymentRequest } from "../schemas/sales-documents";
 
-const { receivable, receivableInstalment, receivablePayment } = schema;
+const { party, receivable, receivableCredit, receivableInstalment, receivablePayment } = schema;
 type Party = typeof schema.party.$inferSelect;
 type Document = typeof schema.salesDocument.$inferSelect;
 export type ReceivableRow = typeof receivable.$inferSelect;
 export type InstalmentRow = typeof receivableInstalment.$inferSelect;
+export type CreditRow = typeof receivableCredit.$inferSelect;
 export type PaymentRow = typeof receivablePayment.$inferSelect;
 type Instalment = Pick<InstalmentRow, "amount" | "dueDate">;
 
@@ -18,19 +19,18 @@ const addDays = (day: string, days: number) => new Date(Date.parse(day) + days *
 
 const inSoles = (amount: Decimal, exchangeRate: string | null) => amount.times(decimal(exchangeRate ?? "1"));
 
+/** Still owed: neither paid nor credited. The condition is the one of its index. */
+export const isOwed = sql`${receivable.paid} + ${receivable.credited} < ${receivable.amount}`;
+export const balanceOf = ({ amount, paid, credited }: Pick<ReceivableRow, "amount" | "paid" | "credited">): Decimal =>
+  decimal(amount).minus(decimal(paid)).minus(decimal(credited));
+
 /** What a customer owes in all the branches, in soles: each debt at the rate of its document. */
 async function debtOf({ tx, tenantId }: Write, customerId: string): Promise<Decimal> {
   const rows = await tx
-    .select({ amount: receivable.amount, paid: receivable.paid, exchangeRate: receivable.exchangeRate })
+    .select()
     .from(receivable)
-    .where(
-      and(
-        eq(receivable.tenantId, tenantId),
-        eq(receivable.customerId, customerId),
-        lt(receivable.paid, receivable.amount),
-      ),
-    );
-  return sum(rows.map((row) => inSoles(decimal(row.amount).minus(decimal(row.paid)), row.exchangeRate)));
+    .where(and(eq(receivable.tenantId, tenantId), eq(receivable.customerId, customerId), isOwed));
+  return sum(rows.map((row) => inSoles(balanceOf(row), row.exchangeRate)));
 }
 
 /**
@@ -134,3 +134,46 @@ export async function createReceivable(
   await audit({ action: "receivable.created", entity: "receivable", entityId: row.id, after });
   return { receivable: row, instalments, payments };
 }
+
+/**
+ * Takes a credit note off the debt of its sale: first what is still owed, and the rest is money to give
+ * back. The caller has the document and the products locked, and checks that it was not applied before.
+ */
+export async function creditReceivable(
+  { tx, tenantId, audit }: Pick<Write, "tx" | "tenantId" | "audit">,
+  note: Document,
+  saleId: string,
+): Promise<void> {
+  if (note.customerId) {
+    const customer = and(eq(party.tenantId, tenantId), eq(party.id, note.customerId));
+    await tx.select({ id: party.id }).from(party).where(customer).for("no key update");
+  }
+  const [before] = await tx
+    .select()
+    .from(receivable)
+    .where(and(eq(receivable.tenantId, tenantId), eq(receivable.documentId, saleId)))
+    .for("no key update");
+  if (!before) throw new Error("The sale has no receivable");
+  const owed = balanceOf(before);
+  const reduces = owed.lt(note.total) ? owed : decimal(note.total);
+  await tx.insert(receivableCredit).values({
+    tenantId,
+    receivableId: before.id,
+    documentId: note.id,
+    reduces: toAmount(reduces),
+    toReturn: toAmount(decimal(note.total).minus(reduces)),
+  });
+  if (reduces.eq("0")) return;
+  const [after] = await tx
+    .update(receivable)
+    .set({ credited: toAmount(decimal(before.credited).plus(reduces)) })
+    .where(eq(receivable.id, before.id))
+    .returning();
+  await audit({ action: "receivable.credited", entity: "receivable", entityId: before.id, before, after });
+}
+
+export const isCredited = async ({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, noteId: string) =>
+  (await tx.$count(
+    receivableCredit,
+    and(eq(receivableCredit.tenantId, tenantId), eq(receivableCredit.documentId, noteId)),
+  )) > 0;

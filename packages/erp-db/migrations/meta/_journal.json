@@ -134,6 +134,13 @@
       "when": 1798617762977,
       "tag": "20261230080242_credit_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798617945769,
+      "tag": "20261230080545_credit_note_effects",
+      "breakpoints": true
     }
   ]
 }

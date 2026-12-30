@@ -1,7 +1,7 @@
 import { type Database, newId, schema } from "@ticketya/erp-db";
 import { decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { isValidRuc, toLimaDateString } from "@ticketya/shared";
-import { and, asc, desc, eq, gte, isNull, lt, lte, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/request";
@@ -25,13 +25,23 @@ import { takeNumber } from "./document-series";
 import { rateForOperation } from "./exchange-rates";
 import { findIgvRate } from "./igv-rates";
 import { holdProducts } from "./products";
-import { agreeCredit, createReceivable, type InstalmentRow, type PaymentRow, type ReceivableRow } from "./receivables";
+import {
+  agreeCredit,
+  balanceOf,
+  type CreditRow,
+  createReceivable,
+  type InstalmentRow,
+  isOwed,
+  type PaymentRow,
+  type ReceivableRow,
+} from "./receivables";
 import { moveStock } from "./stock";
 
 const {
   company,
   party,
   receivable,
+  receivableCredit,
   receivableInstalment,
   receivablePayment,
   salesDocument,
@@ -50,6 +60,8 @@ export interface SavedDocument {
   receivable: ReceivableRow | null;
   instalments: InstalmentRow[];
   payments: PaymentRow[];
+  /** What its credit notes did to its debt. */
+  creditRows: CreditRow[];
 }
 type LineAmounts = Pick<SalesDocumentLineRow, "igvType" | "value" | "igv" | "total">;
 
@@ -204,7 +216,13 @@ export async function issueSalesDocument(
     .returning();
   lines.sort((a, b) => a.position - b.position);
 
-  const saved = { document, lines, affected: null, ...(await createReceivable(w, document, input.payment, agreed)) };
+  const saved = {
+    document,
+    lines,
+    affected: null,
+    creditRows: [],
+    ...(await createReceivable(w, document, input.payment, agreed)),
+  };
   assertSunatTakesIt(saved);
   await w.audit({ action: "sales_document.created", entity: "sales_document", entityId: id, after: document });
   return { document: toResponse(saved), shortages, notice: rate?.notice ?? null };
@@ -239,7 +257,10 @@ async function holdCustomer({ tx, tenantId }: Write, id: string, late: boolean) 
 }
 
 /** The sales of a branch take their stock from here. Its branch is held, so it cannot change. */
-async function defaultWarehouse({ tx, tenantId }: Write, branchId: string): Promise<string> {
+export async function defaultWarehouse(
+  { tx, tenantId }: Pick<Write, "tx" | "tenantId">,
+  branchId: string,
+): Promise<string> {
   const [row] = await tx
     .select({ id: warehouse.id })
     .from(warehouse)
@@ -389,9 +410,6 @@ export function toIssueRequest({
   return { type: "factura", ...common, payment, detraction: null };
 }
 
-const balanceOf = ({ amount, paid }: Pick<ReceivableRow, "amount" | "paid">) =>
-  toAmount(decimal(amount).minus(decimal(paid)));
-
 /** What the list and the document share. */
 function toSummary(
   row: SalesDocumentRow,
@@ -445,14 +463,15 @@ function toSummary(
     payment: debt && {
       condition: row.paymentCondition,
       paid: debt.paid,
-      balance: balanceOf(debt),
+      credited: debt.credited,
+      balance: toAmount(balanceOf(debt)),
       dueDate: debt.dueDate,
     },
   };
 }
 
 export function toResponse(saved: SavedDocument): SalesDocument {
-  const { document, lines, instalments, payments } = saved;
+  const { document, lines, instalments, payments, creditRows } = saved;
   const hasFreeText = lines.some((line) => line.productId === null);
   const summary = toSummary(document, saved, hasFreeText);
   return {
@@ -469,6 +488,7 @@ export function toResponse(saved: SavedDocument): SalesDocument {
     ),
     payment: summary.payment && {
       ...summary.payment,
+      toReturn: toAmount(sum(creditRows.map((row) => row.toReturn))),
       instalments: instalments.map(({ amount, dueDate }) => ({ amount, dueDate })),
       payments: payments.map(({ method, amount, reference, paidAt }) => ({
         method,
@@ -507,7 +527,7 @@ export async function readSalesDocument(
     .from(salesDocumentLine)
     .where(and(eq(salesDocumentLine.tenantId, tenantId), eq(salesDocumentLine.documentId, id)))
     .orderBy(asc(salesDocumentLine.position));
-  if (!found.receivable) return { ...found, lines, instalments: [], payments: [] };
+  if (!found.receivable) return { ...found, lines, instalments: [], payments: [], creditRows: [] };
   const receivableId = found.receivable.id;
   const instalments = await db
     .select()
@@ -519,7 +539,11 @@ export async function readSalesDocument(
     .from(receivablePayment)
     .where(and(eq(receivablePayment.tenantId, tenantId), eq(receivablePayment.receivableId, receivableId)))
     .orderBy(asc(receivablePayment.id));
-  return { ...found, lines, instalments, payments };
+  const creditRows = await db
+    .select()
+    .from(receivableCredit)
+    .where(and(eq(receivableCredit.tenantId, tenantId), eq(receivableCredit.receivableId, receivableId)));
+  return { ...found, lines, instalments, payments, creditRows };
 }
 
 export const getSalesDocument = async (...args: Parameters<typeof readSalesDocument>) =>
@@ -549,7 +573,7 @@ export async function listSalesDocuments(
     number ? eq(salesDocument.number, Number(number)) : undefined,
     query.from ? gte(salesDocument.issueDate, query.from) : undefined,
     query.to ? lte(salesDocument.issueDate, query.to) : undefined,
-    is(query.unpaid, lt(receivable.paid, receivable.amount)),
+    is(query.unpaid, isOwed),
     is(query.needsReview, sql`(${salesDocument.affectedId} is null and ${freeText})`),
   );
   const [[count], rows] = await Promise.all([

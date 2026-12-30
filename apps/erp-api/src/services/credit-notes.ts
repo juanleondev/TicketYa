@@ -1,11 +1,13 @@
 import { newId, schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { lockBranchRow } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import { splitIgv, withoutIgv } from "../lib/igv";
 import type { Write } from "../lib/write";
+import { isServiceUnit } from "../schemas/product-catalogs";
 import {
   CREDIT_NOTE_REASONS,
   type CreditNoteReason,
@@ -14,16 +16,20 @@ import {
 } from "../schemas/sales-documents";
 import { holdActiveBranch } from "./branches";
 import { takeNumber } from "./document-series";
+import { holdProducts } from "./products";
+import { creditReceivable, isCredited } from "./receivables";
 import {
   assertSunatTakesIt,
+  defaultWarehouse,
   issuerCopies,
   type SalesDocumentLineRow,
   type SalesDocumentRow,
   toResponse,
   totalsOf,
 } from "./sales-documents";
+import { moveStock } from "./stock";
 
-const { company, salesDocument, salesDocumentLine, UNRESOLVED_STATUSES } = schema;
+const { company, salesDocument, salesDocumentLine, stockMovement, UNRESOLVED_STATUSES } = schema;
 
 /** What is left to credit of a line. */
 type Left = { line: SalesDocumentLineRow; quantity: Decimal; value: Decimal; igv: Decimal; total: Decimal };
@@ -32,7 +38,7 @@ type Credit = { left: Left; quantity: string; total: string };
 
 /**
  * Issues a credit note of a factura or a boleta that SUNAT accepted. Like them it is born `pending` and
- * never changes. **The stock and the debt wait** until SUNAT accepts the note: here nothing moves.
+ * never changes. **The stock and the debt wait** until SUNAT accepts the note: see `applyCreditNote`.
  *
  * The document stays locked, so that several notes together never credit more than it has.
  */
@@ -115,7 +121,7 @@ export async function issueCreditNote(
     .returning();
   lines.sort((a, b) => a.position - b.position);
 
-  const saved = { document, lines, affected, receivable: null, instalments: [], payments: [] };
+  const saved = { document, lines, affected, receivable: null, instalments: [], payments: [], creditRows: [] };
   assertSunatTakesIt(saved);
   // Neither is of a note: it is not paid, and nothing was sold.
   const { paymentCondition: _payment, soldAt: _soldAt, ...after } = document;
@@ -126,6 +132,75 @@ export async function issueCreditNote(
     after: { affected: `${affected.series}-${affected.number}`, ...after },
   });
   return { document: toResponse(saved) };
+}
+
+/**
+ * What follows from a credit note once SUNAT accepts it: the goods come back, if they do, and the debt goes
+ * down. Call it with the note locked, in the transaction that marks it as `accepted`. It can be called
+ * again: the second time does nothing.
+ */
+export async function applyCreditNote(
+  w: Pick<Write, "tx" | "tenantId" | "branches" | "audit"> & { userId: string | null },
+  note: SalesDocumentRow,
+): Promise<void> {
+  const { tx, tenantId } = w;
+  const { affectedId } = note;
+  if (!affectedId || (await isCredited(w, note.id))) return;
+  const goods = note.movesStock ? await goodsOf(w, note.id) : [];
+  // Before the customer, whom the debt locks: see "Order of the locks" in the README.
+  await holdProducts(
+    tx,
+    tenantId,
+    goods.map(({ productId }) => productId),
+    { includeInactive: true },
+  );
+  await creditReceivable(w, note, affectedId);
+  if (goods.length === 0) return;
+
+  const sold = await tx
+    .select()
+    .from(stockMovement)
+    .where(
+      and(
+        eq(stockMovement.tenantId, tenantId),
+        eq(stockMovement.sourceType, "sales_document"),
+        eq(stockMovement.sourceId, affectedId),
+        isNull(stockMovement.reversesId),
+      ),
+    );
+  // Those that left with something else, such as a guide, come back to where the branch sells from.
+  const fallback = sold.length < goods.length ? await defaultWarehouse(w, note.branchId) : "";
+  await moveStock(
+    w,
+    { type: "credit_note", id: note.id },
+    goods.map(({ position, productId, quantity, soldLine }) => {
+      const original = sold.find(({ sourceLine }) => sourceLine === String(soldLine));
+      return {
+        line: String(position),
+        productId,
+        warehouseId: original?.warehouseId ?? fallback,
+        reason: "sale_return" as const,
+        quantity,
+        ...(original && { unitCost: original.unitCost }),
+      };
+    }),
+    // They came back whatever was closed since.
+    { alreadyHappened: true },
+  );
+}
+
+/** The lines of a note that have stock, each with the line of the sale that it credits. */
+async function goodsOf({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, noteId: string) {
+  const sale = alias(salesDocumentLine, "sale");
+  const rows = await tx
+    .select({ line: salesDocumentLine, soldLine: sale.position })
+    .from(salesDocumentLine)
+    .innerJoin(sale, and(eq(sale.tenantId, salesDocumentLine.tenantId), eq(sale.id, salesDocumentLine.affectedLineId)))
+    .where(and(eq(salesDocumentLine.tenantId, tenantId), eq(salesDocumentLine.documentId, noteId)))
+    .orderBy(asc(salesDocumentLine.position));
+  return rows.flatMap(({ line: { position, productId, quantity, unitSunatCode }, soldLine }) =>
+    productId && !isServiceUnit(unitSunatCode) ? [{ position, productId, quantity, soldLine }] : [],
+  );
 }
 
 /** Each line without what its notes credited, also those that SUNAT has not answered yet. */

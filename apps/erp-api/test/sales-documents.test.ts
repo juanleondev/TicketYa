@@ -7,12 +7,13 @@ import { systemBranches } from "../src/lib/branch-access";
 import type { Write } from "../src/lib/write";
 import type { IssueCreditNoteRequest, IssueSalesDocumentRequest } from "../src/schemas/sales-documents";
 import { createBranch, updateBranch } from "../src/services/branches";
-import { issueCreditNote } from "../src/services/credit-notes";
+import { applyCreditNote, issueCreditNote } from "../src/services/credit-notes";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty, deleteParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
 import { createProduct, deleteProduct, updateProduct } from "../src/services/products";
 import {
+  getSalesDocument,
   type IssueOptions,
   issueSalesDocument,
   readSalesDocument,
@@ -347,7 +348,20 @@ describe("credit notes", () => {
     };
     const credit = async (id: string, input: IssueCreditNoteRequest) =>
       (await setup.as((w) => issueCreditNote(w, id, input))).document;
-    return { ...setup, status, accepted, credit };
+    /** What the sending does when SUNAT accepts a note. */
+    const accept = (id: string) =>
+      setup.as(async (w) => {
+        const [note] = await w.tx.select().from(salesDocument).where(eq(salesDocument.id, id)).for("update");
+        if (!note) throw new Error("no note");
+        await w.tx.update(salesDocument).set({ status: "accepted" }).where(eq(salesDocument.id, id));
+        await applyCreditNote(w, note);
+      });
+    const stockOf = async (productId: string) => {
+      const rows = await db.select().from(stockBalance).where(eq(stockBalance.productId, productId));
+      return rows.map(({ quantity }) => quantity);
+    };
+    const paymentOf = async (id: string) => (await getSalesDocument(db, setup.tenantId, systemBranches(), id)).payment;
+    return { ...setup, status, accepted, credit, accept, stockOf, paymentOf };
   }
 
   it("can always be sent to SUNAT, and all of them add up to the document", async () => {
@@ -499,5 +513,94 @@ describe("credit notes", () => {
       igv: document.igv,
       issuer: { address: "Calle Nueva 1" },
     });
+  });
+
+  it("once accepted, returns the goods and takes the debt off, only once", async () => {
+    const { nail, customer, issue, accepted, credit, accept, stockOf, paymentOf, tenantId } = await withNotes();
+    await db.update(schema.product).set({ lastCostPen: "4" }).where(eq(schema.product.id, nail));
+    const lines = [
+      { description: "Corte", quantity: "1", unitPrice: "100" },
+      { productId: nail, quantity: "3", unitPrice: "300" },
+    ];
+    const document = await accepted({ lines, payment: { condition: "credit" } });
+    await db.update(schema.product).set({ lastCostPen: "9" }).where(eq(schema.product.id, nail));
+    const more = { customerId: customer.id, lines: [{ description: "x", quantity: "1", unitPrice: "300" }] };
+    const onCredit = { ...more, payment: { condition: "credit" as const } };
+    await expect(issue(onCredit)).rejects.toMatchObject({ status: 409 });
+
+    const { id } = await credit(document.id, { ...some, lines: [{ position: 2, quantity: "1" }] });
+    // Also when two workers finish at the same time.
+    await Promise.all([accept(id), accept(id)]);
+    await accept(id);
+    expect(await stockOf(nail)).toEqual(["-2.0000"]);
+    expect(await paymentOf(document.id)).toMatchObject({
+      paid: "0.00",
+      credited: "300.00",
+      balance: "700.00",
+      toReturn: "0.00",
+      instalments: [{ amount: "1000.00" }],
+    });
+    const back = and(eq(stockMovement.tenantId, tenantId), eq(stockMovement.sourceType, "credit_note"));
+    expect(await db.select().from(stockMovement).where(back)).toMatchObject([
+      { quantity: "1.0000", reason: "sale_return", unitCost: "4.0000000", sourceId: id },
+    ]);
+    // There is room in the limit again.
+    await issue(onCredit);
+  });
+
+  it("what was already paid is money to give back", async () => {
+    const { nail, accepted, credit, accept, stockOf, paymentOf } = await withNotes();
+    const cash = await accepted();
+    await accept((await credit(cash.id, { ...less, lines: [{ position: 1, amount: "1" }] })).id);
+    expect(await stockOf(nail)).toEqual(["-2.0000"]);
+    expect(await paymentOf(cash.id)).toMatchObject({
+      paid: "3.00",
+      credited: "0.00",
+      balance: "0.00",
+      toReturn: "1.00",
+    });
+
+    const half = await accepted({ payment: { condition: "credit" } });
+    await db.update(receivable).set({ paid: "2" }).where(eq(receivable.documentId, half.id));
+    await accept((await credit(half.id, all)).id);
+    expect(await paymentOf(half.id)).toMatchObject({
+      paid: "2.00",
+      credited: "1.00",
+      balance: "0.00",
+      toReturn: "2.00",
+    });
+  });
+
+  it("two notes of a sale accepted at once both count", async () => {
+    const { nail, accepted, credit, accept, stockOf, paymentOf } = await withNotes();
+    const document = await accepted({ payment: { condition: "credit" } });
+    const one = { ...some, lines: [{ position: 1, quantity: "1" }] };
+    const notes = [await credit(document.id, one), await credit(document.id, one)];
+    await Promise.all(notes.map(({ id }) => accept(id)));
+    expect(await stockOf(nail)).toEqual(["0.0000"]);
+    expect(await paymentOf(document.id)).toMatchObject({ credited: "3.00", balance: "0.00" });
+  });
+
+  it("nothing comes back if the owner said so, nor twice what left with a guide", async () => {
+    const { nail, customer, issue, status, accepted, credit, accept, stockOf } = await withNotes();
+    await accept((await credit((await accepted()).id, { ...all, returnsGoods: false })).id);
+    expect(await stockOf(nail)).toEqual(["-2.0000"]);
+    // It moved no stock when it was issued, but its goods did leave.
+    const sale = { type: "factura" as const, customerId: customer.id };
+    const { document } = await issue(sale, { movesStock: false });
+    await status(document.id, "accepted");
+    await accept((await credit(document.id, all)).id);
+    expect(await stockOf(nail)).toEqual(["0.0000"]);
+  });
+
+  it("goods and customers that were closed or deleted do not stop it", async () => {
+    const { as, nail, north, customer, accepted, credit, accept, stockOf } = await withNotes();
+    const document = await accepted({ branchId: north });
+    const note = await credit(document.id, all);
+    await as((w) => updateProduct(w, ["owner"], nail, { active: false }));
+    await db.update(party).set({ deletedAt: new Date() }).where(eq(party.id, customer.id));
+    await db.update(schema.branch).set({ active: false }).where(eq(schema.branch.id, north));
+    await accept(note.id);
+    expect(await stockOf(nail)).toEqual(["0.0000"]);
   });
 });
