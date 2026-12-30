@@ -168,6 +168,8 @@ export const despatchGuideSchema = z.object({
       unitName: z.string(),
       unitSunatCode: z.string(),
       quantity: z.string(),
+      /** Of a sale, what no factura or boleta has yet. Null when it is not invoiced from here. */
+      toInvoice: z.string().nullable(),
     }),
   ),
 });

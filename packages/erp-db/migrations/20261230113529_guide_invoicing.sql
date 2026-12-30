@@ -1,0 +1,3 @@
+ALTER TABLE "sales_document_line" ADD COLUMN "guide_line_id" uuid;--> statement-breakpoint
+ALTER TABLE "sales_document_line" ADD CONSTRAINT "sales_document_line_guide_fk" FOREIGN KEY ("tenant_id","guide_line_id") REFERENCES "public"."despatch_guide_line"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "sales_document_line_guide_idx" ON "sales_document_line" USING btree ("tenant_id","guide_line_id") WHERE "sales_document_line"."guide_line_id" is not null;

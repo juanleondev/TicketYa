@@ -17,9 +17,10 @@ import {
 import { branch } from "./branch";
 import { id, instant, quantity, timestamps } from "./columns";
 import { documentSeries } from "./document-series";
+import { SALES_DOCUMENT_STATUSES, UNRESOLVED_STATUSES } from "./document-status";
 import { party } from "./party";
 import { product } from "./product";
-import { SALES_DOCUMENT_STATUSES, salesDocument, UNRESOLVED_STATUSES } from "./sales-document";
+import { salesDocument } from "./sales-document";
 import { stockTransfer } from "./stock-transfer";
 import { tenantId } from "./tenant";
 

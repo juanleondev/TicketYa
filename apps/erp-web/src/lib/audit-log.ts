@@ -217,6 +217,7 @@ const FIELDS: Record<string, string> = {
   destinationUbigeo: "Ubigeo de llegada",
   destinationEstablishmentCode: "Código de la sucursal de llegada",
   transfer: "Traslado",
+  guides: "Guías que factura",
 };
 
 /** Spanish names of the values of a field. */

@@ -75,6 +75,11 @@ const lineRequestSchema = z
   .strictObject({
     /** Without one, the line is free text: it has IGV, moves no stock and is marked for review. */
     productId: uuid.optional(),
+    /**
+     * Instead of a product: a line of a despatch guide that SUNAT accepted, all of it or a part. Its goods left with
+     * the guide, so they do not leave the stock again.
+     */
+    guide: z.strictObject({ id: uuid, position: z.number().int().positive() }).optional(),
     /** What the document prints. By default, the description of the product. */
     description: cleanText(500).optional(),
     /** Only for free text; units by default. A product has its own. */
@@ -84,8 +89,10 @@ const lineRequestSchema = z
     unitPrice: positive(/^\d{1,9}(\.\d{1,7})?$/),
   })
   .superRefine((line, ctx) => {
-    if (!line.productId && !line.description) ctx.addIssue({ code: "custom", path: ["description"] });
-    if (line.productId && line.unit) ctx.addIssue({ code: "custom", path: ["unit"] });
+    if (line.productId && line.guide) ctx.addIssue({ code: "custom", path: ["guide"] });
+    const known = line.productId || line.guide;
+    if (!known && !line.description) ctx.addIssue({ code: "custom", path: ["description"] });
+    if (known && line.unit) ctx.addIssue({ code: "custom", path: ["unit"] });
   });
 
 /** In a credit note, a line is named by its position in the document it credits. */
@@ -210,6 +217,8 @@ export const salesDocumentSchema = z.object({
   /** It has free-text lines. */
   needsReview: z.boolean(),
   lines: z.array(salesDocumentLineSchema),
+  /** The despatch guides it invoices. */
+  guides: z.array(z.object({ id: z.uuid(), series: z.string(), number: z.number().int() })),
   /** Of a credit note: what it credits and why. Null in a sale. */
   credits: z
     .object({
@@ -335,7 +344,7 @@ export type SalesDocumentListQuery = z.infer<typeof searchSalesDocumentsRequestS
 
 /** A row of the list: the document without its lines, issuer or payments. */
 export const salesDocumentSummarySchema = salesDocumentSchema
-  .omit({ lines: true, issuer: true, payment: true })
+  .omit({ lines: true, issuer: true, payment: true, guides: true })
   .extend({
     payment: salesDocumentSchema.shape.payment.unwrap().omit({ instalments: true, payments: true }).nullable(),
   });

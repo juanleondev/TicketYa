@@ -110,8 +110,8 @@ for this machine.
 | GET    | `/api/v1/payables`                                | warehouse  | What is owed, the first due first. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. Also for the accountant. |
 | GET    | `/api/v1/sales-documents`                         | all        | With credit notes, newest first, and `totals`. By branch, type, status, customer, number, dates, `issuedBy`, `unpaid`, `affectedId`.     |
 | POST   | `/api/v1/sales-documents/search`                  | all        | The same with everything in the body, plus `q`: a number, or the name or document of the customer.                                       |
-| GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments and payments.                                                                                           |
-| POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                                |
+| GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments, payments and the guides it invoices.                                                                   |
+| POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta, also of the lines of a guide. Needs `Idempotency-Key`. Warns in `shortages`, `notice`.                     |
 | POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
 | GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `transferId`, `status`, `number`, `from`, `to`. Also `/:id`.                 |
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
@@ -365,14 +365,19 @@ or a boleta: stock, number, document, lines and receivable in one transaction. `
 
 `issueDespatchGuide` (`src/services/despatch-guides.ts`) issues a sender's guide for a sale or another reason. It
 works like a sales document: a number, copies of everything it prints, born `pending`, never edited or deleted.
-**Nothing sends it yet**, and issuing the factura of a guide is not built either.
+**Nothing sends it yet.**
 
 - **The goods leave the stock once.** A guide without a sales document takes them out, from the default warehouse of
   its branch. With `salesDocumentId` they already left with that factura or boleta, so the guide moves nothing, and all
   the guides of a document together cannot take more units of a product than it sold, nor than its credit notes
   left. Lines of free text are not compared. For goods that left with a sale of the register, say `movesStock: false`.
   For `other` reasons whoever issues it says it, and only the warehouse and the owner may take goods out that way.
-  Until the factura of a guide can be issued from it, a factura made by hand for the same goods takes them out again.
+- **Its factura or boleta names its lines** (`guide: { id, position }`, `src/services/guide-invoicing.ts`), all or a part
+  of them, of one or several guides of the same customer. Those lines move no stock; the others of the document do.
+  A factura made without naming the guide takes the goods out again.
+  - Only a sale's guide that SUNAT accepted. `toInvoice` of each line is what is left: a document that no longer stands
+    gives its units back, and so does an accepted credit note when the goods stayed with the customer.
+  - Undoing that document returns no stock, because the goods left with the guide.
 - **Between branches the guide belongs to a transfer** (`saveTransferGuide`), which moves the stock. Its recipient is the
   company itself, and it has at most one guide that stands. Cancelling the transfer cancels a guide that nobody sent;
   if SUNAT may have it, it must be voided there first.
