@@ -26,9 +26,28 @@ import "@/components/pos/print-area.css";
 const RETRY_MS = 3000;
 const MAX_RETRIES = 10;
 
-const askPaper = (id: string, preview: boolean) =>
-  parseResponse(adminApi.api.v1.admin["sale-notes"][":id"].document.print.$post({ param: { id }, json: { preview } }));
+/** Longer than the server waits for the ERP. */
+const REQUEST_TIMEOUT_MS = 8000;
+const LOGO_TIMEOUT_MS = 3000;
+
+async function askPaper(id: string, preview: boolean) {
+  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  try {
+    return await parseResponse(
+      adminApi.api.v1.admin["sale-notes"][":id"].document.print.$post(
+        { param: { id }, json: { preview } },
+        { init: { signal } },
+      ),
+    );
+  } catch (error) {
+    if (signal.aborted) return { status: "unavailable" as const };
+    throw error;
+  }
+}
 type Answer = Awaited<ReturnType<typeof askPaper>>;
+
+/** `blocked`: already given in the ERP, and the browser wants one more touch to open its print dialog. */
+type Printing = { data: DocumentTicketData; step: "opening" | "blocked" | "opened" };
 
 /** Why there is no paper to show. */
 function whyNot(answer: Exclude<Answer, { status: "ready" }>): string {
@@ -44,12 +63,15 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
   const queryClient = useQueryClient();
   const settings = useSettings();
   const stores = useStores();
-  const [printing, setPrinting] = useState<DocumentTicketData | null>(null);
-  /** Already given in the ERP, and waiting for one more touch. */
-  const [blocked, setBlocked] = useState(false);
+  const [printing, setPrinting] = useState<Printing | null>(null);
   const paper = useQuery({
     queryKey: ["admin", "sale-note-paper", note.id],
-    queryFn: () => askPaper(note.id, true),
+    queryFn: async () => {
+      const answer = await askPaper(note.id, true);
+      // What was ready to print must not be given any more.
+      if (answer.status === "refused") setPrinting(null);
+      return answer;
+    },
     gcTime: 0,
     refetchInterval: ({ state }) => (canRetry(state.data) && state.dataUpdateCount < MAX_RETRIES ? RETRY_MS : false),
   });
@@ -75,10 +97,10 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
     mutationFn: () => askPaper(note.id, false),
     // Offline it fails now, instead of giving the document later, when nobody waits for the paper.
     networkMode: "always",
-    onMutate: () => setBlocked(false),
     onSuccess: (answer) => {
-      if (answer.status === "ready") setPrinting(toTicket(answer.document));
-      else {
+      const data = answer.status === "ready" ? toTicket(answer.document) : null;
+      setPrinting(data && { data, step: "opening" });
+      if (answer.status !== "ready") {
         toast.error(whyNot(answer));
         queryClient.setQueryData(["admin", "sale-note-paper", note.id], answer);
       }
@@ -92,9 +114,10 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
   const ticket = !failed && !isLoading && paper.data?.status === "ready" ? toTicket(paper.data.document) : null;
   const name = note.document ? DOCUMENT_NAMES[note.document.type] : "Comprobante";
 
+  const isBusy = print.isPending || printing?.step === "opening";
   // The ERP may be saving that it was given: without the dialog, the paper would never come out.
   const close = () => {
-    if (!print.isPending) onClose();
+    if (!isBusy) onClose();
   };
 
   return (
@@ -129,29 +152,36 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
         ) : null}
 
         <DialogFooter>
-          <Button variant="outline" onClick={close} disabled={print.isPending}>
+          <Button variant="outline" onClick={close} disabled={isBusy}>
             Cerrar
           </Button>
-          {blocked ? (
+          {printing?.step === "blocked" ? (
             <Button onClick={() => window.print()}>
               <Printer aria-hidden />
               Imprimir ahora
             </Button>
           ) : (
-            <Button onClick={() => print.mutate()} disabled={!ticket || print.isPending}>
-              {print.isPending ? <Spinner /> : <Printer aria-hidden />}
+            <Button onClick={() => print.mutate()} disabled={!ticket || isBusy}>
+              {isBusy ? <Spinner /> : <Printer aria-hidden />}
               Imprimir
             </Button>
           )}
         </DialogFooter>
       </DialogContent>
-      {printing ? <PrintedPaper data={printing} onBlocked={setBlocked} /> : null}
+      {printing ? (
+        <PrintedPaper
+          data={printing.data}
+          onStep={(step) =>
+            setPrinting((current) => (current?.data === printing.data ? { ...current, step } : current))
+          }
+        />
+      ) : null}
     </Dialog>
   );
 }
 
 /** Prints it once for each `data`. It stays: some browsers draw the paper after `print()` returned. */
-function PrintedPaper({ data, onBlocked }: { data: DocumentTicketData; onBlocked: (blocked: boolean) => void }) {
+function PrintedPaper({ data, onStep }: { data: DocumentTicketData; onStep: (step: "blocked" | "opened") => void }) {
   const areaRef = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another copy is another `data`.
   useEffect(() => {
@@ -159,15 +189,18 @@ function PrintedPaper({ data, onBlocked }: { data: DocumentTicketData; onBlocked
     let hasOpened = false;
     const opened = () => {
       hasOpened = true;
-      onBlocked(false);
+      onStep("opened");
     };
     window.addEventListener("beforeprint", opened);
     const images = [...(areaRef.current?.querySelectorAll("img") ?? [])];
-    Promise.all(images.map((image) => image.decode().catch(() => undefined))).then(() => {
+    const logo = Promise.all(images.map((image) => image.decode().catch(() => undefined)));
+    // It is worth a moment, but not leaving the customer without paper.
+    const enough = new Promise((resolve) => setTimeout(resolve, LOGO_TIMEOUT_MS));
+    Promise.race([logo, enough]).then(() => {
       if (cancelled) return;
       window.print();
       // Safari does not open it long after a touch, or asks first. Only an open dialog counts.
-      if (!hasOpened) onBlocked(true);
+      if (!hasOpened) onStep("blocked");
     });
     return () => {
       cancelled = true;
