@@ -67,7 +67,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - id: changes
         run: |
-          affected=$(.github/scripts/affected.sh "$BASE_SHA" erp-api .github/workflows/checks.yml)
+          affected=$(.github/scripts/affected.sh "$BASE_SHA" erp-api api .github/workflows/checks.yml)
           echo "erp=$affected" >>"$GITHUB_OUTPUT"
       - name: Endpoints against wrangler dev
         if: steps.changes.outputs.erp == 'true'
@@ -77,4 +77,35 @@ jobs:
         with:
           name: erp-e2e-report
           path: apps/erp-api/playwright-report
+          if-no-files-found: ignore
+
+  erp-web-e2e:
+    name: ERP screens
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services: *postgres
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - id: changes
+        run: |
+          affected=$(.github/scripts/affected.sh "$BASE_SHA" erp-web .github/workflows/checks.yml)
+          echo "erp=$affected" >>"$GITHUB_OUTPUT"
+      - name: Screens on desktop and tablet, with the real API
+        if: steps.changes.outputs.erp == 'true'
+        run: |
+          pnpm --filter @ticketya/erp-web exec playwright install --with-deps --only-shell chromium
+          pnpm --filter @ticketya/erp-web run test:e2e
+      - uses: actions/upload-artifact@v6
+        if: failure() && steps.changes.outputs.erp == 'true'
+        with:
+          name: erp-web-e2e-report
+          path: apps/erp-web/playwright-report
           if-no-files-found: ignore

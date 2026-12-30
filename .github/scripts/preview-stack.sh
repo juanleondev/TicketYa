@@ -54,7 +54,7 @@ migrate() { pnpm --filter @ticketya/api run db:migrate:preview; }
 # tokens tied to staging are left out.
 tables_query="SELECT name FROM sqlite_master WHERE type = 'table'
   AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' AND name NOT GLOB 'product_fts*'
-  AND name NOT IN ('d1_migrations', 'session', 'verification')"
+  AND name NOT IN ('d1_migrations', 'session', 'verification', 'erp_session')"
 tables() { wrangler d1 execute DB --remote --env "$1" --json --command "$tables_query" | jq -r '.[0].results[].name' | LC_ALL=C sort; }
 
 # Every table, parents before children, from a local database with this branch's migrations.
@@ -90,39 +90,74 @@ seed_from_staging() {
   return "$status"
 }
 
+# First column of a query on the preview database, one value per line.
+query() { wrangler d1 execute DB --remote --env preview --json --command "$1" | jq -r '.[0].results[] | [.[]][0]'; }
+
+# Says why the existing preview database cannot be used, or nothing when it can. A migration that
+# fails is not a reason: staging would fail too, so the job must.
+stale() {
+  local names users name
+  names=$(tables preview) || return 1
+  users=0
+  if grep -qx user <<<"$names"; then users=$(query "SELECT count(*) FROM user") || return 1; fi
+  # No one can sign in: the first deploy never finished, or its copy of staging failed.
+  [ "$users" -gt 0 ] || { echo "It has no users."; return; }
+  names=$(query "SELECT name FROM d1_migrations") || return 1
+  while read -r name; do
+    [ -f "$root/packages/db/migrations/$name" ] || { echo "It has the migration $name, which this branch renamed or removed."; return; }
+  done <<<"$names"
+}
+
+new_database() { wrangler d1 create "$database" --update-config=false; }
+
 up() {
-  local new_database=false
+  local is_new=false reason
   if [ -z "$(d1_id)" ]; then
-    wrangler d1 create "$database" --update-config=false
-    new_database=true
+    new_database
+    is_new=true
   fi
   [ -n "$(kv_id)" ] || wrangler kv namespace create "$kv_namespace" --update-config=false
   queue_exists || wrangler queues create "$queue"
   wrangler r2 bucket info "$bucket" >/dev/null 2>&1 || wrangler r2 bucket create "$bucket"
 
   configure
+  if ! $is_new; then
+    reason=$(stale)
+    if [ -n "$reason" ]; then
+      echo "::warning::This preview starts again from a copy of staging. $reason"
+      wrangler d1 delete "$database" --skip-confirmation
+      new_database
+      is_new=true
+      configure
+    fi
+  fi
   migrate
   # Pushes keep the preview's data; only a new database gets the staging copy. If the copy
   # fails (for example, the branch drops a column staging still has), start empty instead.
-  if $new_database && ! seed_from_staging; then
+  if $is_new && ! seed_from_staging; then
     echo "::warning::Could not copy the staging data; this preview starts with an empty database."
     wrangler d1 delete "$database" --skip-confirmation
-    wrangler d1 create "$database" --update-config=false
+    new_database
     configure
     migrate
   fi
 
-  # Better Auth needs a secret. Set it only on the first deploy so pushes keep sessions alive.
+  # The ERP's preview calls this API with the same secret. The secrets file only adds or replaces.
   # Global, not local: the EXIT trap runs after `up` returns.
-  secrets_file=""
+  secrets_file=$(mktemp)
+  trap 'rm -f "$secrets_file"' EXIT
+  local erp_secret
+  erp_secret=$("$root/.github/scripts/preview-erp-secret.sh" "$pr")
+  echo "::add-mask::$erp_secret"
+  jq -n --arg secret "$erp_secret" '{ERP_SERVICE_SECRET: $secret}' >"$secrets_file"
+  # Better Auth needs a secret. Set it only on the first deploy so pushes keep sessions alive.
   if ! wrangler secret list --env preview 2>/dev/null | jq -e 'any(.[]; .name == "BETTER_AUTH_SECRET")' >/dev/null 2>&1; then
-    secrets_file=$(mktemp)
-    trap 'rm -f "$secrets_file"' EXIT
-    jq -n --arg secret "$(openssl rand -base64 32)" '{BETTER_AUTH_SECRET: $secret}' >"$secrets_file"
+    jq -n --arg erp "$erp_secret" --arg auth "$(openssl rand -base64 32)" \
+      '{ERP_SERVICE_SECRET: $erp, BETTER_AUTH_SECRET: $auth}' >"$secrets_file"
   fi
 
   # The API goes first: the web Worker's service binding points at it.
-  pnpm --filter @ticketya/api run deploy:preview ${secrets_file:+--secrets-file "$secrets_file"}
+  pnpm --filter @ticketya/api run deploy:preview --secrets-file "$secrets_file"
   pnpm --filter @ticketya/web run deploy:preview
 }
 

@@ -241,7 +241,7 @@ logged and never fail the sync.
 ## Excel export
 
 `POST /api/v1/admin/exports` builds an `.xlsx` synchronously in the API Worker
-(`apps/api/src/lib/xlsx.ts`, a minimal writer on top of fflate), with the
+(`packages/shared/src/xlsx.ts`, a minimal writer on top of fflate), with the
 sheets **Notas** (sale notes), **Ítems**, **Pagos** (payments) and **Movimientos**
 (cash movements), plus **Resumen** (totals per store) for businesses with
 several stores, with Spanish headers and Lima dates. The file is stored in R2 under
@@ -318,7 +318,8 @@ KV Storage, Workers R2 Storage, Queues and Vectorize edit permissions).
 `BETTER_AUTH_SECRET` is a Worker secret, set once per environment with
 `wrangler secret put BETTER_AUTH_SECRET --env <env>`.
 
-When a custom domain is added, update `APP_URL` in `apps/api/wrangler.jsonc`
+When a custom domain is added, update `APP_URL` in `apps/api/wrangler.jsonc` (and the copies the ERP
+sign-in uses: `TICKETYA_APP_URL` in `apps/erp-api`, `ERP_APP_URL` in both)
 and add the `routes` entry to `apps/web/wrangler.jsonc`.
 
 ### ERP deploys
@@ -354,6 +355,24 @@ says what is missing, without failing. Setup, once:
    permission in the three environments.
 5. Run **Deploy ERP** manually.
 
+### Enable the ERP for a business
+
+No business has the ERP until it is enabled by hand, with the id of its organization:
+
+```sh
+cd apps/api
+npx wrangler d1 execute DB --remote --env staging \
+  --command "UPDATE tenant_settings SET erp_enabled_at = unixepoch() * 1000 WHERE tenant_id = '<organization id>'"
+```
+
+Use `--local` instead of `--remote --env staging` in development, and `NULL` to turn it off, which
+closes the ERP to everyone in the business until it is turned on again. No data is deleted.
+
+`ERP_SERVICE_SECRET` lets the ERP API ask this one about users and sessions. Generate one value per
+environment (`openssl rand -base64 32`) and set it in both `apps/api` and `apps/erp-api` with
+`npx wrangler secret put ERP_SERVICE_SECRET --env <env>`. Without it only the ERP stops working.
+`pnpm dev` passes a local one. How the sign-in works is in [docs/ERP.md](docs/ERP.md#6-sign-in-shared-by-both-products).
+
 ### Checks on pull requests
 
 **Checks** (`.github/workflows/checks.yml`) runs `pnpm lint`, the types and tests
@@ -384,7 +403,9 @@ with an empty database and the job logs a warning. Exporting makes the staging
 database unavailable for a few seconds.
 
 Each push redeploys the stack and applies the branch's migrations, keeping the
-preview's data; the workflow comments the URL on the PR. Closing the PR deletes the Workers, the database and
+preview's data. If the branch renamed or removed a migration the preview already
+had, the database starts again from staging. The workflow
+comments the URL on the PR. Closing the PR deletes the Workers, the database and
 the queue. The R2 bucket `ticketya-preview-files` and the KV namespace
 `ticketya-preview-config` are shared by all previews. Previews have no Workers
 AI or Vectorize bindings, so the POS uses local search only. PRs from forks get
@@ -395,7 +416,7 @@ resources, fills the placeholders of the `preview` env in both
 `wrangler.jsonc` files and deploys, or deletes everything with `down`.
 
 A pull request that touches the ERP or `packages/contracts` also gets an ERP
-(`.github/workflows/preview-erp.yml`): Workers `ticketya-erp-*-pr-<n>`, a
+(the same workflow, after TicketYa's): Workers `ticketya-erp-*-pr-<n>`, a
 Hyperdrive configuration `ticketya-erp-pr-<n>` and a Neon branch `pr-<n>` of the
 staging database, with its data. Every push copies staging again, so the preview
 always shows what the merge will do to it and never keeps what was entered

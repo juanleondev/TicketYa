@@ -27,6 +27,7 @@ describe("fake documents", () => {
     ["timeout_after_accepting", { kind: "unknown" }, "accepted"],
     ["timeout_before_arriving", { kind: "unknown" }, "not_found"],
     ["conflict", { kind: "already_registered", invalid: false }, "accepted"],
+    ["refused", { kind: "accepted" }, "accepted"],
   ])("answers %s", async (scenario, expected, laterStatus) => {
     const { outcome, status } = await send(scenario);
     expect(outcome).toMatchObject(expected);
@@ -45,6 +46,32 @@ describe("fake documents", () => {
     expect(await sunat.issue(payload)).toMatchObject({ kind: "already_registered", invalid: false });
     const rejected = await send("rejected");
     expect(await rejected.sunat.issue(rejected.payload)).toMatchObject({ kind: "already_registered", invalid: true });
+  });
+
+  it("takes only one of two documents sent at once with the same number", async () => {
+    const sunat = new FakeProvider();
+    const payloads = [
+      await sunat.prepare(factura()),
+      await sunat.prepare(factura({ lines: [{ ...drill, description: "Otro" }] })),
+    ];
+    const outcomes = await Promise.all(payloads.map((payload) => sunat.issue(payload)));
+    expect(outcomes.map(({ kind }) => kind).sort()).toEqual(["accepted", "already_registered"]);
+  });
+
+  it("answers the same file sent again for a boleta that was in process", async () => {
+    const sunat = new FakeProvider();
+    sunat.next("processing");
+    const payload = await sunat.prepare(boleta());
+    expect((await sunat.issue(payload)).kind).toBe("processing");
+    expect(await sunat.issue(payload)).toMatchObject({ kind: "already_registered", invalid: false });
+  });
+
+  it("answers lookups with what it was told", async () => {
+    const { sunat } = await send("timeout_after_accepting");
+    sunat.nextStatus({ kind: "unknown", issues: [] }, { kind: "processing" });
+    expect((await sunat.getStatus(ref)).kind).toBe("unknown");
+    expect((await sunat.getStatus(ref)).kind).toBe("processing");
+    expect((await sunat.getStatus(ref)).kind).toBe("accepted");
   });
 
   it("takes the same file once SUNAT is back", async () => {
@@ -110,11 +137,32 @@ describe("fake voids", () => {
     ["invalid", "not_reported", "not_found"],
     ["timeout_before_arriving", "unknown", "not_found"],
     ["timeout_after_accepting", "unknown", "voided"],
+    ["conflict", "already_registered", "not_found"],
   ])("answers %s", async (scenario, first, later) => {
     const sunat = await withDocuments();
     sunat.next(scenario);
     expect((await sunat.void(await sunat.prepareVoid(voidFacturas()))).kind).toBe(first);
     expect((await sunat.getVoidStatus(ref)).kind).toBe(later);
+  });
+
+  it("voids a boleta that was never sent, and its number is used up", async () => {
+    const sunat = new FakeProvider();
+    const outcome = await sunat.void(await sunat.prepareVoid(voidBoletas()));
+    if (outcome.kind !== "processing") throw new Error(outcome.kind);
+    expect((await sunat.getVoidStatus(boletaRef, outcome.ticket)).kind).toBe("voided");
+    expect(await sunat.issue(await sunat.prepare(boleta()))).toMatchObject({
+      kind: "already_registered",
+      invalid: true,
+    });
+  });
+
+  it("refuses to void a boleta whose text says so", async () => {
+    const sunat = new FakeProvider();
+    const lines = [{ ...drill, description: "Taladro [sunat:refused]" }];
+    expect((await sunat.issue(await sunat.prepare(boleta({ lines })))).kind).toBe("accepted");
+    const outcome = await sunat.void(await sunat.prepareVoid(voidBoletas()));
+    if (outcome.kind !== "processing") throw new Error(outcome.kind);
+    expect((await sunat.getVoidStatus(boletaRef, outcome.ticket)).kind).toBe("refused");
   });
 
   it("refuses to void what is too late or was never accepted", async () => {

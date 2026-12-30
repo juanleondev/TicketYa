@@ -17,6 +17,11 @@
     "production": {
       "name": "ticketya-erp-web",
       "services": [{ "binding": "ERP_API", "service": "ticketya-erp-api" }]
+    },
+    // Per-PR preview; .github/scripts/preview-erp-stack.sh replaces `pr-xxx`.
+    "preview": {
+      "name": "ticketya-erp-web-pr-xxx",
+      "services": [{ "binding": "ERP_API", "service": "ticketya-erp-api-pr-xxx" }]
     }
   }
 }

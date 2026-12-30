@@ -3,7 +3,8 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { organization } from "better-auth/plugins";
 import { asc, eq } from "drizzle-orm";
-import type { Bindings } from "../types";
+import type { Context } from "hono";
+import type { AppEnv, Bindings } from "../types";
 
 const ADMIN_ROLES = ["owner", "admin"];
 
@@ -38,6 +39,15 @@ export function createAuth(env: Bindings) {
     // Every business table cascades from the organization, so deleting one would erase its
     // stores, registers and sale notes for good.
     plugins: [organization({ disableOrganizationDeletion: true })],
+    // `__Host-` instead of Better Auth's `__Secure-`: another Worker under the same workers.dev
+    // subdomain could plant a `__Secure-` cookie, and the ERP sign-in trusts this session.
+    ...(env.APP_URL.startsWith("https://") && {
+      advanced: {
+        useSecureCookies: false,
+        cookiePrefix: "__Host-better-auth",
+        defaultCookieAttributes: { secure: true },
+      },
+    }),
     databaseHooks: {
       session: {
         create: {
@@ -53,3 +63,12 @@ export function createAuth(env: Bindings) {
 }
 
 export type Auth = ReturnType<typeof createAuth>;
+
+/**
+ * Session of the request. It never extends it: that needs a new cookie in the answer, which only
+ * `/api/auth/get-session` sends (the panel calls it on every page load). Otherwise the row would
+ * outlive the cookie, and a later sign-out would leave it, and its ERP session, open.
+ */
+export function getSession(c: Context<AppEnv>) {
+  return createAuth(c.env).api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } });
+}

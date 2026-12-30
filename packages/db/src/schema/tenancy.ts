@@ -19,6 +19,8 @@ export const tenantSettings = sqliteTable("tenant_settings", {
     .notNull()
     .default("80"),
   pricesIncludeIgv: integer("prices_include_igv", { mode: "boolean" }).notNull().default(true),
+  /** When the ERP was enabled for this business; null means it does not have it. Set by hand, see the README. */
+  erpEnabledAt: integer("erp_enabled_at", { mode: "timestamp_ms" }),
   ...timestamps,
 });
 
@@ -108,5 +110,34 @@ export const companionLink = sqliteTable(
     // `requireCompanion` looks links up by the SHA-256 of the bearer token.
     uniqueIndex("companion_link_token_idx").on(t.tokenHash),
     index("companion_link_register_idx").on(t.tenantId, t.registerId),
+  ],
+);
+
+/**
+ * Sign-in to the ERP. It starts with a one-time code that goes through the browser, which the ERP
+ * exchanges for a session token. The token works while the TicketYa session it came from does.
+ */
+export const erpSession = sqliteTable(
+  "erp_session",
+  {
+    id: id(),
+    tenantId: tenantId().references(() => organization.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id),
+    /** Better Auth session. No foreign key: Better Auth deletes the row on sign-out, which ends this one too. */
+    sessionId: text("session_id").notNull(),
+    /** SHA-256 hex of the one-time code. */
+    codeHash: text("code_hash").notNull(),
+    codeExpiresAt: integer("code_expires_at", { mode: "timestamp_ms" }).notNull(),
+    /** SHA-256 hex of the session token, set when the code is redeemed. */
+    tokenHash: text("token_hash"),
+    revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("erp_session_code_idx").on(t.codeHash),
+    // The ERP looks the token up on every request.
+    uniqueIndex("erp_session_token_idx").on(t.tokenHash),
   ],
 );

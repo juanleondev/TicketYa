@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { newPfx } from "../../test/einvoicing/certificates";
+import { newOpensslPfx, newPfx } from "../../test/einvoicing/certificates";
 import { boleta, creditNote, factura, fullFactura } from "../../test/einvoicing/samples";
 import { hasValidSignature } from "../../test/einvoicing/verify";
 import type { SignBody } from "./worker";
 
 // Certificates and signatures inside workerd, which is not Node. There is no endpoint for this yet.
 const PASSWORD = "contraseña-Ñ1";
-const pfx = Buffer.from(newPfx(PASSWORD)).toString("base64");
+const pfx = Buffer.from(newOpensslPfx(PASSWORD)).toString("base64");
 
 test.describe("SUNAT signature in workerd", () => {
   const url = () => `${test.info().config.metadata.sunatUrl}/sign`;

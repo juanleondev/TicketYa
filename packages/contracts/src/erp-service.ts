@@ -1,0 +1,35 @@
+import { z } from "zod";
+import { idSchema } from "./fields";
+
+/** Who an ERP session token belongs to, answered by TicketYa on every request. */
+export const erpIdentitySchema = z.object({
+  tenantId: idSchema,
+  user: z.object({ id: idSchema, name: z.string() }),
+  /** Owner of the business in TicketYa. Every other permission is the ERP's own. */
+  isOwner: z.boolean(),
+});
+export type ErpIdentity = z.infer<typeof erpIdentitySchema>;
+
+/** Someone of the tenant who can sign in to TicketYa. Sellers with only a PIN are left out. */
+export const erpMemberSchema = z.object({
+  id: idSchema,
+  name: z.string(),
+  email: z.string(),
+  isOwner: z.boolean(),
+});
+export type ErpMember = z.infer<typeof erpMemberSchema>;
+
+/**
+ * What the ERP API calls on the TicketYa API: the `ErpService` entrypoint, reachable only through
+ * the service binding. `secret` is `ERP_SERVICE_SECRET`, the same in both Workers: any other Worker
+ * of the account could declare the binding. A wrong secret throws.
+ */
+export interface ErpService {
+  /** Exchanges a one-time sign-in code for a new session token. Null when used, expired or unknown. */
+  redeemCode(secret: string, code: string): Promise<string | null>;
+  /** Null when the session ended, the user left the business or it no longer has the ERP. */
+  getIdentity(secret: string, token: string): Promise<ErpIdentity | null>;
+  /** Ends the ERP session and the TicketYa session it came from. */
+  signOut(secret: string, token: string): Promise<void>;
+  listMembers(secret: string, tenantId: string): Promise<ErpMember[]>;
+}

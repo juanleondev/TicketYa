@@ -5,7 +5,7 @@ import { issueRequestSchema, voidRequestSchema } from "../../src/einvoicing/requ
 import { InvalidCertificateError, readCertificate } from "../../src/einvoicing/sunat/certificate";
 import { sign } from "../../src/einvoicing/sunat/sign";
 import { buildDocument, buildVoid } from "../../src/einvoicing/sunat/ubl";
-import { newPfx } from "./certificates";
+import { newOpensslPfx, newPfx } from "./certificates";
 import { boleta, creditNote, drill, factura, fullFactura, RUC, voidBoletas, voidFacturas } from "./samples";
 import { hasValidSignature } from "./verify";
 
@@ -25,6 +25,25 @@ describe("certificate", () => {
     // The bytes are the original ones: its own signature still holds.
     expect(x509.verify(x509.publicKey)).toBe(true);
     expect(privateKey.length).toBeGreaterThan(1000);
+  });
+
+  it("opens a file made by OpenSSL, whose issuer signs with ECDSA", async () => {
+    const own = readCertificate(newOpensslPfx(PASSWORD), PASSWORD);
+    expect(own.rucs).toEqual([RUC]);
+    const unsigned = buildDocument(parseRequest(issueRequestSchema, factura()));
+    expect(hasValidSignature((await sign(unsigned, own)).xml)).toBe(true);
+  });
+
+  it("takes the current certificate when the file also brings the expired one", () => {
+    const { validTo } = readCertificate(newPfx(PASSWORD, { renewed: true }), PASSWORD);
+    expect(validTo).toEqual(new Date("2036-01-01T00:00:00Z"));
+  });
+
+  it("refuses at once a file that would keep the Worker busy", () => {
+    const slow = newOpensslPfx(PASSWORD, 1_000_000);
+    const start = performance.now();
+    expect(() => readCertificate(slow, PASSWORD)).toThrow(new InvalidCertificateError("file"));
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 
   it.each([

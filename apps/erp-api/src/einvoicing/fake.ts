@@ -25,7 +25,7 @@ export const FAKE_SCENARIOS = [
   /** SUNAT is down. */
   "unavailable",
   "account_blocked",
-  /** It has no answer at first; asking later gives it. */
+  /** It has no answer at first; asking later, or sending the same file again, gives it. */
   "processing",
   /** No answer, but SUNAT did receive and accept it. */
   "timeout_after_accepting",
@@ -33,26 +33,38 @@ export const FAKE_SCENARIOS = [
   "timeout_before_arriving",
   /** SUNAT has another document under the number. */
   "conflict",
-  /** Only for voids: the document cannot be voided any more. */
+  /** The document is accepted, but it cannot be voided. */
   "refused",
 ] as const;
 export type FakeScenario = (typeof FAKE_SCENARIOS)[number];
 
 /** Where the fake remembers what "SUNAT" has. A Worker needs one that outlives the request. */
 export interface FakeStore {
-  get(key: string): Promise<string | undefined>;
-  put(key: string, value: string): Promise<void>;
+  /**
+   * Replaces a value with what `change` answers, or leaves it if that is undefined. Returns the value before.
+   * Nothing else may touch the key meanwhile: two sends at once must not both find it empty.
+   */
+  update(key: string, change: (before: string | undefined) => string | undefined): Promise<string | undefined>;
 }
 
 function memoryStore(): FakeStore {
   const values = new Map<string, string>();
   return {
-    get: async (key) => values.get(key),
-    put: async (key, value) => void values.set(key, value),
+    update: async (key, change) => {
+      const before = values.get(key);
+      const after = change(before);
+      if (after !== undefined) values.set(key, after);
+      return before;
+    },
   };
 }
 
-type Stored = { state: "accepted" | "rejected" | "voided" | "processing"; hash: string };
+type Stored = {
+  state: "accepted" | "rejected" | "voided" | "processing";
+  hash: string;
+  /** Its void will be refused. */
+  keep?: boolean;
+};
 /** A void waiting for its ticket. */
 type Notice = { documents: string[]; refused: boolean };
 
@@ -67,12 +79,18 @@ const TAG = new RegExp(`\\[sunat:(${FAKE_SCENARIOS.join("|")})\\]`);
 export class FakeProvider implements EInvoicingProvider {
   readonly boletaChannel = "individual";
   private readonly queue: FakeScenario[] = [];
+  private readonly lookups: StatusOutcome[] = [];
 
   constructor(private readonly store: FakeStore = memoryStore()) {}
 
   /** Answers of the next sends, in order. They win over the ones written in the document. */
   next(...scenarios: FakeScenario[]): void {
     this.queue.push(...scenarios);
+  }
+
+  /** Answers of the next lookups with `getStatus`, in order, e.g. while SUNAT is still down. */
+  nextStatus(...outcomes: StatusOutcome[]): void {
+    this.lookups.push(...outcomes);
   }
 
   async prepare(request: IssueRequestInput): Promise<Payload> {
@@ -91,37 +109,44 @@ export class FakeProvider implements EInvoicingProvider {
     if (scenario === "timeout_before_arriving") return { kind: "unknown", issues: [TIMEOUT] };
 
     const { fileName, hash } = payload;
-    const known = await this.read<Stored>(fileName);
-    if (known?.state === "processing") return { kind: "processing" };
-    if (known) return { kind: "already_registered", invalid: known.state !== "accepted", issues: [REGISTERED] };
-
-    const save = (state: Stored["state"], savedHash = hash) => this.write<Stored>(fileName, { state, hash: savedHash });
+    const saved: Record<string, Stored> = {
+      rejected: { state: "rejected", hash },
+      processing: { state: "processing", hash },
+      conflict: { state: "accepted", hash: "another document" },
+      refused: { state: "accepted", hash, keep: true },
+    };
+    const known = await this.update<Stored>(fileName, (before) => {
+      if (before) return before.state === "processing" ? { ...before, state: "accepted" } : undefined;
+      return scenario === "invalid" ? undefined : (saved[scenario] ?? { state: "accepted", hash });
+    });
+    if (known) {
+      const invalid = known.state === "rejected" || known.state === "voided";
+      return { kind: "already_registered", invalid, issues: [REGISTERED] };
+    }
     switch (scenario) {
       case "invalid":
         return { kind: "not_reported", retryable: false, issues: [INVALID] };
       case "rejected":
-      case "refused":
-        await save("rejected");
         return { kind: "rejected", issues: [REJECTED], receipt: receiptOf(fileName) };
       case "processing":
-        await save("processing");
         return { kind: "processing" };
       case "timeout_after_accepting":
-        await save("accepted");
         return { kind: "unknown", issues: [TIMEOUT] };
       case "conflict":
-        await save("accepted", "another document");
         return { kind: "already_registered", invalid: false, issues: [REGISTERED] };
       default:
-        await save("accepted");
         return accepted(fileName, hash, scenario === "observed" ? [OBSERVED] : []);
     }
   }
 
   async getStatus(ref: DocumentRef): Promise<StatusOutcome> {
+    const told = this.lookups.shift();
+    if (told) return told;
     if (!ref.series.startsWith("F")) return { kind: "unknown", issues: [NO_LOOKUP] };
     const fileName = fileNameOf(ref);
-    const known = await this.read<Stored>(fileName);
+    const known = await this.update<Stored>(fileName, (before) =>
+      before?.state === "processing" ? { ...before, state: "accepted" } : undefined,
+    );
     if (!known) return { kind: "not_found" };
     switch (known.state) {
       case "voided":
@@ -129,7 +154,6 @@ export class FakeProvider implements EInvoicingProvider {
       case "rejected":
         return { kind: "rejected", issues: [REJECTED], receipt: receiptOf(fileName) };
       default:
-        await this.write<Stored>(fileName, { ...known, state: "accepted" });
         return accepted(fileName, known.hash);
     }
   }
@@ -142,19 +166,25 @@ export class FakeProvider implements EInvoicingProvider {
     if (scenario === "timeout_before_arriving") return { kind: "unknown", issues: [TIMEOUT] };
 
     const ticket = payload.fileName;
-    if (await this.read(ticket)) return { kind: "already_registered", what: "notice", issues: [REGISTERED] };
+    // Another system may have used the same number for its own notice.
+    if (scenario === "conflict" || (await this.read(ticket))) return NOTICE_TAKEN;
     const documents = documentsOf(payload);
+    let refused = scenario === "refused";
     for (const fileName of documents) {
-      const state = (await this.read<Stored>(fileName))?.state;
-      if (state === "voided") return { kind: "already_registered", what: "document", issues: [REGISTERED] };
-      if (state !== "accepted") {
+      const known = await this.read<Stored>(fileName);
+      if (known?.state === "voided") return { kind: "already_registered", what: "document", issues: [REGISTERED] };
+      // A boleta that was numbered but never sent can be voided too.
+      const voidable = known ? known.state === "accepted" : isBoleta(fileName);
+      if (!voidable) {
         return { kind: "not_reported", retryable: false, issues: [NOT_REGISTERED], receipt: receiptOf(ticket) };
       }
+      refused ||= known?.keep ?? false;
     }
     if (scenario === "invalid" || scenario === "rejected") {
       return { kind: "not_reported", retryable: false, issues: [INVALID], receipt: null };
     }
-    await this.write<Notice>(ticket, { documents, refused: scenario === "refused" });
+    const taken = await this.update<Notice>(ticket, (before) => (before ? undefined : { documents, refused }));
+    if (taken) return NOTICE_TAKEN;
     if (scenario === "timeout_after_accepting") {
       await this.finish(ticket);
       return { kind: "unknown", issues: [TIMEOUT] };
@@ -174,8 +204,7 @@ export class FakeProvider implements EInvoicingProvider {
     if (!notice) return { kind: "unknown", issues: [UNKNOWN_TICKET] };
     if (notice.refused) return { kind: "refused", issues: [TOO_LATE], receipt: receiptOf(ticket) };
     for (const fileName of notice.documents) {
-      const known = await this.read<Stored>(fileName);
-      if (known) await this.write<Stored>(fileName, { ...known, state: "voided" });
+      await this.update<Stored>(fileName, (before) => ({ hash: "", ...before, state: "voided" }));
     }
     return { kind: "voided", receipt: receiptOf(ticket) };
   }
@@ -184,13 +213,17 @@ export class FakeProvider implements EInvoicingProvider {
     return this.queue.shift() ?? (TAG.exec(xml)?.[1] as FakeScenario | undefined) ?? "accepted";
   }
 
-  private async read<T>(key: string): Promise<T | undefined> {
-    const value = await this.store.get(key);
-    return value === undefined ? undefined : (JSON.parse(value) as T);
+  private read<T>(key: string): Promise<T | undefined> {
+    return this.update<T>(key, () => undefined);
   }
 
-  private write<T>(key: string, value: T): Promise<void> {
-    return this.store.put(key, JSON.stringify(value));
+  private async update<T>(key: string, change: (before: T | undefined) => T | undefined): Promise<T | undefined> {
+    const parse = (value: string | undefined) => (value === undefined ? undefined : (JSON.parse(value) as T));
+    const before = await this.store.update(key, (value) => {
+      const after = change(parse(value));
+      return after === undefined ? undefined : JSON.stringify(after);
+    });
+    return parse(before);
   }
 }
 
@@ -206,6 +239,9 @@ const TOO_LATE: Issue = { code: "2957", message: "Excede el plazo para darlo de 
 const UNKNOWN_TICKET: Issue = { code: "0127", message: "El ticket no existe (simulado)" };
 const NO_LOOKUP: Issue = { code: "0010", message: "Solo se pueden consultar series que empiezan con F (simulado)" };
 
+const NOTICE_TAKEN: VoidOutcome = { kind: "already_registered", what: "notice", issues: [REGISTERED] };
+
+const isBoleta = (fileName: string) => fileName.split("-")[1] === TYPE_CODES.boleta;
 const fileNameOf = (ref: DocumentRef) => `${ref.issuerRuc}-${TYPE_CODES[ref.type]}-${ref.series}-${ref.number}`;
 
 /** File names of the documents that a notice voids. */

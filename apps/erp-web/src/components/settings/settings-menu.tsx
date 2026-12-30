@@ -1,0 +1,56 @@
+"use client";
+
+import { Building2Icon, ChevronRightIcon, HistoryIcon, type LucideIcon } from "lucide-react";
+import Link from "next/link";
+import { useWorkspace } from "@/components/shell/workspace";
+
+interface Item {
+  href: string;
+  label: string;
+  description: string;
+  icon: LucideIcon;
+  /** The API refuses everyone else. */
+  ownerOnly?: boolean;
+}
+
+const ITEMS: readonly Item[] = [
+  {
+    href: "/settings/company",
+    label: "Empresa",
+    description: "RUC, razón social, dirección, logo y tasa de IGV.",
+    icon: Building2Icon,
+  },
+  {
+    href: "/settings/audit-log",
+    label: "Historial de cambios",
+    description: "Quién registró, cambió o eliminó cada dato, y cuándo.",
+    icon: HistoryIcon,
+    ownerOnly: true,
+  },
+];
+
+export function SettingsMenu() {
+  const { session } = useWorkspace();
+  const isOwner = session.roles.includes("owner");
+  return (
+    <ul className="grid gap-3 md:grid-cols-2">
+      {ITEMS.filter(({ ownerOnly }) => isOwner || !ownerOnly).map(({ href, label, description, icon: Icon }) => (
+        <li key={href}>
+          <Link
+            href={href}
+            className="flex items-center gap-3 rounded-xl border bg-card p-4 shadow-xs outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary text-primary">
+              <Icon className="size-5" aria-hidden />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">{label}</span>
+              <span className="block text-muted-foreground text-sm">{description}</span>
+            </span>
+            <ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden />
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}

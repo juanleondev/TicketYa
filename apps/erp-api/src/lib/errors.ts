@@ -5,7 +5,7 @@ import { HTTPException } from "hono/http-exception";
 class ApiError extends HTTPException {}
 
 /** Throws a JSON `{ error }` response; messages users may see are in Spanish. */
-export function fail(status: 400 | 401 | 403 | 404 | 409 | 422, message: string): never {
+export function fail(status: 400 | 401 | 403 | 404 | 409 | 422 | 503, message: string): never {
   throw new ApiError(status, { message });
 }
 
@@ -41,13 +41,17 @@ export function conflicts(messages: Record<string, string>): (error: unknown) =>
 
 /** Another transaction holds the rows: deadlock, failed serialization, lock timeout. */
 export const BUSY_CODES = new Set(["40P01", "40001", "55P03"]);
-/** Values that passed the schema but do not fit the column: too long, out of range, bad UUID, NUL. */
-const BAD_VALUE_CODES = new Set(["22001", "22003", "22P02", "22021", "22P05"]);
+/** Values that passed the schema but do not fit the column: too long, out of range, bad UUID, NUL, bad date. */
+const BAD_VALUE_CODES = new Set(["22001", "22003", "22P02", "22021", "22P05", "22007", "22008", "22009"]);
 
 export function handleError(error: Error, c: Context): Response {
   if (error instanceof ApiError) return c.json({ error: error.message }, error.status);
   if (error instanceof HTTPException) return c.json({ error: "Datos inválidos." }, error.status);
   const postgres = postgresError(error);
+  // The first write of a tenant without a company: every table references it.
+  if (postgres?.code === "23503" && postgres.constraint?.endsWith("_tenant_id_company_tenant_id_fk")) {
+    return c.json({ error: "Primero registra los datos de tu empresa." }, 409);
+  }
   // Not the whole error: Drizzle's message has the query parameters and Postgres' detail has the
   // row, so customers and prices would end up in the logs.
   if (postgres) console.error(`Postgres ${postgres.code} ${postgres.constraint ?? ""}\n${postgres.stack}`);

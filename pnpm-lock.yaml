@@ -51,6 +51,9 @@ importers:
       '@hono/zod-validator':
         specifier: ^0.9.1
         version: 0.9.1(hono@4.13.23)(zod@4.6.7)
+      '@ticketya/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@ticketya/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -66,9 +69,6 @@ importers:
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@types/pg@8.23.1)(bun-types@1.4.5)(kysely@0.29.9)(pg@8.23.1)
-      fflate:
-        specifier: ^0.8.3
-        version: 0.8.3
       hono:
         specifier: ^4.13.23
         version: 4.13.23
@@ -82,6 +82,9 @@ importers:
       '@ticketya/config':
         specifier: workspace:*
         version: link:../../packages/config
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.3
       wrangler:
         specifier: ^4.170.0
         version: 4.170.0(@types/node@26.6.11)(vitest@4.1.12(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.18)(yaml@2.9.1)))
@@ -91,6 +94,9 @@ importers:
       '@hono/zod-validator':
         specifier: ^0.9.1
         version: 0.9.1(hono@4.13.23)(zod@4.6.7)
+      '@ticketya/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@ticketya/erp-db':
         specifier: workspace:*
         version: link:../../packages/erp-db
@@ -207,6 +213,9 @@ importers:
       '@types/react-dom':
         specifier: ^19.3.0
         version: 19.3.0(@types/react@19.3.3)
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.3
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
@@ -384,6 +393,9 @@ importers:
 
   packages/shared:
     dependencies:
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.3
       uuidv7:
         specifier: ^1.2.1
         version: 1.2.1

@@ -2,6 +2,7 @@ export * from "./cash";
 export * from "./ids";
 export * from "./money";
 export * from "./pin";
+export * from "./ruc";
 export * from "./sale-note";
 export * from "./schemas/admin";
 export * from "./schemas/cash-movement";

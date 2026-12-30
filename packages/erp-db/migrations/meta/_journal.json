@@ -36,6 +36,34 @@
       "when": 1798600090373,
       "tag": "20261230030810_document_series",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798605984227,
+      "tag": "20261230044624_parties",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798606320090,
+      "tag": "20261230045200_exchange_rate",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798606615392,
+      "tag": "20261230045655_product_catalogs",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798608683469,
+      "tag": "20261230053123_user_access",
+      "breakpoints": true
     }
   ]
 }
