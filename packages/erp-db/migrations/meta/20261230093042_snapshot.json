@@ -1,6 +1,6 @@
 {
-  "id": "bf0a902d-4d03-443f-81bb-c2bd7e9f7f35",
-  "prevId": "71f85918-f74b-4e2c-9288-c692cba77900",
+  "id": "99690c0f-37a7-46a9-9a3d-e0c2da7edd4a",
+  "prevId": "16280420-49b4-41ae-a7c2-b11309b6a753",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -508,6 +508,234 @@
         "warehouse_default_check": {
           "name": "warehouse_default_check",
           "value": "\"warehouse\".\"active\" or not \"warehouse\".\"is_default\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.collection": {
+      "name": "collection",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "branch_id": {
+          "name": "branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "method": {
+          "name": "method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "received_date": {
+          "name": "received_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "total": {
+          "name": "total",
+          "type": "numeric(14, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "voided_at": {
+          "name": "voided_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "voided_by": {
+          "name": "voided_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "void_reason": {
+          "name": "void_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "collection_customer_idx": {
+          "name": "collection_customer_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "received_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "collection_date_idx": {
+          "name": "collection_date_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "received_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "collection_tenant_id_company_tenant_id_fk": {
+          "name": "collection_tenant_id_company_tenant_id_fk",
+          "tableFrom": "collection",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "collection_branch_fk": {
+          "name": "collection_branch_fk",
+          "tableFrom": "collection",
+          "tableTo": "branch",
+          "columnsFrom": [
+            "tenant_id",
+            "branch_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "collection_customer_fk": {
+          "name": "collection_customer_fk",
+          "tableFrom": "collection",
+          "tableTo": "party",
+          "columnsFrom": [
+            "tenant_id",
+            "customer_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "collection_tenant_id_key": {
+          "name": "collection_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "collection_check": {
+          "name": "collection_check",
+          "value": "\"collection\".\"total\" > 0 and \"collection\".\"currency\" in ('PEN', 'USD')\n        and \"collection\".\"method\" in ('cash', 'wallet', 'card', 'transfer', 'other', 'retention')"
+        },
+        "collection_void_check": {
+          "name": "collection_void_check",
+          "value": "num_nulls(\"collection\".\"voided_at\", \"collection\".\"voided_by\", \"collection\".\"void_reason\") in (0, 3)"
         }
       },
       "isRLSEnabled": false
@@ -4047,6 +4275,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "collection_id": {
+          "name": "collection_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reverses_id": {
+          "name": "reverses_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "reference": {
           "name": "reference",
           "type": "text",
@@ -4101,6 +4341,48 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "receivable_payment_collection_idx": {
+          "name": "receivable_payment_collection_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "collection_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "receivable_payment_reverses_idx": {
+          "name": "receivable_payment_reverses_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "reverses_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -4131,6 +4413,36 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "receivable_payment_collection_fk": {
+          "name": "receivable_payment_collection_fk",
+          "tableFrom": "receivable_payment",
+          "tableTo": "collection",
+          "columnsFrom": [
+            "tenant_id",
+            "collection_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "receivable_payment_reverses_fk": {
+          "name": "receivable_payment_reverses_fk",
+          "tableFrom": "receivable_payment",
+          "tableTo": "receivable_payment",
+          "columnsFrom": [
+            "tenant_id",
+            "reverses_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -4148,7 +4460,7 @@
       "checkConstraints": {
         "receivable_payment_check": {
           "name": "receivable_payment_check",
-          "value": "\"receivable_payment\".\"amount\" > 0 and \"receivable_payment\".\"method\" in ('cash', 'wallet', 'card', 'transfer', 'other')"
+          "value": "\"receivable_payment\".\"amount\" <> 0 and (\"receivable_payment\".\"amount\" < 0) = (\"receivable_payment\".\"reverses_id\" is not null)\n        and (\"receivable_payment\".\"reverses_id\" is null or \"receivable_payment\".\"collection_id\" is not null)\n        and \"receivable_payment\".\"method\" in ('cash', 'wallet', 'card', 'transfer', 'other', 'retention')"
         }
       },
       "isRLSEnabled": false
@@ -5421,6 +5733,509 @@
         "stock_movement_cost_check": {
           "name": "stock_movement_cost_check",
           "value": "\"stock_movement\".\"unit_cost\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.stock_transfer": {
+      "name": "stock_transfer",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "number": {
+          "name": "number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'sent'"
+        },
+        "from_warehouse_id": {
+          "name": "from_warehouse_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_warehouse_id": {
+          "name": "to_warehouse_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_branch_id": {
+          "name": "from_branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_branch_id": {
+          "name": "to_branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sent_by": {
+          "name": "sent_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "received_at": {
+          "name": "received_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "received_by": {
+          "name": "received_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "received_note": {
+          "name": "received_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "has_differences": {
+          "name": "has_differences",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "cancelled_at": {
+          "name": "cancelled_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancelled_by": {
+          "name": "cancelled_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancel_reason": {
+          "name": "cancel_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "stock_transfer_number_idx": {
+          "name": "stock_transfer_number_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "stock_transfer_from_idx": {
+          "name": "stock_transfer_from_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "from_branch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "stock_transfer_to_idx": {
+          "name": "stock_transfer_to_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "to_branch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "stock_transfer_tenant_id_company_tenant_id_fk": {
+          "name": "stock_transfer_tenant_id_company_tenant_id_fk",
+          "tableFrom": "stock_transfer",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "stock_transfer_from_fk": {
+          "name": "stock_transfer_from_fk",
+          "tableFrom": "stock_transfer",
+          "tableTo": "warehouse",
+          "columnsFrom": [
+            "tenant_id",
+            "from_warehouse_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "stock_transfer_to_fk": {
+          "name": "stock_transfer_to_fk",
+          "tableFrom": "stock_transfer",
+          "tableTo": "warehouse",
+          "columnsFrom": [
+            "tenant_id",
+            "to_warehouse_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "stock_transfer_from_branch_fk": {
+          "name": "stock_transfer_from_branch_fk",
+          "tableFrom": "stock_transfer",
+          "tableTo": "branch",
+          "columnsFrom": [
+            "tenant_id",
+            "from_branch_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "stock_transfer_to_branch_fk": {
+          "name": "stock_transfer_to_branch_fk",
+          "tableFrom": "stock_transfer",
+          "tableTo": "branch",
+          "columnsFrom": [
+            "tenant_id",
+            "to_branch_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "stock_transfer_tenant_id_key": {
+          "name": "stock_transfer_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "stock_transfer_warehouses_check": {
+          "name": "stock_transfer_warehouses_check",
+          "value": "\"stock_transfer\".\"from_warehouse_id\" <> \"stock_transfer\".\"to_warehouse_id\""
+        },
+        "stock_transfer_status_check": {
+          "name": "stock_transfer_status_check",
+          "value": "(\"stock_transfer\".\"status\" = 'received') = (\"stock_transfer\".\"received_at\" is not null and \"stock_transfer\".\"received_by\" is not null)\n        and (\"stock_transfer\".\"status\" = 'cancelled') = (\"stock_transfer\".\"cancelled_at\" is not null and \"stock_transfer\".\"cancelled_by\" is not null and \"stock_transfer\".\"cancel_reason\" is not null)\n        and \"stock_transfer\".\"status\" in ('sent', 'received', 'cancelled')"
+        },
+        "stock_transfer_differences_check": {
+          "name": "stock_transfer_differences_check",
+          "value": "not \"stock_transfer\".\"has_differences\" or (\"stock_transfer\".\"status\" = 'received' and \"stock_transfer\".\"received_note\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.stock_transfer_line": {
+      "name": "stock_transfer_line",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "transfer_id": {
+          "name": "transfer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "product_id": {
+          "name": "product_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "product_name": {
+          "name": "product_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "unit_name": {
+          "name": "unit_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quantity": {
+          "name": "quantity",
+          "type": "numeric(14, 4)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "received_quantity": {
+          "name": "received_quantity",
+          "type": "numeric(14, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "stock_transfer_line_position_idx": {
+          "name": "stock_transfer_line_position_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "transfer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "stock_transfer_line_product_idx": {
+          "name": "stock_transfer_line_product_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "transfer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "product_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "stock_transfer_line_tenant_id_company_tenant_id_fk": {
+          "name": "stock_transfer_line_tenant_id_company_tenant_id_fk",
+          "tableFrom": "stock_transfer_line",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "stock_transfer_line_transfer_fk": {
+          "name": "stock_transfer_line_transfer_fk",
+          "tableFrom": "stock_transfer_line",
+          "tableTo": "stock_transfer",
+          "columnsFrom": [
+            "tenant_id",
+            "transfer_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "stock_transfer_line_product_fk": {
+          "name": "stock_transfer_line_product_fk",
+          "tableFrom": "stock_transfer_line",
+          "tableTo": "product",
+          "columnsFrom": [
+            "tenant_id",
+            "product_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "stock_transfer_line_tenant_id_key": {
+          "name": "stock_transfer_line_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "stock_transfer_line_quantity_check": {
+          "name": "stock_transfer_line_quantity_check",
+          "value": "\"stock_transfer_line\".\"quantity\" > 0 and \"stock_transfer_line\".\"received_quantity\" >= 0"
         }
       },
       "isRLSEnabled": false

@@ -1,13 +1,11 @@
 import { sql } from "drizzle-orm";
 import { check, date, foreignKey, index, integer, pgTable, text, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { branch } from "./branch";
+import { COLLECTION_METHODS, collection } from "./collection";
 import { amount, exchangeRateValue, id, instant, timestamps } from "./columns";
 import { party } from "./party";
 import { salesDocument } from "./sales-document";
 import { tenantId } from "./tenant";
-
-/** The kinds of TicketYa's register. */
-export const PAYMENT_METHODS = ["cash", "wallet", "card", "transfer", "other"] as const;
 
 /**
  * What a sale has to be paid. Every document has one: a cash sale is born paid. `paid` is the sum of its
@@ -89,8 +87,8 @@ export const receivableInstalment = pgTable(
 );
 
 /**
- * What a credit note did to the debt once SUNAT accepted it, or what undoing the whole sale did. A ledger: one row says that it was
- * applied, so it is never applied twice.
+ * What a credit note did to the debt once SUNAT accepted it, or what undoing the whole sale did. A ledger:
+ * one row says that it was applied, so it is never applied twice.
  */
 export const receivableCredit = pgTable(
   "receivable_credit",
@@ -127,16 +125,20 @@ export const receivableCredit = pgTable(
   ],
 );
 
-/** Money received. A ledger. */
+/** Money received. A ledger: voiding a collection adds a row that takes off each of its payments. */
 export const receivablePayment = pgTable(
   "receivable_payment",
   {
     id: id(),
     tenantId: tenantId(),
     receivableId: uuid("receivable_id").notNull(),
-    method: text("method", { enum: PAYMENT_METHODS }).notNull(),
-    /** In the currency of the document. */
+    method: text("method", { enum: COLLECTION_METHODS }).notNull(),
+    /** In the currency of the document. Below zero only when it undoes another. */
     amount: amount("amount").notNull(),
+    /** Null when it was paid with the sale. */
+    collectionId: uuid("collection_id"),
+    /** The payment that this row undoes. */
+    reversesId: uuid("reverses_id"),
     /** Operation number of a transfer, a wallet or a card. */
     reference: text("reference"),
     paidAt: instant("paid_at").notNull(),
@@ -152,9 +154,23 @@ export const receivablePayment = pgTable(
       columns: [t.tenantId, t.receivableId],
       foreignColumns: [receivable.tenantId, receivable.id],
     }).onDelete("restrict"),
+    index("receivable_payment_collection_idx").on(t.tenantId, t.collectionId),
+    uniqueIndex("receivable_payment_reverses_idx").on(t.tenantId, t.reversesId),
+    foreignKey({
+      name: "receivable_payment_collection_fk",
+      columns: [t.tenantId, t.collectionId],
+      foreignColumns: [collection.tenantId, collection.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "receivable_payment_reverses_fk",
+      columns: [t.tenantId, t.reversesId],
+      foreignColumns: [t.tenantId, t.id],
+    }).onDelete("restrict"),
     check(
       "receivable_payment_check",
-      sql`${t.amount} > 0 and ${t.method} in ('cash', 'wallet', 'card', 'transfer', 'other')`,
+      sql`${t.amount} <> 0 and (${t.amount} < 0) = (${t.reversesId} is not null)
+        and (${t.reversesId} is null or ${t.collectionId} is not null)
+        and ${t.method} in ('cash', 'wallet', 'card', 'transfer', 'other', 'retention')`,
     ),
   ],
 );

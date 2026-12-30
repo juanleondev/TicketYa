@@ -53,7 +53,8 @@ complete example. The endpoint takes `pageQuerySchema` plus `q`, the names of yo
 
 - The search never goes in an address, because names and documents are personal data: `DataList` keeps
   it in memory, and a list with `search` calls its endpoint with a `POST`. The
-  exception is a list of products, which are neither: `GET /stock` takes `q`.
+  exception are the lists of products, whose codes and descriptions are neither: `GET /products` and
+  `GET /stock` take `q`.
 - Put whatever else decides the rows in `queryKey`, such as the branch.
 - Sort by something that never ties, ending with the id: otherwise a row can be missing between pages.
 - In `excel`, send amounts and quantities as `{ type: "decimal", value }`, with the exact text of the
@@ -78,6 +79,17 @@ brings what follows. In a form of its own:
 `/settings/sunat` saves the certificate and the SOL login. Secrets only travel to the API: nothing gives them
 back, and the request that carries them is forgotten when its dialog closes. Tests make their own certificate
 with `apps/erp-api/test/einvoicing/certificates.ts`; never use a real one.
+
+### Issuing documents
+
+`/sales/new` keeps what is being written and what was sent in `useIssuing` (`src/components/sales/use-issuing.ts`), outside
+of the screen. Its totals come from `@ticketya/erp-api/document-amounts`, the code that the API issues with.
+
+A document is saved in the browser with its `Idempotency-Key` before it is sent. If the answer is lost, nothing else can be
+issued until the same request, sent again, says what happened: a new key would issue a second document. An error only
+means "it was not issued" with the header `Idempotency-Not-Saved`, or on the first try.
+
+`SearchInput` (`src/components/form/search-input.tsx`) looks for a customer or a product while typing.
 
 ### Districts
 

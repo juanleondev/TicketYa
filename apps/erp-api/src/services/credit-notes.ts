@@ -4,9 +4,10 @@ import { toLimaDateString } from "@ticketya/shared";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { lockBranchRow } from "../lib/branch-access";
+import { totalsOf } from "../lib/document-amounts";
 import { fail } from "../lib/errors";
 import { splitIgv, withoutIgv } from "../lib/igv";
-import type { Write } from "../lib/write";
+import type { SystemWrite, Write } from "../lib/write";
 import { isServiceUnit } from "../schemas/product-catalogs";
 import {
   CREDIT_NOTE_REASONS,
@@ -25,7 +26,6 @@ import {
   type SalesDocumentLineRow,
   type SalesDocumentRow,
   toResponse,
-  totalsOf,
 } from "./sales-documents";
 import { moveStock, reverseStock } from "./stock";
 
@@ -135,15 +135,12 @@ export async function issueCreditNote(
   return { document: toResponse(saved) };
 }
 
-/** Also without a user: the sending works on its own. */
-type System = Pick<Write, "tx" | "tenantId" | "branches" | "audit"> & { userId: string | null };
-
 /**
  * What follows from a credit note once SUNAT accepts it: the goods come back, if they do, and the debt goes
  * down. Call it with the note locked, in the transaction that marks it as `accepted`. It can be called
  * again: the second time does nothing.
  */
-export async function applyCreditNote(w: System, note: SalesDocumentRow): Promise<void> {
+export async function applyCreditNote(w: SystemWrite, note: SalesDocumentRow): Promise<void> {
   const { tx, tenantId } = w;
   const { affectedId } = note;
   if (!affectedId || (await isCredited(w, note.id))) return;
@@ -202,7 +199,7 @@ export async function applyCreditNote(w: System, note: SalesDocumentRow): Promis
  * in the transaction that changes its status, and before locking products, customers or stock. The second time,
  * or with a credit note, it does nothing.
  */
-export async function undoSale(w: System, sale: SalesDocumentRow): Promise<void> {
+export async function undoSale(w: SystemWrite, sale: SalesDocumentRow): Promise<void> {
   const { tx, tenantId } = w;
   if (sale.affectedId || (await isCredited(w, sale.id))) return;
   // Its goods and its debt would come back twice.

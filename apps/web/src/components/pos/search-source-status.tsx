@@ -46,7 +46,8 @@ export function SearchSourceStatus({
   /** "hace 4 min", or null when the copy was never synced. */
   copyAge: string | null;
   online: boolean;
-  onAsk: () => void;
+  /** Null when the source only answers about products the copy already has. */
+  onAsk: (() => void) | null;
 }) {
   const copy = copyAge ? `Precios guardados ${copyAge}.` : "Precios guardados.";
 
@@ -90,9 +91,11 @@ export function SearchSourceStatus({
       <span className="min-w-0 flex-1">
         {failed ? `${source} no responde. ${copy}` : `${copy} Abre un producto para confirmarlo en ${source}.`}
       </span>
-      <Button variant="outline" className="h-11 bg-card px-4" onClick={onAsk}>
-        {failed ? "Reintentar" : `Buscar en ${source}`}
-      </Button>
+      {onAsk && (
+        <Button variant="outline" className="h-11 bg-card px-4" onClick={onAsk}>
+          {failed ? "Reintentar" : `Buscar en ${source}`}
+        </Button>
+      )}
     </StatusBar>
   );
 }

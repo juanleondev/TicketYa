@@ -1,0 +1,165 @@
+"use client";
+
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import type { IssueSalesDocumentResponse } from "@ticketya/erp-api/schemas/sales-documents";
+import type { Session } from "@ticketya/erp-api/session";
+import { useEffect, useSyncExternalStore } from "react";
+import { useWorkspace } from "@/components/shell/workspace";
+import { InputError } from "@/lib/api";
+import {
+  forgetSent,
+  isRemembered,
+  readUnconfirmed,
+  rememberSent,
+  type SentDocument,
+  sendDocument,
+} from "@/lib/issuing";
+import { type Draft, EMPTY_DRAFT, isEmpty } from "@/lib/sales-document";
+
+interface Issuing {
+  draft: Draft;
+  /** On its way. */
+  sending: SentDocument | null;
+  /** It got no answer: it may have been issued. */
+  unconfirmed: SentDocument | null;
+  /** Why the last one was not issued. */
+  refusal: unknown;
+  issued: { answer: IssueSalesDocumentResponse; branchName: string } | null;
+  /** The user already saw it. */
+  seen: boolean;
+  /** Key of the last one that was sent from the draft. The others came from other tabs, and must not touch it. */
+  draftKey: string | null;
+}
+
+/** One for each cache, and so for each session: nobody finds what someone else was writing. */
+const stores = new WeakMap<QueryClient, Store>();
+
+const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+
+/** Not in the cache itself: it tells React a moment later, and a field that is typed in quickly would lose letters. */
+class Store {
+  private listeners = new Set<() => void>();
+  /** Keys that this browser did not let save: that they are not there says nothing. */
+  readonly unsaved = new Set<string>();
+  constructor(private state: Issuing) {}
+  read = () => this.state;
+  write = (changes: Partial<Issuing>) => {
+    this.state = { ...this.state, ...changes };
+    // Closing the tab or reloading would lose it, from any section.
+    const unsaved = !isEmpty(this.state.draft) || this.state.sending !== null;
+    if (unsaved) window.addEventListener("beforeunload", warn);
+    else window.removeEventListener("beforeunload", warn);
+    for (const listener of this.listeners) listener();
+  };
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+}
+
+function storeOf(client: QueryClient, session: Session): Store {
+  const existing = stores.get(client);
+  if (existing) return existing;
+  const store = new Store({
+    draft: EMPTY_DRAFT,
+    sending: null,
+    unconfirmed: readUnconfirmed(session),
+    refusal: null,
+    issued: null,
+    seen: false,
+    draftKey: null,
+  });
+  stores.set(client, store);
+  return store;
+}
+
+/**
+ * The document being written and what happened to the last one that was sent. It does not live in the screen: going to
+ * another section and coming back loses nothing, nor hides an answer that arrived meanwhile.
+ */
+export function useIssuing() {
+  const { api, session } = useWorkspace();
+  const client = useQueryClient();
+  const store = storeOf(client, session);
+  const { read, write, subscribe, unsaved } = store;
+  const state = useSyncExternalStore(subscribe, read, read);
+
+  /** What it was written from is done with; a draft that is another sale stays. */
+  const withoutDraftOf = ({ key }: SentDocument) => (key === read().draftKey ? { draft: EMPTY_DRAFT } : {});
+
+  /**
+   * Another tab may have settled the one that this tab does not know about, and then issued the sale again: sending it
+   * now would be the second one. True when it did.
+   */
+  function settledElsewhere(): boolean {
+    const { unconfirmed, sending } = read();
+    if (!unconfirmed || sending || unsaved.has(unconfirmed.key) || isRemembered(session, unconfirmed.key)) return false;
+    write({
+      unconfirmed: readUnconfirmed(session),
+      refusal: new InputError("El comprobante sin confirmar ya se resolvió en otra pestaña."),
+      ...withoutDraftOf(unconfirmed),
+    });
+    return true;
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it reads the store, which is one for each session.
+  useEffect(() => {
+    settledElsewhere();
+    window.addEventListener("storage", settledElsewhere);
+    return () => window.removeEventListener("storage", settledElsewhere);
+  }, [store]);
+
+  async function send(sent: SentDocument, again: boolean) {
+    // Not the state of the screen: the second click of two arrives before it is drawn.
+    if (read().sending) return;
+    if (!again && !rememberSent(session, sent)) unsaved.add(sent.key);
+    write({ sending: sent, refusal: null });
+    const outcome = await sendDocument(api, sent, again);
+    if (outcome.status === "unknown") {
+      write({ sending: null, unconfirmed: sent, refusal: outcome.error });
+      return;
+    }
+    forgetSent(session, sent.key);
+    if (outcome.status === "refused") {
+      write({ sending: null, unconfirmed: readUnconfirmed(session), refusal: outcome.error });
+      return;
+    }
+    write({
+      sending: null,
+      unconfirmed: null,
+      issued: { answer: outcome.answer, branchName: sent.summary.branchName },
+      seen: false,
+      ...withoutDraftOf(sent),
+    });
+    client.invalidateQueries({ queryKey: ["stock"] });
+    client.invalidateQueries({ queryKey: ["list"] });
+  }
+
+  return {
+    ...state,
+    setDraft: (change: (draft: Draft) => Draft) => write({ draft: change(read().draft), refusal: null }),
+    /** Issues a new document. Its key is its own: only `retry` repeats one. */
+    issue: (sent: Omit<SentDocument, "key">) => {
+      // While one may exist, also from another tab, nothing new goes out: it could be the same sale.
+      const unconfirmed = read().unconfirmed ?? readUnconfirmed(session);
+      if (read().sending) return;
+      if (unconfirmed) return write({ unconfirmed, refusal: null });
+      const key = crypto.randomUUID();
+      write({ draftKey: key });
+      void send({ ...sent, key }, false);
+    },
+    retry: () => {
+      if (settledElsewhere()) return;
+      const { unconfirmed } = read();
+      if (unconfirmed) void send(unconfirmed, true);
+    },
+    /** Stops asking about it. The draft goes too: sending it again could be the second document of the same sale. */
+    giveUp: () => {
+      const { unconfirmed } = read();
+      if (!unconfirmed) return;
+      forgetSent(session, unconfirmed.key);
+      write({ unconfirmed: readUnconfirmed(session), refusal: null, ...withoutDraftOf(unconfirmed) });
+    },
+    startAnother: () => write({ issued: null, seen: false, refusal: null, unconfirmed: readUnconfirmed(session) }),
+    markSeen: () => write({ seen: true }),
+  };
+}
