@@ -497,12 +497,29 @@ test("list: filters, order and pages", async ({ newClient }) => {
   expect(await ids("?status=draft")).toEqual([d.id]);
   expect(await ids("?status=void")).toEqual([c.id]);
   expect(await ids("?number=0500")).toEqual([c.id]);
+  expect((await owner.get(`${PATH}?number=%C3%B1`)).status()).toBe(400);
   expect(await ids(`?from=${daysAgo(3)}&to=${daysAgo(2)}`)).toEqual([b.id, c.id]);
   expect(await ids("?pageSize=2&page=2")).toEqual([c.id, a.id]);
   const { lines: _l, payable: _p, creditNotes: _n, ...summary } = a;
   expect((await (await owner.get(`${PATH}?pageSize=1&page=4`)).json()).purchases).toEqual([summary]);
   expect((await owner.get(`${PATH}?from=2026-02-02&to=2026-02-01`)).status()).toBe(400);
   expect((await owner.get(`${PATH}?status=x`)).status()).toBe(400);
+});
+
+test("list: finds a document as it is printed", async ({ newClient }) => {
+  const { owner, buy } = await setUp(newClient);
+  const invoice = await buy({ series: "F001", number: "123" });
+  const sameNumber = await buy({ series: "E001", number: "123" });
+  const own = await buy({ documentType: "other", series: null, number: "001-000123" });
+  const ids = async (number: string) =>
+    (await (await owner.get(PATH, { params: { number } })).json()).purchases
+      .map((row: { id: string }) => row.id)
+      .sort();
+  expect(await ids("F001-00123")).toEqual([invoice.id]);
+  expect(await ids("f001 - 123")).toEqual([invoice.id]);
+  expect(await ids("F002-123")).toEqual([]);
+  expect(await ids("123")).toEqual([invoice.id, sameNumber.id].sort());
+  expect(await ids("001-000123")).toEqual([own.id]);
 });
 
 test("access: session, role, branch and tenant", async ({ newClient, newBranchClient, request }) => {

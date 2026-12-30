@@ -308,3 +308,66 @@ test("filters by state and direction, and others only look", async ({ page, tena
     await expect(page.getByText("No encontramos este traslado")).toBeVisible();
   }
 });
+
+test("asks whether a count already saw what arrives or comes back", async ({ page, tenant }) => {
+  const { nail, tube, center, north, send, quantityAt } = await stocked(tenant);
+  const count = async (warehouseId: string, counted: Record<string, string>) => {
+    const data = { warehouseId };
+    const { count } = await tenant.write<{ count: { id: string } }>("POST", "/api/v1/stock-counts", data);
+    const lines = Object.entries(counted).map(([productId, quantity]) => ({ productId, quantity }));
+    await tenant.write("PUT", `/api/v1/stock-counts/${count.id}/lines`, { lines });
+    await tenant.write("POST", `/api/v1/stock-counts/${count.id}/apply`);
+  };
+  const arrives = await send([
+    { productId: nail, quantity: "20" },
+    { productId: tube, quantity: "5" },
+  ]);
+  // The nails were already on the shelf. The tubes were still on the truck.
+  await count(north.warehouseId, { [nail]: "20", [tube]: "0" });
+  await page.goto(`/inventory/transfers/${arrives}`);
+  await pickBranch(page, "Norte");
+  await page.getByRole("button", { name: "Recibir" }).click();
+  await page.getByRole("button", { name: "Confirmar lo que llegó" }).click();
+  const dialog = page.getByRole("dialog", { name: "¿Ya había llegado cuando lo contaron?" });
+  const confirm = dialog.getByRole("button", { name: "Confirmar lo que llegó" });
+  const yes = dialog.getByRole("group", { name: "Clavo de acero" }).getByLabel("Sí, ya estaba");
+  await yes.check();
+  await yes.press("Enter");
+  await expect(dialog.getByRole("group", { name: "Tubo PVC" }).getByLabel("Sí, ya estaba")).toBeFocused();
+  // Not without every answer.
+  await confirm.click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("group", { name: "Tubo PVC" }).getByLabel("No, todavía no").check();
+  // Someone counts the tubes again: only that is asked again.
+  await count(north.warehouseId, { [tube]: "0" });
+  await confirm.click();
+  await expect(dialog.getByText("Alguien contó mientras respondías.")).toBeVisible();
+  await expect(yes).toBeChecked();
+  const stillNot = dialog.getByRole("group", { name: "Tubo PVC" }).getByLabel("No, todavía no");
+  await expect(stillNot).not.toBeChecked();
+  await stillNot.check();
+  await confirm.click();
+  await expect(page.getByText("Recibido", { exact: true })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  expect(await quantityAt(nail, north.warehouseId)).toBe("20.0000");
+  expect(await quantityAt(tube, north.warehouseId)).toBe("5.0000");
+
+  // It never left: the 80 that were there were counted.
+  const stayed = await send([{ productId: nail, quantity: "10" }]);
+  await count(center.warehouseId, { [nail]: "80" });
+  await page.goto(`/inventory/transfers/${stayed}`);
+  await pickBranch(page, "Centro");
+  await page.getByRole("button", { name: "Anular" }).click();
+  await page.getByLabel("Motivo").fill("No salió");
+  await page.getByRole("button", { name: "Anular traslado" }).click();
+  const back = page.getByRole("dialog", { name: "¿Ya estaba en el almacén cuando lo contaron?" });
+  // Closing it gives back the reason that was typed.
+  await back.getByRole("button", { name: "Cancelar" }).click();
+  await expect(back).toHaveCount(0);
+  await expect(page.getByLabel("Motivo")).toHaveValue("No salió");
+  await page.getByRole("button", { name: "Anular traslado" }).click();
+  await back.getByLabel("Sí, ya estaba").check();
+  await back.getByRole("button", { name: "Anular traslado" }).click();
+  await expect(page.getByText("Anulado", { exact: true })).toBeVisible();
+  expect(await quantityAt(nail, center.warehouseId)).toBe("80.0000");
+});
