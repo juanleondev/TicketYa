@@ -3,6 +3,7 @@ import type { Registered } from "../../src/einvoicing/provider";
 import {
   afterLookup,
   afterSend,
+  decidingAnswer,
   firstStep,
   needsNewFile,
   nextTry,
@@ -183,6 +184,20 @@ it("the file SUNAT has is that of the send it did not refuse", () => {
   expect(winner("unknown", "not_reported", "accepted")).toBe(2);
   expect(winner("not_reported", "account_blocked")).toBe(1);
   expect(winner()).toBe(-1);
+  // Refused for the certificate it was signed with: SUNAT has the first one.
+  const refused = past("send", "rejected", 5, { accountProblem: true });
+  expect(winningSend([past("send", "unknown"), refused, past("send", "already_registered")])).toBe(0);
+  expect(winningSend([refused])).toBe(0);
+});
+
+it("the CDR of a document is the one that settled it", () => {
+  const calls = [past("send", "rejected"), past("send", "already_registered"), past("lookup", "accepted")];
+  expect(decidingAnswer("accepted", calls)).toBe(2);
+  expect(decidingAnswer("rejected", calls)).toBe(0);
+  // What SUNAT accepted is another document with its number.
+  expect(decidingAnswer("conflict", calls)).toBe(-1);
+  expect(decidingAnswer("accepted", calls.slice(0, 2))).toBe(-1);
+  expect(decidingAnswer("pending", calls)).toBe(-1);
 });
 
 it("waits longer each time, and sleeps at night in Lima", () => {
