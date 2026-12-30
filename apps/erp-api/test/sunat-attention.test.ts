@@ -28,7 +28,14 @@ async function setUp() {
   const issue = async (type: "factura" | "boleta", status: Status = "pending", branchId = main) => {
     const lines = [{ description: "Corte", quantity: "1", unitPrice: "118" }];
     const customerId = type === "factura" ? customer.id : null;
-    const input = { branchId, type, customerId, currency: "PEN" as const, lines };
+    const input = {
+      branchId,
+      type,
+      customerId,
+      currency: "PEN" as const,
+      lines,
+      payment: { condition: "cash" as const, payments: [{ method: "cash" as const }] },
+    };
     const { id } = (await as((w) => issueSalesDocument(w, input))).document;
     if (status !== "pending") await db.update(salesDocument).set({ status }).where(eq(salesDocument.id, id));
     return id;

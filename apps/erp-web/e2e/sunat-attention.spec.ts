@@ -19,7 +19,13 @@ async function setUp(tenant: Tenant) {
   /** The fake SUNAT answers what the line asks for. */
   const issue = async (scenario: string) => {
     const lines = [{ description: `Taladro [sunat:${scenario}]`, quantity: "1", unitPrice: "118" }];
-    const body = { branchId, type: "boleta", customerId: null, lines };
+    const body = {
+      branchId,
+      type: "boleta",
+      customerId: null,
+      lines,
+      payment: { condition: "cash", payments: [{ method: "cash" }] },
+    };
     const { document } = await tenant.write<{ document: { id: string } }>("POST", "/api/v1/sales-documents", body);
     return document.id;
   };

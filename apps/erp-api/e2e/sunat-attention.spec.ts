@@ -10,7 +10,13 @@ async function setUp(newClient: NewClient) {
   const issue = async (scenario: string, branchId = tenant.main.id) => {
     const lines = [{ description: `Taladro [sunat:${scenario}]`, quantity: "1", unitPrice: "118" }];
     const response = await tenant.owner.post("/api/v1/sales-documents", {
-      data: { branchId, type: "boleta", customerId: null, lines },
+      data: {
+        branchId,
+        type: "boleta",
+        customerId: null,
+        lines,
+        payment: { condition: "cash", payments: [{ method: "cash" }] },
+      },
       headers: { "Idempotency-Key": randomUUID() },
     });
     expect(response.status(), await response.text()).toBe(201);
