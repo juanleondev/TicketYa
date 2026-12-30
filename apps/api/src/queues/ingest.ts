@@ -123,7 +123,7 @@ async function restoreSource(env: Bindings, db: Database, { tenantId, connectorI
     .update(syncRun)
     .set({ status: "succeeded", upserted: restored ?? 0, deleted, error: null, finishedAt: new Date() })
     .where(and(eq(syncRun.tenantId, tenantId), eq(syncRun.id, batch.runId)));
-  await embedPendingProducts(env, db, tenantId).catch((error) =>
+  await embedPendingProducts(env, db, tenantId, Math.max(100, restored ?? 0)).catch((error) =>
     console.error("Embedding pending products failed", { tenantId, error }),
   );
 }

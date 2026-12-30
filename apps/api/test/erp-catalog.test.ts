@@ -18,12 +18,12 @@ import { and, desc, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { pullProducts } from "../src/services/catalog";
-import { getConnector, parseConfig, runScheduledSyncs } from "../src/services/connectors";
+import { getConnector, parseConfig, retryRestores, runScheduledSyncs } from "../src/services/connectors";
 import { findElsewhere } from "../src/services/elsewhere";
 import { dueErpSync } from "../src/services/erp-schedule";
 import { pushSaleNotes } from "../src/services/sale-notes";
 import type { IngestMessage } from "../src/types";
-import { createFakeQueue } from "./fakes";
+import { createFakeAi, createFakeQueue, createFakeVectorize } from "./fakes";
 import { activateDevice, createOnboardedOwner, deviceFetch } from "./helpers";
 
 const db = createDb(env.DB);
@@ -498,20 +498,23 @@ describe("using the catalog of the ERP", () => {
       expect(await prices()).toEqual({ nail: 310, screw: 50 });
     });
 
-    it("changes nothing if the queue is down, and finishes what a failure left halfway", async () => {
+    it("sends again by itself what was lost or failed, until it is done", async () => {
       const { connected, connectors, id, send, resume, statuses, prices } = await withAgent();
       await send("full", { wrench: 200, nail: 300 });
       await connected();
       vi.spyOn(console, "error").mockImplementation(() => {});
-      const queue = vi.spyOn(env.INGEST_QUEUE, "send").mockRejectedValue(new Error("Queue is down"));
-      expect((await resume()).status).toBe(500);
-      queue.mockRestore();
-      expect(await statuses()).toMatchObject({ erp: "active", agent: "paused" });
-      expect(Object.keys(await prices())).toHaveLength(3);
+      const run = async () => (await connectors()).connectors.find((c) => c.id === id)?.lastRun;
+      const later = (minutes: number) => retryRestores(env, Date.now() + minutes * MINUTE);
 
+      const queue = vi.spyOn(env.INGEST_QUEUE, "send").mockRejectedValue(new Error("Queue is down"));
       expect((await resume()).status).toBe(200);
-      const [message] = sent;
-      if (!message) throw new Error("nothing queued");
+      queue.mockRestore();
+      expect(await statuses()).toMatchObject({ erp: "paused", agent: "active" });
+      expect(Object.keys(await prices())).toHaveLength(3);
+      // Not while it can still be on its way.
+      expect(await later(5)).toBe(0);
+      expect(await later(10)).toBe(1);
+
       // The products of the ERP cannot be removed.
       await env.DB.prepare(
         `CREATE TRIGGER fail_remove BEFORE UPDATE OF deleted_at ON product
@@ -519,12 +522,38 @@ describe("using the catalog of the ERP", () => {
       ).run();
       await deliver();
       await env.DB.prepare("DROP TRIGGER fail_remove").run();
-      const run = async () => (await connectors()).connectors.find((c) => c.id === id)?.lastRun;
       expect(await run()).toMatchObject({ status: "failed" });
-      sent.push(message);
+      expect(await later(20)).toBe(1);
       await deliver();
       expect(await prices()).toEqual({ wrench: 200, nail: 300 });
       expect(await run()).toMatchObject({ status: "succeeded", error: null, deleted: 3 });
+      expect(await later(30)).toBe(0);
+    });
+
+    it("replaces Susii too, and finds by meaning all that came back", async () => {
+      const { client, connected, send, resume, statuses, prices } = await withAgent();
+      await send("full", Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`item${i}`, 100])));
+      await connected();
+      const row = { id: 1, code: "A", alias: null, name: "Plumilla", selling_price: "10.50", is_active: true };
+      const fetching = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async () =>
+          Response.json({ skipped_count: false, page_size: 100, count: 1, results: [row] }),
+        );
+      const susii = { businessId: "1", token: "t", priceField: "selling_price", stockField: null, timeoutMs: 500 };
+      expect((await client.fetch("/v1/admin/connectors/susii", { method: "PUT", json: susii })).status).toBe(200);
+      await deliver();
+      fetching.mockRestore();
+      expect(await prices()).toEqual({ 1: 1050 });
+
+      const { ai, calls } = createFakeAi();
+      Object.assign(env, { AI: ai, VECTORIZE: createFakeVectorize().index });
+      expect((await resume()).status).toBe(200);
+      await deliver();
+      Object.assign(env, { AI: undefined, VECTORIZE: undefined });
+      expect(Object.keys(await prices())).toHaveLength(150);
+      expect(await statuses()).toEqual({ mock: "paused", erp: "paused", susii: "paused", agent: "active" });
+      expect(calls.reduce((sum, size) => sum + size, 0)).toBe(150);
     });
 
     it("does nothing late when the owner already went back to the ERP", async () => {
@@ -542,6 +571,7 @@ describe("using the catalog of the ERP", () => {
       const [mine, other] = [await withAgent(), await withAgent()];
       await mine.send("full", { nail: 300 });
       expect((await mine.resume()).status).toBe(200);
+      // Already in use.
       expect(sent).toEqual([]);
       await mine.connected();
       expect((await mine.resume(mine.onboarding.connectorId)).status).toBe(400);

@@ -47,6 +47,11 @@ const test = base.extend<{ agent: { send: (prices: Record<string, number>) => Pr
       const batch = { mode: "full", runId: randomUUID(), index: 0, final: true, totalBatches: 1, products };
       const options = { data: batch, headers: { Authorization: `Bearer ${created.agentToken}` } };
       await answer(await request.post(`${TICKETYA}/api/v1/connectors/${created.connector.id}/ingest`, options));
+      const sent = async () => {
+        const { connectors } = await answer(await context.request.get(`${TICKETYA}/api/v1/admin/connectors`));
+        return connectors.find(({ id }: { id: string }) => id === created.connector.id).lastRun?.status;
+      };
+      await expect.poll(sent).toBe("succeeded");
     };
     await use({ send });
   },
@@ -76,7 +81,7 @@ test("goes to the ERP and back to the SQL Server agent, with the products it had
   await agentCard.getByRole("button", { name: "Volver a usar" }).click();
   const dialog = page.getByRole("dialog", { name: "Volver a usar Tienda principal" });
   await expect(dialog).toContainText("con sus precios del");
-  await expect(dialog).toContainText("En el ERP no se borra nada.");
+  await expect(dialog).toContainText("En el ERP no se borra nada");
   await dialog.getByRole("button", { name: "Cancelar" }).click();
   await expect(agentCard).toContainText("Pausado");
 

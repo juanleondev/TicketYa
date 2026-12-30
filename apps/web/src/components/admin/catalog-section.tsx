@@ -201,7 +201,11 @@ function ConnectorsPanel() {
       ) : null}
       {erpOpen ? <ErpDialog onClose={() => setErpOpen(false)} /> : null}
       {resuming ? (
-        <ResumeAgentDialog agent={resuming} replacesErp={usesErp === true} onClose={() => setResuming(null)} />
+        <ResumeAgentDialog
+          agent={resuming}
+          replaced={(connectors.data?.connectors ?? []).filter((c) => c.type === "rest_api" && c.status === "active")}
+          onClose={() => setResuming(null)}
+        />
       ) : null}
       <RunsDialog connector={runsFor} onClose={() => setRunsFor(null)} />
       <CreateAgentDialog
@@ -293,11 +297,12 @@ function ErpDialog({ onClose }: { onClose: () => void }) {
 
 function ResumeAgentDialog({
   agent,
-  replacesErp,
+  replaced,
   onClose,
 }: {
   agent: AdminConnector;
-  replacesErp: boolean;
+  /** The sources that will stop. */
+  replaced: AdminConnector[];
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -324,16 +329,17 @@ function ResumeAgentDialog({
               : "Este agente todavía no ha enviado productos. Las cajas los tendrán cuando termine su primera copia."}
           </DialogDescription>
         </DialogHeader>
-        {replacesErp ? (
-          <ul className="grid list-disc gap-1 pl-5 text-sm">
-            <li>
-              Los productos del ERP dejarán de aparecer en las cajas{agent.lastSyncAt ? "" : " en ese momento"}. En el
-              ERP no se borra nada.
+        <ul className="grid list-disc gap-1 pl-5 text-sm">
+          {replaced.map(({ id, name, provider }) => (
+            <li key={id}>
+              Los productos de {name} dejarán de aparecer en las cajas{agent.lastSyncAt ? "" : " en ese momento"}.
+              {provider === ERP
+                ? " En el ERP no se borra nada, pero lo que vendan las cajas ya no descontará su stock."
+                : null}
             </li>
-            <li>Mientras uses el agente, lo que vendan las cajas no descuenta stock en el ERP.</li>
-            <li>Revisa que el agente esté encendido en la computadora de la tienda.</li>
-          </ul>
-        ) : null}
+          ))}
+          <li>Revisa que el agente esté encendido en la computadora de la tienda.</li>
+        </ul>
         {resume.isError ? (
           <p role="alert" className="text-destructive text-sm">
             {apiErrorMessage(resume.error, "No se pudo volver a usar el agente.")}
