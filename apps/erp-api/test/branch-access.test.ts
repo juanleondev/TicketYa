@@ -47,6 +47,9 @@ const SHARED_BY_THE_COMPANY: Record<string, string> = {
 /** Services that use tables with a branch without checking it. */
 const UNCHECKED_SERVICES: Record<string, string> = {
   "branches.ts": "the branches themselves, and what checks them",
+  "parties.ts": "shared by the company, see above; only asks whether a draft uses one",
+  "products.ts": "the same",
+  "purchase-drafts.ts": "answers yes or no for the whole company",
   "users.ts": "gives the access",
   "warehouses.ts": "shared by the company, see above",
 };

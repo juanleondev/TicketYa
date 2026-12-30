@@ -1,12 +1,12 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { decimal, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { normalizeText, tokenize } from "@ticketya/search";
-import { and, asc, eq, inArray, isNull, max, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, isNull, max, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { conflicts, fail } from "../lib/errors";
 import { isReferenced } from "../lib/references";
 import type { Role } from "../lib/session";
-import { lockRow } from "../lib/transaction";
+import { lockRow, lockRows } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import {
   COST_ROLES,
@@ -17,19 +17,25 @@ import {
   type UpdateProductRequest,
 } from "../schemas/products";
 import { brands, families, groups, units } from "./product-catalogs";
+import { inDraft, wasPurchased } from "./purchase-drafts";
 
-const { brand, company, party, product, productFamily, productGroup, unit } = schema;
+const { brand, company, party, product, productFamily, productGroup, purchaseLine, unit } = schema;
 export type ProductRow = typeof product.$inferSelect;
 type Reader = Pick<Database, "select">;
 
 const NOT_FOUND = "Producto no encontrado.";
+
+/** Whether something registered uses it. A draft of a purchase does not count. */
+const wasUsed = async (tx: Transaction, tenantId: string, id: string) =>
+  (await isReferenced(tx, product, tenantId, id, { except: [purchaseLine] })) ||
+  wasPurchased(tx, tenantId, eq(purchaseLine.productId, id));
 
 const onConflict = conflicts({
   product_sku_idx: "Ya tienes un producto activo con ese código comercial.",
   product_barcode_idx: "Ya tienes un producto activo con ese código de barras.",
 });
 
-const paddedCode = (code: number) => String(code).padStart(6, "0");
+export const paddedCode = (code: number) => String(code).padStart(6, "0");
 
 /** A code without separators or accents. Not `normalizeText`, which rewrites fractions and units. */
 const joinCode = (code: string) =>
@@ -171,6 +177,12 @@ async function hold<T extends PgTable & { id: PgColumn; tenantId: PgColumn; dele
   return (row as T["$inferSelect"] | undefined) ?? fail(404, notFound);
 }
 
+/** The same for whom something is bought from. */
+export async function holdSupplier(tx: Transaction, tenantId: string, id: string): Promise<void> {
+  const supplier = await hold(tx, party, tenantId, id, "Proveedor no encontrado.");
+  if (!supplier.isSupplier) fail(400, `"${supplier.name}" no está registrado como proveedor.`);
+}
+
 type References = Pick<ProductRow, "familyId" | "groupId" | "brandId" | "unitId" | "supplierId">;
 
 /** Checks the references that change. What was there before stays valid. */
@@ -190,8 +202,7 @@ async function holdReferences({ tx, tenantId }: Write, next: References, before?
   if (brandId) await hold(tx, brand, tenantId, brandId, brands.notFound);
   if (unitId) await hold(tx, unit, tenantId, unitId, units.notFound);
   if (supplierId) {
-    const supplier = await hold(tx, party, tenantId, supplierId, "Proveedor no encontrado.");
-    if (!supplier.isSupplier) fail(400, `"${supplier.name}" no está registrado como proveedor.`);
+    await holdSupplier(tx, tenantId, supplierId);
   }
 }
 
@@ -262,7 +273,7 @@ export async function updateProduct(
   ) as Partial<ProductRow>;
   const next: ProductRow = { ...before, ...changes };
   checkPrices(next);
-  if (next.unitId !== before.unitId && (await isReferenced(tx, product, tenantId, id))) {
+  if (next.unitId !== before.unitId && (await wasUsed(tx, tenantId, id))) {
     fail(409, "No puedes cambiar la unidad porque el producto ya tiene movimientos. Registra uno nuevo.");
   }
   await holdReferences(w, next, before);
@@ -280,8 +291,11 @@ export async function updateProduct(
 /** Soft delete, only for a product that was never used. The others are deactivated. */
 export async function deleteProduct({ tx, tenantId, userId, audit }: Write, id: string): Promise<void> {
   const before = await lockRow(tx, product, tenantId, id, NOT_FOUND);
-  if (await isReferenced(tx, product, tenantId, id)) {
+  if (await wasUsed(tx, tenantId, id)) {
     fail(409, "No puedes eliminar el producto porque ya tiene movimientos. Desactívalo.");
+  }
+  if (await inDraft(tx, tenantId, eq(purchaseLine.productId, id))) {
+    fail(409, "No puedes eliminar el producto porque está en un borrador de compra. Quítalo de ahí primero.");
   }
   const [after] = await tx
     .update(product)
@@ -295,7 +309,7 @@ export async function deleteProduct({ tx, tenantId, userId, audit }: Write, id: 
  * For whoever moves stock or issues documents: reads the products of the lines, with their unit, and
  * keeps them from being deactivated, deleted or changed until the transaction ends. Always in id
  * order. Sales of the same product do not wait for each other; purchases, which then call
- * `recordLastCost`, pass "no key update".
+ * `recordLastCosts`, pass "no key update".
  *
  * What a register already sold is accepted whatever happened to the product: `includeInactive`.
  */
@@ -345,20 +359,31 @@ export async function holdProducts(
   );
 }
 
-/** The only way to change the cost of a product, for purchases. Both without IGV. */
-export async function recordLastCost(
+/** The only way to change what products cost, for purchases. Without IGV. One statement, however many they are. */
+export async function recordLastCosts(
   { tx, tenantId, audit }: Write,
-  id: string,
-  cost: { pen: string | null; usd: string | null },
+  costs: ReadonlyMap<string, { pen: string | null; usd: string | null }>,
 ): Promise<void> {
-  const before = await lockRow(tx, product, tenantId, id, NOT_FOUND);
-  const [after] = await tx
+  if (costs.size === 0) return;
+  const before = await lockRows(tx, product, tenantId, [...costs.keys()], NOT_FOUND);
+  const rounded = (cost: string | null | undefined) => (cost ? toUnitPrice(cost) : null);
+  const values = [...costs].map(
+    ([id, { pen, usd }]) => sql`(${id}::uuid, ${rounded(pen)}::numeric, ${rounded(usd)}::numeric)`,
+  );
+  const after = await tx
     .update(product)
-    .set({
-      lastCostPen: cost.pen === null ? null : toUnitPrice(cost.pen),
-      lastCostUsd: cost.usd === null ? null : toUnitPrice(cost.usd),
-    })
-    .where(and(eq(product.tenantId, tenantId), eq(product.id, id)))
-    .returning();
-  await audit({ action: "product.updated", entity: "product", entityId: id, before, after });
+    .set({ lastCostPen: sql`cost.pen`, lastCostUsd: sql`cost.usd` })
+    .from(sql`(values ${sql.join(values, sql`, `)}) as cost (id, pen, usd)`)
+    .where(and(eq(product.tenantId, tenantId), sql`${product.id} = cost.id`))
+    .returning(getTableColumns(product));
+  const changed = new Map(after.map((row) => [row.id, row]));
+  await audit(
+    ...before.map((row) => ({
+      action: "product.updated",
+      entity: "product",
+      entityId: row.id,
+      before: row,
+      after: changed.get(row.id),
+    })),
+  );
 }

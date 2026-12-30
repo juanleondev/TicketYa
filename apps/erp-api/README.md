@@ -83,6 +83,11 @@ answer is 409 and nothing is read or saved.
 | POST   | `/api/v1/products`              | warehouse  | Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.                                                      |
 | PATCH  | `/api/v1/products/:id`          | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                                                |
 | DELETE | `/api/v1/products/:id`          | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                                           |
+| GET    | `/api/v1/purchases`             | warehouse  | Drafts first. `branchId`, `supplierId`, `status`, `currency`, `number`, `from`, `to`. Also `/:id`, and for the accountant.       |
+| POST   | `/api/v1/purchases`             | warehouse  | Needs `Idempotency-Key`. `draft: true` only keeps it. 409 when that document is already saved.                                   |
+| PUT    | `/api/v1/purchases/:id`         | warehouse  | Saves a draft again, whole, or registers it. 409 if its `updatedAt` is not the last one.                                         |
+| DELETE | `/api/v1/purchases/:id`         | warehouse  | Soft delete, only a draft.                                                                                                       |
+| POST   | `/api/v1/purchases/:id/void`    | warehouse  | `{ reason }`. Undoes stock, debt and last cost. `shortages`: what was already sold.                                              |
 | POST   | `/api/v1/sales-documents`       | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                        |
 | GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.                             |
 | POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                                              |
@@ -198,10 +203,11 @@ the whole business: they pass `systemBranches()`.
 - Whatever moves stock or prints a product calls `holdProducts(tx, tenantId, ids)`
   (`src/services/products.ts`) first. It gives the products with their unit, in a fixed order, and nobody can
   change or delete them until the transaction ends. Document lines keep a copy of what they print.
-- `recordLastCost(w, id, { pen, usd })` is the only way to change a cost, for purchases. Hold the products
+- `recordLastCosts(w, costs)` is the only way to change a cost, for purchases. Hold the products
   with `lock: "no key update"` before it.
 - The cost only goes to `COST_ROLES`. A new answer with products must build them with `getProduct` or
-  `listProducts`, or leave the cost out.
+  `listProducts`, or leave the cost out. Purchases are the exception: the warehouse registers them, so it sees
+  the costs of those of its branches.
 
 ### Stock
 
@@ -239,6 +245,27 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
 - A movement keeps a copy of the unit and the cost. The cost only goes to `COST_ROLES`.
 - A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/schema/stock.ts`); it needs
   no migration.
+
+### Purchases
+
+- A **draft** may be incomplete, moves nothing and can be changed or soft-deleted. Registering it saves the
+  purchase, the stock, the last cost and the debt in one transaction. After that it never changes: a mistake is
+  voided and typed again.
+- **Amounts** come from `purchaseAmounts` (`src/schemas/purchases.ts`), which screens can use too:
+  `base = sum(quantity × cost) − discount`, IGV over the lines that pay it, with the rate of the issue date.
+  Exact, and rounded once at the end. A paper without tax value (`other`) has no IGV unless its lines say so.
+  The discount is shared among the lines by their amount, so `netCostPen` and `netCostUsd` are what each unit
+  really cost. Suppliers whose prices include IGV round in another way: `igv` takes the one printed on the
+  document, up to 0.05 away from ours, so that the debt is exactly what the document says.
+- **In dollars** it keeps the rate it used: the one typed, or the selling rate of the issue date.
+- **The last cost** of a product is the net cost of its latest purchase that is not void, by issue date and then
+  by when it was registered. An old document typed late does not change it, a void goes back to the previous
+  one (or to none), and free goods do not count.
+- **The debt** (`payable`) is due `paymentTermDays` after the issue date, also for cash purchases, because payments are
+  not recorded yet. `src/services/payables.ts` is the only code that changes it, always with a row in
+  `payable_movement`, a ledger. Lock the purchase first and then its debt.
+- Series and numbers of suppliers are saved always the same way (`f001-00012` is `F001-12`), so a repeated
+  document is refused in every branch, drafts included.
 
 ### Sales documents
 
