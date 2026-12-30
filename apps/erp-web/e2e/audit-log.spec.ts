@@ -53,6 +53,26 @@ test("names the branch and the state of a sale", async ({ page, tenant }) => {
   await expect(rows(page).last()).toContainText("Forma de pago: Al contado");
 });
 
+test("names what a product points to", async ({ page, tenant }) => {
+  await tenant.write("POST", "/api/v1/company", COMPANY);
+  const { units } = await tenant.read<{ units: { id: string; name: string }[] }>("/api/v1/units");
+  const { brand } = await tenant.write<{ brand: { id: string } }>("POST", "/api/v1/brands", { name: "Andina" });
+  const { product } = await tenant.write<{ product: { id: string } }>("POST", "/api/v1/products", {
+    name: "Faja",
+    unitId: units.find(({ name }) => name === "Unidad")?.id,
+    brandId: brand.id,
+  });
+  await tenant.write("PATCH", `/api/v1/products/${product.id}`, { brandId: null, igvType: "exempt" });
+  await tenant.write("DELETE", `/api/v1/brands/${brand.id}`);
+  await page.goto(`${PATH}?entity=product`);
+  await expect(rows(page).first()).toContainText("Marca: Andina → —");
+  await expect(rows(page).first()).toContainText("Tipo de IGV: Gravado → Exonerado");
+  await rows(page).last().getByRole("button", { name: "Ver" }).click();
+  const dialog = page.getByRole("dialog", { name: "Registró · Producto" });
+  await expect(dialog.getByRole("row", { name: "Unidad — Unidad" })).toBeVisible();
+  await expect(dialog.getByRole("row", { name: "Código interno — 000001" })).toBeVisible();
+});
+
 test("says what was deleted", async ({ page, tenant }) => {
   await tenant.write("POST", "/api/v1/company", COMPANY);
   const { rate } = await tenant.write<{ rate: { id: string } }>("POST", "/api/v1/igv-rates", {

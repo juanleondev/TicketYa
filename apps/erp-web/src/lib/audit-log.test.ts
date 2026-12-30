@@ -85,3 +85,27 @@ test("names the branch and the states of a sale, and shows the ones it does not 
     "Al crédito",
   ]);
 });
+
+test("names what a product points to, its kind of IGV and its code", () => {
+  const before = { code: 12, familyId: "f1", supplierId: "s1", igvType: "taxed" };
+  const change = { action: "product.updated", before, after: { ...before, familyId: "f2", supplierId: null } };
+  expect(describeChanges(change, { f1: "Fajas", f2: "Rodamientos", s1: "Importadora" })).toEqual([
+    { field: "Familia", before: "Fajas", after: "Rodamientos" },
+    { field: "Proveedor", before: "Importadora", after: "—" },
+  ]);
+  expect(changes(null, before).map(({ after }) => after)).toEqual(["000012", "f1", "s1", "Gravado"]);
+});
+
+test("what a new or deleted row does not point to is left out", () => {
+  const row = { name: "Faja", brandId: null };
+  const only = [{ field: "Nombre", before: "—", after: "Faja" }];
+  expect(changes(null, row, "product.created")).toEqual(only);
+  expect(changes(row, row, "product.deleted")).toEqual([{ field: "Nombre", before: "Faja", after: "—" }]);
+});
+
+test("a change to another row with the same name is still a change", () => {
+  const change = { action: "product.updated", before: { supplierId: "s1" }, after: { supplierId: "s2" } };
+  expect(describeChanges(change, { s1: "Importadora", s2: "Importadora" })).toEqual([
+    { field: "Proveedor", before: "Importadora (s1)", after: "Importadora (s2)" },
+  ]);
+});
