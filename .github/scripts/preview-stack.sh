@@ -4,15 +4,16 @@
 #
 #   preview-stack.sh up <pr-number>     create missing resources, migrate and deploy; a new
 #                                       database starts with a copy of the staging data
+#   preview-stack.sh bind-erp <pr-number>   deploy the API again, once the PR has an ERP preview
 #   preview-stack.sh down <pr-number>   delete the Workers, the database and the queues
 #
-# Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. `up` rewrites the `pr-xxx` and
+# Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. `up` and `bind-erp` rewrite the `pr-xxx` and
 # `__PREVIEW_*_ID__` placeholders of the `preview` env in both wrangler.jsonc files, so run
 # it on a throwaway checkout (CI) and do not commit the result.
 set -euo pipefail
 
-action=${1:?usage: preview-stack.sh up|down <pr-number>}
-pr=${2:?usage: preview-stack.sh up|down <pr-number>}
+action=${1:?usage: preview-stack.sh up|bind-erp|down <pr-number>}
+pr=${2:?usage: preview-stack.sh up|bind-erp|down <pr-number>}
 [[ $pr =~ ^[0-9]+$ ]] || { echo "Invalid PR number: $pr" >&2; exit 1; }
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -158,9 +159,17 @@ up() {
       '{ERP_SERVICE_SECRET: $erp, BETTER_AUTH_SECRET: $auth}' >"$secrets_file"
   fi
 
+  "$root/.github/scripts/bind-erp.sh" "ticketya-erp-api-pr-$pr"
   # The API goes first: the web Worker's service binding points at it.
   pnpm --filter @ticketya/api run deploy:preview --secrets-file "$secrets_file"
   pnpm --filter @ticketya/web run deploy:preview
+}
+
+# The first ERP preview of a PR is deployed after its API, because each one binds to the other.
+bind_erp() {
+  configure
+  "$root/.github/scripts/bind-erp.sh" "ticketya-erp-api-pr-$pr"
+  pnpm --filter @ticketya/api run deploy:preview
 }
 
 # Safe to re-run: resources that are already gone are skipped.
@@ -185,6 +194,7 @@ down() {
 
 case "$action" in
   up) up ;;
+  bind-erp) bind_erp ;;
   down) down ;;
-  *) echo "Unknown action: $action (expected up or down)" >&2; exit 1 ;;
+  *) echo "Unknown action: $action (expected up, bind-erp or down)" >&2; exit 1 ;;
 esac

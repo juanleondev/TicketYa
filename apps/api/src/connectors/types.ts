@@ -7,12 +7,23 @@ export interface ProviderContext {
   tenantId: string;
 }
 
-export type SourceEnv = Partial<Pick<Bindings, "BETTER_AUTH_SECRET" | "SUSII_API_URL">>;
+export type SourceEnv = Partial<
+  Pick<Bindings, "BETTER_AUTH_SECRET" | "SUSII_API_URL" | "ERP_CATALOG" | "ERP_SERVICE_SECRET">
+>;
 
 /** Server-side catalog source of a `rest_api` connector (one adapter per external API). */
 export interface CatalogProvider {
   /** Full snapshot of the catalog; the sync enqueues it as a `full` run. */
   fetchProducts(config: RestApiConnectorConfig, context: ProviderContext): Promise<ProductInput[]>;
+  /**
+   * Only what changed after `cursor`, for sources that know it; everything when it is null. The new
+   * cursor is saved in the connector for the next time.
+   */
+  fetchChanges?(
+    config: RestApiConnectorConfig,
+    context: ProviderContext,
+    cursor: string | null,
+  ): Promise<{ products: ProductInput[]; cursor: string }>;
 }
 
 export class ProviderNotConfiguredError extends Error {

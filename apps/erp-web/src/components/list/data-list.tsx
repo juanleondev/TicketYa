@@ -7,7 +7,7 @@ import { EmptyState, ErrorState } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { type Column, type ListPage, type ListQuery, PAGE_SIZE } from "@/lib/list";
+import { type Column, type ListFilters, type ListPage, type ListQuery, PAGE_SIZE } from "@/lib/list";
 import { cn } from "@/lib/utils";
 import { ExportButton } from "./export-button";
 import { DateFilter, SearchFilter, SelectFilter, type SelectFilterProps } from "./list-filters";
@@ -22,12 +22,14 @@ interface DataListProps<Row> {
   fetchPage: (query: ListQuery) => Promise<ListPage<Row>>;
   columns: readonly Column<Row>[];
   rowKey: (row: Row) => string;
-  /** What the search looks in: "Buscar por nombre o RUC". It arrives as `q`: personal data goes in a body, never in an address. */
+  /** What the search looks in: "Buscar por nombre o RUC". It arrives as `q`: send it in a body, except for products. */
   search?: string;
   /** Lists of options, by the name of their filter in the API. */
   selects?: Readonly<Record<string, SelectFilterProps>>;
   /** Adds the days "Desde" and "Hasta", which arrive as `from` and `to`. */
   dates?: boolean;
+  /** The columns of the Excel, when they depend on the filters. Called once the rows have arrived. */
+  excelColumns?: (filters: ListFilters) => readonly Column<Row>[];
   /** Name of the Excel file, without extension. */
   exportName: string;
   /** When there is nothing at all, without filters. */
@@ -52,6 +54,7 @@ function DataListContent<Row>({
   search,
   selects = {},
   dates = false,
+  excelColumns = () => columns,
   exportName,
   empty,
 }: DataListProps<Row>) {
@@ -105,7 +108,7 @@ function DataListContent<Row>({
         <div className="ml-auto">
           <ExportButton
             fileName={exportName}
-            columns={columns}
+            columns={excelColumns}
             rowKey={rowKey}
             fetchPage={fetchPage}
             filters={filters}

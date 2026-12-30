@@ -157,13 +157,14 @@ point the ERP to it. The damaged one stays, to look for what the copy does not h
 The copy is a picture of the past, but SUNAT, TicketYa and the customers did not go back. What each
 part needs before the ERP opens again:
 
-| What must hold                                               | How                                                                                                                                               | State                                  |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| No document number is used twice                             | Raise the next number of every series above the last one SUNAT, TicketYa or a printed document shows. When in doubt, skip numbers: a gap is legal | By hand. Tool: with the documents (D2) |
-| Documents issued after the copy are back, with their stock   | Load them from SUNAT's answers and from TicketYa's copy of each status                                                                            | Pending (D1, D6)                       |
-| Sales, voids and links confirmed after the copy arrive again | TicketYa forgets the receipts since the copy **started** and sends them again; the ERP ignores the ones it has                                    | Pending (E2)                           |
-| No sale gets a second document, debt or stock movement       | Recovered documents are loaded **before** the sales arrive                                                                                        | Pending (D1, E2)                       |
-| Catalog versions and status revisions do not go back         | Raise both counters above the last value TicketYa received                                                                                        | Pending (E1, E3)                       |
+| What must hold                                               | How                                                                                                                                                           | State                                  |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| No document number is used twice                             | Raise the next number of every series above the last one SUNAT, TicketYa or a printed document shows. When in doubt, skip numbers: a gap is legal             | By hand. Tool: with the documents (D2) |
+| Documents issued after the copy are back, with their stock   | Load them from SUNAT's answers and from TicketYa's copy of each status                                                                                        | Pending (D1, D6)                       |
+| Sales, voids and links confirmed after the copy arrive again | TicketYa forgets the receipts since the copy **started** and sends them again; the ERP ignores the ones it has                                                | Pending (E2)                           |
+| No sale gets a second document, debt or stock movement       | Recovered documents are loaded **before** the sales arrive                                                                                                    | Pending (D1, E2)                       |
+| Registers get the products as they are in the copy           | In TicketYa, Catálogo › ERP › Sincronizar ahora, in each business. It copies everything and does not depend on the old cursor. The nightly copy does the same | Done (E1)                              |
+| Status revisions do not go back                              | Raise the counter above the last value TicketYa received                                                                                                      | Pending (E3)                           |
 
 **Each of those tasks replaces its row with a tested command.** Until they do, the ERP has no sales or
 documents to lose. No ERP goes to production with a row still pending.

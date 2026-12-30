@@ -60,7 +60,7 @@ export const SUNAT_UNITS = {
 } as const;
 
 /** Units that only measure services: what is sold in them has no stock. */
-const SERVICE_UNITS = ["ZZ", "HUR", "DAY"];
+export const SERVICE_UNITS = ["ZZ", "HUR", "DAY"];
 export const isServiceUnit = (sunatCode: string) => SERVICE_UNITS.includes(sunatCode);
 
 const SUNAT_CODES = Object.keys(SUNAT_UNITS) as (keyof typeof SUNAT_UNITS)[];

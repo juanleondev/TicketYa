@@ -6,11 +6,11 @@ const NORTH = { name: "Norte", establishmentCode: "0001" };
 
 test("the owner adds, reads and edits a branch", async ({ newClient }) => {
   const { owner } = await createCompany(newClient);
-  const full = { ...NORTH, address: "Jr. Lima 1", ubigeo: "150102", phone: "999 888 777", storeId: "store-1" };
+  const full = { ...NORTH, address: "Jr. Lima 1", ubigeo: "150102", phone: "999 888 777" };
   const created = await owner.post(PATH, { data: full });
   expect(created.status()).toBe(201);
   const { branch } = await created.json();
-  expect(branch).toEqual({ id: expect.any(String), ...full, active: true });
+  expect(branch).toEqual({ id: expect.any(String), ...full, storeId: null, active: true });
 
   const changes = { name: "Sur", phone: null };
   const updated = await owner.patch(`${PATH}/${branch.id}`, { data: changes });
@@ -90,13 +90,11 @@ test("a tenant without a company cannot add branches", async ({ newClient }) => 
   expect((await owner.post(PATH, { data: NORTH })).status()).toBe(409);
 });
 
-test("name, establishment code and TicketYa store belong to one branch", async ({ newClient }) => {
-  const { owner, main, north } = await createTwoBranches(newClient);
-  expect((await owner.patch(`${PATH}/${main.id}`, { data: { storeId: "store-1" } })).status()).toBe(200);
+test("name and establishment code belong to one branch", async ({ newClient }) => {
+  const { owner, north } = await createTwoBranches(newClient);
   const cases = [
     { change: { name: "SUCURSAL PRINCIPAL" }, error: "Ya tienes una sucursal con ese nombre." },
     { change: { establishmentCode: "0000" }, error: "Otra sucursal ya usa ese código de establecimiento." },
-    { change: { storeId: "store-1" }, error: "Esa tienda de TicketYa ya está enlazada a otra sucursal." },
   ];
   for (const { change, error } of cases) {
     expect(await errorOf(await owner.patch(`${PATH}/${north.id}`, { data: change }))).toEqual([409, error]);
@@ -105,11 +103,8 @@ test("name, establishment code and TicketYa store belong to one branch", async (
   }
   expect((await (await owner.get("/api/v1/warehouses")).json()).warehouses).toHaveLength(2);
 
-  // Another company can have the same ones, and a store can move once it is free.
-  const other = await createTwoBranches(newClient);
-  expect((await other.owner.patch(`${PATH}/${other.main.id}`, { data: { storeId: "store-1" } })).status()).toBe(200);
-  expect((await owner.patch(`${PATH}/${main.id}`, { data: { storeId: null } })).status()).toBe(200);
-  expect((await owner.patch(`${PATH}/${north.id}`, { data: { storeId: "store-1" } })).status()).toBe(200);
+  // Another company can have the same ones.
+  await createTwoBranches(newClient);
 });
 
 test("deactivates and reactivates, and always leaves one active", async ({ newClient }) => {

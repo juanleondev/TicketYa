@@ -148,7 +148,11 @@ async function retire({ tx, tenantId, userId }: Write): Promise<Account | undefi
 }
 
 /** For the queue, to sign and send. Null when there is none, or it has a `problem`. */
-export async function openSunatAccount(db: Database, env: Env, tenantId: string): Promise<SunatAccount | null> {
+export async function openSunatAccount(
+  db: Database,
+  env: Env,
+  tenantId: string,
+): Promise<(SunatAccount & { id: string }) | null> {
   const row = await findAccount(db, tenantId);
   if (!row) return null;
   const secrets = await readSecrets(env, row);
@@ -156,6 +160,7 @@ export async function openSunatAccount(db: Database, env: Env, tenantId: string)
   const { solPassword, privateKey, certificate } = secrets;
   const { ruc, solUser, validFrom, validTo } = row;
   return {
+    id: row.id,
     login: { ruc, user: solUser, password: solPassword },
     certificate: {
       privateKey: fromBase64(privateKey),

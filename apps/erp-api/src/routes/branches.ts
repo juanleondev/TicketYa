@@ -1,4 +1,6 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
+import { fail } from "../lib/errors";
+import { ticketya } from "../lib/ticketya";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
 import { requireRole } from "../middleware/session";
@@ -11,6 +13,13 @@ import {
 import { idParamSchema, listQuerySchema } from "../schemas/fields";
 import { createBranch, getBranch, listBranches, updateBranch } from "../services/branches";
 import type { AppEnv } from "../types";
+
+/** The database cannot check this one: the stores are TicketYa's. They are never deleted there. */
+async function assertStore(c: Context<AppEnv>, storeId: string | null | undefined) {
+  if (!storeId) return;
+  const stores = await ticketya(c.env).listStores(c.get("tenantId"));
+  if (!stores.some(({ id }) => id === storeId)) fail(404, "Esa tienda no está en tu TicketYa.");
+}
 
 export const branchRoutes = new Hono<AppEnv>()
   .get("/", validate("query", listQuerySchema), async (c) => {
@@ -25,6 +34,7 @@ export const branchRoutes = new Hono<AppEnv>()
     return c.json(body);
   })
   .post("/", requireRole("owner"), validate("json", createBranchRequestSchema), async (c) => {
+    await assertStore(c, c.req.valid("json").storeId);
     const body = await write<BranchResponse>(c, async (w) => ({ branch: await createBranch(w, c.req.valid("json")) }));
     return c.json(body, 201);
   })
@@ -34,6 +44,7 @@ export const branchRoutes = new Hono<AppEnv>()
     validate("param", idParamSchema),
     validate("json", updateBranchRequestSchema),
     async (c) => {
+      await assertStore(c, c.req.valid("json").storeId);
       const body = await write<BranchResponse>(c, async (w) => ({
         branch: await updateBranch(w, c.req.valid("param").id, c.req.valid("json")),
       }));
