@@ -16,7 +16,7 @@ fi
 
 if [ ${#missing[@]} -eq 0 ]; then
   echo true
-elif [ ${#missing[@]} -eq ${#names[@]} ] && [ -z "${ERP_BACKUPS_EXPECTED:-}" ]; then
+elif [ ${#missing[@]} -eq ${#names[@]} ] && [ "${ERP_BACKUPS_EXPECTED:-}" != true ]; then
   notice="The ERP has no backups yet: the environment erp-backup is empty. See docs/erp/backups.md."
   echo "::notice title=ERP backups not set up::$notice" >&2
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "$notice" >>"$GITHUB_STEP_SUMMARY"

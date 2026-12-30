@@ -6,8 +6,9 @@
 # with the repository variables of the same name after moving to another plan.
 set -euo pipefail
 
-# Last night's copy is 8 hours old at 7 a.m.; one made by hand the day before does not count.
-max_age_hours=${BACKUP_MAX_AGE_HOURS:-12}
+# The night's copy starts at 04:30 UTC. Until 3 hours after 04:00, the one of the night before counts.
+now=$(date +%s)
+since=${BACKUP_SINCE:-$(((now - 7 * 3600) / 86400 * 86400 + 4 * 3600))}
 alert_percent=${NEON_ALERT_PERCENT:-80}
 
 # shellcheck disable=SC2016 # the backquotes are JMESPath, not shell
@@ -16,12 +17,15 @@ last=$(aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3api list-objects-v2 --bucket "
 if [ -z "$last" ] || [ "$last" = None ]; then
   echo "There is no backup of the ERP."
 else
-  hours=$((($(date +%s) - $(date -d "$last" +%s)) / 3600))
-  [ "$hours" -lt "$max_age_hours" ] || echo "The last backup of the ERP is $hours hours old."
+  time=$(date -d "$last" +%s)
+  [ "$time" -ge "$since" ] || echo "There is no backup from last night. The last one is $(((now - time) / 3600)) hours old."
 fi
 
-if ! project=$(printf 'header = "Authorization: Bearer %s"\n' "$NEON_API_KEY" |
-  curl -sS --fail --max-time 60 --retry 3 -K - "${NEON_API_URL:-https://console.neon.tech/api/v2}/projects/$NEON_PROJECT_ID"); then
+neon() {
+  printf 'header = "Authorization: Bearer %s"\n' "$NEON_API_KEY" |
+    curl -sS --fail --max-time 60 --retry 3 -K - "${NEON_API_URL:-https://console.neon.tech/api/v2}/projects/$NEON_PROJECT_ID$1"
+}
+if ! project=$(neon "") || ! branches=$(neon /branches); then
   echo "Neon did not say how much of the plan is used: check NEON_API_KEY and NEON_PROJECT_ID."
   exit 0
 fi
@@ -38,5 +42,7 @@ usage() {
 }
 field() { jq ".project.$1" <<<"$project"; }
 usage "compute hours of this month" "$(field compute_time_seconds)" "${NEON_LIMIT_CU_HOURS:-100}" 3600
-usage "storage" "$(field synthetic_storage_size)" "${NEON_LIMIT_STORAGE_GB:-1}" 1000000000
+# An empty database already takes some MB, so a zero is a field that Neon no longer fills.
+storage=$(jq '[.branches[].logical_size] | if length == 0 or any(. == null or . == 0) then null else add end' <<<"$branches")
+usage "storage" "$storage" "${NEON_LIMIT_STORAGE_GB:-1}" 1000000000
 usage "network transfer of this month" "$(field data_transfer_bytes)" "${NEON_LIMIT_TRANSFER_GB:-5}" 1000000000

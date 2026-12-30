@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
+import { MIGRATION_LOCK } from "./migrate";
 
 /** What a table held when the backup was taken. */
 interface TableFingerprint {
@@ -55,6 +56,8 @@ async function run(command: string, args: string[], connectionString: string) {
     PGPASSWORD: password ?? "",
     PGDATABASE: database,
     ...(sslmode && { PGSSLMODE: sslmode }),
+    // Verify with the certificates of the system, like Node; by default libpq wants a file.
+    ...(sslmode === "verify-full" && { PGSSLROOTCERT: "system" }),
     ...(channelBinding && { PGCHANNELBINDING: channelBinding }),
   };
   const child = spawn(command, args, { env, stdio: ["ignore", "inherit", "pipe"] });
@@ -72,12 +75,17 @@ export function withoutData(output: string): string {
   return output
     .split("\n")
     .filter((line) => /^pg_(dump|restore): /.test(line))
-    .map((line) => line.replace(/(ERROR|FATAL): .*/, "$1 (run it outside CI to see the details)"))
+    .map((line) =>
+      line
+        .replace(/ at "[^"]*" \([^)]*\)/, "")
+        .replace(/(ERROR|FATAL): .*/, "$1 (run it outside CI to see the details)"),
+    )
     .join("\n");
 }
 
 async function withClient<T>(connectionString: string, use: (client: Client) => Promise<T>): Promise<T> {
-  const client = new Client({ connectionString });
+  // Nothing travels on the connection of the snapshot while pg_dump works.
+  const client = new Client({ connectionString, keepAlive: true });
   await client.connect();
   try {
     // Neon closes a transaction that waits 5 minutes, and the one of the snapshot waits for pg_dump.
@@ -91,11 +99,17 @@ async function withClient<T>(connectionString: string, use: (client: Client) => 
 }
 
 /** Reads every row of every table, so two databases with the same result hold the same data. */
-async function fingerprint(client: Client): Promise<Pick<Manifest, "tables" | "sequences">> {
-  const { rows: relations } = await client.query(`
+async function fingerprint(
+  client: Client,
+  kinds: "r" | "S" | "rS" = "rS",
+): Promise<Pick<Manifest, "tables" | "sequences">> {
+  const { rows: relations } = await client.query(
+    `
     select format('%I.%I', n.nspname, c.relname) as name, c.relkind as kind
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where c.relkind in ('r', 'S') and ${USER_SCHEMAS} order by 1`);
+    where c.relkind = any(string_to_array($1, null)::"char"[]) and ${USER_SCHEMAS} order by 1`,
+    [kinds],
+  );
   const tables: Manifest["tables"] = {};
   const sequences: Manifest["sequences"] = {};
   for (const { name, kind } of relations) {
@@ -136,8 +150,13 @@ export async function backup(connectionString: string, dir: string): Promise<Man
   mkdirSync(dir, { recursive: true });
   return withClient(connectionString, async (client) => {
     await checkVersion(client);
+    // No migration may run until the end, or the dump and the manifest could have different columns.
+    // Not with table locks: pg_dump would wait for the migration, and the migration for this.
+    await client.query("select pg_advisory_lock_shared($1)", [MIGRATION_LOCK]);
     await client.query("begin isolation level repeatable read read only");
     const { rows } = await client.query("select pg_export_snapshot() as snapshot, now() as started_at");
+    // Sequences ignore the snapshot: read before the dump, their value can only be lower than its.
+    const { sequences } = await fingerprint(client, "S");
     await run(
       "pg_dump",
       ["--format=custom", `--snapshot=${rows[0].snapshot}`, `--file=${path.join(dir, DUMP)}`],
@@ -146,7 +165,8 @@ export async function backup(connectionString: string, dir: string): Promise<Man
     const manifest = {
       startedAt: rows[0].started_at.toISOString(),
       roles: await rolesOf(client),
-      ...(await fingerprint(client)),
+      tables: (await fingerprint(client, "r")).tables,
+      sequences,
     };
     await client.query("commit");
     if (Object.keys(manifest.tables).length === 0) throw new Error("The database has no tables: nothing to back up.");
@@ -166,7 +186,10 @@ export function compare(expected: Manifest, actual: Pick<Manifest, "tables" | "s
     else if (before.hash !== after.hash) differences.push(`${name} has different data`);
   }
   for (const name of new Set([...Object.keys(expected.sequences), ...Object.keys(actual.sequences)])) {
-    if (expected.sequences[name] !== actual.sequences[name]) differences.push(`the sequence ${name} is different`);
+    const [before, after] = [expected.sequences[name], actual.sequences[name]];
+    if (before === undefined || after === undefined || BigInt(after ?? 0) < BigInt(before ?? 0)) {
+      differences.push(`the sequence ${name} is missing or went back`);
+    }
   }
   return differences;
 }

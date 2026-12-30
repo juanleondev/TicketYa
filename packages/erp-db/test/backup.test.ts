@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client, Pool } from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createDb } from "../src";
 import { backup, compare, type Manifest, restore, withoutData } from "../src/backup";
+import { applyMigrations, MIGRATIONS_DIR } from "../src/migrate";
 import { seed } from "../src/seed";
 import { createTestDatabase, type TestDatabase } from "../src/testing";
 
@@ -58,6 +59,28 @@ describe.skipIf(!hasTools)("backup", () => {
     await query(source.url, "update company set legal_name = 'Later' ");
     await restore(target.url, dir);
     expect(await query(target.url, "select 1 from company where legal_name = 'Later'")).toEqual([]);
+  });
+
+  it("is right although a migration and new rows arrive while it runs", async () => {
+    // A database migrated up to now, with one more migration to apply.
+    const migrations = path.join(dir, "migrations");
+    cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+    const journal = JSON.parse(readFileSync(path.join(migrations, "meta/_journal.json"), "utf8"));
+    const last = journal.entries.at(-1);
+    journal.entries.push({ ...last, idx: last.idx + 1, when: last.when + 1, tag: "later" });
+    writeFileSync(path.join(migrations, "meta/_journal.json"), JSON.stringify(journal));
+    writeFileSync(path.join(migrations, "later.sql"), "alter table company add column later text;");
+
+    const files = path.join(dir, "copy");
+    const finished: string[] = [];
+    const running = backup(source.url, files).then(() => finished.push("backup"));
+    while (!existsSync(path.join(files, "erp.dump"))) await new Promise((resolve) => setTimeout(resolve, 5));
+    await query(source.url, "select nextval('drizzle.__drizzle_migrations_id_seq')");
+    await query(source.url, "update company set legal_name = 'Later'");
+    const migrating = applyMigrations(source.url, migrations).then(() => finished.push("migration"));
+    await Promise.all([running, migrating]);
+    expect(finished).toEqual(["backup", "migration"]);
+    await restore(target.url, files);
   });
 
   it("never loads over a database with tables", async () => {
@@ -162,6 +185,6 @@ it("compares tables, rows and sequences", () => {
     "x has a different number of rows",
     "y is only in the backup",
     "z is only in the database",
-    "the sequence s is different",
+    "the sequence s is missing or went back",
   ]);
 });
