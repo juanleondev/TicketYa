@@ -121,6 +121,25 @@ test("a returning owner signs in straight to the admin panel", async ({ page }) 
   await expect(page).toHaveURL(/\/admin$/);
 });
 
+test("the login form keeps what is typed while the closed session is still being checked", async ({ page }) => {
+  const { email, password } = await signUpAndOnboard(page);
+  // Slow connection: the session check that follows the sign-out takes a while.
+  await page.route("**/api/auth/get-session*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await route.continue();
+  });
+  const sessionChecked = page.waitForResponse("**/api/auth/get-session*");
+  await page.getByRole("button", { name: "Salir" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("Correo electrónico").fill(email);
+  await page.getByLabel("Contraseña").fill(password);
+  await sessionChecked;
+
+  await expect(page.getByLabel("Correo electrónico")).toHaveValue(email);
+  await page.getByRole("button", { name: "Ingresar" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Notas de venta" })).toBeVisible();
+});
+
 test("a note issued offline is kept pending and syncs when the connection returns", async ({ page, context }) => {
   const sellerName = "Luis Seller";
   await setupDevice(page, sellerName);

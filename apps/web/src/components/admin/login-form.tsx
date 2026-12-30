@@ -21,9 +21,12 @@ export function LoginForm() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
+  // Right after signing out the closed session is still cached: going to /admin with it comes back
+  // here with an empty form, so wait until it has been checked.
+  const signedIn = Boolean(session.data) && !session.isRefetching;
   useEffect(() => {
-    if (session.data) router.replace("/admin");
-  }, [session.data, router]);
+    if (signedIn) router.replace("/admin");
+  }, [signedIn, router]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
