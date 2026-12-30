@@ -347,8 +347,8 @@ and only then becomes `voided`.
 - A guide is voided in SUNAT's portal, by a user with permission. The owner records it here (`services/close-guide.ts`) and
   the guide becomes `voided`, unless a standing factura or boleta invoices it.
 
-If a lookup finds `voided` a document that we did not void (somebody used SUNAT's portal), create its void as `done` and
-alert: a person says whether the sale stands and needs a new document. Reversals follow from that void as usual.
+If a lookup finds `voided` a document that we did not void (somebody used SUNAT's portal, or its void was lost with a database), it
+ends in `conflict` and alerts: a person says whether the sale stands, and closing it by hand gives back the goods and the debt.
 
 **Stock and balances are reversed once per void or credit note**, always with new records, when SUNAT accepts it:
 
