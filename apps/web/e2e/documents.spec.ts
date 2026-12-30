@@ -8,6 +8,7 @@ import {
   openPayment,
   setErp,
   signUpAndOnboard,
+  sql,
   stubPrint,
   unlockPos,
 } from "./helpers";
@@ -146,4 +147,66 @@ test("a business that stops having the ERP keeps its sales and sells as before",
   await openAdminSection(page, "Cajas");
   await expect(page.getByRole("row", { name: /Caja 1/ })).toBeVisible();
   await expect(page.getByText("Empieza en")).toHaveCount(0);
+});
+
+test("the panel shows the number and the state that the ERP gave each document", async ({ page }) => {
+  const tenantId = await setup(page, "Rosa Seller");
+  await activateThisDevice(page);
+  await unlockPos(page, "Rosa Seller");
+  for (const [index, price] of ["12.00", "8.00"].entries()) {
+    await addFreeItem(page, "Steel hinge", price);
+    const payment = await openPayment(page);
+    await payment.getByText("Boleta", { exact: true }).click();
+    await payment.getByRole("button", { name: "Emitir nota de venta" }).click();
+    await expect(page.getByText(`Nota NV01-0000000${index + 1} emitida`)).toBeVisible();
+  }
+  await expectNoteSynced(page, "NV01-00000002");
+
+  await page.goto("/admin");
+  const row = (number: number) => page.getByRole("row", { name: new RegExp(`NV01-0000000${number}`) });
+  await expect(row(1)).toContainText("Boleta pedida");
+  // The ERP is not running here: this is what it would have saved.
+  const { saleNotes } = await (await page.request.get("/api/v1/admin/sale-notes")).json();
+  const say = (number: number, change: { number: number | null; state: string; reason: string | null }) => {
+    const { id } = saleNotes.find((note: { number: number }) => note.number === number);
+    const series = change.number === null ? null : "B001";
+    const document = {
+      id,
+      type: "boleta",
+      series,
+      pdfPath: null,
+      total: 1200,
+      qrText: null,
+      issuedAt: null,
+      ...change,
+    };
+    const status = JSON.stringify({ saleNoteId: id, revision: number, document, void: null, creditNotes: [] });
+    return sql(
+      page,
+      `INSERT INTO sale_document (sale_note_id, tenant_id, revision, state, status, created_at, updated_at) VALUES ('${id}', '${tenantId}', ${number}, '${change.state}', '${status}', 0, 0)`,
+    );
+  };
+  await say(1, { number: 7, state: "accepted", reason: null });
+  await say(2, { number: null, state: "in_review", reason: "Falta el nombre del cliente." });
+  await page.reload();
+  await expect(row(1)).toContainText("B001-00000007");
+  await expect(row(1)).toContainText("Aceptada");
+  await expect(row(2)).toContainText("Por revisar");
+  await page.getByLabel("Boleta o factura").selectOption("Por revisar o rechazadas");
+  await expect(row(1)).toHaveCount(0);
+  await row(2).getByRole("button", { name: "Ver detalle" }).click();
+  const detail = page.getByRole("dialog");
+  await expect(detail.getByRole("region", { name: "Comprobante" })).toContainText("Falta el nombre del cliente.");
+  await detail.getByRole("button", { name: "Cerrar" }).first().click();
+
+  // Voided here: the document is still valid until the ERP says otherwise.
+  await page.getByLabel("Boleta o factura").selectOption("Aceptadas");
+  await expect(row(2)).toHaveCount(0);
+  await row(1).getByRole("button", { name: "Ver detalle" }).click();
+  await detail.getByRole("button", { name: "Anular nota" }).click();
+  await detail.getByLabel("Motivo de la anulación").fill("El cliente se arrepintió");
+  await detail.getByRole("button", { name: "Confirmar anulación" }).click();
+  await expect(detail.getByRole("region", { name: "Comprobante" })).toContainText(
+    "La boleta B001-00000007 sigue vigente en SUNAT hasta que termine su anulación en el ERP.",
+  );
 });

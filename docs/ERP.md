@@ -404,7 +404,7 @@ Notes:
 | SUNAT      | Fake adapter                     | Beta service             | Production       |
 
 Each product is deployed on its own, also to production: see "ERP deploys" in the
-[README](../README.md). A pull request that touches the ERP gets its own Workers and a branch of
+[README](../README.md), and [erp/go-live.md](erp/go-live.md) for the first time in production. A pull request that touches the ERP gets its own Workers and a branch of
 the staging database. Neon's
 hours are counted per project, so staging and previews must not share production's. Credentials
 live only in Worker and GitHub secrets, except each company's certificate and SUNAT logins: they are stored per
