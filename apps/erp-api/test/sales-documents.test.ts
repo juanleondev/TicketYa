@@ -772,7 +772,7 @@ describe("credit notes", () => {
   });
 
   it("a sale without validity gives back its goods and its debt, only once", async () => {
-    const { as, nail, issue, customer, accepted, credit, accept, stockOf, paymentOf } = await withNotes();
+    const { tenantId, as, nail, issue, customer, accepted, credit, accept, stockOf, paymentOf } = await withNotes();
     const undo = (id: string) =>
       as(async (w) => {
         const [row] = await w.tx.select().from(salesDocument).where(eq(salesDocument.id, id)).for("update");
@@ -786,6 +786,13 @@ describe("credit notes", () => {
     expect(await stockOf(nail)).toEqual(["0.0000"]);
     const payment = { paid: "1.00", credited: "2.00", balance: "0.00", toReturn: "1.00" };
     expect(await paymentOf(document.id)).toMatchObject(payment);
+    // Only what it took off the debt: the rest is money to give back.
+    const { accounts } = await getStatement(db, tenantId, systemBranches(), { customerId: customer.id });
+    expect(accounts[0]).toMatchObject({ charged: "3.00", credited: "2.00" });
+    expect(accounts[0]?.entries).toMatchObject([
+      { kind: "sale", id: document.id },
+      { kind: "credit", id: document.id, amount: "-2.00", documents: [{ series: "F001", number: 1 }] },
+    ]);
 
     // The note that SUNAT was still looking at does nothing any more.
     const third = await accepted();

@@ -2,6 +2,7 @@ import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
 import { CREDIT_NOTE_REASONS } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { formatDate } from "./dates";
+import { IGV_TYPES } from "./products";
 import { describeRoles } from "./users";
 
 /** Spanish names of what the audit log records. Whatever is missing here is shown as it comes. */
@@ -18,11 +19,14 @@ export const ENTITIES: Record<string, string> = {
   party_address: "Dirección de entrega",
   purchase: "Compra",
   product: "Producto",
+  stock_adjustment: "Ajuste de stock",
+  stock_count: "Conteo",
   stock_transfer: "Traslado",
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
   receivable: "Cuenta por cobrar",
+  register_sale: "Venta de caja",
   sales_document: "Comprobante de venta",
   sunat_account: "Conexión con SUNAT",
   sunat_pause: "Pausa del envío a SUNAT",
@@ -42,12 +46,16 @@ const VERBS: Record<string, string> = {
   loaded: "Cargó",
   received: "Recibió",
   cancelled: "Anuló",
+  started: "Empezó",
+  counted: "Contó",
+  applied: "Aplicó",
   reloaded: "Volvió a cargar",
   sent: "Envió a SUNAT",
   "stock_transfer.sent": "Envió",
   retried: "Reintentó el envío",
   resumed: "Reanudó",
   credited: "Acreditó",
+  settled: "Descontó el stock",
 };
 
 const FIELDS: Record<string, string> = {
@@ -147,6 +155,10 @@ const FIELDS: Record<string, string> = {
   taxed: "Gravado",
   exempt: "Exonerado",
   unaffected: "Inafecto",
+  storeName: "Nombre de la tienda",
+  pricesIncludeIgv: "Precios con IGV",
+  requestedDocument: "Comprobante pedido",
+  waitingReason: "Motivo de la espera",
   movesStock: "Mueve stock",
   fromWarehouseId: "Almacén de salida",
   toWarehouseId: "Almacén de llegada",
@@ -162,6 +174,13 @@ const FIELDS: Record<string, string> = {
   cancelledAt: "Anulado",
   cancelledBy: "Anuló",
   cancelReason: "Motivo de la anulación",
+  reason: "Motivo",
+  startedAt: "Empezado",
+  startedBy: "Empezó",
+  appliedAt: "Aplicado",
+  appliedBy: "Aplicó",
+  counted: "Productos contados",
+  different: "Con diferencias",
   paymentCondition: "Forma de pago",
   document: "Comprobante",
   amount: "Importe",
@@ -170,8 +189,7 @@ const FIELDS: Record<string, string> = {
   toReturn: "Por devolver al cliente",
   dueDate: "Vence",
   affected: "Comprobante que modifica",
-  reasonCode: "Motivo",
-  reason: "Sustento",
+  reasonCode: "Tipo de nota de crédito",
   customer: "Cliente",
   method: "Medio de pago",
   documents: "Comprobantes",
@@ -186,6 +204,7 @@ const FIELDS: Record<string, string> = {
 
 /** Spanish names of the values of a field. */
 const VALUES: Record<string, Record<string, string>> = {
+  igvType: IGV_TYPES,
   type: {
     factura: "Factura",
     boleta: "Boleta",
@@ -205,6 +224,8 @@ const VALUES: Record<string, Record<string, string>> = {
   },
   paymentCondition: { cash: "Al contado", credit: "Al crédito" },
   status: {
+    open: "Abierto",
+    applied: "Aplicado",
     sent: "En camino",
     received: "Recibido",
     pending: "Por enviar a SUNAT",
@@ -222,7 +243,12 @@ const VALUES: Record<string, Record<string, string>> = {
     draft: "Borrador",
     registered: "Registrada",
     void: "Anulada",
+    waiting: "En espera",
+    to_invoice: "Sin comprobante",
+    awaiting_sale: "Anulada antes de llegar",
   },
+  waitingReason: { no_branch: "Su tienda no está enlazada a una sucursal" },
+  requestedDocument: { factura: "Factura", boleta: "Boleta" },
 };
 
 /**
@@ -243,8 +269,23 @@ export interface Change {
   after: string;
 }
 
-/** By id. A branch that is missing here is shown by its id. */
-export type BranchNames = Readonly<Record<string, string>>;
+/** Fields with the id of another row. */
+const NAMED = new Set([
+  "branchId",
+  "fromBranchId",
+  "toBranchId",
+  "warehouseId",
+  "fromWarehouseId",
+  "toWarehouseId",
+  "familyId",
+  "groupId",
+  "brandId",
+  "unitId",
+  "supplierId",
+]);
+
+/** By id, of any kind of row. One that is missing here is shown by its id. */
+export type Names = Readonly<Record<string, string>>;
 
 const isRow = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -262,20 +303,21 @@ const plain = (number: string) => (number.includes(".") ? number.replace(/\.?0+$
 const lineText = ({ productName, quantity, unitCost, igvType }: Line) =>
   `${plain(quantity)} × ${productName}${unitCost ? ` a ${plain(unitCost)}` : ""}${igvType === "exempt" || igvType === "unaffected" ? " (sin IGV)" : ""}`;
 
-function text(field: string, value: unknown, branchNames: BranchNames): string {
+function text(field: string, value: unknown, names: Names): string {
   if (field === "roles" && Array.isArray(value)) return describeRoles(value) || "—";
   if (field === "branches" && value === "all") return "Todas";
   if (typeof value === "string") {
-    const name = field === "branchId" ? branchNames[value] : VALUES[field]?.[value];
+    const name = NAMED.has(field) ? names[value] : VALUES[field]?.[value];
     if (name) return name;
   }
-  if (field === "branches" && Array.isArray(value)) return value.map((id) => branchNames[id] ?? id).join(", ") || "—";
-  if (/BranchId$/.test(field) && typeof value === "string") return branchNames[value] ?? value;
+  if (field === "branches" && Array.isArray(value)) return value.map((id) => names[id] ?? id).join(", ") || "—";
   if (field === "lines" && Array.isArray(value) && value.every((item) => typeof item === "string"))
     return value.join(", ") || "—";
   if (field === "issues" && Array.isArray(value)) {
     return value.map(({ code, message }) => `${message} (${code})`).join("; ") || "—";
   }
+  // As in the screens of products.
+  if (field === "code" && typeof value === "number") return String(value).padStart(6, "0");
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "Sí" : "No";
   if (Array.isArray(value) && value.every(isLine)) return value.map(lineText).join("; ") || "—";
@@ -286,17 +328,31 @@ function text(field: string, value: unknown, branchNames: BranchNames): string {
 /** The fields that changed, in the order of the row. */
 export function describeChanges(
   { action, before, after }: { action: string; before: unknown; after: unknown },
-  branchNames: BranchNames = {},
+  names: Names = {},
 ): Change[] {
   // Rows are only marked as deleted, so both sides are the same row: say what was deleted, or is back.
   const old = isRow(before) && !action.endsWith(".restored") ? before : {};
   const current = isRow(after) && !action.endsWith(".deleted") ? after : {};
   return [...new Set([...Object.keys(old), ...Object.keys(current)])]
     .filter((field) => !HIDDEN.has(field))
-    .map((field) => ({
-      field: FIELDS[field] ?? field,
-      before: text(field, old[field], branchNames),
-      after: text(field, current[field], branchNames),
-    }))
+    .map((field) => {
+      const change = {
+        field: FIELDS[field] ?? field,
+        before: text(field, old[field], names),
+        after: text(field, current[field], names),
+      };
+      // Two suppliers, or groups of two families, may be called the same.
+      if (
+        NAMED.has(field) &&
+        old[field] &&
+        current[field] &&
+        old[field] !== current[field] &&
+        change.before === change.after
+      ) {
+        change.before += ` (${old[field]})`;
+        change.after += ` (${current[field]})`;
+      }
+      return change;
+    })
     .filter((change) => change.before !== change.after);
 }

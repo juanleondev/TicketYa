@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
-import { fail } from "../lib/errors";
+import { openDb } from "../lib/db";
+import { describeError, fail } from "../lib/errors";
 import { ticketya } from "../lib/ticketya";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
@@ -12,6 +13,7 @@ import {
 } from "../schemas/branches";
 import { idParamSchema, listQuerySchema } from "../schemas/fields";
 import { createBranch, getBranch, listBranches, updateBranch } from "../services/branches";
+import { settleWaitingSales } from "../services/register-sales";
 import type { AppEnv } from "../types";
 
 /** The database cannot check this one: the stores are TicketYa's. They are never deleted there. */
@@ -19,6 +21,24 @@ async function assertStore(c: Context<AppEnv>, storeId: string | null | undefine
   if (!storeId) return;
   const stores = await ticketya(c.env).listStores(c.get("tenantId"));
   if (!stores.some(({ id }) => id === storeId)) fail(404, "Esa tienda no está en tu TicketYa.");
+}
+
+/** The sales that waited for this store, after the answer. If it fails, the scheduled run finds them. */
+function settleSales(c: Context<AppEnv>, storeId: string | null | undefined): void {
+  if (!storeId) return;
+  const tenantId = c.get("tenantId");
+  const run = async () => {
+    // The database of the request closes with it.
+    const { db, close } = openDb(c.env);
+    try {
+      await settleWaitingSales(db, tenantId);
+    } catch (error) {
+      console.error(`Sales were left for the scheduled run: ${describeError(error)}`);
+    } finally {
+      await close();
+    }
+  };
+  c.executionCtx.waitUntil(run());
 }
 
 export const branchRoutes = new Hono<AppEnv>()
@@ -36,6 +56,7 @@ export const branchRoutes = new Hono<AppEnv>()
   .post("/", requireRole("owner"), validate("json", createBranchRequestSchema), async (c) => {
     await assertStore(c, c.req.valid("json").storeId);
     const body = await write<BranchResponse>(c, async (w) => ({ branch: await createBranch(w, c.req.valid("json")) }));
+    settleSales(c, body.branch.storeId);
     return c.json(body, 201);
   })
   .patch(
@@ -48,6 +69,7 @@ export const branchRoutes = new Hono<AppEnv>()
       const body = await write<BranchResponse>(c, async (w) => ({
         branch: await updateBranch(w, c.req.valid("param").id, c.req.valid("json")),
       }));
+      settleSales(c, c.req.valid("json").storeId);
       return c.json(body);
     },
   );

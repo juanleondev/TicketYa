@@ -114,7 +114,8 @@ Rules:
 | Products, prices, stock                         | ERP → TicketYa | TicketYa asks through a service binding: changes since a cursor, a full copy at night, and the current data of a product when it is opened |
 | Sale issued, sale voided, free-text item linked | TicketYa → ERP | `domain_event` outbox → Queue → ERP                                                                                                        |
 | Document status                                 | ERP → TicketYa | Outbox → Queue → TicketYa                                                                                                                  |
-| Receipt of a message                            | Both ways      | Straight to the queue                                                                                                                      |
+| Receipt of a sale, void or link                 | ERP → TicketYa | A method of `ErpService`, right after the ERP commits                                                                                      |
+| Receipt of a document status                    | TicketYa → ERP | Not built (E5)                                                                                                                             |
 
 - Every message has an id, a type, a version, the tenant and a time. A message
   built from an outbox row uses the row's id, so sending it again keeps the id
@@ -149,10 +150,19 @@ Rules:
 - **How TicketYa sends** (`apps/api/src/services/erp-delivery.ts`): after each sync of a register and
   each void, once the answer has left, and every 10 minutes from the cron. Each event is reserved for
   5 minutes, queued, and only then marked in `published_at`; a crash in between repeats it with the
-  same id. Without a receipt (`confirmed_at`, which E3 fills) it is sent again after 1, 4, 16 and 64 hours and then
+  same id. Without a receipt (`confirmed_at`) it is sent again after 1, 4, 16 and 64 hours and then
   every 7 days. If the queue refuses it, or the message cannot be built, after 5 minutes and up to
   every 6 hours. What the ERP's consumer gives up on goes to `ticketya-sales-dlq`, which TicketYa reads
   to show the failure (`delivery_error`); the event is still sent again on its own.
+- **How the ERP receives** (`apps/erp-api/src/services/register-sales.ts`): each message is saved in
+  `ticketya_message` and applied in one transaction, and then confirmed with `confirmMessages`. If TicketYa does not
+  take the confirmation, the message comes again and only gets confirmed. One that cannot be saved, such as an unknown
+  version or a business without its company in the ERP, is not confirmed: after 5 repeats it goes to TicketYa's dead letters.
+- **Stock and document are separate steps.** A register sale always moves its own stock, with source `sale_note` and one
+  movement per line. Its document, if it asks for one, is issued with `movesStock: false`. So a wrong RUC or a closed
+  series delays the document and never the stock, and voiding that document does not bring the goods back: voiding the
+  sale does.
+- A sale whose store has no branch is kept as `waiting`. Linking the store takes its stock, and the scheduled run looks for any left behind.
 - Queues accept at most 128 KB per message. A larger one, such as a sale with hundreds of
   items, goes straight to the ERP through the service binding. **Pending for E3**, which creates the
   binding: until then it stays in the outbox as `too_large`.
@@ -179,7 +189,8 @@ Rules:
   ERP applies after a count (a late sale, a link, a void, a line solved in review) changes the
   counted balance only if the goods left or came back after the count, whenever the message
   arrived. The register's clock alone never decides that: doubtful cases are listed for
-  someone to confirm. The method is designed with the counts (task C4).
+  someone to confirm. `moveStock` does the first part with the `occurredAt` it receives (see "Counts"
+  in the [README](../apps/erp-api/README.md) of the API); whoever calls it finds the doubtful ones before.
 - A sale line carries the ERP's product id (`product.external_id` in TicketYa). A line of a
   product that came from another source goes to the ERP's review list.
 - **The catalog cursor is safe with concurrent writes.** In Postgres a change with a lower version can

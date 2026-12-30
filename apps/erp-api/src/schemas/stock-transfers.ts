@@ -1,6 +1,6 @@
 import { isoDateTimeSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
-import { optionalText } from "./fields";
+import { countedProductIdsSchema, optionalText } from "./fields";
 
 const uuid = z.uuid().toLowerCase();
 /** In the unit of the product, 4 decimals at most, as text: `"2.5"`. */
@@ -31,10 +31,14 @@ export const receiveTransferRequestSchema = z.strictObject({
     .max(500),
   /** Required when something arrived in another quantity. */
   note: optionalText(500).optional(),
+  countedProductIds: countedProductIdsSchema,
 });
 export type ReceiveTransferRequest = z.infer<typeof receiveTransferRequestSchema>;
 
-export const cancelTransferRequestSchema = z.strictObject({ reason: z.string().trim().min(1).max(500) });
+export const cancelTransferRequestSchema = z.strictObject({
+  reason: z.string().trim().min(1).max(500),
+  countedProductIds: countedProductIdsSchema,
+});
 export type CancelTransferRequest = z.infer<typeof cancelTransferRequestSchema>;
 
 export const transferListQuerySchema = pageQuerySchema.extend({

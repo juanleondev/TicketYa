@@ -78,7 +78,14 @@ test("the statement adds up: sales, payments and what is owed, without what was 
   const { accounts } = await statement();
   expect(accounts).toEqual([
     {
-      ...{ currency: "PEN", opening: "0.00", charged: "150.50", collected: "120.25", closing: "30.25" },
+      ...{
+        currency: "PEN",
+        opening: "0.00",
+        charged: "150.50",
+        collected: "120.25",
+        credited: "0.00",
+        closing: "30.25",
+      },
       entries: [
         { ...sale, id: first.id, documents: [documents[0]], amount: "100.00", balance: "100.00" },
         { ...sale, id: second.id, documents: [documents[1]], amount: "50.50", balance: "150.50" },
@@ -89,7 +96,7 @@ test("the statement adds up: sales, payments and what is owed, without what was 
       ],
     },
     {
-      ...{ currency: "USD", opening: "0.00", charged: "10.00", collected: "0.00", closing: "10.00" },
+      ...{ currency: "USD", opening: "0.00", charged: "10.00", collected: "0.00", credited: "0.00", closing: "10.00" },
       entries: [
         { ...sale, id: dollars.id, documents: [{ ...documents[0], number: 4 }], amount: "10.00", balance: "10.00" },
       ],
@@ -108,7 +115,15 @@ test("the period, and what was owed before it", async ({ newClient }) => {
   await collect([[await sell("100"), "40"]]);
   const later = { from: daysAgo(-1), to: daysAgo(-1) };
   expect((await statement(later)).accounts).toEqual([
-    { currency: "PEN", opening: "60.00", charged: "0.00", collected: "0.00", closing: "60.00", entries: [] },
+    {
+      currency: "PEN",
+      opening: "60.00",
+      charged: "0.00",
+      collected: "0.00",
+      credited: "0.00",
+      closing: "60.00",
+      entries: [],
+    },
   ]);
   expect((await statement({ to: daysAgo(1) })).accounts).toEqual([]);
   expect((await statement({ from: daysAgo(0) })).accounts[0]).toMatchObject({ opening: "0.00", closing: "60.00" });

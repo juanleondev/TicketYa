@@ -118,7 +118,7 @@ test("credits a whole factura, and says what it credits", async ({ newClient }) 
 });
 
 test("the goods come back and the debt goes down when SUNAT accepts, not before", async ({ newClient }) => {
-  const { owner, nail, accepted } = await setUp(newClient, { creditLimit: "1000", paymentTermDays: 30 });
+  const { owner, nail, customer, accepted } = await setUp(newClient, { creditLimit: "1000", paymentTermDays: 30 });
   const lines = [
     { productId: nail.id, quantity: "3", unitPrice: "10" },
     // The fake SUNAT does what the text asks for.
@@ -145,6 +145,18 @@ test("the goods come back and the debt goes down when SUNAT accepts, not before"
   // The kardex names the note.
   const { movements } = await (await owner.get(`/api/v1/stock/movements?productId=${nail.id}`)).json();
   expect(movements[0].source.document).toEqual({ type: "factura_credit_note", series: "FC01", number: "2" });
+  // So does the statement of the customer, which ends in what the list of debts says.
+  const { accounts } = await (await owner.get(`/api/v1/receivables/statement?customerId=${customer.id}`)).json();
+  expect(accounts).toMatchObject([{ charged: "80.00", collected: "0.00", credited: "20.00", closing: "60.00" }]);
+  expect(accounts[0].entries).toMatchObject([
+    { kind: "sale", id, balance: "80.00" },
+    {
+      ...{ kind: "credit", amount: "-20.00", balance: "60.00", dueDate: null, method: null, reference: null },
+      documents: [{ type: "factura_credit_note", series: "FC01", number: 2 }],
+    },
+  ]);
+  const { totals } = await (await owner.get("/api/v1/receivables/aging")).json();
+  expect(totals).toMatchObject([{ currency: "PEN", total: "60.00" }]);
   const { entries } = await (await owner.get("/api/v1/audit-log?entity=receivable")).json();
   expect(entries).toMatchObject([
     {
