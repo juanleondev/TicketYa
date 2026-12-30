@@ -151,7 +151,6 @@ const FIELDS: Record<string, string> = {
   newPassword: "Escribió la contraseña SOL",
   issues: "Respuesta de SUNAT",
   resumedAt: "Reanudado",
-  resumedBy: "Reanudado por",
 };
 
 /** Spanish names of the values of a field. */
@@ -184,8 +183,8 @@ const VALUES: Record<string, Record<string, string>> = {
   },
 };
 
-/** `allBranches` says the same as `branches`. */
-const HIDDEN = new Set<string>([...AUDIT_HIDDEN_FIELDS, "allBranches"]);
+/** `allBranches` says the same as `branches`, and whoever resumed is the user of the entry. */
+const HIDDEN = new Set<string>([...AUDIT_HIDDEN_FIELDS, "allBranches", "resumedBy"]);
 
 /** `company.updated`: "Cambió · Empresa". */
 export function describeAction(action: string, entity: string): string {
@@ -226,6 +225,9 @@ function text(field: string, value: unknown, branchNames: BranchNames): string {
     if (name) return name;
   }
   if (field === "branches" && Array.isArray(value)) return value.map((id) => branchNames[id] ?? id).join(", ") || "—";
+  if (field === "issues" && Array.isArray(value)) {
+    return value.map(({ code, message }) => `${message} (${code})`).join("; ") || "—";
+  }
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "Sí" : "No";
   if (Array.isArray(value) && value.every(isLine)) return value.map(lineText).join("; ") || "—";
