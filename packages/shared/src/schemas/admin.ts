@@ -14,6 +14,7 @@ import {
   paymentMethodSchema,
   requestedDocumentSchema,
   rucSchema,
+  saleDocumentSchema,
   saleNoteStatusSchema,
   seriesSchema,
   ticketSettingsSchema,
@@ -468,6 +469,8 @@ export const saleNotesQuerySchema = pageQuerySchema
     status: saleNoteStatusSchema.optional(),
     /** `yes`: `exportedAt` set, `no`: not exported yet; omitted: both. */
     exported: z.enum(["yes", "no"]).optional(),
+    /** By its document in the ERP. `review`: rejected or in review. `voided`: also those cancelled. */
+    document: z.enum(["pending", "accepted", "review", "voided"]).optional(),
   })
   .refine(fromToRefinement.check, fromToRefinement.params);
 export type SaleNotesQuery = z.infer<typeof saleNotesQuerySchema>;
@@ -488,6 +491,8 @@ export const saleNoteSummarySchema = z.object({
   customerName: z.string().nullable(),
   /** What the customer asked for, not whether it was issued. */
   requestedDocument: requestedDocumentSchema.nullable(),
+  /** Null without news of the ERP: none was asked for, the business has no ERP, or the sale is on its way. */
+  document: saleDocumentSchema.nullable(),
   subtotal: centsSchema,
   itemsDiscount: centsSchema,
   /** Note-level discount. */

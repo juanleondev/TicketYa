@@ -4,6 +4,7 @@ import {
   limaDayRange,
   lineTotal,
   newId,
+  type SaleDocument,
   type SaleNoteDetail,
   type SaleNoteInput,
   type SaleNoteSummary,
@@ -17,6 +18,7 @@ import { alias } from "drizzle-orm/sqlite-core";
 import { chunk } from "../lib/chunk";
 import { fail, isUniqueViolation } from "../lib/errors";
 import { heldResolutions, holdSaleNote } from "./held-sale-notes";
+import { documentStatuses, hasDocument, toSaleDocument } from "./sale-documents";
 import { storeLabel } from "./stores";
 
 const {
@@ -275,7 +277,7 @@ function summaryColumns() {
 interface SummaryRow
   extends Omit<
     SaleNoteSummary,
-    "customerDocType" | "hasPendingUnlisted" | "issuedAt" | "receivedAt" | "voidedAt" | "exportedAt"
+    "document" | "customerDocType" | "hasPendingUnlisted" | "issuedAt" | "receivedAt" | "voidedAt" | "exportedAt"
   > {
   customerDocType: string | null;
   hasPendingUnlisted: number;
@@ -285,9 +287,10 @@ interface SummaryRow
   exportedAt: Date | null;
 }
 
-function toSummary(row: SummaryRow): SaleNoteSummary {
+function toSummary(row: SummaryRow, document: SaleDocument | null): SaleNoteSummary {
   return {
     ...row,
+    document,
     customerDocType: (row.customerDocType as SaleNoteSummary["customerDocType"]) ?? null,
     itemCount: Number(row.itemCount),
     hasPendingUnlisted: Boolean(row.hasPendingUnlisted),
@@ -309,6 +312,7 @@ export function saleNoteFilters(
     registerId?: string | null;
     status?: "issued" | "voided" | null;
     exported?: "yes" | "no";
+    document?: SaleNotesQuery["document"];
   },
 ): SQL {
   const conditions: SQL[] = [eq(saleNote.tenantId, tenantId)];
@@ -323,6 +327,7 @@ export function saleNoteFilters(
   if (filters.status) conditions.push(eq(saleNote.status, filters.status));
   if (filters.exported === "yes") conditions.push(isNotNull(saleNote.exportedAt));
   if (filters.exported === "no") conditions.push(isNull(saleNote.exportedAt));
+  if (filters.document) conditions.push(hasDocument(tenantId, filters.document));
   return and(...conditions) as SQL;
 }
 
@@ -353,11 +358,16 @@ export async function listSaleNotes(db: Database, tenantId: string, query: SaleN
       .groupBy(store.id)
       .orderBy(asc(storeLabel), asc(store.id)),
   ]);
+  const documents = await documentStatuses(
+    db,
+    tenantId,
+    rows.map(({ id }) => id),
+  );
   return {
     page: query.page,
     pageSize: query.pageSize,
     total: total?.value ?? 0,
-    saleNotes: rows.map(toSummary),
+    saleNotes: rows.map((row) => toSummary(row, toSaleDocument(documents.get(row.id)))),
     storeTotals,
   };
 }
@@ -380,7 +390,8 @@ export async function getSaleNoteDetail(db: Database, tenantId: string, id: stri
     .where(and(eq(saleNote.tenantId, tenantId), eq(saleNote.id, id)));
   if (!row) fail(404, "Nota de venta no encontrada.");
 
-  const [items, payments] = await Promise.all([
+  const [documents, items, payments] = await Promise.all([
+    documentStatuses(db, tenantId, [id]),
     db
       .select({
         id: saleNoteItem.id,
@@ -420,7 +431,7 @@ export async function getSaleNoteDetail(db: Database, tenantId: string, id: stri
 
   const { tendered, note, voidReason, voidedByName, exportBatchId, ...summary } = row;
   return {
-    ...toSummary(summary),
+    ...toSummary(summary, toSaleDocument(documents.get(id))),
     tendered,
     note,
     voidReason,

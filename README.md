@@ -334,6 +334,9 @@ and add the `routes` entry to `apps/web/wrangler.jsonc`.
 
 ### ERP deploys
 
+The whole order for the first time in production, with how to check each step and go back, is in
+[docs/erp/go-live.md](docs/erp/go-live.md).
+
 TicketYa and the ERP are deployed separately. **Deploy ERP**
 (`.github/workflows/deploy-erp.yml`) applies the Postgres migrations and deploys
 the ERP Workers:

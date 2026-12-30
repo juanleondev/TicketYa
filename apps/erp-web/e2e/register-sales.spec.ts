@@ -11,6 +11,7 @@ import { openShop } from "./stock-data";
 const PATH = "/sales/registers";
 const rows = (page: Page) => page.getByRole("table").getByRole("rowgroup").nth(1).getByRole("row");
 const dialog = (page: Page) => page.getByRole("dialog");
+const identityOf = ({ saleNoteId, series, number, store }: SaleIssuedV1) => ({ saleNoteId, series, number, store });
 const wrongRuc = { docType: "ruc", docNumber: "20999999999", name: "Cliente S.A.C." } as const;
 
 /** What the queue brings from TicketYa. The whole way, from the register, is in the e2e of the API. */
@@ -167,4 +168,54 @@ test("the accountant reads them and solves nothing", async ({ page, tenant }, { 
   await expect(page.getByRole("button", { name: "Emitir comprobante" })).toHaveCount(0);
   await page.goto(`${PATH}/${randomUUID()}`);
   await expect(page.getByText("No encontramos esta venta")).toBeVisible();
+});
+
+test("a document that SUNAT rejects is issued again, and a void at the register ends with its credit note", async ({
+  page,
+  tenant,
+}, { config }) => {
+  const { sale } = await setUp(tenant, await addTicketyaStores(config, tenant, ["Tienda Centro", "Tienda Nueva"]));
+  const party = { docType: "ruc", docNumber: "20999999108", name: "Constructora Prueba S.A.", isCustomer: true };
+  await tenant.write("POST", "/api/v1/parties", party);
+  const customer = { docType: "ruc", docNumber: "20999999027", name: "Cliente [sunat:rejected]" } as const;
+  const sold = sale({ requestedDocument: "factura", customer });
+  await receive(tenant.id, [sold]);
+  /** What the queue does: `receive` only saves. */
+  const send = async (index: number) => {
+    const { documents } = await tenant.read<{ documents: { id: string }[] }>("/api/v1/sales-documents");
+    await tenant.write("POST", `/api/v1/sales-documents/${documents[index]?.id}/sending/retry`, {});
+  };
+  await send(0);
+  await expect(async () => {
+    await page.goto(`${PATH}?todo=document`);
+    await expect(rows(page)).toContainText("SUNAT rechazó la factura F001-1.", { timeout: 2000 });
+  }).toPass();
+  await rows(page).getByRole("link").first().click();
+  await expect(page.getByText("No se pudo emitir la factura")).toBeVisible();
+  await page.getByRole("button", { name: "Emitir comprobante" }).click();
+  // Not the same customer again without looking.
+  await dialog(page).getByRole("combobox", { name: "Buscar cliente" }).fill("20999999108");
+  await page.getByRole("option", { name: "Constructora Prueba" }).click();
+  await dialog(page).getByRole("button", { name: "Emitir factura" }).click();
+  await expect(page.getByRole("link", { name: "F001-2" })).toBeVisible();
+
+  await receive(tenant.id, [
+    parseMessage({
+      ...samples.saleVoided,
+      ...{ id: randomUUID(), tenantId: tenant.id },
+      data: { ...samples.saleVoided.data, ...identityOf(sold.data) },
+    }) as SaleMessage,
+  ]);
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByText("Anulada", { exact: true })).toBeVisible({ timeout: 2000 });
+  }).toPass();
+  await page.getByRole("link", { name: "F001-2" }).click();
+  await expect(page.getByRole("heading", { name: "Factura F001-2" })).toBeVisible();
+  await expect(page.getByText("FC01-1")).toBeVisible();
+  await expect(page.getByText("Por devolver al cliente")).toHaveCount(0);
+  const { movements } = await tenant.read<{ movements: { quantity: string; balance: string }[] }>(
+    "/api/v1/stock/movements",
+  );
+  expect(movements).toMatchObject([{ quantity: "2.0000", balance: "0.0000" }, { quantity: "-2.0000" }]);
 });

@@ -1,11 +1,12 @@
 import { env, exports } from "cloudflare:workers";
 import type { DocumentStatusV1, ErpService, Message } from "@ticketya/contracts";
 import { samples } from "@ticketya/contracts/samples";
-import { createDb } from "@ticketya/db";
+import { createDb, schema } from "@ticketya/db";
 import { newId } from "@ticketya/shared";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { documentStatuses, saveDocumentStatuses } from "../src/services/sale-documents";
-import { pushSaleNotes } from "../src/services/sale-notes";
+import { getSaleNoteDetail, listSaleNotes, pushSaleNotes, voidSaleNote } from "../src/services/sale-notes";
 import { seedRegister, seedTenant } from "./seed";
 
 const db = createDb(env.DB);
@@ -123,5 +124,77 @@ describe("document statuses", () => {
     expect(await read(id)).toBeUndefined();
     expect(await call(secret, messages)).toBe(50);
     expect((await read(id))?.revision).toBe(50);
+  });
+});
+
+describe("in the sale notes", () => {
+  const query = { page: 1, pageSize: 20 };
+  const listed = async (tenantId: string, document?: "pending" | "accepted" | "review" | "voided") => {
+    const { saleNotes, total, storeTotals } = await listSaleNotes(db, tenantId, {
+      ...query,
+      ...(document && { document }),
+    });
+    expect(total).toBe(saleNotes.length);
+    const issued = saleNotes.filter(({ status }) => status === "issued").length;
+    expect(storeTotals.reduce((sum, { issuedCount }) => sum + issuedCount, 0)).toBe(issued);
+    return saleNotes.map(({ id }) => id).sort();
+  };
+
+  it("shows the document in the list and in the detail, and nothing without news of the ERP", async () => {
+    const { tenantId, sell, status, save } = await setup();
+    const [none, id] = [await sell(), await sell()];
+    const creditNote = {
+      id: newId(),
+      series: "BC01",
+      number: 2,
+      pdfPath: null,
+      state: "accepted" as const,
+      amount: 100,
+    };
+    const refused = { ...creditNote, id: newId(), number: 1, state: "rejected" as const };
+    await save(status(id, 1, { creditNotes: [refused, creditNote] }));
+    const { type, series, number } = samples.documentAccepted.data.document;
+    const document = {
+      ...{ type, series, number, state: "accepted", reason: null, void: null },
+      creditNotes: [{ series: "BC01", number: 2, amount: 100, state: "accepted" }],
+    };
+    const { saleNotes } = await listSaleNotes(db, tenantId, query);
+    expect(saleNotes.find((note) => note.id === id)?.document).toEqual(document);
+    expect(saleNotes.find((note) => note.id === none)?.document).toBeNull();
+    expect((await getSaleNoteDetail(db, tenantId, id)).document).toEqual(document);
+  });
+
+  it("filters by the state of the document", async () => {
+    const { tenantId, sell, status, save } = await setup();
+    const states = ["pending", "accepted", "in_review", "rejected", "voided", "cancelled"] as const;
+    const ids: string[] = [];
+    for (const [index, state] of states.entries()) {
+      ids.push(await sell());
+      const document = { ...samples.documentAccepted.data.document, state, reason: "Motivo" };
+      const voided = index > 3 ? { requestId: null, state: "accepted" as const, reason: null } : null;
+      expect(await save(status(ids[index] ?? "", 1, { document, void: voided }))).toHaveLength(1);
+    }
+    const without = await sell();
+    const [asked, askedAndVoided, known] = [await sell(), await sell(), await sell()];
+    await db.update(schema.saleNote).set({ requestedDocument: null }).where(eq(schema.saleNote.id, without));
+    await db.update(schema.saleNote).set({ status: "voided" }).where(eq(schema.saleNote.id, askedAndVoided));
+    await save(status(known, 1, { document: null }));
+    const [pendingId, accepted, inReview, rejected, voided, cancelled] = ids;
+    expect(await listed(tenantId, "pending")).toEqual([pendingId, asked, known].sort());
+    expect(await listed(tenantId, "accepted")).toEqual([accepted]);
+    expect(await listed(tenantId, "review")).toEqual([inReview, rejected].sort());
+    expect(await listed(tenantId, "voided")).toEqual([voided, cancelled].sort());
+    expect(await listed(tenantId)).toEqual([...ids, without, asked, askedAndVoided, known].sort());
+  });
+
+  it("a void keeps the document as the ERP last said", async () => {
+    const { tenantId, sell, status, save } = await setup();
+    const id = await sell();
+    await save(status(id, 1));
+    const [{ seller }] = (await db.query.saleNote
+      .findMany({ where: (note, { eq }) => eq(note.id, id) })
+      .then((rows) => rows.map((row) => ({ seller: row.sellerId })))) as [{ seller: string }];
+    const note = await voidSaleNote(db, tenantId, seller, id, "Se equivocó");
+    expect(note).toMatchObject({ status: "voided", document: { state: "accepted", void: null } });
   });
 });

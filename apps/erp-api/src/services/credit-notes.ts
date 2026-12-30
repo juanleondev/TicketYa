@@ -21,6 +21,7 @@ import { holdActiveBranch } from "./branches";
 import { takeNumber } from "./document-series";
 import { holdProducts } from "./products";
 import { creditReceivable, isCredited } from "./receivables";
+import { isRegisterMoney } from "./register-sale-money";
 import {
   assertSunatTakesIt,
   defaultWarehouse,
@@ -117,8 +118,13 @@ export const getCreditable = (
       const balance = balances.find((row) => row.productId === productId && row.warehouseId === warehouseId);
       return { warehouseId, quantity: balance?.quantity ?? "0.0000" };
     };
+    const [money] = await tx
+      .select({ atRegister: isRegisterMoney(salesDocument.tenantId, salesDocument.id) })
+      .from(salesDocument)
+      .where(and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, id)));
     return {
       untouched,
+      returnedAtRegister: money?.atRegister ?? false,
       pending: toAmount(sum(unresolved.map(({ total }) => total))),
       lines: left.map(({ line: { position }, quantity, total }) => ({
         position,
