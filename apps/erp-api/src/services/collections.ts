@@ -16,7 +16,7 @@ import type {
 import type { VoidRequest } from "../schemas/purchases";
 import { balanceOf, recordPayments, SYMBOLS } from "./receivables";
 
-const { collection, party, receivable, receivablePayment, salesDocument } = schema;
+const { branch, collection, party, receivable, receivablePayment, salesDocument } = schema;
 type Reader = Pick<Database, "select">;
 
 const NOT_FOUND = "No encontramos este cobro.";
@@ -187,17 +187,25 @@ export async function voidCollection(w: Write, id: string, { reason }: VoidReque
 }
 
 const ofCustomer = and(eq(party.tenantId, collection.tenantId), eq(party.id, collection.customerId));
+const ofBranch = and(eq(branch.tenantId, collection.tenantId), eq(branch.id, collection.branchId));
 
-function toSummary({ row, customer }: { row: typeof collection.$inferSelect; customer: Collection["customer"] }) {
+interface SummaryRow extends Pick<Collection, "customer" | "branchName"> {
+  row: typeof collection.$inferSelect;
+}
+function toSummary({ row, customer, branchName }: SummaryRow) {
   const { id, branchId, currency, method, reference, receivedDate, total, createdAt, voidedAt, voidReason } = row;
   const summary: CollectionSummary = {
-    ...{ id, branchId, customer, currency, method, reference, receivedDate, total, voidReason },
+    ...{ id, branchId, branchName, customer, currency, method, reference, receivedDate, total, voidReason },
     createdAt: createdAt.toISOString(),
     voidedAt: voidedAt?.toISOString() ?? null,
   };
   return summary;
 }
-const SUMMARY = { row: collection, customer: { id: party.id, name: party.name, docNumber: party.docNumber } };
+const SUMMARY = {
+  row: collection,
+  branchName: branch.name,
+  customer: { id: party.id, name: party.name, docNumber: party.docNumber },
+};
 
 export async function getCollection(
   db: Reader,
@@ -209,6 +217,7 @@ export async function getCollection(
     .select(SUMMARY)
     .from(collection)
     .innerJoin(party, ofCustomer)
+    .innerJoin(branch, ofBranch)
     .where(and(eq(collection.tenantId, tenantId), eq(collection.id, id), branches.where(collection.branchId)));
   if (!found) fail(404, NOT_FOUND);
   const documents = await db
@@ -271,6 +280,7 @@ export async function listCollections(
       .select(SUMMARY)
       .from(collection)
       .innerJoin(party, ofCustomer)
+      .innerJoin(branch, ofBranch)
       .where(where)
       .orderBy(desc(collection.receivedDate), desc(collection.id))
       .limit(pageSize)

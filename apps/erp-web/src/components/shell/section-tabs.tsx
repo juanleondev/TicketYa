@@ -4,16 +4,16 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
-/** The screens of one section of the menu. */
+/** The screens of a section of the menu. */
 export function SectionTabs({ label, tabs }: { label: string; tabs: readonly { href: string; label: string }[] }) {
   const pathname = usePathname();
-  // One tab may be inside another, as /purchases/payables: the longest one that fits.
+  // The longest one: the first screen of a section may be the start of the address of the others.
   const [active] = tabs
     .map(({ href }) => href)
     .filter((href) => pathname === href || pathname.startsWith(`${href}/`))
     .sort((a, b) => b.length - a.length);
   return (
-    <nav aria-label={label} className="mb-6 flex gap-1 overflow-x-auto border-b">
+    <nav aria-label={label} className="mb-6 flex gap-1 overflow-x-auto border-b print:hidden">
       {tabs.map(({ href, label }) => (
         <Link
           key={href}
