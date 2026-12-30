@@ -103,8 +103,15 @@
     {
       "idx": 14,
       "version": "7",
-      "when": 1798614756377,
-      "tag": "20261230071236_sunat_sending",
+      "when": 1798615168240,
+      "tag": "20261230071928_stock_movement_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798616174556,
+      "tag": "20261230073614_sunat_sending",
       "breakpoints": true
     }
   ]

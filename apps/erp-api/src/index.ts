@@ -4,6 +4,7 @@ import { describeError } from "./lib/errors";
 import { createRateSource } from "./lib/rate-source";
 import { enqueueSends, type SendJob } from "./lib/send-queue";
 import { loadExchangeRate } from "./services/exchange-rates";
+import { checkStock } from "./services/stock-reads";
 import { dispatchDocument, findOverdue } from "./services/sunat-sending";
 import type { Bindings } from "./types";
 
@@ -24,16 +25,19 @@ void _bindingsMatchWrangler;
 
 export default {
   fetch: app.fetch,
-  async scheduled(_controller, env) {
+  async scheduled({ scheduledTime }, env) {
     const { db, close } = openDb(env);
     try {
-      // One that fails must not stop the other.
-      const results = await Promise.allSettled([
+      const jobs = [
         loadExchangeRate(db, createRateSource(env)),
-        findOverdue(db).then((jobs) => enqueueSends(env, jobs)),
-      ]);
-      const errors = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
-      if (errors.length > 0) throw errors.length === 1 ? errors[0] : new AggregateError(errors);
+        findOverdue(db).then((overdue) => enqueueSends(env, overdue)),
+      ];
+      // Once a day, in the run of 12:00 in Lima.
+      if (new Date(scheduledTime).getUTCHours() === 17) jobs.push(checkStock(db));
+      // One that fails does not stop the others. The first error marks the run as failed.
+      const failed = (await Promise.allSettled(jobs)).filter((result) => result.status === "rejected");
+      for (const { reason } of failed.slice(1)) console.error(reason);
+      if (failed[0]) throw failed[0].reason;
     } finally {
       await close();
     }

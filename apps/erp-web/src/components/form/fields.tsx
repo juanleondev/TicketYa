@@ -13,17 +13,24 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { apiErrorMessage } from "@/lib/api";
+import { moveWithKeys } from "./form-keys";
+import { useLeaveGuard } from "./leave-guard";
 
-/** Label, control and hint. `children` must have the id `htmlFor`. */
+/**
+ * Label, control and hint, or what is wrong. `children` must have the id `htmlFor`, and with an
+ * `error` also `aria-invalid` and `aria-describedby={`${htmlFor}-error`}`.
+ */
 export function Field({
   label,
   htmlFor,
   hint,
+  error,
   children,
 }: {
   label: string;
   htmlFor: string;
   hint?: string;
+  error?: string;
   children: ReactNode;
 }) {
   return (
@@ -32,7 +39,13 @@ export function Field({
         {label}
       </label>
       {children}
-      {hint ? <p className="text-muted-foreground text-xs">{hint}</p> : null}
+      {error ? (
+        <p id={`${htmlFor}-error`} role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      ) : hint ? (
+        <p className="text-muted-foreground text-xs">{hint}</p>
+      ) : null}
     </div>
   );
 }
@@ -81,7 +94,10 @@ export function SaveButton({ pending, children }: { pending: boolean; children: 
   );
 }
 
-/** A dialog that cannot be closed while it is saving. Mount it to open it. */
+/**
+ * A dialog that a press outside does not close, nor anything while it is saving. With something typed
+ * it asks before closing. Mount it to open it.
+ */
 export function FormDialog({
   title,
   description,
@@ -109,16 +125,20 @@ export function FormDialog({
     const timer = setTimeout(() => setReady(true), 500);
     return () => clearTimeout(timer);
   }, []);
+  const [changed, setChanged] = useState(false);
+  const guard = useLeaveGuard(changed);
   return (
     <Dialog
       open
       // A second click on the button that opened it, or a stray one, must not lose what was typed.
       disablePointerDismissal
-      onOpenChange={(open) => (open || pending ? undefined : onClose())}
+      onOpenChange={(open) => (open || pending ? undefined : guard.ask(onClose))}
     >
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <form
           className="grid gap-4"
+          onKeyDown={moveWithKeys}
+          onChange={() => setChanged(true)}
           onSubmit={(event) => {
             event.preventDefault();
             if (!pending) onSubmit(new FormData(event.currentTarget));
@@ -131,7 +151,7 @@ export function FormDialog({
           <SavingContext value={pending}>{children}</SavingContext>
           <FormError error={error} />
           <DialogFooter>
-            <Button type="button" variant="outline" size="lg" onClick={onClose} disabled={pending}>
+            <Button type="button" variant="outline" size="lg" onClick={() => guard.ask(onClose)} disabled={pending}>
               Cancelar
             </Button>
             <Button
@@ -145,6 +165,7 @@ export function FormDialog({
             </Button>
           </DialogFooter>
         </form>
+        {guard.dialog}
       </DialogContent>
     </Dialog>
   );

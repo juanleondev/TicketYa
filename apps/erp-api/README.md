@@ -84,6 +84,9 @@ answer is 409 and nothing is read or saved.
 | PATCH  | `/api/v1/products/:id`                      | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                                                |
 | DELETE | `/api/v1/products/:id`                      | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                                           |
 | POST   | `/api/v1/sales-documents`                   | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                        |
+| GET    | `/api/v1/stock`                             | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                |
+| GET    | `/api/v1/stock/:id`                         | all        | The same of one product, by its id, also if it was deleted.                                                                      |
+| GET    | `/api/v1/stock/movements`                   | all        | Newest first. `productId`, `branchId`, `warehouseId`, `from`, `to`. Only of the branches they read.                              |
 | GET    | `/api/v1/sales-documents/:id/sending`       | sales      | Where it is with SUNAT: every attempt, what it answered and when it is tried again.                                              |
 | POST   | `/api/v1/sales-documents/:id/sending/retry` | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.     |
 | GET    | `/api/v1/sunat-sending`                     | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                    |
@@ -241,8 +244,12 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
   transferred, adjusted and counted.
 - A sale takes stock from the default warehouse of its own branch, never from another branch.
 - A movement keeps a copy of the unit and the cost. The cost only goes to `COST_ROLES`.
-- A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/schema/stock.ts`); it needs
+- A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/stock.ts`); it needs
   no migration.
+- **Read** it with `src/services/stock-reads.ts`. The movements of a product in a warehouse are its kardex:
+  `balance` is what was left after each one.
+- Every day at 12:00 in Lima `checkStock` compares the balances with the movements. If they differ, the run
+  fails and the log names the business, the product and the warehouse. Nothing is corrected by itself.
 
 ### Sales documents
 
@@ -324,8 +331,9 @@ API on 8797 and a Worker made for the tests (`e2e/sunat`) on 8796; all must be f
 
 ## Scheduled work
 
-`scheduled` in `src/index.ts` loads the exchange rate and sends the documents that were left behind. `wrangler dev` does not run it by itself:
-`curl localhost:8788/cdn-cgi/local/scheduled`.
+`scheduled` in `src/index.ts` loads the exchange rate, sends the documents that were left behind and, at 12:00 in Lima, checks the stock. `wrangler dev` does not
+run it by itself: `curl localhost:8788/cdn-cgi/local/scheduled`. Add `?time=<milliseconds>`, at 17:00 UTC of
+any day, to also check the stock.
 
 ## Staging and production
 
@@ -342,12 +350,7 @@ Replace `__ERP_STAGING_HYPERDRIVE_ID__` and `__ERP_PRODUCTION_HYPERDRIVE_ID__` i
 with the ids it prints (they are not secret). Caching must stay disabled: with it, stock and
 numbering could be read up to a minute late. The connection string is stored only in Hyperdrive.
 
-Create the queue of each environment too, or the deploy fails:
-
-```sh
-npx wrangler queues create ticketya-erp-sends-staging
-npx wrangler queues create ticketya-erp-sends
-```
+The deploy creates the queue `ticketya-erp-sends` (or `-staging`) if it is missing.
 
 Both environments also need the `ERP_SERVICE_SECRET` of their TicketYa API (see
 [the main README](../../README.md#enable-the-erp-for-a-business)), and that API deployed first.

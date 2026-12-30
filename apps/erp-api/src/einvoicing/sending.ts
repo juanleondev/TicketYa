@@ -76,14 +76,22 @@ export function firstStep({ status, past, canLookUp, now }: Situation): Step {
 }
 
 /**
- * A new file is signed only while SUNAT has none: for the first send, after a correction, or with a new
- * certificate. Any other time the same one is sent again, because two could be two documents.
+ * A new file is signed for the first send, after a correction, or with a new certificate; otherwise the same one goes
+ * again. One that may have arrived is looked up before. Where it cannot be, the new file is safe too: if SUNAT has the
+ * first one, it answers that the number is already registered.
  */
-export function needsNewFile({ status, past }: Situation, signedWithCurrentAccount: boolean): boolean {
+export function needsNewFile({ past, canLookUp }: Situation, signedWithCurrentAccount: boolean): boolean {
   const sent = lastSend(past);
   if (!sent) return true;
-  if (status !== "pending" || mayStillBeThere(past)) return false;
+  if (canLookUp && mayStillBeThere(past)) return false;
   return !signedWithCurrentAccount || (sent.outcome === "not_reported" && sent.retryable === false);
+}
+
+/** Position in `past` of the send whose file SUNAT has, or else of the last one. */
+export function winningSend(past: PastAttempt[]): number {
+  const refused = ["already_registered", "not_reported", "account_blocked"];
+  const last = past.findLastIndex(({ kind, outcome }) => kind === "send" && !refused.includes(outcome ?? ""));
+  return last >= 0 ? last : past.findLastIndex(({ kind }) => kind === "send");
 }
 
 export function afterSend(outcome: SendOutcome, { past, canLookUp, hashes }: Situation): Decision {
@@ -126,7 +134,8 @@ export function afterLookup(outcome: StatusOutcome, situation: Situation): Decis
     case "processing":
       return { status: "processing", next: "later" };
     case "account_blocked":
-      return { status, next: "stop", pause: true };
+      // In `pending` it is sent anyway: if the login fails there too, that answer pauses the business.
+      return status === "pending" ? { status, next: "send" } : { status, next: "stop", pause: true };
     case "already_registered":
       return registeredAs(outcome.invalid, past);
     case "unknown":

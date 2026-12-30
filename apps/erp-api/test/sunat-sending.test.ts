@@ -4,11 +4,13 @@ import { and, asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { FakeProvider, type FakeScenario } from "../src/einvoicing/fake";
 import type { StatusOutcome } from "../src/einvoicing/provider";
+import { readCertificate } from "../src/einvoicing/sunat/certificate";
 import { systemBranches } from "../src/lib/branch-access";
 import { createBranch } from "../src/services/branches";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { issueSalesDocument } from "../src/services/sales-documents";
+import { saveSunatAccount } from "../src/services/sunat-account";
 import {
   dispatchDocument,
   fakeStore,
@@ -17,7 +19,9 @@ import {
   getSending,
   resumeSending,
   retryDocument,
+  wakeDocuments,
 } from "../src/services/sunat-sending";
+import { newPfx } from "./einvoicing/certificates";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
 const { auditLog, salesDocument, sunatAnswer, sunatFile, sunatPause } = schema;
@@ -62,6 +66,13 @@ async function setUp() {
     db.select().from(sunatFile).where(eq(sunatFile.documentId, id)).orderBy(asc(sunatFile.id));
   return { tenantId, as, sunat, issue, dispatch, follow, pass, sendingOf, filesOf, now: () => new Date(clock) };
 }
+
+/** Fictitious, and it does not name the RUC. */
+const saveAccount = (as: Awaited<ReturnType<typeof setUp>>["as"]) => {
+  const request = { sol: { user: "USUARIO1", password: "clave" } };
+  const opened = { ...readCertificate(newPfx("x"), "x"), rucs: [] };
+  return as((w) => saveSunatAccount(w, env, request, opened));
+};
 
 describe("one document", () => {
   it.each<[FakeScenario, string, string[]]>([
@@ -228,6 +239,30 @@ describe("one worker at a time", () => {
     expect(attempts.map(({ outcome }) => outcome)).toEqual(["accepted", "accepted"]);
   });
 
+  it("the answer is saved even if the database fails for a moment", async () => {
+    const { tenantId, issue, dispatch, sendingOf } = await setUp();
+    const id = await issue();
+    const transaction = db.transaction.bind(db);
+    let calls = 0;
+    const flaky = Object.assign(Object.create(db), {
+      transaction: (...args: Parameters<typeof transaction>) =>
+        // The first one takes the document; the second one saves the answer.
+        ++calls === 2 ? Promise.reject(new Error("Connection terminated")) : transaction(...args),
+    });
+    const at = await dispatchDocument(
+      flaky,
+      env,
+      { tenantId, documentId: id },
+      {
+        provider: new FakeProvider(),
+        now: () => new Date(Date.now() + MINUTE),
+      },
+    );
+    expect([at, calls]).toEqual([null, 3]);
+    expect(await sendingOf(id)).toMatchObject({ status: "accepted", attempts: [{ hasReceipt: true }] });
+    expect(await dispatch(id)).toBeNull();
+  });
+
   it("a call that breaks is an answer that we do not know", async () => {
     const { sunat, issue, follow } = await setUp();
     sunat.issue = async () => {
@@ -269,6 +304,54 @@ describe("a blocked account", () => {
     sunat.next("account_blocked", "account_blocked", "account_blocked");
     await Promise.all(ids.map((id) => dispatch(id)));
     expect(await db.$count(sunatPause, eq(sunatPause.tenantId, tenantId))).toBe(1);
+  });
+
+  it("wakes also one whose worker died, and lets a person retry it", async () => {
+    const { as, issue } = await setUp();
+    const id = await issue();
+    const leave = (minutes: number) =>
+      db
+        .update(salesDocument)
+        .set({ status: "sending", sendNextAt: new Date(Date.now() + minutes * MINUTE) })
+        .where(eq(salesDocument.id, id));
+    await leave(3);
+    expect(await as(wakeDocuments)).toEqual([]);
+    await expect(as((w) => retryDocument(w, id))).rejects.toMatchObject({ status: 409 });
+    await leave(-1);
+    expect(await as((w) => retryDocument(w, id))).toMatchObject({ documentId: id });
+    await leave(-1);
+    expect(await as(wakeDocuments)).toHaveLength(1);
+  });
+
+  it("an answer about an account that was already replaced stops nothing", async () => {
+    const { tenantId, as, sunat, issue, follow } = await setUp();
+    const id = await issue();
+    const issueFile = sunat.issue.bind(sunat);
+    sunat.issue = async (payload) => {
+      // The owner saves another one while the call waits.
+      await saveAccount(as);
+      return issueFile(payload);
+    };
+    sunat.next("account_blocked");
+    expect(await follow(id)).toMatchObject({ at: expect.any(Date), status: "pending" });
+    expect((await getSending(db, tenantId)).pause).toBeNull();
+  });
+
+  it("a boleta without answer goes again signed with the new certificate", async () => {
+    const { as, sunat, issue, dispatch, pass, follow, filesOf, sendingOf } = await setUp();
+    sunat.next("timeout_after_accepting");
+    const id = await issue("boleta");
+    await dispatch(id);
+    await saveAccount(as);
+    pass(5);
+    expect(await follow(id)).toMatchObject({
+      status: "accepted",
+      calls: ["send:unknown", "send:already_registered"],
+    });
+    const files = await filesOf(id);
+    expect(files.map(({ accountId }) => accountId !== null)).toEqual([false, true]);
+    // The printed document needs the one SUNAT has.
+    expect((await sendingOf(id)).hash).toBe(files[0]?.hash);
   });
 
   it("a rejection caused by the certificate also stops it", async () => {

@@ -6,11 +6,11 @@ const issueSchema = z.object({ code: z.string(), message: z.string() });
 /** Where a document is with SUNAT. The states and outcomes are in docs/erp/einvoicing.md. */
 export const documentSendingSchema = z.object({
   status: z.string(),
-  /** Null when nothing else will be tried by itself. */
+  /** Not before then. Null when nothing else will be tried by itself. */
   nextTryAt: isoDateTimeSchema.nullable(),
   /** The sending of the whole business is stopped until its owner resumes it. */
   paused: z.boolean(),
-  /** Digest of the signature, for the printed document. Null until it is signed. */
+  /** Digest of the signature of the file that SUNAT has, for the printed document. Null until one is sent. */
   hash: z.string().nullable(),
   /** Oldest first. */
   attempts: z.array(

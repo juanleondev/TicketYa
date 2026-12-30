@@ -346,8 +346,8 @@ says what is missing, without failing. Setup, once:
 
 1. Create the Neon projects and the secrets `ERP_DATABASE_URL_STAGING` and
    `ERP_DATABASE_URL_PRODUCTION` ([packages/erp-db](packages/erp-db/README.md)).
-2. Create the queues, and the Hyperdrive configurations with their ids in
-   `apps/erp-api/wrangler.jsonc` ([apps/erp-api](apps/erp-api/README.md#staging-and-production)).
+2. Create the Hyperdrive configurations and put their ids in
+   `apps/erp-api/wrangler.jsonc` ([apps/erp-api](apps/erp-api/README.md)).
 3. In the GitHub environment `production`, allow the tags `erp-v*` too
    (Settings › Environments › production › Deployment branches and tags).
 4. For previews, add to the GitHub environment `preview` the secrets

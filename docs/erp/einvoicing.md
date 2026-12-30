@@ -98,9 +98,9 @@ When the CDR blames the company or its certificate (2010-2012, 2104, 2107, 2325-
 `accountProblem`: the caller must pause the company, or every queued document would lose its number too. Any outcome may bring a
 `receipt`: keep it.
 
-**After changing the certificate**, the files already signed still carry the old one. Before resuming, `prepare` the `pending`
-documents again with their same number, and keep both files. Look up the `unknown` ones first. A boleta in `unknown` cannot be
-looked up, so a person decides, because SUNAT could reject the old file although it had accepted it before.
+**After changing the certificate**, the files already signed still carry the old one. The next send signs the document again
+with its same number, and keeps both files. A factura in `unknown` is looked up first. A boleta cannot be, so the new file goes:
+if SUNAT had accepted the first one, it answers that the number is already registered.
 
 **What the caller must check before sending**, because neither the adapter nor the fake can know it:
 
@@ -370,7 +370,8 @@ How it is built, where the tables leave room:
 
 - **"We had already sent it"** means that an earlier send has no answer, or got `unknown` or `processing`. One that SUNAT
   refused does not count: if it then says that the number is taken, it is somebody else's.
-- A new file for the same number is signed only from `pending`: after a correction, or with a new certificate.
+- A new file for the same number is signed only after a correction or with a new certificate.
+- An answer about a certificate or a login that the owner has already replaced does not pause the business.
 - A lookup is also a row of the history. For a factura, `already_registered` asks at once whose it is.
 - `unknown` for a factura in SUNAT's test service, which has no lookups, follows the rule of the boletas.
 - A rejection caused by the certificate or the company (`accountProblem`) stands, and pauses the business.

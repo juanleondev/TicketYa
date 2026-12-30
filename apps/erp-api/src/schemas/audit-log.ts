@@ -1,8 +1,6 @@
-import { isoDateTimeSchema, limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
+import { isoDateTimeSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
-
-// Postgres and our time helpers fail with the first and last years of the calendar.
-const daySchema = limaDateSchema.refine((day) => day >= "1900" && day <= "2100-12-31");
+import { daySchema } from "./fields";
 
 /** Fields that say nothing to the user: the screen does not show them, nor does `q` look in them. */
 export const AUDIT_HIDDEN_FIELDS = [
@@ -18,6 +16,10 @@ export const AUDIT_HIDDEN_FIELDS = [
   "seriesId",
   "customerId",
   "issuedBy",
+  "sendNextAt",
+  "sendTries",
+  "attemptId",
+  "documentId",
 ];
 
 const filtersSchema = pageQuerySchema.extend({

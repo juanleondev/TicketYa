@@ -1,6 +1,6 @@
 {
-  "id": "68438a42-6f74-4d61-a077-32958aad0231",
-  "prevId": "860567d0-6c16-4fa8-aa26-0b4582a3405a",
+  "id": "4c4742fe-906d-42e5-9a51-5eb4c1c53963",
+  "prevId": "a6b2e37e-f88e-4b52-bb15-33f28aded119",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3438,6 +3438,39 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "stock_movement_created_idx": {
+          "name": "stock_movement_created_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sequence",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}

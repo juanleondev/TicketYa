@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
-import { and, asc, count, desc, eq, inArray, isNull, lt, notExists } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { createProvider } from "../einvoicing/create";
 import type { FakeStore } from "../einvoicing/fake";
 import {
@@ -24,10 +24,11 @@ import {
   type Situation,
   WAITING_STATUSES,
   type WaitingStatus,
+  winningSend,
 } from "../einvoicing/sending";
 import { recordAudit } from "../lib/audit";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
-import { fail } from "../lib/errors";
+import { describeError, fail } from "../lib/errors";
 import type { SendJob } from "../lib/send-queue";
 import { inTransaction, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
@@ -36,7 +37,8 @@ import type { Bindings } from "../types";
 import { type SalesDocumentRow, toIssueRequest } from "./sales-documents";
 import { openSunatAccount } from "./sunat-account";
 
-const { salesDocument, salesDocumentLine, sunatAnswer, sunatAttempt, sunatFake, sunatFile, sunatPause } = schema;
+const { salesDocument, salesDocumentLine, sunatAccount, sunatAnswer, sunatAttempt, sunatFake, sunatFile, sunatPause } =
+  schema;
 type Reader = Pick<Database, "select">;
 
 const NOT_FOUND = "Comprobante no encontrado.";
@@ -73,7 +75,7 @@ export async function dispatchDocument(
     const taken: Taken = await take(run, wanted, lease);
     if ("retryAt" in taken) return taken.retryAt;
     const outcome = taken.outcome ?? (await call(taken));
-    const saved = await settle(run, taken, outcome);
+    const saved = await settleSurely(run, taken, outcome);
     if ("retryAt" in saved) return saved.retryAt;
     wanted = saved.next;
     lease = taken.lease;
@@ -98,6 +100,8 @@ type Hold = {
   situation: Situation;
   lease: Date;
   payload: Payload | null;
+  /** Whose certificate signed the file. */
+  signedBy: string | null;
   /** Known without calling: the file could not be made. */
   outcome?: SendOutcome;
 };
@@ -179,6 +183,7 @@ function take(run: Run, wanted: "send" | "lookup" | null, held: Date | null): Pr
       situation,
       lease,
       payload: file ?? null,
+      signedBy: file?.accountId ?? null,
       ...(outcome && { outcome }),
     };
   });
@@ -217,10 +222,23 @@ async function call({ provider, step, ref, payload }: Hold): Promise<SendOutcome
   }
 }
 
+/** The answer may be the only copy of SUNAT's receipt, so a database that fails for a moment must not lose it. */
+async function settleSurely(run: Run, hold: Hold, outcome: SendOutcome | StatusOutcome) {
+  for (const seconds of [1, 5, 15]) {
+    try {
+      return await settle(run, hold, outcome);
+    } catch (error) {
+      console.error(`An answer of SUNAT was not saved, trying again: ${describeError(error)}`);
+      await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+    }
+  }
+  return settle(run, hold, outcome);
+}
+
 /** Saves the answer and what follows from it. */
 function settle(
   run: Run,
-  { step, attemptId, situation, lease }: Hold,
+  { step, attemptId, situation, lease, signedBy }: Hold,
   outcome: SendOutcome | StatusOutcome,
 ): Promise<{ next: "send" | "lookup" } | { retryAt: Date | null }> {
   const { db, tenantId, documentId } = run;
@@ -228,20 +246,33 @@ function settle(
     const now = run.now();
     const row = await lockDocument(tx, run);
     const { receipt, ...detail } = { receipt: null, ...outcome };
-    await tx.insert(sunatAnswer).values({
-      tenantId,
-      attemptId,
-      outcome: outcome.kind,
-      detail,
-      ...(receipt && { receiptName: receipt.fileName, receipt: Buffer.from(receipt.zip) }),
-    });
+    const [answer] = await tx
+      .insert(sunatAnswer)
+      .values({
+        tenantId,
+        attemptId,
+        outcome: outcome.kind,
+        detail,
+        ...(receipt && { receiptName: receipt.fileName, receipt: Buffer.from(receipt.zip) }),
+      })
+      .onConflictDoNothing()
+      .returning({ id: sunatAnswer.id });
+    // It was saved, and only the confirmation got lost.
+    if (!answer && row.sendNextAt?.getTime() !== lease.getTime()) return { retryAt: row.sendNextAt };
     // It took longer than its lease and someone else has the document now. The answer stays, as proof.
     if (row.sendNextAt?.getTime() !== lease.getTime()) return { retryAt: null };
 
     const decision: Decision =
       step === "send" ? afterSend(outcome as SendOutcome, situation) : afterLookup(outcome, situation);
-    const { status, next } = decision;
-    if (decision.pause && "issues" in outcome) await pause(tx, run, outcome.issues);
+    const { status } = decision;
+    let { next } = decision;
+    if (decision.pause && "issues" in outcome) {
+      // A rejection is about the certificate of the file; the rest, about the login of the call.
+      const guilty = outcome.kind === "rejected" ? signedBy : (run.account?.id ?? null);
+      if (guilty === (await currentAccountId(tx, tenantId))) await pause(tx, run, outcome.issues);
+      // The owner already replaced it.
+      else if (isWaiting(status)) next = "later";
+    }
     if (next === "send" || next === "lookup") {
       await update(tx, row, { status });
       return { next };
@@ -269,6 +300,14 @@ function settle(
     }
     return { retryAt };
   });
+}
+
+async function currentAccountId(tx: Reader, tenantId: string): Promise<string | null> {
+  const [row] = await tx
+    .select({ id: sunatAccount.id })
+    .from(sunatAccount)
+    .where(and(eq(sunatAccount.tenantId, tenantId), isNull(sunatAccount.deletedAt)));
+  return row?.id ?? null;
 }
 
 async function pause(tx: Transaction, { tenantId, documentId }: Run, issues: Issue[]): Promise<void> {
@@ -300,6 +339,7 @@ const attemptsOf = (db: Reader, tenantId: string, documentId: string) =>
     .select({
       id: sunatAttempt.id,
       kind: sunatAttempt.kind,
+      fileId: sunatAttempt.fileId,
       at: sunatAttempt.createdAt,
       outcome: sunatAnswer.outcome,
       detail: sunatAnswer.detail,
@@ -316,8 +356,11 @@ const attemptsOf = (db: Reader, tenantId: string, documentId: string) =>
 
 type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid">> & { issues?: Issue[]; observations?: Issue[] };
 
-async function pastAttempts(tx: Reader, { tenantId, id }: SalesDocumentRow): Promise<PastAttempt[]> {
-  return (await attemptsOf(tx, tenantId, id)).map(({ kind, at, outcome, detail }) => {
+const pastAttempts = async (tx: Reader, { tenantId, id }: SalesDocumentRow) =>
+  toPast(await attemptsOf(tx, tenantId, id));
+
+function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAttempt[] {
+  return attempts.map(({ kind, at, outcome, detail }) => {
     const { retryable, invalid } = (detail ?? {}) as Detail;
     return {
       kind,
@@ -344,6 +387,8 @@ export function findOverdue(db: Database, now = new Date(), limit = 1000): Promi
     .select({ id: sunatPause.id })
     .from(sunatPause)
     .where(and(eq(sunatPause.tenantId, salesDocument.tenantId), isNull(sunatPause.resumedAt)));
+  // One of each business in turn: a business that cannot send must not leave the others out.
+  const turn = sql`row_number() over (partition by ${salesDocument.tenantId} order by ${salesDocument.sendNextAt})`;
   return db
     .select({ tenantId: salesDocument.tenantId, documentId: salesDocument.id })
     .from(salesDocument)
@@ -355,17 +400,23 @@ export function findOverdue(db: Database, now = new Date(), limit = 1000): Promi
         notExists(paused),
       ),
     )
-    .orderBy(asc(salesDocument.sendNextAt))
+    .orderBy(turn, asc(salesDocument.sendNextAt))
     .limit(limit);
 }
 
 /** Everything of the business that waits, to try it now. One being sent right now is left alone. */
 export async function wakeDocuments({ tx, tenantId }: Pick<Write, "tx" | "tenantId">): Promise<SendJob[]> {
+  const now = new Date();
+  // Its worker is gone.
+  const abandoned = and(eq(salesDocument.status, "sending"), lte(salesDocument.sendNextAt, now));
   const rows = await tx
     .update(salesDocument)
-    .set({ sendNextAt: new Date(), sendTries: 0 })
+    .set({ sendNextAt: now, sendTries: 0 })
     .where(
-      and(eq(salesDocument.tenantId, tenantId), inArray(salesDocument.status, ["pending", "processing", "unknown"])),
+      and(
+        eq(salesDocument.tenantId, tenantId),
+        or(inArray(salesDocument.status, ["pending", "processing", "unknown"]), abandoned),
+      ),
     )
     .returning({ documentId: salesDocument.id });
   return rows.map(({ documentId }) => ({ tenantId, documentId }));
@@ -414,17 +465,19 @@ export async function getDocumentSending(
       ),
     );
   if (!row) fail(404, NOT_FOUND);
-  const [file] = await db
-    .select({ hash: sunatFile.hash })
-    .from(sunatFile)
-    .where(and(eq(sunatFile.tenantId, tenantId), eq(sunatFile.documentId, documentId)))
-    .orderBy(desc(sunatFile.id))
-    .limit(1);
   const attempts = await attemptsOf(db, tenantId, documentId);
+  const fileId = attempts[winningSend(toPast(attempts))]?.fileId;
+  const [file] = fileId
+    ? await db
+        .select({ hash: sunatFile.hash })
+        .from(sunatFile)
+        .where(and(eq(sunatFile.tenantId, tenantId), eq(sunatFile.id, fileId)))
+    : [];
+  const paused = await isPaused(db, tenantId);
   return {
     status: row.status,
-    nextTryAt: row.sendNextAt?.toISOString() ?? null,
-    paused: await isPaused(db, tenantId),
+    nextTryAt: paused ? null : (row.sendNextAt?.toISOString() ?? null),
+    paused,
     hash: file?.hash ?? null,
     attempts: attempts.map(({ id, kind, at, outcome, detail, answeredAt, receiptName }) => {
       const { issues, observations } = (detail ?? {}) as Detail;
@@ -446,10 +499,13 @@ export async function retryDocument(w: Write, documentId: string): Promise<SendJ
   const { tx, tenantId, audit } = w;
   const row = await lockBranchRow(w, salesDocument, documentId, NOT_FOUND);
   if (await isPaused(tx, tenantId)) fail(409, "El envío a SUNAT está en pausa. El dueño debe reanudarlo.");
-  if (row.status === "sending") fail(409, "Este comprobante se está enviando ahora.");
+  const now = new Date();
+  if (row.status === "sending" && row.sendNextAt && row.sendNextAt > now) {
+    fail(409, "Este comprobante se está enviando ahora.");
+  }
   if (row.status !== "needs_fix" && !isWaiting(row.status)) fail(409, "Este comprobante no se puede enviar otra vez.");
   const status = row.status === "needs_fix" ? "pending" : row.status;
-  await update(tx, row, { status, sendNextAt: new Date(), sendTries: 0 });
+  await update(tx, row, { status, sendNextAt: now, sendTries: 0 });
   await audit({
     action: "sales_document.retried",
     entity: "sales_document",

@@ -8,6 +8,7 @@ import {
   nextTry,
   type PastAttempt,
   type Situation,
+  winningSend,
 } from "../../src/einvoicing/sending";
 
 const NOW = new Date("2026-12-30T15:00:00Z");
@@ -126,6 +127,8 @@ describe("after a lookup", () => {
       expect(afterLookup(outcome, pending)).toEqual({ status: "pending", next: "send" });
     }
     expect(afterLookup({ kind: "processing" }, pending).next).toBe("later");
+    // Only the lookups are refused: the send says if it is the whole account.
+    expect(afterLookup(blocked, pending)).toEqual({ status: "pending", next: "send" });
     // Somebody else's: we never sent one that could arrive.
     expect(afterLookup(rejected, pending).status).toBe("conflict");
     expect(afterLookup({ kind: "voided" }, pending).status).toBe("conflict");
@@ -148,13 +151,26 @@ describe("after a lookup", () => {
   });
 });
 
-it("signs a new file only while SUNAT has none", () => {
+it("signs a new file after a correction or with a new certificate", () => {
   const pending = (...attempts: PastAttempt[]) => factura({ status: "pending", past: attempts });
   expect(needsNewFile(pending(), true)).toBe(true);
   expect(needsNewFile(pending(past("send", "not_reported", 1, { retryable: true })), true)).toBe(false);
   expect(needsNewFile(pending(past("send", "not_reported", 1, { retryable: true })), false)).toBe(true);
   expect(needsNewFile(pending(past("send", "not_reported", 1, { retryable: false })), true)).toBe(true);
+  // It is asked for first. Where it cannot be, two files with one number are never two documents.
   expect(needsNewFile(factura(), false)).toBe(false);
+  expect(needsNewFile(factura({ past: [past("send", "unknown"), past("lookup", "not_found", 1)] }), false)).toBe(true);
+  expect(needsNewFile(boleta(), false)).toBe(true);
+  expect(needsNewFile(boleta(), true)).toBe(false);
+});
+
+it("the file SUNAT has is that of the send it did not refuse", () => {
+  const winner = (...outcomes: PastAttempt["outcome"][]) =>
+    winningSend(outcomes.map((outcome) => past("send", outcome)));
+  expect(winner("unknown", "already_registered")).toBe(0);
+  expect(winner("unknown", "not_reported", "accepted")).toBe(2);
+  expect(winner("not_reported", "account_blocked")).toBe(1);
+  expect(winner()).toBe(-1);
 });
 
 it("waits longer each time, and sleeps at night in Lima", () => {
