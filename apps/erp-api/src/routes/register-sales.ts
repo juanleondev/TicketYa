@@ -8,10 +8,13 @@ import { requireRole } from "../middleware/session";
 import { idParamSchema } from "../schemas/fields";
 import {
   invoiceRegisterSaleRequestSchema,
+  type RegisterSaleDifferencesResponse,
   type RegisterSaleResponse,
   type RegisterSalesResponse,
+  registerSaleDifferencesQuerySchema,
   registerSaleListQuerySchema,
 } from "../schemas/register-sales";
+import { findDifferences } from "../services/register-sale-differences";
 import { invoiceSale, issueRequestedDocuments } from "../services/register-sale-documents";
 import { getRegisterSale, listRegisterSales } from "../services/register-sale-reads";
 import { retrySale } from "../services/register-sales";
@@ -22,6 +25,16 @@ export const registerSaleRoutes = new Hono<AppEnv>()
   .get("/", validate("query", registerSaleListQuerySchema), async (c) => {
     const body: RegisterSalesResponse = await listRegisterSales(
       c.get("db"),
+      c.get("tenantId"),
+      c.get("branches"),
+      c.req.valid("query"),
+    );
+    return c.json(body);
+  })
+  .get("/differences", validate("query", registerSaleDifferencesQuerySchema), async (c) => {
+    const body: RegisterSaleDifferencesResponse = await findDifferences(
+      c.get("db"),
+      c.env,
       c.get("tenantId"),
       c.get("branches"),
       c.req.valid("query"),

@@ -116,6 +116,7 @@ Rules:
 | Document status                                 | ERP → TicketYa | A method of `ErpService`, right after the ERP commits                                                                                                                                  |
 | A boleta or factura to print                    | ERP → TicketYa | A method of `ErpCatalog`, from the register or the panel. The ERP saves that the customer got it, and it cannot be voided. A link for the customer counts too. A preview saves nothing |
 | Receipt of a sale, void or link                 | ERP → TicketYa | A method of `ErpService`, right after the ERP commits                                                                                                                                  |
+| Sales of some days, to compare them             | TicketYa → ERP | `ErpService.listSales`, when someone opens the daily check. Nothing is saved                                                                                                           |
 | Receipt of a document status                    | TicketYa → ERP | The answer of that method                                                                                                                                                              |
 
 - Every message has an id, a type, a version, the tenant and a time. A message

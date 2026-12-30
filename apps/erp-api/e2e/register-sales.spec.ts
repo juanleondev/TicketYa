@@ -208,6 +208,47 @@ test("a sale too big for the queue arrives whole", async ({ newBusiness }, { con
   expect((await read(`/api/v1/register-sales/${saved.id}`)).sale.items).toHaveLength(300);
 });
 
+test("the daily check compares the sales of TicketYa with those of the ERP", async ({ newBusiness }, { config }) => {
+  const business = await newBusiness();
+  const { read, series, sql, sell, unconfirmed, link } = await setUp(config, business);
+  await link();
+  const soldAt = new Date(Date.now() - 3_600_000).toISOString();
+  // The business has the ERP from before it.
+  await sql(`UPDATE tenant_settings SET erp_enabled_at = 1 WHERE tenant_id = '${business.tenantId}'`);
+  const id = await sell(1, 1, { issuedAt: soldAt });
+  await expect.poll(unconfirmed, soon).toBe(0);
+  const path = "/api/v1/register-sales/differences";
+  const side = { sales: 1, total: "255.00" };
+  expect(await read(path)).toMatchObject({
+    days: [{ registers: side, erp: side, differences: 0 }],
+    differences: [],
+  });
+
+  // One that never got to the ERP, though TicketYa believes so, and another one that was changed.
+  const received = Date.now() - 3_600_000;
+  const lost = randomUUID();
+  await sql(
+    `INSERT INTO sale_note (id, tenant_id, store_id, register_id, series, number, seller_id, subtotal, items_discount, discount, total, status, issued_at, received_at, created_at, updated_at) SELECT '${lost}', tenant_id, store_id, register_id, series, 99, seller_id, 700, 0, 0, 700, 'issued', issued_at, ${received}, created_at, updated_at FROM sale_note WHERE id = '${id}'`,
+  );
+  await sql(`UPDATE sale_note SET total = 25400 WHERE id = '${id}'`);
+  const { days, differences } = await read(path);
+  expect(days).toMatchObject([{ registers: { sales: 2, total: "261.00" }, erp: side, differences: 2 }]);
+  expect(differences).toHaveLength(2);
+  expect(differences).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: "not_arrived", saleNoteId: lost, series, number: 99, registerTotal: "7.00" }),
+      expect.objectContaining({ kind: "other_total", registerTotal: "254.00", erpTotal: "255.00" }),
+    ]),
+  );
+
+  for (const query of ["from=2026-12-02&to=2026-12-01", "from=2026-01-01&to=2026-12-01", "from=x", "branchId=x"]) {
+    expect((await business.owner.erp.get(`${path}?${query}`)).status(), query).toBe(400);
+  }
+  const other = await newBusiness();
+  await openErp(other);
+  expect(await (await other.owner.erp.get(path)).json()).toMatchObject({ days: [], differences: [] });
+});
+
 test("nobody else reads the register sales, and invalid filters are refused", async ({ newBusiness, newPerson }, {
   config,
 }) => {

@@ -15,6 +15,8 @@ const REQUEST_TIMEOUT_MS = 8000;
 /** How long a sale waits for its document before the seller is told to print it later. */
 export const DOCUMENT_WAIT_MS = 12_000;
 const RETRY_MS = 1000;
+/** Less would give up answers that are on their way. */
+const MIN_REQUEST_MS = 2000;
 
 const NOT_RECORDED: Partial<Record<LocalSaleNote["syncStatus"], string>> = {
   rejected: "El servidor no aceptó esta nota, así que no tiene comprobante. Revísala en Historial.",
@@ -31,12 +33,17 @@ const statusOf = async (noteId: string) => (await localDb.saleNotes.get(noteId))
 export async function askDocument(
   noteId: string,
   sellerId: string,
-  { signal, onlyCheck }: { signal?: AbortSignal; onlyCheck?: boolean } = {},
+  {
+    signal,
+    onlyCheck,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+  }: { signal?: AbortSignal; onlyCheck?: boolean; timeoutMs?: number } = {},
 ): Promise<DocumentAnswer> {
+  if (signal?.aborted) return { status: "unavailable" };
   // By hand: older iPads have no `AbortSignal.any`.
   const controller = new AbortController();
   const abort = () => controller.abort();
-  const timer = setTimeout(abort, REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(abort, timeoutMs);
   signal?.addEventListener("abort", abort);
   // Before asking: the note may arrive while the answer is on its way.
   let status: LocalSaleNote["syncStatus"] | undefined;
@@ -78,13 +85,13 @@ export async function sendNoteFirst(noteId: string): Promise<void> {
 
 /** Asks again while it may still come soon. Null when it did not come in time, or when it was aborted. */
 export async function waitForDocument(
-  ask: () => Promise<DocumentAnswer>,
+  ask: (timeoutMs: number) => Promise<DocumentAnswer>,
   signal: AbortSignal,
   { waitMs = DOCUMENT_WAIT_MS, retryMs = RETRY_MS } = {},
 ): Promise<Extract<DocumentAnswer, { status: "ready" | "available" | "refused" }> | null> {
   const deadline = Date.now() + waitMs;
   while (!signal.aborted) {
-    const answer = await ask();
+    const answer = await ask(Math.min(REQUEST_TIMEOUT_MS, Math.max(MIN_REQUEST_MS, deadline - Date.now())));
     if (signal.aborted) return null;
     if (answer.status === "ready" || answer.status === "available" || answer.status === "refused") return answer;
     if (answer.status === "offline" || Date.now() + retryMs > deadline) return null;
