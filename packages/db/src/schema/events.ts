@@ -21,8 +21,12 @@ export const domainEvent = sqliteTable(
     publishedAt: integer("published_at", { mode: "timestamp_ms" }),
     /** When the ERP answered that it has it. Until then it is sent again, less and less often. */
     confirmedAt: integer("confirmed_at", { mode: "timestamp_ms" }),
-    /** `review`: someone has to decide whether the ERP gets it. `skipped`: it never will. */
-    deliveryHold: text("delivery_hold", { enum: ["review", "skipped"] }),
+    /**
+     * `review`: someone has to decide whether the ERP gets it. `left_out`: they decided it does not,
+     * and can change their mind. `skipped`: it is from before the ERP and never will. Clearing it is
+     * not enough to send the event: without `nextDeliveryAt` it is classified again.
+     */
+    deliveryHold: text("delivery_hold", { enum: ["review", "left_out", "skipped"] }),
     deliveryAttempts: integer("delivery_attempts").notNull().default(0),
     /** When to send it (again). Null until the publisher decides whether it has to be sent. */
     nextDeliveryAt: integer("next_delivery_at", { mode: "timestamp_ms" }),
@@ -34,6 +38,9 @@ export const domainEvent = sqliteTable(
     index("domain_event_delivery_idx")
       .on(t.tenantId, t.type, t.nextDeliveryAt)
       .where(sql`${t.confirmedAt} is null and ${t.deliveryHold} is null`),
+    index("domain_event_hold_idx")
+      .on(t.tenantId, t.deliveryHold, t.createdAt)
+      .where(sql`${t.deliveryHold} is not null`),
     index("domain_event_aggregate_idx").on(t.tenantId, t.aggregateId),
   ],
 );
