@@ -8,6 +8,9 @@ import { nextSaleNoteNumber } from "./numbering";
  * for sync, all in one Dexie transaction so two quick sales (or two tabs)
  * can never take the same number. Voucher photos taken on the register are
  * attached to the note in the same transaction. Works offline.
+ *
+ * Fails when another register was activated in another window: this one's last number is no longer
+ * here, and a repeated number is refused by the server.
  */
 export async function issueSaleNote(draft: SaleNoteDraft, printInfo: SaleNotePrintInfo): Promise<LocalSaleNote> {
   return localDb.transaction("rw", [localDb.saleNotes, localDb.outbox, localDb.meta, localDb.vouchers], async () => {
@@ -20,6 +23,7 @@ export async function issueSaleNote(draft: SaleNoteDraft, printInfo: SaleNotePri
         .between([draft.series, Dexie.minKey], [draft.series, Dexie.maxKey])
         .last(),
     ]);
+    if (device?.registerId !== draft.registerId) throw new Error("Another register is active in this browser");
     const number = nextSaleNoteNumber([
       localLast,
       highest?.number,
