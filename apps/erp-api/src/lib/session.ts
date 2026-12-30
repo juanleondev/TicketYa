@@ -2,16 +2,37 @@ import { ROLES, type Role } from "@ticketya/erp-db/roles";
 import { z } from "zod";
 import type { Bindings } from "../types";
 
+/** Branches by id, or all of them, also those created later. */
+export const branchesSchema = z.union([z.literal("all"), z.array(z.uuid().toLowerCase())]);
+export type Branches = z.infer<typeof branchesSchema>;
+
 export const sessionSchema = z.object({
   /** Organization id in TicketYa. */
   tenantId: z.string().min(1),
   /** User in TicketYa. */
   user: z.object({ id: z.string().min(1), name: z.string() }),
   roles: z.array(z.enum(ROLES)).min(1),
+  /** Where the owner of the business lets them work. Their roles can add to it: see `branchScope`. */
+  branches: branchesSchema.default([]),
 });
 
 export type { Role };
 export type Session = z.infer<typeof sessionSchema>;
+
+export interface BranchScope {
+  read: Branches;
+  write: Branches;
+}
+
+/**
+ * Where someone reads and writes. An owner works everywhere. An accountant reads everywhere but only
+ * writes with another role, in the branches they were given.
+ */
+export function branchScope({ roles, branches }: Pick<Session, "roles" | "branches">): BranchScope {
+  if (roles.includes("owner")) return { read: "all", write: "all" };
+  const works = roles.some((role) => role !== "accountant");
+  return { read: roles.includes("accountant") ? "all" : branches, write: works ? branches : [] };
+}
 
 /**
  * Header with the session a screen was opened with. The cookie is shared by all tabs, so signing in
@@ -20,7 +41,8 @@ export type Session = z.infer<typeof sessionSchema>;
  */
 export const ACTING_AS_HEADER = "x-erp-acting-as";
 
-export const actingAs = ({ tenantId, user }: Session) => encodeURIComponent(JSON.stringify([tenantId, user.id]));
+export const actingAs = ({ tenantId, user }: Pick<Session, "tenantId" | "user">) =>
+  encodeURIComponent(JSON.stringify([tenantId, user.id]));
 
 /** Header of a development session: URI-encoded JSON of a `Session`. */
 export const DEV_SESSION_HEADER = "x-erp-dev-session";

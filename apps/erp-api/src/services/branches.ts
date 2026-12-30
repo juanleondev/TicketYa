@@ -52,8 +52,14 @@ export async function getBranch(db: Database, tenantId: string, id: string) {
   return toResponse(row ?? fail(404, BRANCH_NOT_FOUND));
 }
 
-/** Keeps the branch active until the transaction ends. Others can hold it at the same time. */
-export async function holdActiveBranch(tx: Transaction, tenantId: string, id: string): Promise<Branch> {
+type Hold = Pick<Write, "tx" | "tenantId" | "branches">;
+
+/**
+ * Before saving anything in a branch: checks that the user may write there and keeps the branch active
+ * until the transaction ends. Others can hold it at the same time.
+ */
+export async function holdActiveBranch({ tx, tenantId, branches }: Hold, id: string): Promise<Branch> {
+  branches.assertCanWrite(id);
   const [row] = await tx
     .select()
     .from(branch)
@@ -65,12 +71,13 @@ export async function holdActiveBranch(tx: Transaction, tenantId: string, id: st
 }
 
 /** The same for a warehouse, and its branch: call it before moving stock. */
-export async function holdActiveWarehouse(tx: Transaction, tenantId: string, id: string) {
+export async function holdActiveWarehouse(hold: Hold, id: string) {
+  const { tx, tenantId } = hold;
   const condition = and(eq(warehouse.tenantId, tenantId), eq(warehouse.id, id), isNull(warehouse.deletedAt));
   // Its branch never changes. It is locked first, in the same order as `updateWarehouse`.
   const [found] = await tx.select({ branchId: warehouse.branchId }).from(warehouse).where(condition);
   if (!found) fail(404, WAREHOUSE_NOT_FOUND);
-  await holdActiveBranch(tx, tenantId, found.branchId);
+  await holdActiveBranch(hold, found.branchId);
   const [row] = await tx.select().from(warehouse).where(condition).for("share");
   if (!row) fail(404, WAREHOUSE_NOT_FOUND);
   if (!row.active) fail(409, `El almacén "${row.name}" está desactivado.`);

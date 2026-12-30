@@ -1,4 +1,4 @@
-import { ACTING_AS_HEADER, actingAs, type Role } from "../src/lib/session";
+import { ACTING_AS_HEADER, actingAs } from "../src/lib/session";
 import { createCompany, expect, newTenantId, sessionHeaders, test } from "./helpers";
 
 test.describe("health", () => {
@@ -25,6 +25,7 @@ test.describe("sessions", () => {
       tenantId,
       user: { id: "user-sales-warehouse", name: "Rosa Peña" },
       roles: ["sales", "warehouse"],
+      branches: "all",
     });
   });
 
@@ -57,9 +58,8 @@ test.describe("sessions", () => {
     newClient,
   }) => {
     const { tenantId, owner, company } = await createCompany(newClient);
-    const roles: Role[] = ["owner"];
     const header = (tenant: string, id: string) => ({
-      [ACTING_AS_HEADER]: actingAs({ tenantId: tenant, user: { id, name: "" }, roles }),
+      [ACTING_AS_HEADER]: actingAs({ tenantId: tenant, user: { id, name: "" } }),
     });
     for (const headers of [
       header(newTenantId(), "user-owner"),
@@ -77,7 +77,7 @@ test.describe("sessions", () => {
   test("the production configuration ignores development sessions", async ({ playwright }, info) => {
     const production = await playwright.request.newContext({
       baseURL: info.config.metadata.productionUrl,
-      extraHTTPHeaders: sessionHeaders(newTenantId(), "owner"),
+      extraHTTPHeaders: sessionHeaders(newTenantId(), ["owner"]),
     });
     expect((await production.get("/api/health")).status()).toBe(200);
     expect((await production.get("/api/health?db=1")).status()).toBe(401);
