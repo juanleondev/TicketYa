@@ -5,12 +5,12 @@ import path from "node:path";
 import { Client, Pool } from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createDb } from "../src";
-import { backup, compare, type Manifest, restore } from "../src/backup";
+import { backup, compare, type Manifest, restore, withoutData } from "../src/backup";
 import { seed } from "../src/seed";
 import { createTestDatabase, type TestDatabase } from "../src/testing";
 
 // Postgres in Docker does not bring its tools to the host. CI has them, and there they are required.
-const hasTools = !!process.env.CI || spawnSync("pg_dump", ["--version"]).status === 0;
+const hasTools = !!process.env.CI || / 16\./.test(spawnSync("pg_dump", ["--version"], { encoding: "utf8" }).stdout);
 
 describe.skipIf(!hasTools)("backup", () => {
   let source: TestDatabase;
@@ -101,6 +101,52 @@ describe.skipIf(!hasTools)("backup", () => {
     ]);
     await query(target.url, `drop owned by ${role}; drop role ${role}`);
   });
+
+  // In Neon the owner is not a superuser, and every database has default privileges of Neon's role.
+  it("restores as an owner like Neon's", async () => {
+    const id = Date.now();
+    const [app, owner] = [`erp_test_app_${id}`, `erp_test_owner_${id}`];
+    const database = new URL(target.url).pathname.slice(1);
+    const existed = (await query(source.url, "select 1 from pg_roles where rolname = 'cloud_admin'")).length > 0;
+    if (!existed) await query(source.url, "create role cloud_admin");
+    try {
+      await query(
+        source.url,
+        `create role ${app}; create role ${owner} login createrole password 'x';
+        alter default privileges for role cloud_admin in schema public grant all on tables to ${owner};
+        alter default privileges in schema public grant select on tables to ${app};
+        alter database "${database}" owner to ${owner}`,
+      );
+      const manifest = await backup(source.url, dir);
+      expect(manifest.roles).not.toContain("cloud_admin");
+      const url = new URL(target.url);
+      [url.username, url.password] = [owner, "x"];
+      // The role that runs the migrations is the owner itself in Neon.
+      const migrator = new URL(source.url).username;
+      await query(source.url, `grant ${migrator} to ${owner}`);
+      await restore(url.href, dir);
+    } finally {
+      await query(target.url, `drop owned by ${owner}, ${app}`);
+      await query(
+        source.url,
+        `alter database "${database}" owner to current_user; drop owned by ${owner}, ${app}, cloud_admin;
+        drop role ${owner}; drop role ${app}`,
+      );
+      if (!existed) await query(source.url, "drop role cloud_admin");
+    }
+  });
+});
+
+it("prints nothing of the rows that Postgres rejects", () => {
+  const output = [
+    "pg_restore: while PROCESSING TOC:",
+    "pg_restore: from TOC entry 3521; 0 16500 TABLE DATA party erp",
+    'pg_restore: error: COPY failed for table "party": ERROR:  new row violates check constraint "party_check"',
+    "DETAIL:  Failing row contains (Made-up Name, 45678912).",
+    'CONTEXT:  COPY party, line 1: "Made-up Name"',
+  ].join("\n");
+  expect(withoutData(output)).toContain('COPY failed for table "party"');
+  expect(withoutData(output)).not.toMatch(/Made-up|45678912/);
 });
 
 it("compares tables, rows and sequences", () => {

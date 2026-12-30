@@ -39,23 +39,21 @@ jobs:
         ports: ["127.0.0.1:5432:5432"]
         options: --health-cmd "pg_isready --username erp" --health-interval 2s --health-timeout 3s --health-retries 30
     env:
-      ERP_BACKUP_DATABASE_URL: ${{ secrets.ERP_BACKUP_DATABASE_URL }}
-      BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
-      BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
-      BACKUP_BUCKET: ${{ vars.BACKUP_BUCKET }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_SECRET_ACCESS_KEY }}
-      AWS_DEFAULT_REGION: auto
-      # R2 does not support every checksum the AWS CLI adds by default.
-      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
       GH_TOKEN: ${{ github.token }}
       ALERT: The backup of the ERP failed
     steps:
       - uses: actions/checkout@v7
       - id: configured
+        env:
+          ERP_BACKUP_DATABASE_URL: ${{ secrets.ERP_BACKUP_DATABASE_URL }}
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+          BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BACKUP_BUCKET: ${{ vars.BACKUP_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_SECRET_ACCESS_KEY }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+          ERP_BACKUPS_EXPECTED: ${{ vars.ERP_BACKUPS_EXPECTED }}
         run: |
           ready=$(.github/scripts/erp-backup-configured.sh)
           echo "ready=$ready" >>"$GITHUB_OUTPUT"
@@ -77,8 +75,22 @@ jobs:
       - name: Back up, upload, download, restore and compare
         if: steps.configured.outputs.ready == 'true'
         env:
-          ERP_RESTORE_DATABASE_URL: postgres://erp:erp@127.0.0.1:5432/erp
-        run: .github/scripts/erp-backup.sh
+          ERP_BACKUP_DATABASE_URL: ${{ secrets.ERP_BACKUP_DATABASE_URL }}
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+          BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BACKUP_BUCKET: ${{ vars.BACKUP_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          # R2 does not support every checksum the AWS CLI adds by default.
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          # Not a superuser, like the owner role in Neon, so what fails there fails here.
+          ERP_RESTORE_DATABASE_URL: postgres://restorer:erp@127.0.0.1:5432/restored
+        run: |
+          psql --quiet postgres://erp:erp@127.0.0.1:5432/erp \
+            -c "create role restorer login createrole password 'erp'" -c "create database restored owner restorer"
+          .github/scripts/erp-backup.sh
       - if: success() && steps.configured.outputs.ready == 'true'
         run: .github/scripts/erp-alert.sh clear "$ALERT"
       - if: failure() || cancelled()

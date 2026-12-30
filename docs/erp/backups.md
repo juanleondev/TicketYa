@@ -43,7 +43,9 @@ Free run out. The backup is the only one that wakes it up at night.
 Until the GitHub environment `erp-backup` has settings, both workflows end with a notice. With only
 some of them they fail, on purpose.
 
-1. **Key.** On the owner's computer: `age-keygen -o erp-backup.key`. Keep the file in a password
+1. **Key.** On the owner's computer, outside the repository: `age-keygen -o erp-backup.key`. If the
+   public key starts with `age1pq`, delete the file and add `-pq=false`: the workflow cannot use that
+   kind. Keep the file in a password
    manager **and** on paper or a USB drive in a safe place. The line `public key: age1…` is not secret.
 2. **Bucket**, private, with the copies locked while they must exist:
 
@@ -56,11 +58,17 @@ some of them they fail, on purpose.
    ```
 
 3. **R2 credentials**: R2 › Manage API tokens › Object Read & Write, only for that bucket.
-4. **Database role** that can only read. In the SQL editor of the production project, as the owner role:
+4. **Database role** that can only read, after the first migration. In the SQL editor of the production project, as the role that runs the
+   migrations:
 
    ```sql
    CREATE ROLE erp_backup LOGIN PASSWORD '<generated>';
-   GRANT pg_read_all_data TO erp_backup;
+   GRANT USAGE ON SCHEMA public, drizzle TO erp_backup;
+   GRANT SELECT ON ALL TABLES IN SCHEMA public, drizzle TO erp_backup;
+   GRANT SELECT ON ALL SEQUENCES IN SCHEMA public, drizzle TO erp_backup;
+   ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO erp_backup;
+   ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO erp_backup;
+   ALTER DEFAULT PRIVILEGES GRANT SELECT ON SEQUENCES TO erp_backup;
    ```
 
 5. **GitHub environment `erp-backup`**, limited to the branch `main`:
@@ -76,8 +84,11 @@ some of them they fail, on purpose.
    | `NEON_API_KEY`             | Secret   | Key limited to the production project                   |
    | `NEON_PROJECT_ID`          | Secret   | The production project                                  |
 
-6. Run **ERP backup** by hand, once normally and once with **Fail on purpose**: the email must arrive.
-7. **Restore that copy once with the real private key** (steps 2 to 4 below). The nightly check opens the
+6. Create the repository variable `ERP_BACKUPS_EXPECTED` with the value `true`. From then on, an empty
+   environment is a failure and not a notice.
+7. Run **ERP backup** by hand, once normally and twice with **Fail on purpose**: the email must arrive,
+   and the second failure must comment on the same issue. Then run it normally to close it.
+8. **Restore that copy once with the real private key** (steps 2 to 4 below). The nightly check opens the
    file with a temporary key, so only this proves that the owner's key works.
 
 ## Restore
@@ -103,31 +114,34 @@ point the ERP to it. The damaged one stays, to look for what the copy does not h
 2. **Create a new database** in the production project, with the role `erp_app` and its permissions
    ([packages/erp-db](../../packages/erp-db/README.md#neon-what-the-owner-has-to-create)) and the role
    `erp_backup`. Do not run the migrations: the copy has them.
-3. **Download and open the copy** (`aws` with the credentials of the bucket):
+3. **Download and open the copy** (`aws` with the credentials of the bucket), in a folder outside the
+   repository, which is public:
 
    ```sh
+   mkdir ~/erp-restore && cd ~/erp-restore
    export AWS_ENDPOINT_URL=https://<account id>.r2.cloudflarestorage.com AWS_DEFAULT_REGION=auto
    aws s3 ls s3://ticketya-erp-backups/daily/
    aws s3 cp s3://ticketya-erp-backups/daily/<file>.tar.age .
-   mkdir copy && age -d -i erp-backup.key <file>.tar.age | tar -C copy -x
+   mkdir copy && age -d -i <path of erp-backup.key> <file>.tar.age | tar -C copy -x
    ```
 
-4. **Load it.** It loads everything or nothing, and compares every table with what it held:
+4. **Load it**, from the repository and with the Postgres 16 client tools (`pg_restore --version`). It loads everything or nothing, and compares every table with what it held:
 
    ```sh
    ERP_RESTORE_DATABASE_URL='<direct connection string, owner role>' \
-     pnpm --filter @ticketya/erp-db exec tsx scripts/backup.ts restore "$PWD/copy"
+     pnpm --filter @ticketya/erp-db exec tsx scripts/backup.ts restore ~/erp-restore/copy
    ```
 
    It prints **when the copy started**. Everything after that moment is missing; write it down.
 
 5. Do what [After loading](#after-loading) says.
 6. **Open the ERP again**: update the Hyperdrive configuration to the new database
-   (`npx wrangler hyperdrive update <id> --caching-disabled --connection-string=…`, role `erp_app`), run **Deploy ERP** for the
+   (`npx wrangler hyperdrive update <id> --caching-disabled --connection-string=…`, role `erp_app`), change the secret `ERP_DATABASE_URL_PRODUCTION`
+   (the deploy migrates that database), run **Deploy ERP** for the
    production release, and update `ERP_BACKUP_DATABASE_URL`.
 7. Tell the users the time of the copy: what they typed only in the ERP after it must be typed again,
    except the documents recovered in step 5.
-8. Delete the opened copy from the computer.
+8. Delete `~/erp-restore`.
 
 ### After loading
 

@@ -36,6 +36,7 @@ jobs:
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
       NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
       NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+      ERP_BACKUPS_EXPECTED: ${{ vars.ERP_BACKUPS_EXPECTED }}
       GH_TOKEN: ${{ github.token }}
       NEON_LIMIT_CU_HOURS: ${{ vars.NEON_LIMIT_CU_HOURS }}
       NEON_LIMIT_STORAGE_GB: ${{ vars.NEON_LIMIT_STORAGE_GB }}
