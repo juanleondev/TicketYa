@@ -29,7 +29,16 @@ const NONE = { due_soon: 0, late: 0, stopped: 0, delayed: 0 };
 test("has what SUNAT rejected, with its reason, and not what it accepted", async ({ newClient }) => {
   const { owner, main, issue } = await setUp(newClient);
   const read = async () => (await owner.get(PATH)).json();
-  expect(await read()).toEqual({ page: 1, pageSize: 50, total: 0, sending: "on", counts: NONE, documents: [] });
+  expect(await read()).toEqual({
+    page: 1,
+    pageSize: 50,
+    total: 0,
+    sending: "on",
+    counts: NONE,
+    documents: [],
+    voidTotal: 0,
+    voids: [],
+  });
   await issue("accepted");
   const id = await issue("rejected");
   await expect.poll(async () => (await read()).total, { timeout: 20_000 }).toBe(1);
@@ -57,6 +66,8 @@ test("has what SUNAT rejected, with its reason, and not what it accepted", async
         issues: [{ code: expect.any(String), message: expect.any(String) }],
       },
     ],
+    voidTotal: 0,
+    voids: [],
   });
 });
 

@@ -7,7 +7,7 @@ import type { AttentionDocument, AttentionReason } from "../schemas/sunat-attent
 const { salesDocument, UNRESOLVED_STATUSES } = schema;
 
 /** The retries of the first hour are normal. */
-const NORMAL_WAIT_MS = 60 * 60_000;
+export const NORMAL_WAIT_MS = 60 * 60_000;
 
 /** Those that somebody may have to know about. */
 export const WATCHED_STATUSES = [

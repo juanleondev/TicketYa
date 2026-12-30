@@ -1,10 +1,11 @@
 import { schema } from "@ticketya/erp-db";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { FakeProvider, type FakeScenario } from "../src/einvoicing/fake";
 import { systemBranches } from "../src/lib/branch-access";
 import type { IssueCreditNoteRequest } from "../src/schemas/sales-documents";
-import { createBranch } from "../src/services/branches";
+import { branchBlockers, createBranch } from "../src/services/branches";
+import { closeVoid } from "../src/services/close-void";
 import { issueCreditNote } from "../src/services/credit-notes";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
@@ -13,6 +14,7 @@ import { createProduct } from "../src/services/products";
 import { defaultWarehouse, getSalesDocument, issueSalesDocument } from "../src/services/sales-documents";
 import { requestVoid } from "../src/services/sales-voids";
 import { applyCount, saveCountLines, startCount } from "../src/services/stock-counts";
+import { listSunatAttention } from "../src/services/sunat-attention";
 import {
   dispatchJob,
   findOverdue,
@@ -328,5 +330,243 @@ describe("the queue", () => {
       .insert(salesVoid)
       .values({ tenantId, documentId, reason: "Otra vez", goodsLeft: true, requestedBy: "u" });
     await expect(again).rejects.toMatchObject({ cause: { constraint: "sales_void_current_idx" } });
+  });
+});
+
+describe("closed by hand", () => {
+  const reason = "SUNAT no responde hace días";
+  const LOOK_FIRST = "Antes busca el comprobante en el portal de SUNAT y mira si está anulado.";
+
+  /** One that SUNAT never answers, sent `days` ago. */
+  async function stuck(days = 0) {
+    const all = await setUp();
+    const id = await all.accepted();
+    const { id: voidId } = await all.request(id);
+    all.sunat.next("timeout_after_accepting");
+    await dispatchJob(db, env, { tenantId: all.tenantId, voidId }, all.options);
+    all.pass(days);
+    const close = (as: "done" | "late", checkedInSunat = true) =>
+      all.as((w) => closeVoid(w, id, { as, reason, checkedInSunat }, all.options.now()));
+    const statusOf = async () => (await getVoidSending(db, all.tenantId, systemBranches(), id)).status;
+    return { ...all, id, voidId, close, statusOf };
+  }
+
+  it("as done does the same as SUNAT, once", async () => {
+    const { tenantId, id, voidId, close, stateOf, follow, statusOf } = await stuck(1);
+    await expect(close("done", false)).rejects.toMatchObject({ status: 409, message: LOOK_FIRST });
+    await close("done");
+    expect(await stateOf(id)).toEqual(VOIDED);
+    await expect(close("done")).rejects.toMatchObject({ status: 409, message: "Esta anulación ya terminó." });
+    // The queue leaves it alone.
+    await follow(id, voidId);
+    expect(await statusOf()).toBe("done");
+    expect(await stateOf(id)).toEqual(VOIDED);
+    const log = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_void.closed")));
+    expect(log).toMatchObject([
+      { before: { status: "unknown" }, after: { document: "F001-1", status: "done", reason, checkedInSunat: true } },
+    ]);
+  });
+
+  it("as late only half an hour after what SUNAT may have, and the document can be credited", async () => {
+    const { as, id, close, stateOf, pass } = await stuck();
+    pass(15 / (24 * 60));
+    await expect(close("late", false)).rejects.toMatchObject({ status: 409, message: LOOK_FIRST });
+    await expect(close("late")).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("SUNAT todavía puede anularlo"),
+    });
+    pass(20 / (24 * 60));
+    await close("late");
+    expect(await stateOf(id)).toEqual(VALID);
+    expect((await as((w) => issueCreditNote(w, id, NOTE))).document.type).toBe("factura_credit_note");
+  });
+
+  it("the same with a ticket that SUNAT never settles", async () => {
+    const { tenantId, as, accepted, request, stateOf, pass, options } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    await dispatchJob(db, env, { tenantId, voidId }, options);
+    const late = () => as((w) => closeVoid(w, id, { as: "late", reason, checkedInSunat: true }, options.now()));
+    pass(0.5);
+    await expect(late()).rejects.toMatchObject({ status: 409 });
+    pass(1);
+    await late();
+    expect(await stateOf(id)).toEqual(VALID);
+  });
+
+  it("one that SUNAT never answers, however many times it is sent again", async () => {
+    const { tenantId, as, sunat, accepted, request, stateOf, pass, options } = await setUp();
+    const id = await accepted("boleta");
+    const { id: voidId } = await request(id);
+    for (let n = 0; n < 4; n++) {
+      sunat.next("timeout_before_arriving");
+      await dispatchJob(db, env, { tenantId, voidId }, options);
+      pass(1 / 24);
+    }
+    const { status, attempts } = await getVoidSending(db, tenantId, systemBranches(), id);
+    expect([status, attempts.length]).toEqual(["unknown", 4]);
+    await as((w) => closeVoid(w, id, { as: "late", reason, checkedInSunat: true }, options.now()));
+    expect(await stateOf(id)).toEqual(VALID);
+  });
+
+  it("a notice that SUNAT refused does not count, also when its ticket said it", async () => {
+    const { tenantId, as, sunat, accepted, request, stateOf, pass, options } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    await dispatchJob(db, env, { tenantId, voidId }, options);
+    vi.spyOn(sunat, "getVoidStatus").mockResolvedValueOnce({
+      kind: "not_reported",
+      retryable: false,
+      accountProblem: true,
+      receipt: null,
+      issues: [{ code: "2325", message: "Certificado malo" }],
+    });
+    pass(1 / 24);
+    await dispatchJob(db, env, { tenantId, voidId }, options);
+    expect((await getVoidSending(db, tenantId, systemBranches(), id)).status).toBe("pending");
+    await as((w) => closeVoid(w, id, { as: "late", reason, checkedInSunat: false }, options.now()));
+    expect(await stateOf(id)).toEqual(VALID);
+  });
+
+  it("as done after it ended as late, when SUNAT voided it anyway, unless it has a credit note", async () => {
+    const { id, close, stateOf } = await stuck(1);
+    await close("late");
+    await expect(close("late")).rejects.toMatchObject({ status: 409, message: "Esta anulación ya terminó." });
+    await close("done");
+    expect(await stateOf(id)).toEqual(VOIDED);
+
+    const other = await stuck(1);
+    await other.close("late");
+    await other.as((w) => issueCreditNote(w, other.id, NOTE));
+    await expect(other.close("done")).rejects.toMatchObject({
+      status: 409,
+      message: "Este comprobante tiene una nota de crédito, así que no se puede anular.",
+    });
+    expect(await other.stateOf(other.id)).toEqual(VALID);
+  });
+
+  it("one that SUNAT never had needs nobody to look", async () => {
+    const { as, sunat, accepted, request, follow, stateOf, options } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    sunat.next("invalid");
+    expect((await follow(id, voidId)).status).toBe("needs_fix");
+    await as((w) => closeVoid(w, id, { as: "late", reason, checkedInSunat: false }, options.now()));
+    expect(await stateOf(id)).toEqual(VALID);
+    await request(id);
+  });
+
+  it("not while its worker waits for the answer", async () => {
+    const { tenantId, as, sunat, accepted, request, options } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    let refused: unknown;
+    const send = sunat.void.bind(sunat);
+    vi.spyOn(sunat, "void").mockImplementation(async (payload) => {
+      refused = await as((w) => closeVoid(w, id, { as: "done", reason, checkedInSunat: true }, options.now())).catch(
+        (error) => error,
+      );
+      return send(payload);
+    });
+    await dispatchJob(db, env, { tenantId, voidId }, options);
+    expect(refused).toMatchObject({ status: 409, message: expect.stringContaining("se está enviando") });
+  });
+});
+
+describe("what its owner must look at", () => {
+  async function watch() {
+    const all = await setUp();
+    const { tenantId, accepted, request, sunat, options, as, follow } = all;
+    const id = await accepted();
+    const voidWith = async (...scenarios: FakeScenario[]) => {
+      const { id: voidId } = await request(id);
+      sunat.next(...scenarios);
+      await follow(id, voidId);
+      return voidId;
+    };
+    const list = () =>
+      listSunatAttention(db, env, tenantId, systemBranches(), { page: 1, pageSize: 50 }, options.now());
+    const seen = async () => (await list()).voids.map(({ documentId, status }) => [documentId, status]);
+    const close = (as_: "done" | "late") =>
+      as((w) => closeVoid(w, id, { as: as_, reason: "Lo vi en el portal", checkedInSunat: true }, options.now()));
+    return { ...all, id, voidWith, list, seen, close };
+  }
+
+  it("one that SUNAT refused, for a week or until it is credited", async () => {
+    const { as, id, voidWith, list, seen, pass } = await watch();
+    await voidWith("refused");
+    const { total, voidTotal, voids } = await list();
+    expect([total, voidTotal]).toEqual([0, 1]);
+    expect(voids[0]).toMatchObject({
+      documentId: id,
+      status: "refused",
+      type: "factura",
+      customerName: "Cliente S.A.",
+    });
+    expect(voids[0]?.issues).toHaveLength(1);
+    expect(Date.parse(voids[0]?.lastDay ?? "") - Date.parse(voids[0]?.issueDate ?? "")).toBe(7 * 24 * 60 * MINUTE);
+    pass(8);
+    expect(await seen()).toEqual([]);
+    pass(-8);
+    await as((w) => issueCreditNote(w, id, NOTE));
+    expect(await seen()).toEqual([]);
+  });
+
+  it("one with wrong data, until its owner closes it", async () => {
+    const { id, voidWith, seen, close, pass } = await watch();
+    await voidWith("invalid");
+    expect(await seen()).toEqual([[id, "needs_fix"]]);
+    pass(30);
+    expect(await seen()).toEqual([[id, "needs_fix"]]);
+    await close("late");
+    expect(await seen()).toEqual([]);
+  });
+
+  it("one without an answer for a day, and only the last of each document", async () => {
+    const { id, voidWith, request, seen, pass } = await watch();
+    await voidWith("refused");
+    await request(id);
+    expect(await seen()).toEqual([]);
+    pass(1);
+    expect(await seen()).toEqual([[id, "pending"]]);
+  });
+
+  it("one without an answer for an hour when its days end", async () => {
+    const { id, request, seen, pass } = await watch();
+    await request(id);
+    pass(2 / 24);
+    expect(await seen()).toEqual([]);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`alter table sales_document disable trigger user`);
+      await tx.execute(sql`update sales_document set issue_date = issue_date - 6 where id = ${id}`);
+      await tx.execute(sql`alter table sales_document enable trigger user`);
+    });
+    expect(await seen()).toEqual([[id, "pending"]]);
+  });
+
+  it("its branch stays open until it is over", async () => {
+    const { as, tenantId, branchId, voidWith, close } = await watch();
+    const blockers = () =>
+      as(async ({ tx }) => {
+        const found = [];
+        for (const check of branchBlockers) found.push(await check(tx, tenantId, branchId));
+        return found.join("");
+      });
+    expect(await blockers()).toBe("");
+    await voidWith("invalid");
+    expect(await blockers()).toContain("anulaciones que SUNAT todavía no confirmó");
+    await close("late");
+    expect(await blockers()).toBe("");
+  });
+
+  it("nothing of one that SUNAT voided", async () => {
+    const { voidWith, seen, documentOf, id, pass } = await watch();
+    await voidWith("accepted");
+    pass(2);
+    expect((await documentOf(id)).status).toBe("voided");
+    expect(await seen()).toEqual([]);
   });
 });
