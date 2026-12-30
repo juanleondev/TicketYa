@@ -9,6 +9,7 @@ import { logoQuery } from "@/components/company-logo";
 import { placesQuery } from "@/components/inventory/places";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
+import { documentNumber } from "@/lib/document-status";
 import { fileName, isPrintable } from "@/lib/printed-document";
 import { type Paper, PrintedDocument } from "./printed-document";
 import { readsSending, useSending } from "./use-sending";
@@ -42,7 +43,12 @@ export function PrintDocument({ document }: { document: SalesDocument }) {
         <ReceiptTextIcon /> Imprimir en 80 mm
       </Button>
       {paper ? (
-        <PrintJob name={fileName(document)} paper={paper} onDone={() => setPaper(null)}>
+        <PrintJob
+          name={fileName(document)}
+          number={documentNumber(document)}
+          paper={paper}
+          onDone={() => setPaper(null)}
+        >
           <PrintedDocument
             document={document}
             hash={hash}
@@ -57,17 +63,22 @@ export function PrintDocument({ document }: { document: SalesDocument }) {
   );
 }
 
-const A4 = "@page { size: A4; margin: 12mm }";
+/** Loose sheets say which document they belong to. */
+const a4 = (number: string) =>
+  `@page { size: A4; margin: 12mm; @bottom-right { content: "${number} · Página " counter(page) " de " counter(pages); font: 8pt sans-serif } }`;
 const PX_PER_MM = 96 / 25.4;
 
 /** Puts it alone on the paper (`.print-job` in globals.css), opens the dialog, and goes away once it closes. */
 function PrintJob({
   name,
+  number,
   paper,
   onDone,
   children,
 }: {
+  /** Of the PDF. */
   name: string;
+  number: string;
   paper: Paper;
   onDone: () => void;
   children: ReactNode;
@@ -88,7 +99,7 @@ function PrintJob({
       if (cancelled) return;
       // A roll has no length of its own: one page as long as the ticket, or it is cut in several.
       const length = Math.ceil(element.getBoundingClientRect().height / PX_PER_MM) + 4;
-      page.textContent = paper === "a4" ? A4 : `@page { size: 80mm ${length}mm; margin: 0 }`;
+      page.textContent = paper === "a4" ? a4(number) : `@page { size: 80mm ${length}mm; margin: 0 }`;
       window.document.head.appendChild(page);
       title = window.document.title;
       window.document.title = name;
@@ -103,7 +114,7 @@ function PrintJob({
       page.remove();
       if (title !== null) window.document.title = title;
     };
-  }, [name, paper]);
+  }, [name, number, paper]);
   return createPortal(
     <div ref={area} aria-hidden className="print-job">
       {children}

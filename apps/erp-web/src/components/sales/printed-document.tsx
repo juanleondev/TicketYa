@@ -46,7 +46,7 @@ function Sheet(props: Props) {
             {["Código", "Descripción", "Cantidad", "Unidad", "P. unitario", "Importe"].map((name, index) => (
               <th
                 key={name}
-                className={`py-1.5 pr-3 font-semibold last:pr-0 ${index === 2 || index > 3 ? "text-right" : ""}`}
+                className={`whitespace-nowrap py-1.5 pr-3 font-semibold last:pr-0 ${index === 2 || index > 3 ? "text-right" : ""}`}
               >
                 {name}
               </th>
@@ -56,7 +56,7 @@ function Sheet(props: Props) {
         <tbody>
           {document.lines.map((line) => (
             <tr key={line.position} className="break-inside-avoid border-neutral-300 border-b align-top tabular-nums">
-              <td className="py-1.5 pr-3">{line.code ?? "—"}</td>
+              <td className="min-w-[20mm] break-words py-1.5 pr-3">{line.code ?? "—"}</td>
               <td className="w-full break-words py-1.5 pr-3">{line.description}</td>
               <td className="py-1.5 pr-3 text-right">{formatQuantity(line.quantity)}</td>
               <td className="whitespace-nowrap py-1.5 pr-3">{line.unitName}</td>
