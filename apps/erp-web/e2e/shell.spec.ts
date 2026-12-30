@@ -89,6 +89,11 @@ test("never shows the company of another session", async ({ page, tenant, contex
   await comeBack(page);
   await expect(page.getByRole("alert").filter({ hasText: "Falla." })).toBeVisible();
   await expect(page.getByText(COMPANY.legalName)).toHaveCount(0);
+  // Back in the first one, a moment later.
+  await page.unroute("**/api/v1/company");
+  await tenant.signIn("owner");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+  await expect(page.getByRole("banner")).toContainText(COMPANY.legalName);
 });
 
 test("keeps the current section in sight", async ({ page, tenant }) => {
@@ -123,6 +128,12 @@ test.describe("branches", () => {
     await other.goto("/sales");
     await expect(other.getByLabel("Sucursal")).toHaveValue("id-Norte");
     await other.getByLabel("Sucursal").selectOption("Centro");
+    // A link opened from here in a new tab starts here, although the other tab was used last.
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const opened = await context.newPage();
+    await serve(opened, ["Centro", "Norte"]);
+    await opened.goto("/purchases");
+    await expect(opened.getByLabel("Sucursal")).toHaveValue("id-Norte");
     await page.getByRole("link", { name: "Compras" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Compras" })).toBeVisible();
     await page.getByRole("link", { name: "TicketYa ERP, inicio" }).click();
@@ -158,6 +169,19 @@ test.describe("branches", () => {
     await comeBack(page);
     await expect(banner).toContainText("Centro ya no está disponible.");
     await expect(picker).toHaveCount(0);
+  });
+
+  test("another user of the same business does not inherit it", async ({ page, tenant }) => {
+    await serve(page, ["Centro", "Norte"]);
+    await page.goto("/sales");
+    const picker = page.getByLabel("Sucursal");
+    await picker.selectOption("Norte");
+    await tenant.signIn("warehouse");
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+    await expect(picker).toHaveValue("id-Centro");
+    await tenant.signIn("sales");
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+    await expect(picker).toHaveValue("id-Norte");
   });
 
   test("a failure is shown, never taken as having no branches", async ({ page }) => {

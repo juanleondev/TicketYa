@@ -17,8 +17,10 @@ of the API. A deployed ERP answers 401 until A6.
 
 1. `src/app/(erp)/<section>/page.tsx`. The folder gives it the menu and the header; the menu is in
    `src/components/shell/nav.ts`.
-2. Call the API with the typed client of `src/lib/api.ts`. Answers go through TanStack Query.
-3. `useWorkspace()` gives the session, the company and the branch the user works in, which only the
+2. Call the API with the typed client `useWorkspace().api`, through TanStack Query. It belongs to the
+   session the screen was opened with: after a sign-in as someone else in another tab, the API refuses
+   its requests, and the screens start again with an empty cache.
+3. `useWorkspace()` also gives the session, the company and the branch the user works in, which only the
    user changes. It is null without branches, or until they choose another when theirs is closed. Send
    `branch.id` with everything kept per branch, and put it in the query key, so that changing the
    branch reloads the screen.

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { shouldRetry } from "@/lib/api";
 
+/** A cache of its own for everything below. */
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(
     () =>

@@ -1,6 +1,7 @@
+import type { Session } from "@ticketya/erp-api/session";
 import { type ClientResponse, parseResponse } from "hono/client";
 import { z } from "zod";
-import { apiErrorStatus } from "./api";
+import { apiErrorStatus, sessionHeaders } from "./api";
 
 const branchSchema = z.object({ id: z.string(), name: z.string() });
 const branchesResponseSchema = z.object({ branches: z.array(branchSchema) });
@@ -11,9 +12,11 @@ export type Branch = z.infer<typeof branchSchema>;
  * Branches the user works in. The endpoint arrives with task B1: until then it answers 404, which
  * means there are none. Replace this with `api.branches.$get()` once it exists.
  */
-export async function fetchBranches(): Promise<Branch[]> {
+export async function fetchBranches(session: Session): Promise<Branch[]> {
   try {
-    const response = (await fetch("/api/v1/branches")) as unknown as ClientResponse<unknown>;
+    const response = (await fetch("/api/v1/branches", {
+      headers: sessionHeaders(session),
+    })) as unknown as ClientResponse<unknown>;
     return branchesResponseSchema.parse(await parseResponse(response)).branches;
   } catch (error) {
     if (apiErrorStatus(error) === 404) return [];
@@ -31,12 +34,12 @@ export function currentBranch(branches: readonly Branch[], chosen: Branch | null
   return { branch, closedBranch: branch ? null : chosen };
 }
 
-const storageKey = (tenantId: string) => `erp.branch.${tenantId}`;
+const storageKey = ({ tenantId, user }: Session) => `erp.branch.${tenantId}.${user.id}`;
 
 /** The branch of this tab or, in a new tab, the last one used on this computer. */
-export function readSavedBranch(tenantId: string): Branch | null {
+export function readSavedBranch(session: Session): Branch | null {
   try {
-    const key = storageKey(tenantId);
+    const key = storageKey(session);
     return branchSchema.parse(JSON.parse(sessionStorage.getItem(key) ?? localStorage.getItem(key) ?? ""));
   } catch {
     // Nothing saved, or a browser that blocks site data.
@@ -44,11 +47,12 @@ export function readSavedBranch(tenantId: string): Branch | null {
   }
 }
 
-export function saveBranch(tenantId: string, branch: Branch): void {
+export function saveBranch(session: Session, branch: Branch): void {
   try {
+    const key = storageKey(session);
     const value = JSON.stringify(branch);
-    sessionStorage.setItem(storageKey(tenantId), value);
-    localStorage.setItem(storageKey(tenantId), value);
+    sessionStorage.setItem(key, value);
+    localStorage.setItem(key, value);
   } catch {
     // Not remembered; the choice still works until the page is closed.
   }

@@ -1,12 +1,22 @@
 import type { AppType } from "@ticketya/erp-api";
+import { ACTING_AS_HEADER, actingAs, type Session } from "@ticketya/erp-api/session";
 import { DetailedError, hc, parseResponse } from "hono/client";
 
 /**
  * Typed client of the ERP API (Hono RPC). Same origin: `/api/*` is proxied to its Worker. Use
  * `parseResponse(api.x.$get())` to get the typed body or a thrown `DetailedError`, and
  * `apiErrorMessage` to show it.
+ *
+ * Screens use the client of `useWorkspace()`, tied to the session they were opened with.
  */
-export const api = hc<AppType>("/").api.v1;
+export function createApi(session?: Session) {
+  return hc<AppType>("/", { headers: session ? sessionHeaders(session) : {} }).api.v1;
+}
+
+export type Api = ReturnType<typeof createApi>;
+
+/** Makes the API refuse the request if the session has changed since. */
+export const sessionHeaders = (session: Session) => ({ [ACTING_AS_HEADER]: actingAs(session) });
 
 export { parseResponse };
 
