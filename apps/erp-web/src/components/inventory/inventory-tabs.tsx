@@ -1,3 +1,5 @@
+"use client";
+
 import { SectionTabs } from "@/components/shell/section-tabs";
 import { PRODUCTS_PATH } from "@/lib/products";
 import { ADJUSTMENTS_PATH } from "@/lib/stock-adjustments";

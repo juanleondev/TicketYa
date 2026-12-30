@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { toLimaDateString } from "@ticketya/shared";
 import { type APIRequestContext, errorOf, expect, newTenantId, test } from "./helpers";
 import { createStock, post } from "./stock";
 
@@ -52,6 +53,7 @@ test("someone of one branch sends, someone of the other receives, and the total 
     from: end(main, from),
     to: end(north, to),
     note: "Va con Luis",
+    guide: null,
     sentAt: expect.any(String),
     sentBy: "user-warehouse",
     receivedAt: null,
@@ -386,4 +388,118 @@ test("repeated and simultaneous requests move stock once", async ({ newClient })
   const numbers = await Promise.all(many.map(async (response) => (await response.json()).transfer.number));
   expect(numbers.sort((a, b) => a - b)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   expect([await stock.total(nail.id), await stock.total(pipe.id)]).toEqual(["100.0000", "10.5000"]);
+});
+
+test.describe("with a despatch guide", () => {
+  const carriage = (more: object = {}) => ({
+    transportDate: toLimaDateString(new Date()),
+    transport: { kind: "private_light" },
+    grossWeight: { value: "20" },
+    packages: 2,
+    ...more,
+  });
+  const PLACES = [
+    { address: "Av. Principal 100", ubigeo: "150101" },
+    { address: "Jr. Norte 45", ubigeo: "150110" },
+  ];
+  /** Both branches with their address, and what sends 5 nails. */
+  async function setUp(newClient: Parameters<typeof createStock>[0]) {
+    const stock = await createStock(newClient);
+    for (const [index, { id }] of [stock.main, stock.north].entries()) {
+      expect((await stock.owner.patch(`/api/v1/branches/${id}`, { data: PLACES[index] })).status()).toBe(200);
+    }
+    const lines = [{ productId: stock.nail.id, quantity: "5" }];
+    const issue = (client: APIRequestContext, id: string, more?: object) =>
+      post(client, `stock-transfers/${id}/guide`, carriage(more));
+    return { ...stock, stock, lines, issue };
+  }
+
+  test("sends and issues it at once, and the goods move only once", async ({ newClient, newBranchClient }) => {
+    const { stock, tenantId, owner, main, north, nail, from, lines, issue } = await setUp(newClient);
+    const sender = await newBranchClient(tenantId, [main.id], "warehouse");
+    const response = await send(stock, sender, lines, { guide: carriage() });
+    expect(response.status(), await response.text()).toBe(201);
+    const { transfer } = await response.json();
+    expect(transfer.guide).toEqual({ id: expect.any(String), series: "T001", number: 1, status: "pending" });
+    expect(await stock.balance(nail.id, from.id)).toBe("95.0000");
+
+    const { guide } = await (await sender.get(`/api/v1/despatch-guides/${transfer.guide.id}`)).json();
+    expect(guide).toMatchObject({
+      branchId: main.id,
+      reason: { kind: "branch_transfer", description: null },
+      recipient: { id: null, docType: "ruc", docNumber: guide.issuer.ruc, name: guide.issuer.name },
+      transfer: { id: transfer.id, number: transfer.number },
+      salesDocument: null,
+      origin: PLACES[0],
+      destination: { ...PLACES[1], establishmentCode: "0001" },
+      movesStock: false,
+      lines: [{ productId: nail.id, quantity: "5.0000" }],
+    });
+    const { total } = await (await owner.get(`/api/v1/despatch-guides?transferId=${transfer.id}`)).json();
+    expect(total).toBe(1);
+    expect(await errorOf(await issue(owner, transfer.id))).toEqual([409, "Este traslado ya tiene la guía T001-1."]);
+
+    // Whoever receives sees which guide the goods come with.
+    const receiver = await newBranchClient(tenantId, [north.id], "warehouse");
+    const read = await (await receiver.get(`${PATH}/${transfer.id}`)).json();
+    expect(read.transfer.guide).toEqual(transfer.guide);
+  });
+
+  test("one that was sent without it gets it later, only once", async ({ newClient, newBranchClient }) => {
+    const { stock, tenantId, owner, north, lines, issue } = await setUp(newClient);
+    const transfer = await sent(stock, owner, lines);
+    const receiver = await newBranchClient(tenantId, [north.id], "warehouse");
+    expect((await issue(receiver, transfer.id)).status()).toBe(403);
+    expect((await issue(await newClient(tenantId, "sales"), transfer.id)).status()).toBe(403);
+    expect((await issue((await setUp(newClient)).owner, transfer.id)).status()).toBe(404);
+    const both = await Promise.all([issue(owner, transfer.id), issue(owner, transfer.id)]);
+    expect(both.map((response) => response.status()).sort()).toEqual([201, 409]);
+    expect((await receive(receiver, transfer.id, [[transfer.lines[0], "5"]])).status()).toBe(200);
+    expect((await issue(owner, transfer.id)).status()).toBe(409);
+  });
+
+  test("cancelling the transfer cancels the guide that nobody sent", async ({ newClient }) => {
+    const { stock, owner, nail, from, lines } = await setUp(newClient);
+    const { transfer } = await (await send(stock, owner, lines, { guide: carriage() })).json();
+    expect((await cancel(owner, transfer.id)).status()).toBe(200);
+    const { guide } = await (await owner.get(`/api/v1/despatch-guides/${transfer.guide.id}`)).json();
+    expect(guide.status).toBe("cancelled");
+    expect(await stock.balance(nail.id, from.id)).toBe("100.0000");
+    const { entries } = await (await owner.get(`/api/v1/audit-log?entityId=${guide.id}`)).json();
+    expect(entries.map(({ action }: { action: string }) => action)).toEqual([
+      "despatch_guide.cancelled",
+      "despatch_guide.created",
+    ]);
+  });
+
+  test("nothing is sent when its guide cannot be issued", async ({ newClient }) => {
+    const { stock, owner, main, north, nail, from, lines } = await setUp(newClient);
+    const refused: [object, number, string][] = [
+      [{ transportDate: "2026-01-01" }, 409, "La fecha del traslado no puede ser anterior a hoy."],
+      [{ packages: 0 }, 400, 'Dato inválido en "guide.packages".'],
+      [{ grossWeight: undefined }, 400, 'Dato inválido en "guide.grossWeight".'],
+      [
+        { transport: { kind: "public", carrier: { ruc: "20999999002", name: "Transportes" } } },
+        409,
+        "El RUC del transportista no existe. Revísalo.",
+      ],
+    ];
+    for (const [more, status, error] of refused) {
+      expect(await errorOf(await send(stock, owner, lines, { guide: carriage(more) }))).toEqual([status, error]);
+    }
+    const other = await owner.post("/api/v1/warehouses", { data: { branchId: main.id, name: "Patio" } });
+    const { warehouse } = await other.json();
+    const near = { ...stock, to: warehouse };
+    expect(await errorOf(await send(near, owner, lines, { guide: carriage() }))).toEqual([
+      409,
+      "Entre almacenes de la misma sucursal no hace falta una guía.",
+    ]);
+    await owner.patch(`/api/v1/branches/${north.id}`, { data: { ubigeo: null } });
+    expect(await errorOf(await send(stock, owner, lines, { guide: carriage() }))).toEqual([
+      409,
+      `Falta la dirección o el ubigeo de la sucursal "${north.name}". Complétalos primero.`,
+    ]);
+    expect(await (await owner.get(PATH)).json()).toMatchObject({ total: 0 });
+    expect(await stock.balance(nail.id, from.id)).toBe("100.0000");
+  });
 });

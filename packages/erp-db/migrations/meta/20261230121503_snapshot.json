@@ -1,6 +1,6 @@
 {
-  "id": "dac03bdd-f212-4d7e-939b-1c53ae2d71ec",
-  "prevId": "fea3a164-ef9b-44d2-aad4-549a7cfcd774",
+  "id": "a2026f00-bee7-4c5f-aeff-b67bca7c1c6f",
+  "prevId": "6891be9c-ca8b-4790-a125-830245fe3e36",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1050,7 +1050,7 @@
           "name": "recipient_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "recipient_doc_type": {
           "name": "recipient_doc_type",
@@ -1072,6 +1072,12 @@
         },
         "sales_document_id": {
           "name": "sales_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "transfer_id": {
+          "name": "transfer_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -1129,6 +1135,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "destination_establishment_code": {
+          "name": "destination_establishment_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "note": {
           "name": "note",
@@ -1275,6 +1287,27 @@
           "method": "btree",
           "with": {}
         },
+        "despatch_guide_transfer_idx": {
+          "name": "despatch_guide_transfer_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "transfer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "despatch_guide_send_idx": {
           "name": "despatch_guide_send_idx",
           "columns": [
@@ -1393,6 +1426,21 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "despatch_guide_transfer_fk": {
+          "name": "despatch_guide_transfer_fk",
+          "tableFrom": "despatch_guide",
+          "tableTo": "stock_transfer",
+          "columnsFrom": [
+            "tenant_id",
+            "transfer_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1414,7 +1462,11 @@
         },
         "despatch_guide_reason_check": {
           "name": "despatch_guide_reason_check",
-          "value": "\"despatch_guide\".\"reason\" in ('sale', 'other') and (\"despatch_guide\".\"reason\" = 'other') = (\"despatch_guide\".\"reason_text\" is not null)\n        and (\"despatch_guide\".\"reason\" = 'sale' or \"despatch_guide\".\"sales_document_id\" is null)"
+          "value": "\"despatch_guide\".\"reason\" in ('sale', 'branch_transfer', 'other') and (\"despatch_guide\".\"reason\" = 'other') = (\"despatch_guide\".\"reason_text\" is not null)\n        and (\"despatch_guide\".\"reason\" = 'sale' or \"despatch_guide\".\"sales_document_id\" is null)"
+        },
+        "despatch_guide_transfer_check": {
+          "name": "despatch_guide_transfer_check",
+          "value": "(\"despatch_guide\".\"reason\" = 'branch_transfer') = (\"despatch_guide\".\"transfer_id\" is not null)\n        and (\"despatch_guide\".\"reason\" = 'branch_transfer') = (\"despatch_guide\".\"recipient_id\" is null)\n        and (\"despatch_guide\".\"reason\" = 'branch_transfer') = (\"despatch_guide\".\"destination_establishment_code\" is not null)\n        and not (\"despatch_guide\".\"reason\" = 'branch_transfer' and \"despatch_guide\".\"moves_stock\")"
         },
         "despatch_guide_transport_check": {
           "name": "despatch_guide_transport_check",
@@ -5031,12 +5083,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "warehouse_id": {
-          "name": "warehouse_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "status": {
           "name": "status",
           "type": "text",
@@ -5326,21 +5372,6 @@
           "columnsFrom": [
             "tenant_id",
             "branch_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "register_sale_warehouse_fk": {
-          "name": "register_sale_warehouse_fk",
-          "tableFrom": "register_sale",
-          "tableTo": "warehouse",
-          "columnsFrom": [
-            "tenant_id",
-            "warehouse_id"
           ],
           "columnsTo": [
             "tenant_id",
@@ -5647,185 +5678,6 @@
         "register_sale_item_amount_check": {
           "name": "register_sale_item_amount_check",
           "value": "\"register_sale_item\".\"position\" > 0 and \"register_sale_item\".\"quantity\" > 0 and least(\"register_sale_item\".\"unit_price\", \"register_sale_item\".\"discount\", \"register_sale_item\".\"total\") >= 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.register_sale_link": {
-      "name": "register_sale_link",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "message_id": {
-          "name": "message_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "sale_note_id": {
-          "name": "sale_note_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "item_id": {
-          "name": "item_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "product_id": {
-          "name": "product_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "linked_at": {
-          "name": "linked_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "register_sale_link_message_idx": {
-          "name": "register_sale_link_message_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "message_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "register_sale_link_item_idx": {
-          "name": "register_sale_link_item_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "sale_note_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "item_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "linked_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "message_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "register_sale_link_tenant_id_company_tenant_id_fk": {
-          "name": "register_sale_link_tenant_id_company_tenant_id_fk",
-          "tableFrom": "register_sale_link",
-          "tableTo": "company",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "register_sale_link_product_fk": {
-          "name": "register_sale_link_product_fk",
-          "tableFrom": "register_sale_link",
-          "tableTo": "product",
-          "columnsFrom": [
-            "tenant_id",
-            "product_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "register_sale_link_tenant_id_key": {
-          "name": "register_sale_link_tenant_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "register_sale_link_source_check": {
-          "name": "register_sale_link_source_check",
-          "value": "\"register_sale_link\".\"source\" = 'erp' or (\"register_sale_link\".\"source\" in ('none', 'other') and \"register_sale_link\".\"product_id\" is null)"
         }
       },
       "isRLSEnabled": false
