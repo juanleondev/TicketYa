@@ -106,6 +106,10 @@ test.describe("quantities", () => {
       ["Tubo", 0],
     ]);
     expect(await quantities({ q: "cla-1" })).toEqual([["Clavo", 12.5]]);
+    // Of a reader: the whole code or nothing. The internal one too.
+    expect(await quantities({ code: "cla-1" })).toEqual([["Clavo", 12.5]]);
+    expect(await quantities({ code: "cla" })).toEqual([]);
+    expect(await quantities({ code: tape.code })).toEqual([["Cinta", 0]]);
     const second = await get(owner, "", { page: 2, pageSize: 2 });
     expect([second.total, second.stock.map((row: { product: { name: string } }) => row.product.name)]).toEqual([
       3,

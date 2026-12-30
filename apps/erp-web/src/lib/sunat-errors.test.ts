@@ -27,6 +27,11 @@ it("says nothing of a customer when there is none, nor of a RUC in a boleta", ()
   expect(explain(["2108"], { type: "boleta", customerId: null })?.problem).toContain("plazo");
   expect(explain(["2017"], { type: "boleta" })?.problem).not.toContain("factura");
 });
+it("does not ask to register again the customer of a credit note", () => {
+  expect(explain(["2017"], { type: "factura_credit_note" })).toBeNull();
+  expect(explain(["2022"], { type: "boleta_credit_note" })).toBeNull();
+  expect(explain(["2108"], { type: "factura_credit_note" })?.problem).toContain("plazo");
+});
 it("does not explain with the answer about the document of someone else", () => {
   expect(explain(["2017"], { status: "conflict" })).toBeNull();
   expect(explain(["2017"], { status: "pending" })).toBeNull();

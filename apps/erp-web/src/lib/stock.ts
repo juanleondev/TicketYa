@@ -7,6 +7,21 @@ const quantities = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 4 });
 /** A quantity of the API, `"1200.5000"`, as people read it: `1,200.5`. */
 export const formatQuantity = (quantity: string) => quantities.format(quantity as Intl.StringNumericLiteral);
 
+/** 4 decimals at most, as whole ten-thousandths: a float would lose digits. */
+function toUnits(quantity: string): bigint {
+  const [whole = "", decimals = ""] = quantity.replace("-", "").split(".");
+  const units = BigInt(whole + decimals.padEnd(4, "0"));
+  return quantity.startsWith("-") ? -units : units;
+}
+
+/** `a - b`, exact: `"-0.5"`. */
+export function subtract(a: string, b: string): string {
+  const units = toUnits(a) - toUnits(b);
+  const digits = String(units < 0n ? -units : units).padStart(5, "0");
+  const decimals = digits.slice(-4).replace(/0+$/, "");
+  return `${units < 0n ? "-" : ""}${digits.slice(0, -4)}${decimals && `.${decimals}`}`;
+}
+
 export const isNegative = (quantity: string) => Number(quantity) < 0;
 
 export interface Place {

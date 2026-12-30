@@ -74,6 +74,9 @@ export function explainRefusal({ type, status, customerId, issues }: Refused): E
   if (status !== "rejected" && status !== "needs_fix") return null;
   const known = issues.find(({ code }) => Object.hasOwn(EXPLANATIONS, code));
   const explanation = known && EXPLANATIONS[known.code];
-  if (!explanation || (explanation.where && !customerId)) return null;
+  if (!explanation) return null;
+  // A credit note takes the customer from the document it corrects, so there is nobody to register again.
+  const isNote = type === "factura_credit_note" || type === "boleta_credit_note";
+  if (explanation.where && (isNote || !customerId)) return null;
   return known.code === "2017" && type !== "factura" ? docType : explanation;
 }

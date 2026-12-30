@@ -47,8 +47,12 @@ export const UNRESOLVED_STATUSES = [
   "conflict",
 ] as const satisfies readonly SalesDocumentStatus[];
 
+/** A credit note is numbered apart from what it credits: each has its own series. */
+export const CREDIT_NOTE_TYPES = ["factura_credit_note", "boleta_credit_note"] as const;
+export const SALES_DOCUMENT_TYPES = ["factura", "boleta", ...CREDIT_NOTE_TYPES] as const;
+
 /**
- * A factura or a boleta, with copies of everything it prints. It is never edited or deleted, only
+ * A factura, a boleta or a credit note of one of them, with copies of everything it prints. It is never edited or deleted, only
  * voided or credited: a trigger refuses to change any of these columns except `status`. Columns
  * added later are not frozen unless their migration says so.
  */
@@ -58,7 +62,7 @@ export const salesDocument = pgTable(
     id: id(),
     tenantId: tenantId(),
     branchId: uuid("branch_id").notNull(),
-    type: text("type", { enum: ["factura", "boleta"] }).notNull(),
+    type: text("type", { enum: SALES_DOCUMENT_TYPES }).notNull(),
     seriesId: uuid("series_id").notNull(),
     series: text("series").notNull(),
     number: integer("number").notNull(),
@@ -75,6 +79,11 @@ export const salesDocument = pgTable(
     issuerAddress: text("issuer_address"),
     issuerUbigeo: text("issuer_ubigeo"),
     establishmentCode: text("establishment_code").notNull(),
+
+    /** What a credit note credits, and why: SUNAT's catalog 09 and an explanation. Null in a sale. */
+    affectedId: uuid("affected_id"),
+    reasonCode: text("reason_code"),
+    reason: text("reason"),
 
     /** Null in a boleta to someone who did not identify themselves. */
     customerId: uuid("customer_id"),
@@ -100,7 +109,7 @@ export const salesDocument = pgTable(
     paymentCondition: text("payment_condition", { enum: ["cash", "credit"] })
       .notNull()
       .default("cash"),
-    /** False when the goods left with something else, such as a despatch guide. */
+    /** False when the goods left with something else, such as a despatch guide. In a credit note, whether they come back. */
     movesStock: boolean("moves_stock").notNull(),
     status: text("status", { enum: SALES_DOCUMENT_STATUSES }).notNull().default("pending"),
     /** When the sending looks at it next, or until when a worker holds it. Null once there is nothing left to do. */
@@ -114,6 +123,7 @@ export const salesDocument = pgTable(
     uniqueIndex("sales_document_number_idx").on(t.tenantId, t.series, t.number),
     index("sales_document_issued_idx").on(t.tenantId, t.issuedAt, t.id),
     index("sales_document_customer_idx").on(t.tenantId, t.customerId),
+    index("sales_document_affected_idx").on(t.tenantId, t.affectedId).where(sql`${t.affectedId} is not null`),
     index("sales_document_send_idx").on(t.sendNextAt).where(sql`${t.sendNextAt} is not null`),
     // Rejected ones too: somebody has to know about them.
     index("sales_document_unresolved_idx")
@@ -139,15 +149,26 @@ export const salesDocument = pgTable(
       columns: [t.tenantId, t.customerId],
       foreignColumns: [party.tenantId, party.id],
     }).onDelete("restrict"),
+    foreignKey({
+      name: "sales_document_affected_fk",
+      columns: [t.tenantId, t.affectedId],
+      foreignColumns: [t.tenantId, t.id],
+    }).onDelete("restrict"),
     check(
       "sales_document_type_check",
-      sql`left(${t.series}, 1) = case ${t.type} when 'factura' then 'F' when 'boleta' then 'B' else '' end`,
+      sql`left(${t.series}, 1) = case when ${t.type} in ('factura', 'factura_credit_note') then 'F'
+        when ${t.type} in ('boleta', 'boleta_credit_note') then 'B' else '' end`,
+    ),
+    check(
+      "sales_document_affected_check",
+      sql`num_nulls(${t.affectedId}, ${t.reasonCode}, ${t.reason}) =
+        case when ${t.type} in ('factura_credit_note', 'boleta_credit_note') then 0 else 3 end`,
     ),
     check("sales_document_number_check", sql`${t.number} between 1 and 99999999`),
     check(
       "sales_document_customer_check",
       sql`num_nulls(${t.customerId}, ${t.customerDocType}, ${t.customerDocNumber}, ${t.customerName}) in (0, 4)
-        and (${t.type} = 'boleta' or (${t.customerDocType} is not distinct from 'ruc' and ${t.customerDocNumber} ~ '^[0-9]{11}$'))`,
+        and (${t.type} in ('boleta', 'boleta_credit_note') or (${t.customerDocType} is not distinct from 'ruc' and ${t.customerDocNumber} ~ '^[0-9]{11}$'))`,
     ),
     check(
       "sales_document_currency_check",
@@ -181,6 +202,8 @@ export const salesDocumentLine = pgTable(
     documentId: uuid("document_id").notNull(),
     /** 1, 2, 3… as printed. It is also the `source_line` of its stock movement. */
     position: integer("position").notNull(),
+    /** In a credit note, the line it credits. */
+    affectedLineId: uuid("affected_line_id"),
     /** Null for free text, which moves no stock and somebody should review. */
     productId: uuid("product_id"),
     code: text("code"),
@@ -208,6 +231,11 @@ export const salesDocumentLine = pgTable(
       name: "sales_document_line_document_fk",
       columns: [t.tenantId, t.documentId],
       foreignColumns: [salesDocument.tenantId, salesDocument.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "sales_document_line_affected_fk",
+      columns: [t.tenantId, t.affectedLineId],
+      foreignColumns: [t.tenantId, t.id],
     }).onDelete("restrict"),
     foreignKey({
       name: "sales_document_line_product_fk",
