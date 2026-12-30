@@ -28,8 +28,8 @@ async function setUp() {
   const { tenantId, drill, sale, receive, saved } = base;
   const sunat = new FakeProvider();
   const print = async (message: SaleMessage, business = tenantId, preview = false) => {
-    const request = { tenantId: business, saleNoteId: message.data.saleNoteId, userId: SELLER, preview };
-    const answer = await printRegisterDocument(db, request);
+    const request = { tenantId: business, saleNoteId: message.data.saleNoteId, userId: SELLER };
+    const answer = await printRegisterDocument(db, request, { preview });
     expect(printDocumentAnswerSchema.parse(answer)).toEqual(answer);
     return answer;
   };
@@ -231,6 +231,8 @@ it("the entrypoint asks for the shared secret and a whole request", async () => 
   const request = { tenantId, saleNoteId: message.data.saleNoteId, userId: SELLER };
   await expect(erp.printDocument("wrong", request)).rejects.toThrow("Wrong ERP_SERVICE_SECRET");
   await expect(erp.printDocument("secret", { ...request, saleNoteId: "x" })).rejects.toThrow();
+  await expect(erp.previewDocument("wrong", request)).rejects.toThrow("Wrong ERP_SERVICE_SECRET");
+  expect(await erp.previewDocument("secret", request)).toMatchObject({ status: "ready" });
   expect(await erp.printDocument("secret", request)).toMatchObject({ status: "ready" });
   await Promise.all(waiting);
 });

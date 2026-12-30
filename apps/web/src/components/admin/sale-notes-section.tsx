@@ -78,6 +78,7 @@ const canBeGiven = ({ document, status }: SaleNoteSummary) =>
 function DocumentPanel({ note }: { note: SaleNoteSummary }) {
   const { document } = note;
   const [viewing, setViewing] = useState(false);
+  const hasErp = useErpDeliverySummary().data?.enabled === true;
   if (!document) return null;
   const notice = documentNotice({ ...document, void: isVoidPending(note) ? "pending" : document.void });
   return (
@@ -87,7 +88,7 @@ function DocumentPanel({ note }: { note: SaleNoteSummary }) {
           {DOCUMENT_NAMES[document.type]} <span className="font-mono">{documentNumber(document)}</span>
         </h3>
         <DocumentStateBadge state={document.state} />
-        {canBeGiven(note) ? (
+        {hasErp && canBeGiven(note) ? (
           <Button variant="outline" size="sm" className="ml-auto" onClick={() => setViewing(true)}>
             Ver o imprimir
           </Button>

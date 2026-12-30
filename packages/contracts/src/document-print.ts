@@ -7,8 +7,6 @@ export const printDocumentRequestSchema = z.object({
   saleNoteId: z.uuid(),
   /** Who gives it to the customer. TicketYa checks that they belong to the business. */
   userId: idSchema,
-  /** Only to look at it: the ERP does not count it as given. */
-  preview: z.boolean().optional(),
 });
 export type PrintDocumentRequest = z.infer<typeof printDocumentRequestSchema>;
 
@@ -62,7 +60,8 @@ export const printableDocumentSchema = z.object({
 export type PrintableDocument = z.infer<typeof printableDocumentSchema>;
 
 /**
- * - `ready`: unless it was a preview, from now on the ERP counts it as given to the customer, so its document can no longer be voided.
+ * - `ready`: from now on the ERP counts it as given to the customer, so its document can no longer be voided. Not when it
+ *   was only a preview.
  * - `pending`: it has no number or no signature yet. Ask again.
  * - `refused`: it must not be given. Asking again changes nothing until someone looks at it.
  */

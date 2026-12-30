@@ -23,7 +23,8 @@ const refused = (reason: string): PrintDocumentAnswer => ({ status: "refused", r
  */
 export const printRegisterDocument = (
   db: Database,
-  { tenantId, saleNoteId, userId, preview = false }: PrintDocumentRequest,
+  { tenantId, saleNoteId, userId }: PrintDocumentRequest,
+  { preview = false } = {},
 ): Promise<PrintDocumentAnswer> =>
   asSystem(db, tenantId, async (hold) => {
     const [sale] = await hold.tx

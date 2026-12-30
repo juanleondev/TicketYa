@@ -21,7 +21,7 @@ import { buildDocumentTicket, type DocumentTicketData } from "@/lib/pos/document
 import { DOCUMENT_NAMES, documentNumber } from "@/lib/sale-document";
 import { ErrorState, LoadingRows, Spinner } from "./common";
 import { useSettings, useStores } from "./queries";
-import "@/app/pos/print.css";
+import "@/components/pos/print-area.css";
 
 const RETRY_MS = 3000;
 const MAX_RETRIES = 10;
@@ -37,20 +37,21 @@ function whyNot(answer: Exclude<Answer, { status: "ready" }>): string {
   return "El ERP no respondió. Inténtalo en un momento.";
 }
 
+const canRetry = (answer?: Answer) => answer?.status === "pending" || answer?.status === "unavailable";
+
 /** The boleta or factura as it goes on paper. Looking at it is not giving it: only printing is. */
 export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; onClose: () => void }) {
   const queryClient = useQueryClient();
   const settings = useSettings();
   const stores = useStores();
   const [printing, setPrinting] = useState<DocumentTicketData | null>(null);
+  /** Already given in the ERP, and waiting for one more touch. */
+  const [blocked, setBlocked] = useState(false);
   const paper = useQuery({
     queryKey: ["admin", "sale-note-paper", note.id],
     queryFn: () => askPaper(note.id, true),
     gcTime: 0,
-    refetchInterval: ({ state }) => {
-      const waits = state.data?.status === "pending" || state.data?.status === "unavailable";
-      return waits && state.dataUpdateCount < MAX_RETRIES ? RETRY_MS : false;
-    },
+    refetchInterval: ({ state }) => (canRetry(state.data) && state.dataUpdateCount < MAX_RETRIES ? RETRY_MS : false),
   });
 
   const toTicket = (document: Extract<Answer, { status: "ready" }>["document"]) => {
@@ -72,6 +73,9 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
 
   const print = useMutation({
     mutationFn: () => askPaper(note.id, false),
+    // Offline it fails now, instead of giving the document later, when nobody waits for the paper.
+    networkMode: "always",
+    onMutate: () => setBlocked(false),
     onSuccess: (answer) => {
       if (answer.status === "ready") setPrinting(toTicket(answer.document));
       else {
@@ -82,14 +86,21 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
     onError: (error) => toast.error(apiErrorMessage(error, "No se pudo imprimir.")),
   });
 
-  const error = paper.error ?? settings.error ?? stores.error;
-  const isLoading = !error && (paper.isPending || settings.isPending || stores.isPending);
-  const ticket = !error && !isLoading && paper.data?.status === "ready" ? toTicket(paper.data.document) : null;
+  // What is already on the screen stays when asking again fails. Without the stores, only a phone is missing.
+  const failed = [paper, settings].find((query) => query.isError && !query.data);
+  const isLoading = !failed && (paper.isPending || settings.isPending || stores.isPending);
+  const ticket = !failed && !isLoading && paper.data?.status === "ready" ? toTicket(paper.data.document) : null;
   const name = note.document ? DOCUMENT_NAMES[note.document.type] : "Comprobante";
 
+  // The ERP may be saving that it was given: without the dialog, the paper would never come out.
+  const close = () => {
+    if (!print.isPending) onClose();
+  };
+
   return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+    <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
+      {/* Printed with the menu of the browser, the ERP would not know that it was given. */}
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md print:hidden">
         <DialogHeader>
           <DialogTitle>
             {name} {note.document ? documentNumber(note.document) : null}
@@ -100,18 +111,16 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
         </DialogHeader>
 
         {isLoading ? <LoadingRows rows={4} /> : null}
-        {error ? (
-          <ErrorState
-            error={error}
-            onRetry={() => {
-              for (const query of [paper, settings, stores]) if (query.isError) void query.refetch();
-            }}
-          />
-        ) : null}
-        {!error && !isLoading && paper.data && paper.data.status !== "ready" ? (
-          <p role="status" className="rounded-lg bg-muted p-3 text-sm">
-            {whyNot(paper.data)}
-          </p>
+        {failed ? <ErrorState error={failed.error} onRetry={() => void failed.refetch()} /> : null}
+        {!failed && !isLoading && paper.data && paper.data.status !== "ready" ? (
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-muted p-3 text-sm">
+            <p role="status">{whyNot(paper.data)}</p>
+            {canRetry(paper.data) ? (
+              <Button variant="outline" size="sm" onClick={() => void paper.refetch()} disabled={paper.isFetching}>
+                Reintentar
+              </Button>
+            ) : null}
+          </div>
         ) : null}
         {ticket ? (
           <div className="flex justify-center rounded-lg bg-muted p-3">
@@ -120,29 +129,44 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
         ) : null}
 
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={close} disabled={print.isPending}>
             Cerrar
           </Button>
-          <Button onClick={() => print.mutate()} disabled={!ticket || print.isPending}>
-            {print.isPending ? <Spinner /> : <Printer aria-hidden />}
-            Imprimir
-          </Button>
+          {blocked ? (
+            <Button
+              onClick={() => {
+                setBlocked(false);
+                window.print();
+              }}
+            >
+              <Printer aria-hidden />
+              Imprimir ahora
+            </Button>
+          ) : (
+            <Button onClick={() => print.mutate()} disabled={!ticket || print.isPending}>
+              {print.isPending ? <Spinner /> : <Printer aria-hidden />}
+              Imprimir
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
-      {printing ? <PrintedPaper data={printing} /> : null}
+      {printing ? <PrintedPaper data={printing} onBlocked={() => setBlocked(true)} /> : null}
     </Dialog>
   );
 }
 
 /** Prints it once for each `data`. It stays: some browsers draw the paper after `print()` returned. */
-function PrintedPaper({ data }: { data: DocumentTicketData }) {
+function PrintedPaper({ data, onBlocked }: { data: DocumentTicketData; onBlocked: () => void }) {
   const areaRef = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another copy is another `data`.
   useEffect(() => {
     let cancelled = false;
     const images = [...(areaRef.current?.querySelectorAll("img") ?? [])];
     Promise.all(images.map((image) => image.decode().catch(() => undefined))).then(() => {
-      if (!cancelled) window.print();
+      if (cancelled) return;
+      // Browsers only let a page print just after a touch, and Safari is the strictest.
+      if (navigator.userActivation?.isActive === false) onBlocked();
+      else window.print();
     });
     return () => {
       cancelled = true;
@@ -150,6 +174,8 @@ function PrintedPaper({ data }: { data: DocumentTicketData }) {
   }, [data]);
   return createPortal(
     <div className="pos-print-area" ref={areaRef}>
+      {/* Here and not in the stylesheet, so the rest of the panel prints with its margins. */}
+      <style>{"@page { margin: 0; }"}</style>
       <DocumentTicket data={data} />
     </div>,
     document.body,

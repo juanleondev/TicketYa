@@ -20,6 +20,7 @@ const document = {
 };
 
 let asked: PrintDocumentRequest[];
+let previewed: PrintDocumentRequest[];
 let answer: () => unknown;
 const erp = {
   async printDocument(secret: string, request: PrintDocumentRequest) {
@@ -27,9 +28,15 @@ const erp = {
     asked.push(request);
     return answer();
   },
+  async previewDocument(secret: string, request: PrintDocumentRequest) {
+    if (secret !== "erp-service-secret") throw new Error("Wrong ERP_SERVICE_SECRET");
+    previewed.push(request);
+    return answer();
+  },
 };
 beforeEach(() => {
   asked = [];
+  previewed = [];
   // A cost sent by mistake must not go further.
   answer = () => ({ status: "ready", document: { ...document, cost: 3 } });
   Object.assign(env, { ERP_CATALOG: erp });
@@ -178,7 +185,7 @@ describe("the document of a sale in the panel", () => {
     });
     expect(await client.json(path(id), { method: "POST", json: {} })).toMatchObject({ status: "ready" });
     const request = { tenantId, saleNoteId: id, userId };
-    expect(asked).toEqual([{ ...request, preview: true }, request]);
+    expect({ asked, previewed }).toEqual({ asked: [request], previewed: [request] });
   });
 
   it("is only of its own business, and refused when the sale is void", async () => {
@@ -196,6 +203,6 @@ describe("the document of a sale in the panel", () => {
       body: "{}",
     });
     expect(anonymous.status).toBe(401);
-    expect(asked).toEqual([]);
+    expect([...asked, ...previewed]).toEqual([]);
   });
 });

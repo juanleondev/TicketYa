@@ -37,7 +37,7 @@ interface PrintRequest {
 export async function printSaleDocument(
   env: Pick<Bindings, "INGEST_QUEUE" | "ERP_CATALOG" | "ERP_SERVICE_SECRET">,
   db: Database,
-  { tenantId, registerId, saleNoteId, userId, preview }: PrintRequest,
+  { tenantId, registerId, saleNoteId, userId, preview = false }: PrintRequest,
 ): Promise<SaleDocumentPrintResponse> {
   const [note] = await db
     .select({ status: saleNote.status, requestedDocument: saleNote.requestedDocument })
@@ -78,11 +78,7 @@ export async function printSaleDocument(
     );
   if (event?.hold) return { status: "refused", reason: HELD[event.hold] };
   try {
-    return await printErpDocument(
-      { env },
-      { tenantId, saleNoteId, userId, ...(preview && { preview }) },
-      PRINT_TIMEOUT_MS,
-    );
+    return await printErpDocument({ env }, { tenantId, saleNoteId, userId }, { preview, timeoutMs: PRINT_TIMEOUT_MS });
   } catch (error) {
     console.error("The ERP did not give a document to print", { tenantId, saleNoteId, error });
     return { status: "unavailable" };

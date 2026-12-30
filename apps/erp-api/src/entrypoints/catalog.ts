@@ -42,6 +42,12 @@ export class ErpCatalog extends WorkerEntrypoint<Bindings> implements ErpCatalog
     return this.#open((db) => printRegisterDocument(db, request));
   }
 
+  async previewDocument(secret: string, input: PrintDocumentRequest): Promise<PrintDocumentAnswer> {
+    await checkServiceSecret(this.env.ERP_SERVICE_SECRET, secret);
+    const request = printDocumentRequestSchema.parse(input);
+    return this.#open((db) => printRegisterDocument(db, request, { preview: true }));
+  }
+
   async #open<T>(run: (db: Database) => Promise<T>): Promise<T> {
     const { db, close } = openDb(this.env);
     try {

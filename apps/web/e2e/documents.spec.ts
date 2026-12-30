@@ -220,6 +220,7 @@ test("the panel shows the number and the state that the ERP gave each document",
     await route.fulfill({ json: answer });
   });
   await page.getByLabel("Boleta o factura").selectOption("Aceptadas");
+  await expect(row(2)).toHaveCount(0);
   await row(1).getByRole("button", { name: "Ver detalle" }).click();
   await detail.getByRole("button", { name: "Ver o imprimir" }).click();
   const paper = page.getByRole("dialog", { name: "Boleta B001-00000007" });
@@ -237,12 +238,23 @@ test("the panel shows the number and the state that the ERP gave each document",
   await expect(page.locator(".pos-print-area")).toContainText("B001-7");
   await expect(paper).toBeHidden();
   await page.emulateMedia({ media: "screen" });
+  // A browser that no longer prints by itself after a slow answer: one more touch, without giving it again.
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: false }, configurable: true }),
+  );
+  await paper.getByRole("button", { name: "Imprimir" }).click();
+  await expect(paper.getByRole("button", { name: "Imprimir ahora" })).toBeVisible();
+  expect(await printCalls(page)).toBe(1);
+  const before = asked.length;
+  await paper.getByRole("button", { name: "Imprimir ahora" }).click();
+  await expect.poll(() => printCalls(page)).toBe(2);
+  expect(asked).toHaveLength(before);
   // Voided meanwhile in the ERP.
   answer = { status: "refused", reason: "Este comprobante tiene una anulación en curso, así que no se entrega." };
   await paper.getByRole("button", { name: "Imprimir" }).click();
   await expect(paper.getByRole("status")).toContainText("anulación en curso");
   await expect(paper.getByRole("button", { name: "Imprimir" })).toBeDisabled();
-  expect(await printCalls(page)).toBe(1);
+  expect(await printCalls(page)).toBe(2);
   await paper.getByRole("button", { name: "Cerrar" }).first().click();
   await expect(page.locator(".pos-print-area")).toHaveCount(0);
   await detail.getByRole("button", { name: "Cerrar" }).first().click();

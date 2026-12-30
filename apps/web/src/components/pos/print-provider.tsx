@@ -34,7 +34,7 @@ const PrintContext = createContext<Printers | null>(null);
 
 /**
  * Prints tickets and cash vouchers with `window.print()`. The document is
- * rendered into a portal that the print stylesheet (`app/pos/print.css`)
+ * rendered into a portal that the print stylesheet (`print-area.css`)
  * shows alone; the logo is a cached data URL, so printing works offline.
  */
 export function PrintProvider({ children }: { children: ReactNode }) {
