@@ -28,14 +28,21 @@ Staging and production never accept it: it needs `ERP_ENV` "development" and a v
 
 ## Endpoints
 
-| Method | Path                | Roles | Notes                                                                                                          |
-| ------ | ------------------- | ----- | -------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/health`       | —     | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails). |
-| GET    | `/api/v1/me`        | all   | The session: tenant, user and roles.                                                                           |
-| GET    | `/api/v1/company`   | all   | 404 before it is created.                                                                                      |
-| POST   | `/api/v1/company`   | owner | 201, or 409 when it exists.                                                                                    |
-| PATCH  | `/api/v1/company`   | owner | Partial.                                                                                                       |
-| GET    | `/api/v1/audit-log` | owner | Newest first. Filters `entity` and `entityId`; `page` and `pageSize`.                                          |
+| Method | Path                            | Roles      | Notes                                                                                                          |
+| ------ | ------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/health`                   | —          | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails). |
+| GET    | `/api/v1/me`                    | all        | The session: tenant, user and roles.                                                                           |
+| GET    | `/api/v1/company`               | all        | 404 before it is created.                                                                                      |
+| POST   | `/api/v1/company`               | owner      | 201, or 409 when it exists.                                                                                    |
+| PATCH  | `/api/v1/company`               | owner      | Partial.                                                                                                       |
+| GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity` and `entityId`; `page` and `pageSize`.                                          |
+| POST   | `/api/v1/parties/search`        | all        | Customers and suppliers. Words `q`, `role`, `page`, `pageSize`, in the body.                                   |
+| POST   | `/api/v1/parties/lookup`        | all        | Data behind a RUC or DNI: `registered`, `found`, `not_found` or `unavailable`.                                 |
+| POST   | `/api/v1/parties`               | all        | 409 when the document exists. Credit (`paymentTermDays`, `creditLimit`): owner and accountant.                 |
+| GET    | `/api/v1/parties/:id`           | all        | With its delivery addresses. Also finds deleted ones (`deletedAt`).                                            |
+| PATCH  | `/api/v1/parties/:id`           | all        | Partial. `isSupplier: true` makes a customer a supplier too.                                                   |
+| DELETE | `/api/v1/parties/:id`           | accountant | Soft delete. 409 once it has operations.                                                                       |
+| POST   | `/api/v1/parties/:id/addresses` | all        | Needs `Idempotency-Key`. `PATCH` and `DELETE` on `/:addressId`.                                                |
 
 Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role,
 404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data.
@@ -83,6 +90,11 @@ Every write goes through `write` (`src/lib/write.ts`):
 - **Lock before you change.** Read stock, balances and numbers with `lockRow` or `lockRows`, never
   with a plain `select`.
 - **It fails without an audit row.**
+- **Before a soft delete**, call `isReferenced` (`src/lib/references.ts`) if the row must stay while
+  others use it: foreign keys do not see soft deletes. Whoever adds a reference reads the parent
+  with `lockRow` in the same transaction, or it could end up pointing to a row just deleted.
+- **Personal data never goes in a URL**, which Cloudflare logs: search with a `POST`. See
+  [lookups.md](../../docs/erp/lookups.md).
 - **`Idempotency-Key`** (8 to 100 letters, digits, `-` or `_`; a UUID is fine): repeating the
   request returns the first answer, with `Idempotency-Replayed: true`, and changes nothing. Use
   `requireKey` when a retry would duplicate something.

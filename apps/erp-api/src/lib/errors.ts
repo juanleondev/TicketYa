@@ -38,6 +38,10 @@ export function handleError(error: Error, c: Context): Response {
   if (error instanceof ApiError) return c.json({ error: error.message }, error.status);
   if (error instanceof HTTPException) return c.json({ error: "Datos inválidos." }, error.status);
   const postgres = postgresError(error);
+  // The first write of a tenant without a company: every table references it.
+  if (postgres?.code === "23503" && postgres.constraint?.endsWith("_tenant_id_company_tenant_id_fk")) {
+    return c.json({ error: "Primero registra los datos de tu empresa." }, 409);
+  }
   // Not the whole error: Drizzle's message has the query parameters and Postgres' detail has the
   // row, so customers and prices would end up in the logs.
   if (postgres) console.error(`Postgres ${postgres.code} ${postgres.constraint ?? ""}\n${postgres.stack}`);

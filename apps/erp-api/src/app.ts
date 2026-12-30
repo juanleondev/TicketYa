@@ -7,6 +7,7 @@ import { auditLogRoutes } from "./routes/audit-log";
 import { companyRoutes } from "./routes/company";
 import { healthRoutes } from "./routes/health";
 import { meRoutes } from "./routes/me";
+import { partyRoutes } from "./routes/parties";
 import type { AppEnv } from "./types";
 
 // One line per area under `/v1`, in alphabetical order. All of them need a session.
@@ -18,7 +19,8 @@ const app = new Hono<AppEnv>()
   .use("/v1/*", requireSession)
   .route("/v1/audit-log", auditLogRoutes)
   .route("/v1/company", companyRoutes)
-  .route("/v1/me", meRoutes);
+  .route("/v1/me", meRoutes)
+  .route("/v1/parties", partyRoutes);
 
 app.notFound((c) => c.json({ error: "Recurso no encontrado." }, 404));
 app.onError(handleError);
