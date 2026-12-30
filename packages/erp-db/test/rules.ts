@@ -5,6 +5,8 @@ const NO_SOFT_DELETE: Record<string, string> = {
   despatch_guide: "never deleted: it is voided, and a trigger freezes it",
   idempotency_key: "written and completed inside one transaction, then never touched",
   receivable: "never deleted: it is settled or reversed with its document, and its payments are a ledger",
+  recovered_document:
+    "what TicketYa knew after restoring a backup: it only gets the document that has the number again",
   register_sale: "a sale of TicketYa: it is voided there, never deleted",
   register_sale_report: "what TicketYa has of each sale, one row for as long as the sale exists",
   sales_document: "never deleted: it is voided or credited, and a trigger freezes it",

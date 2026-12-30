@@ -3,6 +3,7 @@
  * call before making it, the retries and the pause are the same for all: see `services/sunat-sending.ts`.
  */
 import { schema, type Transaction } from "@ticketya/erp-db";
+import { and, eq } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { FakeStore } from "../einvoicing/fake";
 import type { EInvoicingProvider, Issue, Payload, Receipt, SendOutcome, StatusOutcome } from "../einvoicing/provider";
@@ -87,11 +88,12 @@ export const SALES_DOCUMENT: Kind = {
   pausedBy: "documentId",
 };
 
-type On = Context<EInvoicingProvider, BaseFacts & { saved: SavedDocument }>;
+type On = Context<EInvoicingProvider, BaseFacts & { saved: SavedDocument; recovered: boolean }>;
 
 const situationOf = ({ provider, facts, progress }: On): Situation => {
   const { series, total, issueDate, customerDocNumber } = facts.saved.document;
-  return { ...progress, canLookUp: provider.canLookUp({ series }), total, issueDate, customerId: customerDocNumber };
+  const canLookUp = provider.canLookUp({ series });
+  return { ...progress, canLookUp, total, issueDate, customerId: customerDocNumber, recovered: facts.recovered };
 };
 
 /** Facturas, boletas and their credit notes. Their rules are in `einvoicing/sending.ts`. */
@@ -103,7 +105,10 @@ export function salesDocuments(
     connect,
     async load(tx, tenantId, id) {
       const saved = await readSalesDocument(tx, tenantId, systemBranches(), id);
-      return { issuerRuc: saved.document.issuerRuc, pausedBy: { documentId: id }, saved };
+      const { recoveredDocument } = schema;
+      const own = and(eq(recoveredDocument.tenantId, tenantId), eq(recoveredDocument.documentId, id));
+      const recovered = (await tx.$count(recoveredDocument, own)) > 0;
+      return { issuerRuc: saved.document.issuerRuc, pausedBy: { documentId: id }, saved, recovered };
     },
     firstStep: (on) => firstStep(situationOf(on)),
     needsNewFile: (on, signedWithCurrentAccount) => needsNewFile(situationOf(on), signedWithCurrentAccount),

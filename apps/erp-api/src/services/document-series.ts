@@ -94,6 +94,31 @@ export async function takeNumber(
   return { ruc: issuer.ruc, seriesId: row.id, series: row.series, number };
 }
 
+/** A number that was given before the backup that was restored, and that its document takes again. */
+export type GivenNumber = { series: string; number: number; issuedAt: Date | null };
+
+/** `takeNumber` for one that has its number. The series is past it: see "Raise the series" in docs/erp/backups.md. */
+export async function takeAgain(
+  { tx, tenantId }: Pick<Write, "tx" | "tenantId">,
+  branchId: string,
+  type: DocumentType,
+  { series, number }: GivenNumber,
+) {
+  const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId)).for("share");
+  if (!issuer) fail(409, "Primero registra los datos de tu empresa.");
+  // Also one that is inactive, deleted or of a branch that the store left: the number is what counts.
+  const [row] = await tx
+    .select()
+    .from(documentSeries)
+    .where(and(eq(documentSeries.tenantId, tenantId), eq(documentSeries.series, series), eq(documentSeries.type, type)))
+    .for("no key update");
+  const name = `${series}-${number}`;
+  if (!row) fail(409, `Esta venta ya tenía el comprobante ${name}, y falta crear la serie ${series} en su sucursal.`);
+  if (row.branchId !== branchId) fail(409, `Esta venta ya tenía el comprobante ${name}, de otra sucursal.`);
+  if (number >= row.nextNumber) fail(409, `La serie ${series} todavía no pasa del número ${number}, que ya se usó.`);
+  return { ruc: issuer.ruc, seriesId: row.id, series, number };
+}
+
 /** Whether the company has given a number to any document. */
 export async function hasIssued(tx: Transaction, tenantId: string): Promise<boolean> {
   const used = and(eq(documentSeries.tenantId, tenantId), isNotNull(documentSeries.lastNumber));

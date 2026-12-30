@@ -2,13 +2,14 @@ import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toQuantity } from "@ticketya/erp-db/decimal";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { describeError, refusalOf } from "../lib/errors";
+import { describeError, fail, refusalOf } from "../lib/errors";
 import { type SendJob, trySendSoon } from "../lib/send-queue";
 import type { Write } from "../lib/write";
 import { INVALID_STATUSES, type IssueCreditNoteRequest } from "../schemas/sales-documents";
 import type { Bindings } from "../types";
 import { hasOpenVoid, issueCreditNote, whatIsLeft } from "./credit-notes";
 import { holdProducts } from "./products";
+import { recoveredNoteOf, takeRecovered } from "./recovered-documents";
 import { readItems } from "./register-sale-reads";
 import { asSystem, changeSale, type Hold, lockSale, notInTheFuture, type Sale } from "./register-sales";
 import { nameOf } from "./sales-documents";
@@ -226,7 +227,17 @@ async function creditRest(hold: Hold, sale: Sale, document: DocumentRow): Promis
         lines: rest.map(({ line: { position }, quantity }) => ({ position, quantity: toQuantity(quantity) })),
       };
   // The user of the system is nobody, as in the documents of the registers.
-  const issued = await issueCreditNote(hold as Write, document.id, input);
+  const given = await recoveredNoteOf(hold, sale.saleNoteId);
+  const issued = await issueCreditNote(hold as Write, document.id, input, given);
+  if (given) {
+    if (issued.document.total !== given.total) {
+      fail(
+        409,
+        `Esta venta ya tenía la nota ${nameOf(given)} por S/ ${given.total}, que alguien hizo en el ERP. Revísala.`,
+      );
+    }
+    await takeRecovered(hold, given, issued.document.id);
+  }
   await changeSale(hold, sale, { documentProblem: null, documentProblemDetail: null, documentTriedAt: new Date() });
   return { status: sale.status, job: { tenantId, documentId: issued.document.id } };
 }

@@ -25,7 +25,7 @@ import {
   type SalesVoid,
 } from "../schemas/sales-documents";
 import { holdActiveBranch } from "./branches";
-import { takeNumber } from "./document-series";
+import { type GivenNumber, takeAgain, takeNumber } from "./document-series";
 import { rateForOperation } from "./exchange-rates";
 import { guidesOf, holdGuideLines, type InvoicedGuide } from "./guide-invoicing";
 import { findIgvRate } from "./igv-rates";
@@ -89,6 +89,8 @@ export interface IssueOptions {
   soldAt?: Date;
   /** False when the goods already left with something else that moved the stock, such as a despatch guide. */
   movesStock?: boolean;
+  /** The number and the date that it already had, instead of new ones. */
+  given?: GivenNumber;
 }
 
 /**
@@ -98,7 +100,7 @@ export interface IssueOptions {
 export async function issueSalesDocument(
   w: Write,
   input: IssueSalesDocumentRequest,
-  { soldAt, movesStock = true }: IssueOptions = {},
+  { soldAt, movesStock = true, given }: IssueOptions = {},
 ): Promise<IssueSalesDocumentResponse> {
   const { tx, tenantId, userId } = w;
   const { branchId, type, currency } = input;
@@ -124,7 +126,7 @@ export async function issueSalesDocument(
   }
   const place = await holdActiveBranch(w, branchId, { includeInactive: alreadyLeft });
 
-  const issuedAt = new Date();
+  const issuedAt = given?.issuedAt ?? new Date();
   const issueDate = toLimaDateString(issuedAt);
   const igvRate = await findIgvRate(tx, tenantId, issueDate);
   if (!igvRate) fail(409, "Falta la tasa de IGV de hoy. Regístrala primero.");
@@ -202,7 +204,9 @@ export async function issueSalesDocument(
     ));
   }
 
-  const { ruc, seriesId, series, number } = await takeNumber(w, branchId, type, { includeInactive: alreadyLeft });
+  const { ruc, seriesId, series, number } = given
+    ? await takeAgain(w, branchId, type, given)
+    : await takeNumber(w, branchId, type, { includeInactive: alreadyLeft });
   // `takeNumber` holds the company, so this is still the one of that RUC.
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
   if (!issuer) throw new Error("The company is missing");

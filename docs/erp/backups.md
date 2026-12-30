@@ -157,15 +157,16 @@ point the ERP to it. The damaged one stays, to look for what the copy does not h
 The copy is a picture of the past, but SUNAT, TicketYa and the customers did not go back. What each
 part needs before the ERP opens again:
 
-| What must hold                                               | How                                                                                                                                                           | State            |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| No document number is used twice                             | [Raise the series](#raise-the-series), before anything else. It never gives a number back: a gap is legal                                                     | Done (D2)        |
-| What SUNAT received after the copy is known as ours          | [Say what may have been sent](#say-what-may-have-been-sent), before the ERP opens                                                                             | Done (D3, D6)    |
-| Documents issued after the copy are back, with their stock   | Load them from SUNAT's answers and from TicketYa's copy of each status                                                                                        | Pending (D1, D6) |
-| Sales, voids and links confirmed after the copy arrive again | [Get the sales again](#get-the-sales-again): TicketYa forgets the receipts since the copy **started** and sends them again; the ERP ignores the ones it has   | Done (E3)        |
-| No sale gets a second document, debt or stock movement       | Recovered documents are loaded **before** the sales arrive                                                                                                    | Pending (D1, E2) |
-| Registers get the products as they are in the copy           | In TicketYa, Catálogo › ERP › Sincronizar ahora, in each business. It copies everything and does not depend on the old cursor. The nightly copy does the same | Done (E1)        |
-| Status revisions do not go back                              | Nothing to do: each one is the time of the change, so what changes after loading is always higher than what TicketYa has                                      | Done (E5)        |
+| What must hold                                                       | How                                                                                                                                                           | State         |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| No document number is used twice                                     | [Raise the series](#raise-the-series), before anything else. It never gives a number back: a gap is legal                                                     | Done (D2)     |
+| What SUNAT received after the copy is known as ours                  | [Say what may have been sent](#say-what-may-have-been-sent), before the ERP opens                                                                             | Done (D3, D6) |
+| Documents of register sales issued after the copy are back           | [Get the documents again](#get-the-documents-again), before the ERP opens. Each sale keeps its number and its date                                            | Done (D1, D6) |
+| Documents typed in the ERP after the copy are back, with their stock | From the damaged database, or by hand from the printed ones                                                                                                   | Pending (D6)  |
+| Sales, voids and links confirmed after the copy arrive again         | [Get the sales again](#get-the-sales-again): TicketYa forgets the receipts since the copy **started** and sends them again; the ERP ignores the ones it has   | Done (E3)     |
+| No sale gets a second document, debt or stock movement               | The same command, **before** the sales arrive                                                                                                                 | Done (E2, D6) |
+| Registers get the products as they are in the copy                   | In TicketYa, Catálogo › ERP › Sincronizar ahora, in each business. It copies everything and does not depend on the old cursor. The nightly copy does the same | Done (E1)     |
+| Status revisions do not go back                                      | Nothing to do: each one is the time of the change, so what changes after loading is always higher than what TicketYa has                                      | Done (E5)     |
 
 #### Raise the series
 
@@ -196,6 +197,35 @@ opens, and before anyone issues with them:
 2. With "Cambiar número", put each series of that branch at the number that the command gave, and the ones it did not name at 1001 or more.
    Create the ones that are still missing with that number.
 3. Only then link the store: from that moment its sales get their documents by themselves.
+
+#### Get the documents again
+
+TicketYa keeps the last status of the document of each register sale. With the UTC time at which the copy started, from `apps/api`:
+
+```sh
+npx wrangler d1 execute DB --remote --env production --json \
+  --command "$(sed 's/COPY_STARTED/2026-12-29 04:30:00/' ../erp-api/scripts/after-restore/documents.sql)" > ~/erp-restore/documents.json
+```
+
+After raising the series, with the same `ERP_RESTORE_DATABASE_URL`, and again with `--apply`:
+
+```sh
+pnpm --filter @ticketya/erp-api after-restore documents --sales ~/erp-restore/documents.json
+```
+
+It saves them in `recovered_document` and issues nothing yet. Each sale takes its own from there when it comes again, or in the next scheduled run if the
+copy has it without one:
+
+- **The document has the same number, date and total**, and is sent as one that SUNAT may have. The XML is a new one: the original is in
+  SUNAT's portal.
+- **A void waits for the document of its sale**, and its credit note has the same number too. While the document cannot be issued, for example without
+  its series, TicketYa keeps the void and sends it again.
+- One that was rejected, closed or voided is not issued again. Its sale waits for a person in "Ventas de caja", unless its void comes.
+- One that a person had issued with another customer comes back with the customer of the sale, or waits in "Ventas de caja" if it was a
+  factura and the sale had no RUC. TicketYa does not know who it was for: look at the printed one.
+- A credit note made by hand is not repeated. If its sale is voided, the sale waits for a person.
+
+What TicketYa had not been told when the database failed is not in the file. Look for it in the damaged database.
 
 #### Say what may have been sent
 

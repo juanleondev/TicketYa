@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { type Database, schema, type Transaction } from "@ticketya/erp-db";
+import { type Database, newId, schema, type Transaction } from "@ticketya/erp-db";
 import { and, asc, count, eq, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { createGuideProvider, createProvider } from "../einvoicing/create";
 import type { FakeStore } from "../einvoicing/fake";
@@ -647,6 +647,20 @@ async function readGuideSending(db: Reader, tenantId: string, branches: BranchAc
   if (!row) fail(404, GUIDE_NOT_FOUND);
   const attempts = await attemptsOf(db, { kind: DESPATCH_GUIDE, tenantId, id: guideId });
   return { row, ...whichCount(row.status, attempts, withTickets(toPast(attempts))) };
+}
+
+/**
+ * SUNAT may have it, sent from a database that was lost: saves a send without an answer. It is asked about before it is
+ * sent, where it can be, and "already registered" means that it is ours. `unknown`, because `pending` says that SUNAT does not have it.
+ */
+export async function markAsSent(
+  tx: Transaction,
+  target: Target,
+  { fileId }: { fileId?: string | undefined } = {},
+): Promise<void> {
+  const { kind, tenantId, id } = target;
+  await tx.insert(sunatAttempt).values({ id: newId(), tenantId, [kind.owner]: id, kind: "send" as const, fileId });
+  await update(tx, target, { status: "unknown", sendNextAt: new Date(), sendTries: 0 });
 }
 
 /** One marked as sent after restoring a backup has no file: it was signed again later. */

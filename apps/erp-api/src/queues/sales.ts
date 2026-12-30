@@ -3,7 +3,7 @@ import { z } from "zod";
 import { openDb } from "../lib/db";
 import { describeError } from "../lib/errors";
 import { trySendSoon } from "../lib/send-queue";
-import { issueRequestedDocuments } from "../services/register-sale-documents";
+import { issueRequestedDocuments, recoverBeforeVoid } from "../services/register-sale-documents";
 import { tryFollow } from "../services/register-sale-follow";
 import { reportSales } from "../services/register-sale-reports";
 import { isSaleMessage, receiveSaleMessage } from "../services/register-sales";
@@ -47,6 +47,9 @@ export async function handleSales(batch: MessageBatch<unknown>, env: Bindings): 
       try {
         const sale = await wholeMessage(parseMessage(message.body), env);
         if (!isSaleMessage(sale)) throw new ContractError("unknown_type", `Nobody reads "${sale.type}" here`, sale.id);
+        if (sale.type === "sale_note.voided") {
+          await trySendSoon(env, await recoverBeforeVoid(db, sale.tenantId, sale.data.saleNoteId));
+        }
         await receiveSaleMessage(db, sale);
         const ofTenant = saved.get(sale.tenantId) ?? { ids: [], messages: [], saleNoteIds: [] };
         saved.set(sale.tenantId, ofTenant);

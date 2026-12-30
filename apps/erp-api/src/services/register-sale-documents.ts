@@ -13,6 +13,7 @@ import {
   issueSalesDocumentRequestSchema,
 } from "../schemas/sales-documents";
 import { createParty } from "./parties";
+import { recoveredOf, takeRecovered } from "./recovered-documents";
 import { findMessage, getRegisterSale, readItems, SALE_NOT_FOUND } from "./register-sale-reads";
 import { asSystem, changeSale, type Hold, lockSale, notInTheFuture, type Sale } from "./register-sales";
 import { holdCustomer, issueSalesDocument } from "./sales-documents";
@@ -92,7 +93,10 @@ export async function tryToIssue(
       if (sale?.status !== "to_invoice" || !sale.requestedDocument) return null;
       // Issued, rejected and open again meanwhile: with the same data it would end the same.
       if (sale.documentProblem && sale.documentProblem !== "other") return null;
-      return issueFor(hold, sale, { type: sale.requestedDocument });
+      const known = await recoveredOf(hold, sale.saleNoteId);
+      if (known?.problem) throw new SaleProblem("document", known.problem);
+      // Somebody had changed what the customer asked for.
+      return issueFor(hold, sale, { type: known?.type ?? sale.requestedDocument });
     });
   } catch (error) {
     const message = error instanceof SaleProblem ? error.message : refusalOf(error);
@@ -113,6 +117,23 @@ async function noteProblem(db: Database, tenantId: string, id: string, documentP
     if (before.documentProblemDetail === message) return;
     await hold.audit({ action: "register_sale.held", entity: "register_sale", entityId: id, before, after });
   });
+}
+
+/**
+ * The void of a sale that had a document before the backup that was restored: the document comes first, or the goods
+ * would come back while SUNAT has it. Throws when it cannot be issued yet, so that the void is tried again later.
+ */
+export async function recoverBeforeVoid(db: Database, tenantId: string, saleNoteId: string): Promise<SendJob[]> {
+  const known = await recoveredOf({ tx: db, tenantId }, saleNoteId);
+  if (!known || known.problem) return [];
+  const [sale] = await db
+    .select()
+    .from(registerSale)
+    .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.saleNoteId, saleNoteId)));
+  if (sale?.voidedAt || sale?.documentId) return [];
+  const documentId = sale ? await tryToIssue(db, sale) : null;
+  if (!documentId) throw new Error(`The void of sale ${saleNoteId} waits for ${known.series}-${known.number}`);
+  return [{ tenantId, documentId }];
 }
 
 /**
@@ -151,6 +172,15 @@ async function issueFor(
   before: Sale,
   { type, customerId }: { type: DocumentType; customerId?: string | null | undefined },
 ): Promise<string> {
+  const known = await recoveredOf(hold, before.saleNoteId);
+  // One that does not stand keeps its number, and the sale gets another.
+  const given = known?.problem ? undefined : known;
+  if (given && given.type !== type) {
+    throw new SaleProblem(
+      "document",
+      `Esta venta ya tiene la ${given.type} ${given.series}-${given.number}. Emítela así.`,
+    );
+  }
   const data = await findMessage(hold.tx, hold.tenantId, before.saleNoteId);
   if (!data || !before.branchId || !before.soldAt || !before.total) throw new Error("The sale is not complete");
   const input = issueSalesDocumentRequestSchema.safeParse({
@@ -180,6 +210,7 @@ async function issueFor(
   const { document } = await issueSalesDocument(hold as Write, input.data, {
     soldAt: notInTheFuture(before.soldAt),
     movesStock: false,
+    ...(given && { given }),
   });
   if (document.total !== before.total) {
     throw new SaleProblem(
@@ -187,6 +218,13 @@ async function issueFor(
       `El comprobante saldría por S/ ${document.total} y la venta fue de S/ ${before.total}.`,
     );
   }
+  if (given && document.total !== given.total) {
+    throw new SaleProblem(
+      "amounts",
+      `El comprobante saldría por S/ ${document.total} y ${given.series}-${given.number} fue de S/ ${given.total}.`,
+    );
+  }
+  if (given) await takeRecovered(hold, given, document.id);
   await hold.tx
     .insert(registerSaleDocument)
     .values({ tenantId: hold.tenantId, registerSaleId: before.id, documentId: document.id });

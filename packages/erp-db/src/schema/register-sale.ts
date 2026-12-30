@@ -206,6 +206,47 @@ export const registerSaleDocument = pgTable(
 );
 
 /**
+ * Documents that a sale got after the backup that was restored, as TicketYa knows them. `after-restore documents` adds
+ * them before the ERP opens, and its sale gets the same number instead of another one. Empty if nothing was ever restored.
+ */
+export const recoveredDocument = pgTable(
+  "recovered_document",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    /** The sale may not have come again yet, so it points to it only by its id in TicketYa. */
+    saleNoteId: uuid("sale_note_id").notNull(),
+    type: text("type", { enum: ["factura", "boleta", "factura_credit_note", "boleta_credit_note"] }).notNull(),
+    series: text("series").notNull(),
+    number: integer("number").notNull(),
+    /** Null in a credit note: TicketYa does not know it. */
+    issuedAt: instant("issued_at"),
+    total: amount("total").notNull(),
+    /** Why it does not stand, in Spanish: the sale waits for a person, who gives it another one. Null when it stands. */
+    problem: text("problem"),
+    /** The one that has the number again. Null until it is issued. */
+    documentId: uuid("document_id"),
+    ...timestamps,
+  },
+  (t) => [
+    unique("recovered_document_tenant_id_key").on(t.tenantId, t.id),
+    uniqueIndex("recovered_document_number_idx").on(t.tenantId, t.series, t.number),
+    uniqueIndex("recovered_document_document_idx").on(t.tenantId, t.documentId),
+    index("recovered_document_sale_idx").on(t.tenantId, t.saleNoteId),
+    foreignKey({
+      name: "recovered_document_document_fk",
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [salesDocument.tenantId, salesDocument.id],
+    }).onDelete("restrict"),
+    check(
+      "recovered_document_type_check",
+      sql`${t.type} in ('factura', 'boleta', 'factura_credit_note', 'boleta_credit_note')`,
+    ),
+    check("recovered_document_number_check", sql`${t.number} > 0 and ${t.total} >= 0`),
+  ],
+);
+
+/**
  * What TicketYa has to know about a sale: that its document, or the sale, changed. One row per sale, for the last
  * change, because the message has the whole state. Triggers write it (`erp_report_register_sale`), whoever makes the
  * change; `apps/erp-api/src/services/register-sale-reports.ts` sends it and saves what TicketYa has.
