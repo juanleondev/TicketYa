@@ -184,6 +184,20 @@ test.describe("kardex", () => {
     await expect(page).toHaveURL(/\/inventory\/stock$/);
   });
 
+  test("the quantities at the top follow the movements", async ({ page, tenant }) => {
+    const { tube, center, move } = await moved(tenant);
+    await page.goto(`/inventory/stock/${tube}`);
+    await expect(rows(page)).toHaveCount(2);
+    const { warehouse } = await tenant.write<{ warehouse: { id: string } }>("POST", "/api/v1/warehouses", {
+      branchId: center.id,
+      name: "Patio",
+    });
+    await move(tube, warehouse.id, "purchase", "500");
+    // Before the list knows about it, the file names the new warehouse.
+    expect((await exported(page)).sheet).toContain("Patio");
+    await expect(page.getByRole("region", { name: "Lo que hay ahora" })).toContainText("Patio500");
+  });
+
   test("exports what came in, what went out and what was left", async ({ page, tenant }) => {
     const { tube } = await moved(tenant);
     await page.goto(`/inventory/stock/${tube}`);
@@ -213,7 +227,7 @@ test.describe("kardex", () => {
     const { add } = await openShop(tenant);
     await page.goto(`/inventory/stock/${await add("Cinta")}`);
     await expect(page.getByText("Todavía no hay movimientos")).toBeVisible();
-    for (const id of ["00000000-0000-4000-8000-000000000000", "otro"]) {
+    for (const id of ["00000000-0000-4000-8000-000000000000", "otro", "movements"]) {
       await page.goto(`/inventory/stock/${id}`);
       await expect(page.getByText("No encontramos este producto")).toBeVisible();
     }

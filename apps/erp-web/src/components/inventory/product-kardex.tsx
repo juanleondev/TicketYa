@@ -1,17 +1,18 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProductStock } from "@ticketya/erp-api/schemas/stock";
 import { formatLimaDateTime, toLimaExcelSerial } from "@ticketya/shared";
 import { ArrowLeftIcon } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useMemo } from "react";
+import { z } from "zod";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { apiErrorStatus, parseResponse } from "@/lib/api";
+import { type Api, apiErrorStatus, parseResponse } from "@/lib/api";
 import type { Column, ListQuery } from "@/lib/list";
 import {
   describeReason,
@@ -32,12 +33,8 @@ import { Quantity } from "./quantity";
 
 const LOADING = <Skeleton className="h-64 w-full" role="status" aria-label="Cargando" />;
 
-/** A product: what there is in each warehouse, and every movement that explains it. */
-export function ProductKardex({ id }: { id: string }) {
-  const { api } = useWorkspace();
-  const places = useQuery(placesQuery(api));
-  const queryClient = useQueryClient();
-  const product = useQuery({
+const productQuery = (api: Api, queryClient: QueryClient, id: string) =>
+  queryOptions({
     queryKey: ["product-stock", id.toLowerCase()],
     queryFn: async () => {
       const stock = await parseResponse(api.stock[":id"].$get({ param: { id } }));
@@ -45,6 +42,15 @@ export function ProductKardex({ id }: { id: string }) {
       return stock;
     },
   });
+
+/** A product: what there is in each warehouse, and every movement that explains it. */
+export function ProductKardex({ id }: { id: string }) {
+  const { api } = useWorkspace();
+  // The API has other addresses under the same path.
+  const isId = z.uuid().safeParse(id).success;
+  const places = useQuery(placesQuery(api));
+  const queryClient = useQueryClient();
+  const product = useQuery({ ...productQuery(api, queryClient, id), enabled: isId });
   return (
     <>
       <Link
@@ -58,12 +64,13 @@ export function ProductKardex({ id }: { id: string }) {
   );
 
   function content() {
-    // 400: the address was typed or cut, and it is not an id.
-    if ([400, 404].includes(apiErrorStatus(product.error) ?? 0)) {
+    if (!isId || apiErrorStatus(product.error) === 404) {
       return <EmptyState title="No encontramos este producto" description="Puede que el enlace esté incompleto." />;
     }
     // Quantities that could not be refreshed may be out of date: say so instead of showing them.
-    const failed = [product, places].filter((query) => query.isError);
+    const failed = [product, places].filter(
+      (query) => query.isError && (query === product || query.data === undefined),
+    );
     if (failed[0]) {
       return <ErrorState error={failed[0].error} onRetry={() => failed.map((query) => query.refetch())} />;
     }
@@ -177,7 +184,6 @@ const columnsOf = (places: readonly Place[], seesCost: boolean): Column<Movement
     },
     { header: "Unidad", excel: ({ unit }) => unit.name, width: 12 },
     ...(seesCost ? [cost] : []),
-    { header: "Usuario", excel: ({ userId }) => userId ?? "Sistema", width: 24 },
   ];
 };
 
@@ -187,7 +193,7 @@ type Places =
     : never;
 
 function Movements({ stock, places }: { stock: ProductStock; places: Places }) {
-  const { api, session, branchFilter } = useWorkspace();
+  const { api, session, branch, branchFilter } = useWorkspace();
   const notice = useBranchNotice();
   const queryClient = useQueryClient();
   const productId = stock.product.id;
@@ -207,10 +213,18 @@ function Movements({ stock, places }: { stock: ProductStock; places: Places }) {
         api,
         movements.map((row) => row.warehouseId),
       );
+      // What there is now goes with these movements, not with those of when the screen was opened.
+      if (query.page === "1")
+        void queryClient.prefetchQuery({ ...productQuery(api, queryClient, productId), staleTime: 0 });
       return { rows: movements, total };
     },
     [api, branchFilter, named, productId, queryClient],
   );
+  const excelColumns = useCallback(() => {
+    // Not `named`: the rows may have brought a new warehouse.
+    const latest = queryClient.getQueryData(placesQuery(api).queryKey) ?? places;
+    return columnsOf(namePlaces(latest.branches, latest.warehouses, branchId), seesCost);
+  }, [api, branchId, places, queryClient, seesCost]);
   if (notice) return notice;
   return (
     <DataList
@@ -222,8 +236,12 @@ function Movements({ stock, places }: { stock: ProductStock; places: Places }) {
         warehouseId: { label: "Almacén", options: Object.fromEntries(named.map(({ id, name }) => [id, name])) },
       }}
       dates
+      excelColumns={excelColumns}
       exportName={`kardex ${stock.product.code}`}
-      empty={{ title: "Todavía no hay movimientos", description: "Aquí verás cada entrada y salida de este producto." }}
+      empty={{
+        title: branch ? `Todavía no hay movimientos en ${branch.name}` : "Todavía no hay movimientos",
+        description: "Aquí verás cada entrada y salida de este producto.",
+      }}
     />
   );
 }
