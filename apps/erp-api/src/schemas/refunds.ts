@@ -10,6 +10,7 @@ import { cleanText, daySchema } from "./fields";
 import { ALL_DOCUMENT_TYPES, amountSchema, CURRENCIES } from "./sales-documents";
 
 const uuid = z.uuid().toLowerCase();
+const placeQuerySchema = pageQuerySchema.extend({ branchId: uuid.optional(), customerId: uuid.optional() });
 
 const documentSchema = z.object({
   id: z.uuid(),
@@ -42,10 +43,8 @@ export const pendingRefundSchema = creditSchema.extend({
 });
 export type PendingRefund = z.infer<typeof pendingRefundSchema>;
 
-export const pendingRefundQuerySchema = pageQuerySchema.extend({
-  branchId: uuid.optional(),
-  customerId: uuid.optional(),
-});
+/** `creditId`: what is left of one, or nothing. */
+export const pendingRefundQuerySchema = placeQuerySchema.extend({ creditId: uuid.optional() });
 export type PendingRefundQuery = z.infer<typeof pendingRefundQuerySchema>;
 export const pendingRefundsResponseSchema = pageInfoSchema.extend({ pending: z.array(pendingRefundSchema) });
 export type PendingRefundsResponse = z.infer<typeof pendingRefundsResponseSchema>;
@@ -76,7 +75,7 @@ export type Refund = z.infer<typeof refundSchema>;
 export const refundResponseSchema = z.object({ refund: refundSchema });
 export type RefundResponse = z.infer<typeof refundResponseSchema>;
 
-export const refundListQuerySchema = pendingRefundQuerySchema
+export const refundListQuerySchema = placeQuerySchema
   .extend({
     status: z.enum(["active", "voided", "all"]).default("all"),
     /** Days when the money went out, both included. */

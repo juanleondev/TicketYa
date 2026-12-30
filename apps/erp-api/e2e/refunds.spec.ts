@@ -155,6 +155,8 @@ test("only the owner gives money back, and each one sees their branches", async 
   const done = await refund(other?.creditId, "5");
   expect(done.customer).toBeNull();
   expect(await pending(`?branchId=${main.id}`)).toEqual([mine]);
+  expect(await pending(`?creditId=${mine?.creditId}`)).toEqual([mine]);
+  expect(await pending(`?creditId=${UNKNOWN}`)).toEqual([]);
 
   const seller = await newBranchClient(tenantId, [main.id], "sales");
   expect(await pending("", seller)).toEqual([mine]);

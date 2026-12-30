@@ -72,12 +72,13 @@ export async function listPendingRefunds(
   db: Reader,
   tenantId: string,
   branches: BranchAccess,
-  { branchId, customerId, page, pageSize }: PendingRefundQuery,
+  { branchId, customerId, creditId, page, pageSize }: PendingRefundQuery,
 ): Promise<PendingRefundsResponse> {
   const where = and(
     eq(receivableCredit.tenantId, tenantId),
     branches.where(receivable.branchId, branchId),
     customerId ? eq(receivable.customerId, customerId) : undefined,
+    creditId ? eq(receivableCredit.id, creditId) : undefined,
     sql`${receivableCredit.toReturn} > ${returned}`,
   );
   const [counted] = await db
