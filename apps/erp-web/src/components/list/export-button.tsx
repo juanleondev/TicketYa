@@ -4,6 +4,7 @@ import { FileSpreadsheetIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiErrorMessage } from "@/lib/api";
+import { saveXlsx } from "@/lib/files";
 import {
   type Column,
   fetchAllRows,
@@ -12,15 +13,12 @@ import {
   type ListPage,
   type ListQuery,
 } from "@/lib/list";
-import { saveFile } from "@/lib/save-file";
 
 async function download<Row>(fileName: string, columns: readonly Column<Row>[], rows: readonly Row[]) {
-  const { buildXlsx, XLSX_CONTENT_TYPE } = await import("@ticketya/shared/xlsx");
   const exported = columns.flatMap(({ excel, header, width }) => (excel ? [{ excel, header, width }] : []));
-  const file = buildXlsx([
+  await saveXlsx(fileName, [
     { name: "Datos", columns: exported, rows: rows.map((row) => exported.map(({ excel }) => excel(row))) },
   ]);
-  saveFile(`${fileName}.xlsx`, file as Uint8Array<ArrayBuffer>, XLSX_CONTENT_TYPE);
 }
 
 /** Downloads every row that matches the filters, not only the page on the screen. */

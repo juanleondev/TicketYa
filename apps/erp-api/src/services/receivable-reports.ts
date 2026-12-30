@@ -45,6 +45,9 @@ function movementsOf(tx: Transaction, tenantId: string, customerId: string, ofBr
       currency: sql<Account["currency"]>`${receivable.currency}`.as("currency"),
       amount: sql<string>`${receivable.amount}`.as("amount"),
       dueDate: sql<string | null>`${receivable.dueDate}`.as("due_date"),
+      instalments: sql<number | null>`(select count(*)::int from ${receivableInstalment} where
+        ${receivableInstalment.tenantId} = ${receivable.tenantId}
+        and ${receivableInstalment.receivableId} = ${receivable.id})`.as("instalments"),
       method: sql<Entry["method"]>`null::text`.as("method"),
       reference: sql<string | null>`null::text`.as("reference"),
     })
@@ -73,6 +76,7 @@ function movementsOf(tx: Transaction, tenantId: string, customerId: string, ofBr
       currency: sql<Account["currency"]>`${collection.currency}`.as("currency"),
       amount: sql<string>`-${collection.total}`.as("amount"),
       dueDate: sql<string | null>`null::date`.as("due_date"),
+      instalments: sql<number | null>`null::int`.as("instalments"),
       method: sql<Entry["method"]>`${collection.method}`.as("method"),
       reference: sql<string | null>`${collection.reference}`.as("reference"),
     })

@@ -85,9 +85,17 @@ export function FormError({ error }: { error: unknown }) {
   );
 }
 
-export function SaveButton({ pending, children }: { pending: boolean; children: ReactNode }) {
+export function SaveButton({
+  pending,
+  disabled = false,
+  children,
+}: {
+  pending: boolean;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <Button type="submit" size="lg" className="h-11 lg:h-9" disabled={pending}>
+    <Button type="submit" size="lg" className="h-11 lg:h-9" disabled={pending || disabled}>
       {pending ? <Loader2Icon className="animate-spin" aria-hidden /> : null}
       {children}
     </Button>

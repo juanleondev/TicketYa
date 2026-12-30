@@ -126,6 +126,7 @@ test.describe("issue", () => {
           total: "88.00",
         }),
       ],
+      credits: null,
       payment: {
         condition: "cash",
         paid: "118.00",

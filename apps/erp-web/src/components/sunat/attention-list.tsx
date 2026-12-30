@@ -20,7 +20,12 @@ import { RetrySending } from "./retry-sending";
 import { SendingPause } from "./sending-pause";
 import { useAttention } from "./use-attention";
 
-const TYPES = { factura: "Factura", boleta: "Boleta" };
+const TYPES = {
+  factura: "Factura",
+  boleta: "Boleta",
+  factura_credit_note: "Nota de crédito",
+  boleta_credit_note: "Nota de crédito",
+};
 const CURRENCY = { PEN: "S/", USD: "US$" };
 
 type Row = AttentionDocument & { branchName: string };

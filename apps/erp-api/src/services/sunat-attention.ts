@@ -23,7 +23,8 @@ const STOPPED = ["rejected", "needs_fix", "conflict"] as const;
 const WATCHED = [...UNRESOLVED_STATUSES, "rejected"] as const satisfies readonly AttentionDocument["status"][];
 
 const lastDay = sql<string>`(${salesDocument.issueDate} + case ${salesDocument.type}
-  when 'factura' then ${sql.raw(String(DAYS_TO_SEND.factura))} else ${sql.raw(String(DAYS_TO_SEND.boleta))} end)`;
+  when 'factura' then ${sql.raw(String(DAYS_TO_SEND.factura))}
+  when 'factura_credit_note' then ${sql.raw(String(DAYS_TO_SEND.factura))} else ${sql.raw(String(DAYS_TO_SEND.boleta))} end)`;
 
 /**
  * Sales documents that SUNAT has not accepted and somebody has to know about, most urgent first.

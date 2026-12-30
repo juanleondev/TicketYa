@@ -5,9 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeProvider } from "../src/einvoicing/fake";
 import { systemBranches } from "../src/lib/branch-access";
 import type { Write } from "../src/lib/write";
-import type { IssueSalesDocumentRequest } from "../src/schemas/sales-documents";
+import type { IssueCreditNoteRequest, IssueSalesDocumentRequest } from "../src/schemas/sales-documents";
 import { createBranch, updateBranch } from "../src/services/branches";
 import { recordCollection, voidCollection } from "../src/services/collections";
+import { issueCreditNote } from "../src/services/credit-notes";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty, deleteParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
@@ -462,13 +463,13 @@ describe("credit", () => {
     await db.update(party).set({ paymentTermDays: 0, creditLimit: "0" }).where(eq(party.tenantId, tenantId));
     const factura = { type: "factura" as const, customerId: customer.id, lines: owed("30") };
     const now = (await issue({ ...factura, ...onCredit }, { soldAt })).document.payment;
-    expect(now.instalments).toEqual([{ amount: "30.00", dueDate: inDays(1) }]);
+    expect(now?.instalments).toEqual([{ amount: "30.00", dueDate: inDays(1) }]);
     const instalments = [
       { amount: "10", dueDate: "2026-01-09" },
       { amount: "20", dueDate: inDays(5) },
     ];
     const old = await issue({ ...factura, payment: { condition: "credit", instalments } }, { soldAt });
-    expect(old.document.payment.instalments.map(({ dueDate }) => dueDate)).toEqual([inDays(1), inDays(5)]);
+    expect(old.document.payment?.instalments.map(({ dueDate }) => dueDate)).toEqual([inDays(1), inDays(5)]);
   });
 
   it("a debt cannot be deleted, nor its instalments or payments edited", async () => {
@@ -481,5 +482,176 @@ describe("credit", () => {
         await expect(db.update(table).set({ amount: "1" }).where(eq(table.tenantId, tenantId))).rejects.toThrow();
       }
     }
+  });
+});
+
+describe("credit notes", () => {
+  const all = { reasonCode: "06", reason: "Devolvió todo", returnsGoods: true } as const;
+  const some = { reasonCode: "07", reason: "Devolvió una parte", returnsGoods: true } as const;
+  const less = { reasonCode: "09", reason: "Precio mal puesto", returnsGoods: false } as const;
+
+  async function withNotes() {
+    const setup = await setUp();
+    const status = (id: string, to: (typeof schema.SALES_DOCUMENT_STATUSES)[number]) =>
+      db.update(salesDocument).set({ status: to }).where(eq(salesDocument.id, id));
+    const accepted = async (more: Partial<IssueSalesDocumentRequest> = {}) => {
+      const { document } = await setup.issue({ type: "factura", customerId: setup.customer.id, ...more });
+      await status(document.id, "accepted");
+      return document;
+    };
+    const credit = async (id: string, input: IssueCreditNoteRequest) =>
+      (await setup.as((w) => issueCreditNote(w, id, input))).document;
+    return { ...setup, status, accepted, credit };
+  }
+
+  it("can always be sent to SUNAT, and all of them add up to the document", async () => {
+    const { nail, seed, saved, accepted, credit } = await withNotes();
+    const sunat = new FakeProvider();
+    const lines = [
+      { productId: nail, quantity: "3", unitPrice: "3.3333333" },
+      { productId: seed, quantity: "7", unitPrice: "1.43" },
+      { description: "Corte", quantity: "1", unitPrice: "0.05" },
+    ];
+    const check = async (id: string) => {
+      const rows = await saved(id);
+      const prepared = await sunat.prepare(toIssueRequest(rows));
+      expect((await sunat.issue(prepared)).kind).toBe("accepted");
+      return rows;
+    };
+    for (const type of ["factura", "boleta"] as const) {
+      const whole = await accepted({ type, lines });
+      const note = await credit(whole.id, all);
+      const { taxed, exempt, igv, total } = whole;
+      expect(note).toMatchObject({ taxed, exempt, igv, total, series: type === "factura" ? "FC01" : "BC01" });
+      await check(note.id);
+    }
+
+    const document = await accepted({ lines });
+    const parts = [
+      await credit(document.id, { ...less, lines: [{ position: 1, amount: "1.01" }] }),
+      await credit(document.id, { ...some, lines: [{ position: 1, quantity: "1" }] }),
+      await credit(document.id, {
+        ...some,
+        lines: [
+          { position: 2, quantity: "0.5" },
+          { position: 1, quantity: "2" },
+        ],
+      }),
+      await credit(document.id, {
+        ...some,
+        lines: [
+          { position: 2, quantity: "6.5" },
+          { position: 3, quantity: "1" },
+        ],
+      }),
+    ];
+    for (const { id } of parts) await check(id);
+    const cents = parts.reduce((total, part) => total + Math.round(Number(part.total) * 100), 0);
+    expect(cents).toBe(Math.round(Number(document.total) * 100));
+    await expect(credit(document.id, { ...less, lines: [{ position: 1, amount: "0.01" }] })).rejects.toMatchObject({
+      status: 409,
+      message: "De la línea 1 quedan 0.00 por acreditar.",
+    });
+  });
+
+  it("several at once never credit more than the document has", async () => {
+    const { accepted, credit, tenantId } = await withNotes();
+    const { id } = await accepted({ lines: [{ description: "Arena", quantity: "5", unitPrice: "10" }] });
+    const results = await Promise.allSettled(
+      upTo(8).map(() => credit(id, { ...some, lines: [{ position: 1, quantity: "2" }] })),
+    );
+    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(2);
+    expect(results.find(({ status }) => status === "rejected")).toMatchObject({
+      reason: { status: 409, message: "De la línea 1 quedan 1 por devolver." },
+    });
+    const other = await accepted();
+    const whole = await Promise.allSettled(upTo(4).map(() => credit(other.id, all)));
+    expect(whole.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+    const notes = and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.type, "factura_credit_note"));
+    expect(await db.$count(salesDocument, notes)).toBe(3);
+  });
+
+  it("never credits more base or IGV than each line has", async () => {
+    const { accepted, credit } = await withNotes();
+    for (const [quantity, unitPrice, part, notes] of [
+      ["3", "10", "1", 3],
+      ["100", "0.1", "10", 10],
+      ["7", "0.99", "1", 7],
+    ] as const) {
+      const document = await accepted({ lines: [{ description: "Arena", quantity, unitPrice }] });
+      let [taxed, igv] = [0, 0];
+      for (const _ of upTo(notes)) {
+        const note = await credit(document.id, { ...some, lines: [{ position: 1, quantity: part }] });
+        taxed += Math.round(Number(note.taxed) * 100);
+        igv += Math.round(Number(note.igv) * 100);
+      }
+      expect([taxed, igv]).toEqual([Number(document.taxed), Number(document.igv)].map((sun) => Math.round(sun * 100)));
+    }
+  });
+
+  it("goods of a closed branch can come back, and not what was already credited in full", async () => {
+    const { as, accepted, credit, north } = await withNotes();
+    const lines = [{ description: "Arena", quantity: "2", unitPrice: "1.5" }];
+    const { id } = await accepted({ branchId: north, lines });
+    await as((w) => updateBranch(w, north, { active: false }));
+    await credit(id, { ...less, lines: [{ position: 1, amount: "3" }] });
+    await expect(credit(id, { ...some, lines: [{ position: 1, quantity: "1" }] })).rejects.toMatchObject({
+      status: 409,
+      message: "La línea 1 ya se acreditó por completo. Si los productos volvieron, ajusta su stock.",
+    });
+  });
+
+  it("one that SUNAT rejected credits nothing", async () => {
+    const { accepted, credit, status } = await withNotes();
+    const { id } = await accepted();
+    await status((await credit(id, all)).id, "rejected");
+    const second = await credit(id, all);
+    expect(second.number).toBe(2);
+    await expect(credit(id, all)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("only credits what SUNAT accepted, and never another credit note", async () => {
+    const { issue, accepted, credit, status } = await withNotes();
+    const pending = (await issue()).document;
+    const refused = {
+      status: 409,
+      message: "Solo puedes emitir una nota de crédito de un comprobante que SUNAT aceptó.",
+    };
+    await expect(credit(pending.id, all)).rejects.toMatchObject(refused);
+    await status(pending.id, "rejected");
+    await expect(credit(pending.id, all)).rejects.toMatchObject(refused);
+    const note = await credit((await accepted()).id, all);
+    await status(note.id, "accepted");
+    await expect(credit(note.id, all)).rejects.toMatchObject({
+      status: 409,
+      message: "Una nota de crédito no se puede acreditar.",
+    });
+  });
+
+  it("moves no stock and changes no debt until SUNAT accepts it", async () => {
+    const { tenantId, accepted, credit, saved } = await withNotes();
+    const document = await accepted({ payment: { condition: "credit" } });
+    const before = await saved(document.id);
+    const moved = () => db.$count(stockMovement, eq(stockMovement.tenantId, tenantId));
+    expect(await moved()).toBe(1);
+    const note = await credit(document.id, all);
+    expect(await moved()).toBe(1);
+    expect(await saved(document.id)).toEqual(before);
+    expect(note.payment).toBeNull();
+    expect(await db.$count(receivable, eq(receivable.tenantId, tenantId))).toBe(1);
+  });
+
+  it("copies the customer, the currency and the rates of the document", async () => {
+    const { tenantId, as, customer, accepted, credit } = await withNotes();
+    const document = await accepted();
+    await db.update(party).set({ name: "Otro nombre" }).where(eq(party.id, customer.id));
+    await db.update(schema.igvRate).set({ percentage: "10" }).where(eq(schema.igvRate.tenantId, tenantId));
+    await as((w) => updateBranch(w, document.branchId, { address: "Calle Nueva 1" }));
+    expect(await credit(document.id, all)).toMatchObject({
+      customer: document.customer,
+      igvPercentage: "18.00",
+      igv: document.igv,
+      issuer: { address: "Calle Nueva 1" },
+    });
   });
 });
