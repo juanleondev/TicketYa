@@ -29,6 +29,16 @@ export function isUniqueViolation(error: unknown, constraint: string): boolean {
   return found?.code === "23505" && found.constraint === constraint;
 }
 
+/** For `.catch()` of a query: answers 409 with the message of the unique index that rejected the row. */
+export function conflicts(messages: Record<string, string>): (error: unknown) => never {
+  return (error) => {
+    for (const [constraint, message] of Object.entries(messages)) {
+      if (isUniqueViolation(error, constraint)) fail(409, message);
+    }
+    throw error;
+  };
+}
+
 /** Another transaction holds the rows: deadlock, failed serialization, lock timeout. */
 export const BUSY_CODES = new Set(["40P01", "40001", "55P03"]);
 /** Values that passed the schema but do not fit the column: too long, out of range, bad UUID, NUL. */

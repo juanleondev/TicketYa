@@ -1,0 +1,114 @@
+import { type Database, schema, type Transaction } from "@ticketya/erp-db";
+import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { conflicts, fail } from "../lib/errors";
+import { lockRow } from "../lib/transaction";
+import type { Write } from "../lib/write";
+import type { BranchListQuery } from "../schemas/fields";
+import type { CreateWarehouseRequest, UpdateWarehouseRequest, WarehouseResponse } from "../schemas/warehouses";
+
+const { branch, warehouse } = schema;
+type Warehouse = typeof warehouse.$inferSelect;
+
+const NOT_FOUND = "Almacén no encontrado.";
+
+const onConflict = conflicts({ warehouse_name_idx: "Esta sucursal ya tiene un almacén con ese nombre." });
+
+/** Says in Spanish why the warehouse cannot be deactivated yet, or null. See `branchBlockers`. */
+export type WarehouseBlocker = (tx: Transaction, tenantId: string, warehouseId: string) => Promise<string | null>;
+export const warehouseBlockers: WarehouseBlocker[] = [];
+
+function toResponse({ id, branchId, name, isDefault, active }: Warehouse): WarehouseResponse["warehouse"] {
+  return { id, branchId, name, isDefault, active };
+}
+
+/** The default of each branch first. Those of an inactive branch count as inactive. */
+export async function listWarehouses(db: Database, tenantId: string, query: BranchListQuery) {
+  const onlyActive = query.includeInactive === "false";
+  const rows = await db
+    .select({ warehouse })
+    .from(warehouse)
+    .innerJoin(branch, and(eq(branch.tenantId, warehouse.tenantId), eq(branch.id, warehouse.branchId)))
+    .where(
+      and(
+        eq(warehouse.tenantId, tenantId),
+        isNull(warehouse.deletedAt),
+        query.branchId ? eq(warehouse.branchId, query.branchId) : undefined,
+        onlyActive ? and(eq(warehouse.active, true), eq(branch.active, true)) : undefined,
+      ),
+    )
+    .orderBy(asc(branch.establishmentCode), desc(warehouse.isDefault), asc(warehouse.name));
+  return rows.map((row) => toResponse(row.warehouse));
+}
+
+/** Inserts it without checking the branch: use `createWarehouse` for what a user sends. */
+export async function addWarehouse(
+  { tx, tenantId, audit }: Write,
+  input: CreateWarehouseRequest & { isDefault?: boolean },
+) {
+  const [row] = await tx
+    .insert(warehouse)
+    .values({ ...input, tenantId })
+    .returning()
+    .catch(onConflict);
+  if (!row) throw new Error("The warehouse was not inserted");
+  await audit({ action: "warehouse.created", entity: "warehouse", entityId: row.id, after: row });
+  return toResponse(row);
+}
+
+export async function createWarehouse(w: Write, input: CreateWarehouseRequest) {
+  await lockRow(w.tx, branch, w.tenantId, input.branchId, "Sucursal no encontrada.");
+  return addWarehouse(w, input);
+}
+
+export async function updateWarehouse({ tx, tenantId, audit }: Write, id: string, input: UpdateWarehouseRequest) {
+  const [found] = await tx
+    .select({ branchId: warehouse.branchId })
+    .from(warehouse)
+    .where(and(eq(warehouse.tenantId, tenantId), eq(warehouse.id, id)));
+  if (!found) fail(404, NOT_FOUND);
+  // The branch first: its default changes in two rows, and only one request at a time may do it.
+  await lockRow(tx, branch, tenantId, found.branchId);
+  const before = await lockRow(tx, warehouse, tenantId, id, NOT_FOUND);
+
+  const active = input.active ?? before.active;
+  if (!active && (before.isDefault || input.isDefault)) {
+    fail(409, "Es el almacén principal de la sucursal. Elige otro como principal y mantenlo activo.");
+  }
+  if (!active && before.active) {
+    for (const blocker of warehouseBlockers) {
+      const reason = await blocker(tx, tenantId, id);
+      if (reason) fail(409, reason);
+    }
+  }
+  if (input.isDefault && !before.isDefault) {
+    const [previous] = await tx
+      .select()
+      .from(warehouse)
+      .where(
+        and(
+          eq(warehouse.tenantId, tenantId),
+          eq(warehouse.branchId, found.branchId),
+          eq(warehouse.isDefault, true),
+          isNull(warehouse.deletedAt),
+        ),
+      );
+    if (previous) {
+      const [changed] = await tx
+        .update(warehouse)
+        .set({ isDefault: false })
+        .where(eq(warehouse.id, previous.id))
+        .returning();
+      await audit({
+        action: "warehouse.updated",
+        entity: "warehouse",
+        entityId: previous.id,
+        before: previous,
+        after: changed,
+      });
+    }
+  }
+  const [after] = await tx.update(warehouse).set(input).where(eq(warehouse.id, id)).returning().catch(onConflict);
+  if (!after) throw new Error("The warehouse was not updated");
+  await audit({ action: "warehouse.updated", entity: "warehouse", entityId: id, before, after });
+  return toResponse(after);
+}
