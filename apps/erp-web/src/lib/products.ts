@@ -6,6 +6,7 @@ import { optionalText, text } from "./forms";
 import { formatSoles } from "./money";
 
 export const PRODUCTS_PATH = "/inventory/products";
+export const PRICES_PATH = `${PRODUCTS_PATH}/prices`;
 
 export const IGV_TYPES: Record<Product["igvType"], string> = {
   taxed: "Gravado",

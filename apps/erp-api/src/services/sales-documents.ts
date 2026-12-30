@@ -236,7 +236,7 @@ export function issuerCopies(
 }
 
 /** Locks the customer, whose debt may change. `late`: also one that was deleted, or stopped being one, since the sale. */
-export async function holdCustomer({ tx, tenantId }: Write, id: string, late: boolean) {
+export async function holdCustomer({ tx, tenantId }: Write, id: string, late = false) {
   const notFound = "Cliente no encontrado.";
   if (late) {
     const mine = and(eq(party.tenantId, tenantId), eq(party.id, id));

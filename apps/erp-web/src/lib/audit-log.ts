@@ -12,6 +12,7 @@ export const ENTITIES: Record<string, string> = {
   branch: "Sucursal",
   collection: "Cobro",
   warehouse: "Almacén",
+  despatch_guide: "Guía de remisión",
   document_series: "Serie",
   igv_rate: "IGV",
   exchange_rate: "Tipo de cambio",
@@ -210,6 +211,19 @@ const FIELDS: Record<string, string> = {
   newPassword: "Escribió la contraseña SOL",
   issues: "Respuesta de SUNAT",
   resumedAt: "Reanudado",
+  reasonText: "Detalle del motivo",
+  recipientDocType: "Tipo de documento del destinatario",
+  recipientDocNumber: "Documento del destinatario",
+  recipientName: "Nombre del destinatario",
+  transportDate: "Fecha del traslado",
+  transport: "Transporte",
+  grossWeight: "Peso bruto",
+  weightUnit: "Unidad del peso",
+  packages: "Bultos",
+  originAddress: "Dirección de partida",
+  originUbigeo: "Ubigeo de partida",
+  destinationAddress: "Dirección de llegada",
+  destinationUbigeo: "Ubigeo de llegada",
 };
 
 /** Spanish names of the values of a field. */
@@ -223,6 +237,8 @@ const VALUES: Record<string, Record<string, string>> = {
     despatch_guide: "Guía de remisión",
   },
   reasonCode: Object.fromEntries(Object.entries(CREDIT_NOTE_REASONS).map(([code, { name }]) => [code, name])),
+  reason: { sale: "Venta", other: "Otro" },
+  weightUnit: { KGM: "Kilogramos", TNE: "Toneladas" },
   documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },
   method: {
     cash: "Efectivo",
@@ -321,6 +337,13 @@ const plain = (number: string) => (number.includes(".") ? number.replace(/\.?0+$
 const lineText = ({ productName, quantity, unitCost, igvType }: Line) =>
   `${plain(quantity)} × ${productName}${unitCost ? ` a ${plain(unitCost)}` : ""}${igvType === "exempt" || igvType === "unaffected" ? " (sin IGV)" : ""}`;
 
+/** How the goods of a guide travel. */
+function transportText({ kind, plate, driver, carrier }: Record<string, unknown>): string {
+  if (kind === "public" && isRow(carrier)) return `Público: ${carrier.name} (${carrier.ruc})`;
+  if (kind !== "private" || !isRow(driver)) return "Privado, en auto o moto";
+  return `Privado: ${plate}, ${driver.firstNames} ${driver.lastNames} (${driver.idNumber}), licencia ${driver.licence}`;
+}
+
 function text(field: string, value: unknown, names: Names): string {
   if (field === "roles" && Array.isArray(value)) return describeRoles(value) || "—";
   if (field === "branches" && value === "all") return "Todas";
@@ -336,6 +359,7 @@ function text(field: string, value: unknown, names: Names): string {
   }
   // As in the screens of products.
   if (field === "code" && typeof value === "number") return String(value).padStart(6, "0");
+  if (field === "transport" && isRow(value)) return transportText(value);
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "Sí" : "No";
   if (Array.isArray(value) && value.every(isLine)) return value.map(lineText).join("; ") || "—";

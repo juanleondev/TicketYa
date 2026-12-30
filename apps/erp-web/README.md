@@ -85,7 +85,9 @@ with `apps/erp-api/test/einvoicing/certificates.ts`; never use a real one.
 `/sales/attention` lists them, most urgent first, and `AttentionBanner` says on every screen that there are some. Both
 use `GET /sunat-attention`; the reasons are in `ATTENTION_REASONS`. After an action that sends something, call
 `useRefreshSending` once `waitForAnswer` ends: the queue answers a moment later. The notice is read again when the
-user moves to another screen, never on a timer, so that a screen left open does not keep the database awake.
+user moves to another screen, never on a timer, so that a screen left open does not keep the database awake. The common
+rejections are explained in `src/lib/sunat-errors.ts`, by code; `/sales/attention/days` compares each day what was issued
+with what was accepted.
 
 ### Issuing documents
 
