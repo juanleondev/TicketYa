@@ -1,4 +1,5 @@
 import type {
+  ConnectErpResponse,
   ConnectorsResponse,
   CreateConnectorResponse,
   ProductSearchResponse,
@@ -25,9 +26,11 @@ import {
   listConnectors,
   listRuns,
   previewSusii,
+  SYNC_RUNNING,
   saveSusiiConnector,
   startConnectorSync,
 } from "../../services/connectors";
+import { connectErp, isErpAvailable } from "../../services/erp-catalog";
 import { searchProducts } from "../../services/products";
 import type { AppEnv } from "../../types";
 
@@ -40,7 +43,11 @@ function failWithSource(error: unknown): never {
 /** Catalog connectors, their sync runs and manual syncs. */
 export const adminConnectorRoutes = new Hono<AppEnv>()
   .get("/", async (c) => {
-    const body: ConnectorsResponse = { connectors: await listConnectors(c.get("db"), c.get("tenantId")) };
+    const [connectors, erpAvailable] = await Promise.all([
+      listConnectors(c.get("db"), c.get("tenantId")),
+      isErpAvailable(c.env, c.get("db"), c.get("tenantId")),
+    ]);
+    const body: ConnectorsResponse = { connectors, erpAvailable };
     return c.json(body);
   })
   .post("/", validate("json", createConnectorRequestSchema), async (c) => {
@@ -63,6 +70,11 @@ export const adminConnectorRoutes = new Hono<AppEnv>()
     const body: SaveSusiiConnectorResponse = { connector };
     return c.json(body);
   })
+  .put("/erp", async (c) => {
+    const connector = await connectErp(c.env, c.get("db"), c.get("tenantId")).catch(failWithSource);
+    const body: ConnectErpResponse = { connector };
+    return c.json(body);
+  })
   .post("/:id/sync", async (c) => {
     const db = c.get("db");
     const connector = await getConnector(db, c.get("tenantId"), c.req.param("id"));
@@ -71,7 +83,7 @@ export const adminConnectorRoutes = new Hono<AppEnv>()
     }
     if (connector.status === "paused") fail(409, "El conector está pausado.");
     if (await hasRunningSync(db, connector.tenantId, connector.id)) {
-      fail(409, "Ya hay una sincronización en curso. Espera a que termine.");
+      fail(409, SYNC_RUNNING);
     }
     try {
       const body: TriggerSyncResponse = { run: await startConnectorSync(c.env, db, connector) };

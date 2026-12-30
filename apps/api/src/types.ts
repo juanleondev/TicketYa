@@ -25,6 +25,11 @@ export interface Bindings {
   BETTER_AUTH_SECRET: string;
   /** Secret shared with the ERP API. Without it, `ErpService` refuses every call. */
   ERP_SERVICE_SECRET?: string;
+  /**
+   * The ERP API, only bound where it is deployed (see the README). It is an `ErpCatalog` of the
+   * contracts: wrangler does not know its methods, so whoever calls it says so.
+   */
+  ERP_CATALOG?: object;
   /** Overrides the Susii API URL, only for local development and tests. */
   SUSII_API_URL?: string;
 }
@@ -58,4 +63,6 @@ export interface IngestMessage {
   connectorId: string;
   /** Carries `index`/`totalBatches`, so the consumer knows when the whole run was processed. */
   batch: IngestBatch;
+  /** A sync of a `rest_api` connector, and not the refresh of what a live search returned. */
+  sync?: boolean;
 }

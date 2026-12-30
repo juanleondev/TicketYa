@@ -26,7 +26,16 @@ const TIMEOUTS = [1000, 1500, 2000, 3000, 5000];
  * Connects Susii, or changes its settings, in two steps: credentials, then a
  * sample of real products where the admin confirms which field is the price.
  */
-export function SusiiDialog({ connector, onClose }: { connector: AdminConnector | null; onClose: () => void }) {
+export function SusiiDialog({
+  connector,
+  replacesErp,
+  onClose,
+}: {
+  connector: AdminConnector | null;
+  /** The ERP is the source now: saving here replaces it. */
+  replacesErp: boolean;
+  onClose: () => void;
+}) {
   const queryClient = useQueryClient();
   const settings = connector?.live ?? null;
   const [businessId, setBusinessId] = useState(settings?.businessId ?? "");
@@ -65,7 +74,9 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin", "connectors"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "products"] });
-      toast.success(connector ? "Cambios guardados." : "Susii conectado. Estamos copiando tu catálogo.");
+      toast.success(
+        connector && !replacesErp ? "Cambios guardados." : "Susii conectado. Estamos copiando tu catálogo.",
+      );
       onClose();
     },
     onError: (error) => toast.error(apiErrorMessage(error, "No se pudo guardar la conexión.")),
@@ -82,6 +93,13 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
               : "Tus cajas buscarán en una copia de tu catálogo y confirmarán precio y stock en Susii al abrir cada producto."}
           </DialogDescription>
         </DialogHeader>
+
+        {replacesErp ? (
+          <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm">
+            Ahora tu catálogo viene del ERP. Si guardas, las cajas volverán a vender los productos y precios de Susii, y
+            los del ERP dejarán de aparecer.
+          </p>
+        ) : null}
 
         {sample === null ? (
           <form
@@ -111,7 +129,7 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
                 className="h-10"
               />
             </Field>
-            {connector ? null : (
+            {connector || replacesErp ? null : (
               <p className="text-muted-foreground text-sm">
                 Al conectar Susii se retira el catálogo de prueba. Tus notas de venta no cambian.
               </p>
@@ -250,7 +268,7 @@ export function SusiiDialog({ connector, onClose }: { connector: AdminConnector 
               </Button>
               <Button type="submit" disabled={priceField === "" || !validRate || save.isPending}>
                 {save.isPending ? <Spinner /> : null}
-                {connector ? "Guardar" : "Conectar"}
+                {replacesErp ? "Reemplazar el ERP" : connector ? "Guardar" : "Conectar"}
               </Button>
             </DialogFooter>
           </form>

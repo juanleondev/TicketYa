@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { signIn, signUp, useSession } from "@/lib/auth-client";
+import { erpSignInPath } from "@/lib/erp-sign-in";
 import { Field, Spinner } from "./common";
 
 type Mode = "signin" | "signup";
@@ -28,8 +29,17 @@ export function LoginForm() {
   // here with an empty form, so wait until a check succeeds.
   const signedIn = Boolean(session.data) && !session.isRefetching && !session.error;
   useEffect(() => {
-    if (signedIn) router.replace("/admin");
-  }, [signedIn, router]);
+    if (!signedIn) return;
+    // A new account has no business yet, let alone the ERP: it goes on to create one.
+    const next = mode === "signin" ? erpSignInPath(window.location.search) : null;
+    // The API answers it with a redirect to the ERP, so it is not a page the router can open.
+    if (next) window.location.replace(next);
+    else router.replace("/admin");
+  }, [signedIn, mode, router]);
+
+  // The page is prerendered, without the address: it is read once in the browser.
+  const [toErp, setToErp] = useState(false);
+  useEffect(() => setToErp(erpSignInPath(window.location.search) !== null), []);
 
   // The credentials were right but the new session could not be loaded.
   const openFailed = accepted && !session.isRefetching && Boolean(session.error);
@@ -78,7 +88,9 @@ export function LoginForm() {
           <CardDescription>
             {signingUp
               ? "Crea la cuenta del dueño del negocio. Los vendedores no necesitan cuenta, usan un PIN."
-              : "Ingresa al panel de administración de TicketYa."}
+              : toErp
+                ? "Ingresa con tu cuenta de TicketYa para entrar al ERP."
+                : "Ingresa al panel de administración de TicketYa."}
           </CardDescription>
         </CardHeader>
         <CardContent>
