@@ -251,7 +251,11 @@ test("a transfer on the road while its goods are counted", async ({ newClient })
   const { id, lines } = await send();
   const second = await count(to.id, "8");
   const arrived = { lines: [{ id: lines[0]?.id, receivedQuantity: "8" }], note: "Faltan 2" };
-  expect(await errorOf(await act(id, "receive", arrived))).toEqual(asks(second));
+  const refused = await act(id, "receive", arrived);
+  expect(await errorOf(refused)).toEqual(asks(second));
+  expect((await refused.json()).countedProducts).toEqual([
+    { id: nail.id, name: "Clavo", countNumber: second, countedAt: expect.any(String) },
+  ]);
   expect((await act(id, "receive", { ...arrived, countedProductIds: [nail.id] })).status()).toBe(200);
   expect([await stock.balance(nail.id, from.id), await stock.balance(nail.id, to.id)]).toEqual(["90.0000", "8.0000"]);
 });

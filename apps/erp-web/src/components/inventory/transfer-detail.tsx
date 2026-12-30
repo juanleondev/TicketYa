@@ -1,7 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ReceiveTransferRequest, TransferDetail as Transfer } from "@ticketya/erp-api/schemas/stock-transfers";
+import type { CountedProduct } from "@ticketya/erp-api/schemas/fields";
+import type {
+  CancelTransferRequest,
+  ReceiveTransferRequest,
+  TransferDetail as Transfer,
+} from "@ticketya/erp-api/schemas/stock-transfers";
 import { formatLimaDateTime } from "@ticketya/shared";
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -24,6 +29,7 @@ import { formatQuantity, isNegative } from "@/lib/stock";
 import { canMoveStock, checkQuantity, describeEnd, differenceOf, type TransferLine } from "@/lib/transfers";
 import { cn } from "@/lib/utils";
 import { BackLink } from "./back-link";
+import { CountedProductsDialog, countedProductsOf } from "./counted-products";
 import { refreshStock, type Shortage, shortagesKey } from "./refresh-stock";
 import { TransferStatus } from "./transfer-status";
 
@@ -213,9 +219,15 @@ function ReceiveForm({ transfer, here, onClose }: { transfer: Transfer; here: bo
   const differs = transfer.lines.some((line) => differenceOf(line.quantity, receivedOf(line)) !== "0");
   const noteError = attempts > 0 && differs && !note.trim() ? "Escribe qué pasó con lo que no coincide." : undefined;
 
+  // What was sent, waiting for them to say whether a count already saw it.
+  const [asking, setAsking] = useState<{ json: ReceiveTransferRequest; products: CountedProduct[] } | null>(null);
   const receive = useMutation({
     mutationFn: (json: ReceiveTransferRequest) =>
       parseResponse(api["stock-transfers"][":id"].receive.$post({ param: { id: transfer.id }, json }, keyOf(json))),
+    onError: (error, json) => {
+      const products = countedProductsOf(error);
+      if (products) setAsking({ json, products });
+    },
     // Also when it fails: someone else may have received it, or only the answer was lost.
     onSettled: () => refreshStock(client),
   });
@@ -240,82 +252,107 @@ function ReceiveForm({ transfer, here, onClose }: { transfer: Transfer; here: bo
   }
 
   return (
-    <form ref={form} onSubmit={submit} onKeyDown={moveWithKeys} noValidate>
-      <fieldset
-        disabled={receive.isPending || receive.isSuccess}
-        className="grid gap-4 rounded-xl border bg-card p-4 md:p-6"
-      >
-        <div>
-          <h2 className="font-semibold text-lg">¿Cuánto llegó?</h2>
-          <p className="text-muted-foreground text-sm">Cuenta cada producto y cambia lo que no coincida.</p>
-        </div>
-        <ul className="divide-y">
-          {transfer.lines.map((line) => {
-            const inputId = `${id}-${line.id}`;
-            const error = attempts > 0 ? checkQuantity(receivedOf(line), { zero: true }) : null;
-            return (
-              <li key={line.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3 first:pt-0">
-                <div className="min-w-48 flex-1">
-                  <label htmlFor={inputId} className="font-medium">
-                    {line.product.name}
-                  </label>
-                  <p className="text-muted-foreground text-sm tabular-nums">
-                    {line.product.code} · Se envió {formatQuantity(line.quantity)} {line.product.unit}
-                  </p>
-                  <Difference value={differenceOf(line.quantity, receivedOf(line))} />
-                  {error ? (
-                    <p id={`${inputId}-error`} role="alert" className="text-destructive text-sm">
-                      {error}
-                    </p>
-                  ) : null}
-                </div>
-                <AmountInput
-                  kind="quantity"
-                  id={inputId}
-                  className="h-11 w-32"
-                  value={receivedOf(line)}
-                  onChange={(value) => {
-                    receive.reset();
-                    setTyped((current) => ({ ...current, [line.id]: value }));
-                  }}
-                  aria-invalid={error ? true : undefined}
-                  aria-describedby={error ? `${inputId}-error` : undefined}
-                />
-              </li>
-            );
-          })}
-        </ul>
-        <Field
-          label={differs ? "¿Qué pasó con lo que no coincide?" : "Nota (opcional)"}
-          htmlFor={`${id}-note`}
-          error={noteError}
+    <>
+      <form ref={form} onSubmit={submit} onKeyDown={moveWithKeys} noValidate>
+        <fieldset
+          disabled={receive.isPending || receive.isSuccess}
+          className="grid gap-4 rounded-xl border bg-card p-4 md:p-6"
         >
-          <Input
-            id={`${id}-note`}
-            className="h-11 lg:h-9"
-            autoComplete="off"
-            maxLength={500}
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            aria-invalid={noteError ? true : undefined}
-            aria-describedby={noteError ? `${id}-note-error` : undefined}
-          />
-        </Field>
-        <FormError error={receive.error} />
-        <div className="flex flex-wrap items-center justify-end gap-3">
-          {here ? null : (
-            <p className="text-sm text-warning">Vuelve a la sucursal {transfer.to.branch.name} para recibirlo.</p>
-          )}
-          <Button type="button" variant="outline" size="lg" className="h-11 lg:h-9" onClick={() => guard.ask(onClose)}>
-            Cancelar
-          </Button>
-          <SaveButton pending={receive.isPending || receive.isSuccess} disabled={!here}>
-            Confirmar lo que llegó
-          </SaveButton>
-        </div>
-      </fieldset>
-      {guard.dialog}
-    </form>
+          <div>
+            <h2 className="font-semibold text-lg">¿Cuánto llegó?</h2>
+            <p className="text-muted-foreground text-sm">Cuenta cada producto y cambia lo que no coincida.</p>
+          </div>
+          <ul className="divide-y">
+            {transfer.lines.map((line) => {
+              const inputId = `${id}-${line.id}`;
+              const error = attempts > 0 ? checkQuantity(receivedOf(line), { zero: true }) : null;
+              return (
+                <li
+                  key={line.id}
+                  className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3 first:pt-0"
+                >
+                  <div className="min-w-48 flex-1">
+                    <label htmlFor={inputId} className="font-medium">
+                      {line.product.name}
+                    </label>
+                    <p className="text-muted-foreground text-sm tabular-nums">
+                      {line.product.code} · Se envió {formatQuantity(line.quantity)} {line.product.unit}
+                    </p>
+                    <Difference value={differenceOf(line.quantity, receivedOf(line))} />
+                    {error ? (
+                      <p id={`${inputId}-error`} role="alert" className="text-destructive text-sm">
+                        {error}
+                      </p>
+                    ) : null}
+                  </div>
+                  <AmountInput
+                    kind="quantity"
+                    id={inputId}
+                    className="h-11 w-32"
+                    value={receivedOf(line)}
+                    onChange={(value) => {
+                      receive.reset();
+                      setTyped((current) => ({ ...current, [line.id]: value }));
+                    }}
+                    aria-invalid={error ? true : undefined}
+                    aria-describedby={error ? `${inputId}-error` : undefined}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+          <Field
+            label={differs ? "¿Qué pasó con lo que no coincide?" : "Nota (opcional)"}
+            htmlFor={`${id}-note`}
+            error={noteError}
+          >
+            <Input
+              id={`${id}-note`}
+              className="h-11 lg:h-9"
+              autoComplete="off"
+              maxLength={500}
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              aria-invalid={noteError ? true : undefined}
+              aria-describedby={noteError ? `${id}-note-error` : undefined}
+            />
+          </Field>
+          <FormError error={asking ? null : receive.error} />
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {here ? null : (
+              <p className="text-sm text-warning">Vuelve a la sucursal {transfer.to.branch.name} para recibirlo.</p>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className="h-11 lg:h-9"
+              onClick={() => guard.ask(onClose)}
+            >
+              Cancelar
+            </Button>
+            <SaveButton pending={receive.isPending || receive.isSuccess} disabled={!here}>
+              Confirmar lo que llegó
+            </SaveButton>
+          </div>
+        </fieldset>
+        {guard.dialog}
+      </form>
+      {asking ? (
+        <CountedProductsDialog
+          products={asking.products}
+          question="¿Ya había llegado cuando lo contaron?"
+          pending={receive.isPending || receive.isSuccess}
+          error={countedProductsOf(receive.error) ? null : receive.error}
+          submitLabel="Confirmar lo que llegó"
+          onAnswer={(countedProductIds) => receive.mutate({ ...asking.json, countedProductIds })}
+          onClose={() => {
+            setAsking(null);
+            receive.reset();
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -323,11 +360,29 @@ function CancelDialog({ transfer, onClose }: { transfer: Transfer; onClose: () =
   const { api } = useWorkspace();
   const client = useQueryClient();
   const keyOf = useSaveKey();
+  const [asking, setAsking] = useState<{ json: CancelTransferRequest; products: CountedProduct[] } | null>(null);
   const cancel = useMutation({
-    mutationFn: (json: { reason: string }) =>
+    mutationFn: (json: CancelTransferRequest) =>
       parseResponse(api["stock-transfers"][":id"].cancel.$post({ param: { id: transfer.id }, json }, keyOf(json))),
+    onError: (error, json) => {
+      const products = countedProductsOf(error);
+      if (products) setAsking({ json, products });
+    },
     onSettled: () => refreshStock(client),
   });
+  if (asking) {
+    return (
+      <CountedProductsDialog
+        products={asking.products}
+        question="¿Ya estaba de vuelta cuando lo contaron?"
+        pending={cancel.isPending}
+        error={countedProductsOf(cancel.error) ? null : cancel.error}
+        submitLabel="Anular traslado"
+        onAnswer={(countedProductIds) => cancel.mutate({ ...asking.json, countedProductIds }, { onSuccess: onClose })}
+        onClose={onClose}
+      />
+    );
+  }
   return (
     <FormDialog
       title={`Anular el traslado N.º ${transfer.number}`}

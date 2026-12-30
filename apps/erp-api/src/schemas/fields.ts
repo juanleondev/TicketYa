@@ -39,6 +39,13 @@ export function changesOf<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {
 
 /**
  * Goods that came in or went out at a moment nobody wrote down: the products whose last count at about that time already
- * included it, `[]` for none. Needed only when someone counted them, and without it the answer is 409.
+ * included it, `[]` for none. Needed only when someone counted them, and without it the answer is 409, with them.
  */
 export const countedProductIdsSchema = z.array(z.uuid().toLowerCase()).max(500).optional();
+/** Beside the `error` of that 409: what to ask, by the last count of each product. */
+export const countedProductsSchema = z.object({
+  countedProducts: z
+    .array(z.object({ id: z.uuid(), name: z.string(), countNumber: z.number().int(), countedAt: z.iso.datetime() }))
+    .min(1),
+});
+export type CountedProduct = z.infer<typeof countedProductsSchema>["countedProducts"][number];

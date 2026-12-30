@@ -4,6 +4,7 @@ import { limaDayRange, newId, toLimaDateString } from "@ticketya/shared";
 import { and, asc, between, eq, gt, gte, inArray, isNotNull, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
+import type { CountedProduct } from "../schemas/fields";
 import { isServiceUnit } from "../schemas/product-catalogs";
 import { holdActiveWarehouse } from "./branches";
 import { holdProducts, PRODUCT_NOT_FOUND } from "./products";
@@ -324,9 +325,18 @@ export async function movedBetween(
   const counts = await lastCounted(hold, { ...range, until });
   const [first] = counts.values();
   if (first && !counted) {
+    const countedProducts = [...counts.values()].map(
+      ({ productId, name, number, countedAt }): CountedProduct => ({
+        id: productId,
+        name,
+        countNumber: number,
+        countedAt: (countedAt as Date).toISOString(),
+      }),
+    );
     fail(
       409,
       `"${first.name}" se contó en el conteo ${first.number} por esas fechas. Indica si ese conteo ya incluía este movimiento.`,
+      { countedProducts },
     );
   }
   return (productId) =>
