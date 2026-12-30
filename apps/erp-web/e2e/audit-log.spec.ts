@@ -58,7 +58,8 @@ test("says when there is nothing yet", async ({ page, tenant }) => {
 test("only the owner gets in", async ({ page, tenant }) => {
   await tenant.signIn("accountant");
   await page.goto("/settings");
-  await expect(page.getByText("No tienes permiso para la configuración")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Empresa" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Historial de cambios" })).toHaveCount(0);
   await page.goto(PATH);
   await expect(page.getByRole("alert").filter({ hasText: "No tienes permiso para hacer esto." })).toBeVisible();
 });
