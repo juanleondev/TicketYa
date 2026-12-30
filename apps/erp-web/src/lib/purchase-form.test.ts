@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import {
+  checkPurchase,
+  costChange,
+  EMPTY_PURCHASE,
+  type FormLine,
+  type LineProduct,
+  type PurchaseValues,
+  totalsOf,
+} from "./purchase-form";
+
+const ID = "01a2c614-091d-7124-856b-afd0eb447abe";
+const nail: LineProduct = { id: ID, code: "000001", name: "Clavo", igvType: "taxed", unit: { name: "Caja" } };
+const line = (change: Partial<FormLine> = {}): FormLine => ({
+  key: "a",
+  product: nail,
+  quantity: "10",
+  unitCost: "2.00",
+  igvType: null,
+  ...change,
+});
+const purchase = (change: Partial<PurchaseValues> = {}): PurchaseValues => ({
+  ...EMPTY_PURCHASE,
+  series: "f001",
+  number: "00012",
+  issueDate: "2026-12-01",
+  lines: [line()],
+  ...change,
+});
+const check = (values: PurchaseValues, draft = false) =>
+  checkPurchase(values, { draft, supplierId: ID, warehouseId: ID, today: "2026-12-30", igvRate: "18.00" });
+
+describe("totals", () => {
+  it("adds what can be read, with the discount and the IGV of the document", () => {
+    const lines = [line(), line({ key: "b", unitCost: "" }), line({ key: "c", quantity: "x" })];
+    expect(totalsOf(purchase({ lines, discount: "2" }), "18.00")).toMatchObject({
+      gross: "20.00",
+      base: "18.00",
+      igv: "3.24",
+      total: "21.24",
+      paid: 0.9,
+    });
+    expect(totalsOf(purchase({ igv: "3.61" }), "18.00")).toMatchObject({ calculatedIgv: "3.60", total: "23.61" });
+  });
+
+  it("does not make up a total without the rate, unless nothing pays IGV", () => {
+    expect(totalsOf(purchase(), undefined).total).toBeNull();
+    expect(totalsOf(purchase({ documentType: "other" }), undefined).total).toBe("20.00");
+  });
+});
+
+describe("what is sent", () => {
+  it("writes the document as the API and registers the IGV on the screen", () => {
+    const { request, errors } = check(purchase());
+    expect(errors).toEqual({});
+    expect(request).toMatchObject({ series: "F001", number: "12", exchangeRate: null, discount: "0", igv: null });
+    expect(request?.lines[0]?.igvType).toBe("taxed");
+    expect(check(purchase({ documentType: "other", series: "" })).request?.lines[0]?.igvType).toBe("unaffected");
+    expect(check(purchase(), true).request?.lines[0]?.igvType).toBeNull();
+  });
+
+  it("only takes the exchange rate in dollars, with a comma too", () => {
+    expect(check(purchase({ exchangeRate: "3,752" })).request?.exchangeRate).toBeNull();
+    expect(check(purchase({ exchangeRate: "3,752", currency: "USD" })).request?.exchangeRate).toBe("3.752");
+    expect(check(purchase({ exchangeRate: "37", currency: "USD" })).errors).toHaveProperty("exchangeRate");
+  });
+
+  it("says what is wrong in each field", () => {
+    const values = { ...EMPTY_PURCHASE, paymentTermDays: "x", lines: [line({ quantity: "0", unitCost: "" })] };
+    expect(Object.keys(check(values).errors).sort()).toEqual(
+      ["a.quantity", "a.unitCost", "issueDate", "number", "paymentTermDays", "series"].sort(),
+    );
+    expect(check({ ...EMPTY_PURCHASE }, true).errors).toEqual({});
+    expect(check(purchase({ lines: [] })).errors).toHaveProperty("lines");
+    expect(check(purchase({ issueDate: "2026-12-31" })).errors.issueDate).toBe("No puede ser futura.");
+    expect(check(purchase({ discount: "21" })).errors).toHaveProperty("discount");
+    expect(check(purchase({ igv: "3.65" })).errors).toEqual({});
+    expect(check(purchase({ igv: "3.66" })).errors).toHaveProperty("igv");
+  });
+});
+
+describe("cost change", () => {
+  const change = (cost: string, product: Partial<LineProduct>, more: object = {}) =>
+    costChange(line({ unitCost: cost, product: { ...nail, ...product } }), {
+      currency: "PEN",
+      rate: null,
+      paid: 1,
+      ...more,
+    })?.replace(/\s/g, " ");
+
+  it("warns from 20%, up or down", () => {
+    expect(change("2.40", { lastCostPen: "2.0000000" })).toBe("Subió 20%: el último costo fue S/ 2.00.");
+    expect(change("1", { lastCostPen: "2.0000000" })).toBe("Bajó 50%: el último costo fue S/ 2.00.");
+    expect(change("2.39", { lastCostPen: "2.0000000" })).toBeUndefined();
+    expect(change("9", {})).toBeUndefined();
+    expect(change("0", { lastCostPen: "2" })).toBeUndefined();
+  });
+
+  it("compares after the discount, and dollars with dollars", () => {
+    expect(change("2.50", { lastCostPen: "2" }, { paid: 0.8 })).toBeUndefined();
+    const usd = { currency: "USD", rate: "3.5" };
+    expect(change("2", { lastCostPen: "5", lastCostUsd: "2" }, usd)).toBeUndefined();
+    expect(change("2", { lastCostPen: "5" }, usd)).toContain("Subió 40%");
+    expect(change("2", { lastCostPen: "5" }, { ...usd, rate: null })).toBeUndefined();
+  });
+});

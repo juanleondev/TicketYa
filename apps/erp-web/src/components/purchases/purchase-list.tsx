@@ -4,12 +4,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PurchaseListQuery, PurchaseSummary } from "@ticketya/erp-api/schemas/purchases";
 import { toLimaExcelSerial } from "@ticketya/shared";
 import type { XlsxCell } from "@ticketya/shared/xlsx";
+import { PlusIcon } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useId, useMemo, useState } from "react";
 import { EmptyState } from "@/components/common";
 import { placesQuery } from "@/components/inventory/places";
 import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
+import { buttonVariants } from "@/components/ui/button";
 import { parseResponse } from "@/lib/api";
 import { branchColumn, NO_BRANCH } from "@/lib/branches";
 import { formatDate } from "@/lib/dates";
@@ -95,6 +97,19 @@ const COLUMNS: Column<Row>[] = [
 /** Who may see what things cost. The API refuses everyone else. */
 export const canSeePurchases = (roles: readonly string[]) =>
   roles.some((role) => role === "owner" || role === "accountant" || role === "warehouse");
+
+/** Who may register them, as in the API. */
+export const canBuy = (roles: readonly string[]) => roles.some((role) => role === "owner" || role === "warehouse");
+
+export function NewPurchaseLink() {
+  const { session } = useWorkspace();
+  if (!canBuy(session.roles)) return null;
+  return (
+    <Link href="/purchases/new" className={buttonVariants({ size: "lg" })}>
+      <PlusIcon /> Registrar compra
+    </Link>
+  );
+}
 
 export const NoPurchases = () => (
   <EmptyState title="No tienes acceso a las compras" description="Muestran lo que cuesta cada producto." />

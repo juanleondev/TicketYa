@@ -24,6 +24,8 @@ interface SearchInputProps<Item extends SearchItem>
   children?: (item: Item) => ReactNode;
   /** When nothing matches. */
   empty: string;
+  /** Registers the one that is missing, with what was typed. Enter does it when nothing matches. */
+  onCreate?: (text: string) => void;
   /** In a filter: text that was not chosen puts back the one that filters. In a form it is an error. */
   dropOnLeave?: boolean;
 }
@@ -42,6 +44,7 @@ export function SearchInput<Item extends SearchItem>({
   search,
   children = ({ name }) => name,
   empty,
+  onCreate,
   dropOnLeave,
   className,
   onKeyDown,
@@ -83,6 +86,11 @@ export function SearchInput<Item extends SearchItem>({
     setTyped(null);
     setOpen(false);
     onChange(item);
+  };
+  const create = () => {
+    setTyped(null);
+    setOpen(false);
+    onCreate?.(text);
   };
   useEffect(() => {
     input.current?.setCustomValidity(typed === null ? "" : NOT_CHOSEN);
@@ -142,6 +150,7 @@ export function SearchInput<Item extends SearchItem>({
               // Still searching, or nothing to take: the form must not go on, nor the list close, without it.
               event.preventDefault();
               event.preventBaseUIHandler();
+              if (ready && open && onCreate) return create();
               setOpen(true);
               if (ready) setLeft(true);
             }
@@ -167,6 +176,18 @@ export function SearchInput<Item extends SearchItem>({
                 >
                   {ready ? empty : results.isError ? apiErrorMessage(results.error) : "Buscando…"}
                 </p>
+              ) : null}
+              {ready && items.length === 0 && onCreate ? (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  // Keeps the focus in the field, whose blur would close the list before the click.
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={create}
+                  className="flex min-h-9 w-full items-center rounded-md bg-secondary px-2 py-1 text-left text-secondary-foreground"
+                >
+                  Registrarlo ahora (Enter)
+                </button>
               ) : null}
               <Combobox.List>
                 {(item: Item) => (

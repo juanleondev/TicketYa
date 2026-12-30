@@ -1,0 +1,716 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Product } from "@ticketya/erp-api/schemas/products";
+import type { Purchase } from "@ticketya/erp-api/schemas/purchases";
+import { toLimaDateString } from "@ticketya/shared";
+import { Loader2Icon, PlusIcon, Trash2Icon } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { type ComponentProps, type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { BackLink, EmptyState, ErrorState, Notice, PageHeader } from "@/components/common";
+import { AmountInput } from "@/components/form/amount-input";
+import { DateInput } from "@/components/form/date-input";
+import { Field, FormError, SaveButton, Section } from "@/components/form/fields";
+import { moveWithKeys } from "@/components/form/form-keys";
+import { useLeaveGuard } from "@/components/form/leave-guard";
+import { SearchInput } from "@/components/form/search-input";
+import { placesQuery } from "@/components/inventory/places";
+import { PartyDialog } from "@/components/parties/party-dialog";
+import { useWorkspace } from "@/components/shell/workspace";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { apiErrorMessage, apiErrorStatus, parseResponse } from "@/lib/api";
+import { formatDate, isIsoDate } from "@/lib/dates";
+import { CURRENCIES } from "@/lib/parties";
+import {
+  checkPurchase,
+  costChange,
+  EMPTY_PURCHASE,
+  type FormLine,
+  igvTypeOf,
+  type LineProduct,
+  newLine,
+  type PurchaseErrors,
+  type PurchaseValues,
+  totalsOf,
+  valuesOfDraft,
+} from "@/lib/purchase-form";
+import { DOCUMENT_TYPES, formatMoney, formatPurchase, IGV_LABELS, isDocumentText } from "@/lib/purchases";
+import { useSaveKey } from "@/lib/save-key";
+import { ProductDialog } from "./product-dialog";
+import { canBuy } from "./purchase-list";
+import { type Supplier, SupplierInput } from "./supplier-input";
+
+const NotAllowed = () => (
+  <EmptyState title="No puedes registrar compras" description="Pídeselo al dueño o a alguien de almacén." />
+);
+
+export function NewPurchase() {
+  const { company, session, branch, readOnly } = useWorkspace();
+  // Once open it stays, whatever branch is chosen: what was typed must not be lost.
+  const [open, setOpen] = useState(false);
+  if (!open && branch && !readOnly) setOpen(true);
+  return (
+    <>
+      <BackLink href="/purchases">Compras</BackLink>
+      <PageHeader title="Registrar compra" description="Copia el documento de tu proveedor." />
+      {!canBuy(session.roles) ? (
+        <NotAllowed />
+      ) : !company ? (
+        <EmptyState title="Primero registra los datos de tu empresa" description="Están en Configuración, Empresa." />
+      ) : open ? (
+        <PurchaseForm />
+      ) : (
+        <EmptyState title="No se puede registrar aquí" description={readOnly ?? "Elige una sucursal."} />
+      )}
+    </>
+  );
+}
+
+/** Goes on with a draft. */
+export function EditPurchase({ id }: { id: string }) {
+  const { api, session } = useWorkspace();
+  const allowed = canBuy(session.roles);
+  const query = useQuery({
+    queryKey: ["purchase-draft", id.toLowerCase()],
+    queryFn: async () => {
+      const { purchase } = await parseResponse(api.purchases[":id"].$get({ param: { id } }));
+      const ids = [...new Set(purchase.lines.map(({ productId }) => productId))];
+      const found = await Promise.all(
+        ids.map(async (id) => (await parseResponse(api.products[":id"].$get({ param: { id } }))).product),
+      );
+      return { purchase, products: new Map(found.map((product) => [product.id, product])) };
+    },
+    enabled: allowed,
+    // What is typed starts from here: always the latest, and never replaced while typing.
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+  });
+  return (
+    <>
+      <BackLink href={`/purchases/${id}`}>Volver a la compra</BackLink>
+      <PageHeader title="Continuar borrador" description="Copia el documento de tu proveedor." />
+      {allowed ? content() : <NotAllowed />}
+    </>
+  );
+
+  function content() {
+    if ([400, 404].includes(apiErrorStatus(query.error) ?? 0)) {
+      return <EmptyState title="No encontramos esta compra" description="Puede que el enlace esté incompleto." />;
+    }
+    if (query.isError) return <ErrorState error={query.error} onRetry={query.refetch} />;
+    if (!query.data) {
+      return (
+        <div role="status" aria-label="Cargando">
+          <Skeleton className="h-96 w-full" />
+        </div>
+      );
+    }
+    const { purchase, products } = query.data;
+    if (purchase.status !== "draft" || purchase.deletedAt) {
+      return <EmptyState title="Ya no es un borrador" description="Una compra registrada no se puede cambiar." />;
+    }
+    return <PurchaseForm draft={purchase} products={products} />;
+  }
+}
+
+const WRONG = "[aria-invalid=true], input:invalid";
+const CONTROL = "h-11 lg:h-9";
+
+function PurchaseForm({
+  draft,
+  products = new Map(),
+}: {
+  draft?: Purchase;
+  products?: ReadonlyMap<string, LineProduct>;
+}) {
+  const { api, branch, readOnly } = useWorkspace();
+  const client = useQueryClient();
+  const router = useRouter();
+  const form = useRef<HTMLFormElement>(null);
+  const keyOf = useSaveKey();
+  const [initial] = useState(() => (draft ? valuesOfDraft(draft, products) : EMPTY_PURCHASE));
+  const [values, setValues] = useState(initial);
+  const [supplier, setSupplier] = useState<Supplier | null>(draft?.supplier ?? null);
+  const [changed, setChanged] = useState(false);
+  const [dialog, setDialog] = useState<{ kind: "supplier" | "product"; text: string } | null>(null);
+  // Nothing is marked as wrong before the first attempt. Each one looks for what is.
+  const [attempt, setAttempt] = useState<{ draft: boolean } | null>(null);
+
+  // A draft stays in its branch, whatever one is chosen above.
+  const branchId = draft?.branchId ?? branch?.id;
+  const blocked = draft ? null : readOnly;
+  const places = useQuery(placesQuery(api));
+  const branchName = places.data?.branches.find(({ id }) => id === branchId)?.name;
+  const warehouses = (places.data?.warehouses ?? []).filter((one) => one.branchId === branchId && one.active);
+  const [chosenWarehouse, setChosenWarehouse] = useState(draft?.warehouseId);
+  const warehouse =
+    warehouses.find(({ id }) => id === chosenWarehouse) ?? warehouses.find((one) => one.isDefault) ?? warehouses[0];
+
+  const today = toLimaDateString(new Date());
+  const day = isIsoDate(values.issueDate) ? values.issueDate : today;
+  const igvRates = useQuery({
+    queryKey: ["igv-rates", today],
+    queryFn: () => parseResponse(api["igv-rates"].$get()),
+  });
+  const igvRate = igvRates.data?.rates
+    .filter(({ validFrom }) => validFrom <= day)
+    .reduce<{ validFrom: string; percentage: string } | undefined>(
+      (last, one) => (last && last.validFrom >= one.validFrom ? last : one),
+      undefined,
+    )?.percentage;
+  const inDollars = values.currency === "USD";
+  const published = useQuery({
+    queryKey: ["exchange-rate", day],
+    queryFn: () => parseResponse(api["exchange-rates"][":date"].$get({ param: { date: day } })),
+    enabled: inDollars && day <= today,
+  });
+  const rate = values.exchangeRate.replace(",", ".") || published.data?.rate.sell || null;
+  const totals = totalsOf(values, igvRate);
+
+  const check = (asDraft: boolean) =>
+    checkPurchase(values, {
+      draft: asDraft,
+      supplierId: supplier?.id ?? null,
+      warehouseId: warehouse?.id ?? "",
+      today,
+      igvRate,
+    });
+  const errors: PurchaseErrors = attempt ? check(attempt.draft).errors : {};
+  const repeated = useRepeated({ values, supplierId: supplier?.id, ownId: draft?.id });
+
+  const save = useMutation({
+    mutationFn: async (json: NonNullable<ReturnType<typeof check>["request"]>) => {
+      if (!draft) return parseResponse(api.purchases.$post({ json }, keyOf(json)));
+      const body = { ...json, updatedAt: draft.updatedAt };
+      return parseResponse(api.purchases[":id"].$put({ param: { id: draft.id }, json: body }, keyOf(body)));
+    },
+    // Also after an error: it may be saved, with only the answer lost.
+    onSettled: () => {
+      client.removeQueries({ queryKey: ["list"], type: "inactive" });
+      // Stock, costs and debts of any screen. They load again when they are opened.
+      client.invalidateQueries({ refetchType: "none" });
+    },
+  });
+  const saving = save.isPending || save.isSuccess;
+  const guard = useLeaveGuard(changed && !save.isSuccess);
+
+  function set(next: Partial<PurchaseValues>) {
+    setValues((current) => ({ ...current, ...next }));
+    setChanged(true);
+    if (save.isError) save.reset();
+  }
+  const setLine = (key: string, next: Partial<FormLine>) =>
+    set({ lines: values.lines.map((line) => (line.key === key ? { ...line, ...next } : line)) });
+
+  function chooseSupplier(next: Supplier | null) {
+    setSupplier(next);
+    // The one it invoices in, while nothing says another.
+    const follows = next?.supplierCurrency && values.lines.length === 0 && !values.exchangeRate;
+    set(follows ? { currency: next.supplierCurrency } : {});
+  }
+
+  const [added, setAdded] = useState<string | null>(null);
+  function addProduct(product: LineProduct | null) {
+    if (!product) return;
+    const line = newLine(product);
+    set({ lines: [...values.lines, line] });
+    setAdded(line.key);
+  }
+  // From the product to its quantity.
+  useEffect(() => {
+    const focus = () => document.getElementById(`${added}.quantity`)?.focus();
+    if (!added) return;
+    focus();
+    // The dialog that registered it gives the focus back to the search a moment after it closes.
+    const timer = setTimeout(() => document.activeElement?.id === "lines" && focus(), 50);
+    return () => clearTimeout(timer);
+  }, [added]);
+
+  function submit(asDraft: boolean) {
+    if (saving || blocked) return;
+    setAttempt({ draft: asDraft });
+    const { request } = check(asDraft);
+    // A supplier or a product that was typed and not chosen is not in the values.
+    if (!request || form.current?.querySelector("input:invalid")) return;
+    save.mutate(request, { onSuccess: ({ purchase }) => router.replace(`/purchases/${purchase.id}`) });
+  }
+  // The first one that is wrong, once it is marked.
+  useEffect(() => {
+    if (attempt) form.current?.querySelector<HTMLElement>(WRONG)?.focus();
+  }, [attempt]);
+  // Locking the fields takes the focus away.
+  useEffect(() => {
+    if (save.isError) form.current?.querySelector<HTMLElement>("[type=submit]")?.focus();
+  }, [save.isError]);
+
+  const control = (name: string) => ({
+    id: name,
+    "aria-invalid": errors[name] ? true : undefined,
+    "aria-describedby": errors[name] ? `${name}-error` : undefined,
+  });
+  const field = (name: string, label: string, hint?: string) => ({ label, htmlFor: name, hint, error: errors[name] });
+  const rateHint = values.exchangeRate
+    ? undefined
+    : published.isError
+      ? apiErrorMessage(published.error)
+      : published.data
+        ? (published.data.notice ?? `Venta del ${formatDate(published.data.rate.date)}.`)
+        : undefined;
+
+  return (
+    <>
+      <form
+        ref={form}
+        noValidate
+        onKeyDown={moveWithKeys}
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault();
+          submit(false);
+        }}
+      >
+        <fieldset disabled={saving} className="grid min-w-0 gap-4">
+          {blocked ? <Notice title="No se puede guardar aquí">{blocked}</Notice> : null}
+          <Section title="Documento">
+            <div className="grid gap-4 md:grid-cols-4">
+              <div className="md:col-span-2">
+                <Field {...field("supplierId", "Proveedor")}>
+                  <div className="flex gap-2">
+                    <div className="min-w-0 flex-1">
+                      <SupplierInput
+                        {...control("supplierId")}
+                        className={CONTROL}
+                        autoFocus={!draft}
+                        value={supplier}
+                        onChange={chooseSupplier}
+                        onCreate={(text) => setDialog({ kind: "supplier", text })}
+                      />
+                    </div>
+                    <NewButton label="Nuevo proveedor" onClick={() => setDialog({ kind: "supplier", text: "" })} />
+                  </div>
+                </Field>
+              </div>
+              <Field {...field("documentType", "Tipo")}>
+                <Select
+                  {...control("documentType")}
+                  options={DOCUMENT_TYPES}
+                  value={values.documentType}
+                  onChange={({ target }) => set({ documentType: target.value as PurchaseValues["documentType"] })}
+                />
+              </Field>
+              <div className="grid grid-cols-[2fr_3fr] gap-2">
+                <Field {...field("series", "Serie")}>
+                  <Text {...control("series")} value={values.series} onText={(series) => set({ series })} />
+                </Field>
+                <Field {...field("number", "Número")}>
+                  <Text {...control("number")} value={values.number} onText={(number) => set({ number })} />
+                </Field>
+              </div>
+              <Field {...field("issueDate", "Fecha de emisión")}>
+                <DateInput
+                  {...control("issueDate")}
+                  className="w-full"
+                  value={values.issueDate}
+                  onChange={(issueDate) => set({ issueDate })}
+                />
+              </Field>
+              <Field {...field("paymentTermDays", "Días para pagar", "0 es al contado.")}>
+                <Text
+                  {...control("paymentTermDays")}
+                  inputMode="numeric"
+                  value={values.paymentTermDays}
+                  onText={(paymentTermDays) => set({ paymentTermDays })}
+                />
+              </Field>
+              <Field {...field("currency", "Moneda")}>
+                <Select
+                  {...control("currency")}
+                  options={CURRENCIES}
+                  value={values.currency}
+                  onChange={({ target }) => set({ currency: target.value as PurchaseValues["currency"] })}
+                />
+              </Field>
+              {inDollars ? (
+                <Field {...field("exchangeRate", "Tipo de cambio", rateHint)}>
+                  <Text
+                    {...control("exchangeRate")}
+                    inputMode="decimal"
+                    placeholder={published.data?.rate.sell}
+                    value={values.exchangeRate}
+                    onText={(exchangeRate) => set({ exchangeRate })}
+                  />
+                </Field>
+              ) : null}
+              <Field {...field("warehouseId", "Almacén", branchName && `Sucursal ${branchName}.`)}>
+                <Select
+                  {...control("warehouseId")}
+                  options={Object.fromEntries(warehouses.map(({ id, name }) => [id, name]))}
+                  value={warehouse?.id ?? ""}
+                  onChange={({ target }) => {
+                    setChosenWarehouse(target.value);
+                    set({});
+                  }}
+                />
+              </Field>
+              <Field {...field("receivedDate", "Fecha de ingreso", "Hoy, si la dejas vacía.")}>
+                <DateInput
+                  {...control("receivedDate")}
+                  className="w-full"
+                  value={values.receivedDate}
+                  onChange={(receivedDate) => set({ receivedDate })}
+                />
+              </Field>
+            </div>
+            {places.isError ? <FormError error={places.error} /> : null}
+            <p role="status" className="mt-3 text-sm text-warning empty:hidden">
+              {repeated ? (
+                <>
+                  Ya está en otra compra:{" "}
+                  <Link href={`/purchases/${repeated.id}`} target="_blank" className="underline underline-offset-4">
+                    {formatPurchase(repeated)}
+                  </Link>
+                  {repeated.status === "draft" ? ", un borrador" : ""}.
+                </>
+              ) : null}
+            </p>
+          </Section>
+
+          <Section title="Productos" description="Costos sin IGV, en la moneda del documento.">
+            <div className="grid gap-3">
+              {values.lines.map((line, index) => (
+                <Line
+                  key={line.key}
+                  index={index}
+                  line={line}
+                  values={values}
+                  errors={errors}
+                  warning={costChange(line, { currency: values.currency, rate, paid: totals.paid })}
+                  onChange={(next) => setLine(line.key, next)}
+                  onRemove={() => {
+                    set({ lines: values.lines.filter(({ key }) => key !== line.key) });
+                    document.getElementById("lines")?.focus();
+                  }}
+                />
+              ))}
+              <Field {...field("lines", "Agregar producto", "Enter en el costo vuelve aquí. Vacío, Enter sigue.")}>
+                <div className="flex gap-2">
+                  <div className="min-w-0 flex-1">
+                    <ProductInput
+                      {...control("lines")}
+                      onChange={addProduct}
+                      onCreate={(text) => setDialog({ kind: "product", text })}
+                    />
+                  </div>
+                  <NewButton label="Nuevo producto" onClick={() => setDialog({ kind: "product", text: "" })} />
+                </div>
+              </Field>
+            </div>
+          </Section>
+
+          <Section title="Totales" description="Compáralos con los del documento antes de registrar.">
+            <div className="ml-auto grid max-w-sm gap-2 text-sm">
+              <Total label="Importe de los productos">{formatMoney(totals.gross, values.currency)}</Total>
+              <TotalField label="Descuento sin IGV" name="discount" error={errors.discount}>
+                <AmountInput
+                  {...control("discount")}
+                  placeholder="0.00"
+                  className={CONTROL}
+                  value={values.discount}
+                  onChange={(discount) => set({ discount })}
+                />
+              </TotalField>
+              <Total label="Valor de compra">{formatMoney(totals.base, values.currency)}</Total>
+              <TotalField
+                label={`IGV${igvRate ? ` (${igvRate.replace(/\.?0+$/, "")}%)` : ""}`}
+                name="igv"
+                error={errors.igv}
+                hint="Cámbialo solo si el documento dice otro por unos céntimos."
+              >
+                <AmountInput
+                  {...control("igv")}
+                  placeholder={totals.calculatedIgv ?? "—"}
+                  className={CONTROL}
+                  value={values.igv}
+                  onChange={(igv) => set({ igv })}
+                />
+              </TotalField>
+              <div className="flex justify-between gap-4 border-t pt-2 font-semibold text-base">
+                <span>Total</span>
+                <output aria-label="Total" className="tabular-nums">
+                  {totals.total ? formatMoney(totals.total, values.currency) : "—"}
+                </output>
+              </div>
+            </div>
+          </Section>
+
+          {igvRates.isError ? <FormError error={igvRates.error} /> : null}
+          <FormError error={save.error} />
+          <div className="flex flex-wrap items-center gap-3">
+            <SaveButton pending={saving && !attempt?.draft}>Registrar compra</SaveButton>
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className={CONTROL}
+              disabled={saving}
+              onClick={() => submit(true)}
+            >
+              {saving && attempt?.draft ? <Loader2Icon className="animate-spin" aria-hidden /> : null}
+              Guardar borrador
+            </Button>
+            <p className="text-muted-foreground text-sm">
+              Al registrarla ingresa el stock y se genera la deuda. Después ya no se cambia, solo se anula.
+            </p>
+          </div>
+        </fieldset>
+        {guard.dialog}
+      </form>
+      {/* Out of the form: what is sent or typed in them would reach it. */}
+      {dialog?.kind === "supplier" ? (
+        <PartyDialog
+          kind="supplier"
+          docNumber={/^\d{11}$/.test(dialog.text) ? dialog.text : undefined}
+          onClose={() => setDialog(null)}
+          onDone={(party) => {
+            setDialog(null);
+            chooseSupplier(party);
+          }}
+        />
+      ) : null}
+      {dialog?.kind === "product" ? (
+        <ProductDialog
+          name={dialog.text}
+          onClose={() => setDialog(null)}
+          onDone={(product) => {
+            setDialog(null);
+            addProduct(product);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** Another purchase or draft with the same document, to say it before everything is typed. */
+function useRepeated({
+  values: { documentType, series, number },
+  supplierId,
+  ownId,
+}: {
+  values: PurchaseValues;
+  supplierId: string | undefined;
+  ownId: string | undefined;
+}) {
+  const { api } = useWorkspace();
+  const typed = [series.trim(), number.trim()].filter(Boolean).join("-");
+  const [code, setCode] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setCode(typed), 400);
+    return () => clearTimeout(timer);
+  }, [typed]);
+  const ready = Boolean(supplierId && number.trim()) && (documentType === "other" || series.trim() !== "");
+  const { data } = useQuery({
+    queryKey: ["purchase-document", supplierId, code],
+    queryFn: () => parseResponse(api.purchases.$get({ query: { supplierId, number: code } })),
+    enabled: ready && code === typed && isDocumentText(code),
+    staleTime: 0,
+  });
+  if (!ready || code !== typed) return undefined;
+  return data?.purchases.find((one) => one.documentType === documentType && one.status !== "void" && one.id !== ownId);
+}
+
+/** Finds a product by any of its codes or words, and gives it to the purchase. It is always empty. */
+function ProductInput({
+  onChange,
+  ...props
+}: { onChange: (product: Product | null) => void; onCreate: (text: string) => void } & Pick<
+  ComponentProps<"input">,
+  "id" | "aria-invalid" | "aria-describedby"
+>) {
+  const { api } = useWorkspace();
+  return (
+    <SearchInput<Product>
+      {...props}
+      className={CONTROL}
+      placeholder="Código o descripción"
+      value={null}
+      onChange={onChange}
+      queryKey="products"
+      search={async (q) =>
+        (await parseResponse(api.products.$get({ query: { q: q.slice(0, 100), page: "1", pageSize: "20" } }))).products
+      }
+      empty="Ningún producto coincide."
+    >
+      {({ code, name, sku, unit }) => (
+        <span className="min-w-0">
+          <span className="line-clamp-2">{name}</span>
+          <span className="block text-muted-foreground text-xs tabular-nums">
+            {[code, sku, unit.name].filter(Boolean).join(" · ")}
+          </span>
+        </span>
+      )}
+    </SearchInput>
+  );
+}
+
+function Line({
+  index,
+  line,
+  values,
+  errors,
+  warning,
+  onChange,
+  onRemove,
+}: {
+  index: number;
+  line: FormLine;
+  values: PurchaseValues;
+  errors: PurchaseErrors;
+  warning: string | null;
+  onChange: (next: Partial<FormLine>) => void;
+  onRemove: () => void;
+}) {
+  const { key, product, quantity, unitCost } = line;
+  const { gross } = totalsOf({ ...values, lines: [line], discount: "", igv: "" }, "0");
+  const control = (name: string) => ({
+    id: `${key}.${name}`,
+    "aria-invalid": errors[`${key}.${name}`] ? true : undefined,
+    "aria-describedby": errors[`${key}.${name}`] ? `${key}.${name}-error` : undefined,
+  });
+  const field = (name: string, label: string) => ({
+    label,
+    htmlFor: `${key}.${name}`,
+    error: errors[`${key}.${name}`],
+  });
+  // Straight to the next product. The IGV is almost always the one of the product.
+  const toNext = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" || event.ctrlKey || event.metaKey || event.repeat || event.nativeEvent.isComposing)
+      return;
+    event.preventDefault();
+    document.getElementById("lines")?.focus();
+  };
+  return (
+    <fieldset
+      aria-label={`${index + 1}. ${product.name}`}
+      className="grid min-w-0 grid-cols-[1fr_1fr_1fr_auto] items-start gap-x-3 gap-y-2 border-b pb-3 lg:grid-cols-[minmax(0,1fr)_7rem_9rem_8rem_8rem_auto]"
+    >
+      <div className="col-span-full min-w-0 text-sm lg:col-span-1">
+        <p className="wrap-anywhere font-medium">
+          {index + 1}. {product.name}
+        </p>
+        <p className="text-muted-foreground tabular-nums">
+          {product.code} · {product.unit.name}
+        </p>
+        {warning ? (
+          <p role="status" className="mt-1 text-warning">
+            {warning}
+          </p>
+        ) : null}
+      </div>
+      <Field {...field("quantity", "Cantidad")}>
+        <AmountInput
+          {...control("quantity")}
+          kind="quantity"
+          className={CONTROL}
+          value={quantity}
+          onChange={(quantity) => onChange({ quantity })}
+        />
+      </Field>
+      <Field {...field("unitCost", "Costo unitario")}>
+        <AmountInput
+          {...control("unitCost")}
+          kind="price"
+          className={CONTROL}
+          value={unitCost}
+          onKeyDown={toNext}
+          onChange={(unitCost) => onChange({ unitCost })}
+        />
+      </Field>
+      <Field {...field("igvType", "IGV")}>
+        <Select
+          {...control("igvType")}
+          options={IGV_LABELS}
+          value={igvTypeOf(line, values.documentType)}
+          onChange={({ target }) => onChange({ igvType: target.value as FormLine["igvType"] })}
+        />
+      </Field>
+      <div className="col-start-1 row-start-3 text-sm lg:col-start-auto lg:row-start-auto">
+        <p className="font-medium lg:text-right">Importe</p>
+        <p className="tabular-nums lg:mt-3 lg:text-right">{formatMoney(gross, values.currency)}</p>
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-lg"
+        className="col-start-4 row-start-2 mt-6 text-muted-foreground lg:col-start-auto lg:row-start-auto"
+        aria-label={`Quitar ${product.name}`}
+        onClick={onRemove}
+      >
+        <Trash2Icon />
+      </Button>
+    </fieldset>
+  );
+}
+
+const NewButton = ({ label, onClick }: { label: string; onClick: () => void }) => (
+  <Button
+    type="button"
+    variant="outline"
+    size="lg"
+    className={CONTROL}
+    aria-label={label}
+    title={label}
+    onClick={onClick}
+  >
+    <PlusIcon /> Nuevo
+  </Button>
+);
+
+const Text = ({ onText, ...props }: { onText: (text: string) => void } & ComponentProps<"input">) => (
+  <Input autoComplete="off" className={CONTROL} {...props} onChange={(event) => onText(event.target.value)} />
+);
+
+const Select = ({
+  options,
+  ...props
+}: { options: Record<string, string> } & Omit<ComponentProps<"select">, "size">) => (
+  <NativeSelect className="h-11 w-full lg:h-9" {...props}>
+    {Object.entries(options).map(([value, label]) => (
+      <NativeSelectOption key={value} value={value}>
+        {label}
+      </NativeSelectOption>
+    ))}
+  </NativeSelect>
+);
+
+const Total = ({ label, children }: { label: string; children: string }) => (
+  <div className="flex justify-between gap-4">
+    <span>{label}</span>
+    <span className="tabular-nums">{children}</span>
+  </div>
+);
+
+function TotalField({
+  label,
+  name,
+  hint,
+  error,
+  children,
+}: Pick<ComponentProps<typeof Field>, "label" | "hint" | "error" | "children"> & { name: string }) {
+  return (
+    <div className="grid grid-cols-[1fr_9rem] items-center gap-x-4 gap-y-1">
+      <label htmlFor={name}>{label}</label>
+      {children}
+      {error ? (
+        <p id={`${name}-error`} role="alert" className="col-span-2 text-destructive text-xs">
+          {error}
+        </p>
+      ) : hint ? (
+        <p className="col-span-2 text-muted-foreground text-xs">{hint}</p>
+      ) : null}
+    </div>
+  );
+}
