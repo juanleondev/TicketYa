@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { trySendSoon } from "../lib/send-queue";
 import { inSnapshot } from "../lib/transaction";
 import { validate } from "../lib/validator";
-import { write } from "../lib/write";
+import { announceSales, write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
 import { idParamSchema } from "../schemas/fields";
@@ -54,6 +54,7 @@ export const registerSaleRoutes = new Hono<AppEnv>()
     const { saleNoteId } = await write(c, (w) => retrySale(w, id));
     // Its own transaction: what stops the document never stops the stock.
     await trySendSoon(c.env, await issueRequestedDocuments(db, { tenantId, saleNoteIds: [saleNoteId] }));
+    announceSales(c);
     const body: RegisterSaleResponse = { sale: await getRegisterSale(db, tenantId, c.get("branches"), id) };
     return c.json(body);
   })

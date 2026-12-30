@@ -23,6 +23,9 @@ export type ErpMember = z.infer<typeof erpMemberSchema>;
 export const erpStoreSchema = z.object({ id: idSchema, name: z.string(), active: z.boolean() });
 export type ErpStore = z.infer<typeof erpStoreSchema>;
 
+/** Statuses in one call of `saveDocumentStatuses`. */
+export const MAX_STATUSES = 50;
+
 /**
  * Where a message of a sale is on its way to the ERP. `review`: someone has to decide in TicketYa whether it goes.
  * `confirmed`: the ERP answered that it has it.
@@ -85,4 +88,9 @@ export interface ErpService {
     tenantId: string,
     range: { from: string; to: string; after?: string },
   ): Promise<ErpSaleChecks>;
+  /**
+   * `document.status` messages of the tenant, up to `MAX_STATUSES`. Answers the ids of those that TicketYa has saved, or
+   * that were older than what it had: that is their receipt. The ERP sends the others again.
+   */
+  saveDocumentStatuses(secret: string, tenantId: string, messages: unknown[]): Promise<string[]>;
 }

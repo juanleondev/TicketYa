@@ -164,7 +164,7 @@ part needs before the ERP opens again:
 | Sales, voids and links confirmed after the copy arrive again | The command below: TicketYa forgets the receipts since the copy **started** and sends them again; the ERP ignores the ones it has                             | Done (E3)                              |
 | No sale gets a second document, debt or stock movement       | Recovered documents are loaded **before** the sales arrive                                                                                                    | Pending (D1, E2)                       |
 | Registers get the products as they are in the copy           | In TicketYa, Catálogo › ERP › Sincronizar ahora, in each business. It copies everything and does not depend on the old cursor. The nightly copy does the same | Done (E1)                              |
-| Status revisions do not go back                              | Raise the counter above the last value TicketYa received                                                                                                      | Pending (E3)                           |
+| Status revisions do not go back                              | Nothing to do: each one is the time of the change, so what changes after loading is always higher than what TicketYa has                                      | Done (E5)                              |
 
 To get the sales again, with the UTC time at which the copy started, from `apps/api`:
 

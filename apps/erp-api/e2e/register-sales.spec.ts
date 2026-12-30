@@ -310,3 +310,44 @@ test("the boleta or factura asked for at the register is issued once, and a wron
   await expect.poll(async () => (await find(named))?.status, soon).toBe("void_pending");
   expect(await movements()).toHaveLength(2);
 });
+
+test("TicketYa gets the number and the state of each document, without anyone asking", async ({ newBusiness }, {
+  config,
+}) => {
+  const { sales, sell, issue, sql, voidSale, link } = await setUp(config, await newBusiness());
+  /** What TicketYa has saved of the document of a sale. */
+  const told = async (id: string) => {
+    const [row] = await sql(`SELECT revision, state, status FROM sale_document WHERE sale_note_id = '${id}'`);
+    return row ? { revision: row[0] as number, state: row[1], ...JSON.parse(String(row[2])) } : undefined;
+  };
+  // Before its store has a branch it is already known that it will have one.
+  const boleta = await sell(1, 1, { requestedDocument: "boleta" });
+  await expect.poll(async () => (await told(boleta))?.state, soon).toBe("pending");
+  const asked = await told(boleta);
+  expect(asked).toMatchObject({ document: { type: "boleta", number: null, total: 25_500 }, void: null });
+  await link();
+  await expect.poll(async () => (await told(boleta))?.state, soon).toBe("accepted");
+  const accepted = await told(boleta);
+  expect(accepted).toMatchObject({ document: { series: "B001", number: 1, total: 25_500, reason: null } });
+  expect(accepted?.revision).toBeGreaterThan(asked?.revision ?? 0);
+
+  // One that cannot be issued, until someone does it in the ERP.
+  const customer = { docType: "dni", docNumber: "123", name: "Ana Prueba" };
+  const wrong = await sell(1, 1, { requestedDocument: "boleta", customer });
+  await expect.poll(async () => (await told(wrong))?.state, soon).toBe("in_review");
+  expect((await told(wrong))?.document.reason).toBe("El DNI del cliente no es válido.");
+  const [waiting] = await sales("?awaitingDocument=true");
+  expect((await issue(waiting.id, { customerId: null })).status()).toBe(201);
+  await expect.poll(async () => (await told(wrong))?.state, soon).toBe("accepted");
+  expect((await told(wrong))?.document).toMatchObject({ number: 2, reason: null });
+
+  // Its document is still valid until SUNAT voids it.
+  await voidSale(boleta);
+  await expect.poll(async () => (await told(boleta))?.void?.state, soon).toBe("pending");
+  expect((await told(boleta))?.state).toBe("accepted");
+
+  const note = await sell(1);
+  await voidSale(note);
+  await expect.poll(async () => (await told(note))?.void?.state, soon).toBe("accepted");
+  expect((await told(note))?.document).toBeNull();
+});

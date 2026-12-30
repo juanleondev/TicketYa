@@ -108,6 +108,28 @@ export const saleNote = sqliteTable(
 );
 
 /**
+ * The last `document.status` that the ERP sent of a sale: its boleta or factura, and its void at
+ * SUNAT. Only for sales of a business with the ERP. Rows are never deleted.
+ */
+export const saleDocument = sqliteTable(
+  "sale_document",
+  {
+    saleNoteId: text("sale_note_id")
+      .primaryKey()
+      .references(() => saleNote.id),
+    tenantId: tenantId().references(() => organization.id),
+    /** Of the message. An older one never replaces it. */
+    revision: integer("revision").notNull(),
+    /** `document.state` of the message, to filter by it. Null when the sale has no document. */
+    state: text("state"),
+    /** Everything the message says (`DocumentStatusV1` of `@ticketya/contracts`). */
+    status: text("status", { mode: "json" }).notNull(),
+    ...timestamps,
+  },
+  (t) => [index("sale_document_state_idx").on(t.tenantId, t.state)],
+);
+
+/**
  * Sale that a register sent with a number another sale already has: the register was activated in a
  * second device while the first one had sales to send. It is not a sale note, so it counts nowhere
  * and does not go to the ERP, until a person records or discards it. Rows are never deleted.

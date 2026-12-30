@@ -6,6 +6,7 @@ import { noteErpChange } from "../services/erp-catalog";
 import { confirmDelivery, readDelivery } from "../services/erp-delivery";
 import { listErpSales } from "../services/erp-sales";
 import { endErpSession, findErpIdentity, listErpMembers, redeemErpCode } from "../services/erp-sessions";
+import { saveDocumentStatuses } from "../services/sale-documents";
 import { listStores } from "../services/stores";
 import type { Bindings } from "../types";
 
@@ -49,6 +50,10 @@ export class ErpService extends WorkerEntrypoint<Bindings> implements ErpService
 
   async listSales(secret: string, tenantId: string, range: { from: string; to: string; after?: string }) {
     return listErpSales(await this.#db(secret), tenantId, range);
+  }
+
+  async saveDocumentStatuses(secret: string, tenantId: string, messages: unknown[]) {
+    return saveDocumentStatuses(await this.#db(secret), tenantId, messages);
   }
 
   /** The database, only for a caller with the shared secret. */

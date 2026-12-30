@@ -15,6 +15,7 @@ import {
   type Step,
   type WaitingStatus,
 } from "./sending";
+import { NO_ANSWER_MS, TICKET_MS } from "./voiding";
 
 /** Days after its issue date to send it (R17). */
 const DAYS_TO_SEND_GUIDE = 1;
@@ -81,6 +82,15 @@ export const guideTicketOf = (past: PastAttempt[]) => sendsOf(past).at(-1)?.tick
 
 /** SUNAT may have it, or may still take it. */
 export const guideMayBeThere = (past: PastAttempt[]) => mayStillBeThere(sendsOf(past));
+
+/** Until when SUNAT may still take one that it received in time. Null when it has none. */
+export function guideInSunatUntil(past: PastAttempt[]): Date | null {
+  if (!guideMayBeThere(past)) return null;
+  const until = sendsOf(past)
+    .filter(({ outcome }) => outcome === null || outcome === "unknown" || outcome === "processing")
+    .map(({ at, ticket }) => at.getTime() + (ticket ? TICKET_MS : NO_ANSWER_MS));
+  return until.length ? new Date(Math.max(...until)) : null;
+}
 
 export function firstGuideStep({ status, past, now }: GuideSituation): Step {
   const sent = sendsOf(past).at(-1);
