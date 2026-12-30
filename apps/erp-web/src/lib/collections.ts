@@ -1,8 +1,11 @@
+import type { CollectionSummary, RecordCollectionRequest } from "@ticketya/erp-api/schemas/collections";
 import type { AgingResponse, StatementResponse } from "@ticketya/erp-api/schemas/receivables";
+import type { SalesDocumentSummary } from "@ticketya/erp-api/schemas/sales-documents";
 import type { Role } from "@ticketya/erp-api/session";
+import { decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
 import type { XlsxSheet } from "@ticketya/shared/xlsx";
-import type { Currency } from "./amounts";
-import { excelDate, formatDate } from "./dates";
+import { type Currency, formatMoney, parseAmount } from "./amounts";
+import { excelDate, formatDate, isIsoDate } from "./dates";
 import { METHODS } from "./payment";
 
 export type Debtor = AgingResponse["debtors"][number];
@@ -12,6 +15,8 @@ export type Entry = Account["entries"][number];
 
 /** As in the API. */
 export const canSeeDebts = (roles: readonly Role[]) => roles.some((role) => role !== "warehouse");
+
+export const PAYMENTS_PATH = "/collections/payments";
 
 export const statementPath = (customerId: string) => `/collections/debts/${customerId}`;
 
@@ -26,7 +31,8 @@ export const AGES = {
   over90: "Más de 90 días",
 } as const;
 
-const COLLECTION_METHODS: Record<NonNullable<Entry["method"]>, string> = { ...METHODS, retention: "Retención" };
+export type CollectionMethod = CollectionSummary["method"];
+export const COLLECTION_METHODS: Record<CollectionMethod, string> = { ...METHODS, retention: "Retención" };
 
 const namesOf = ({ documents }: Pick<Entry, "documents">) =>
   documents.map(({ series, number }) => `${series}-${number}`).join(", ");
@@ -86,3 +92,105 @@ export function statementSheets({ from, to, accounts }: Pick<StatementResponse, 
     }),
   );
 }
+
+/** A document that still owes, to pay it. */
+export type UnpaidDocument = Pick<
+  SalesDocumentSummary,
+  "id" | "branchId" | "type" | "series" | "number" | "currency"
+> & {
+  payment: Pick<NonNullable<SalesDocumentSummary["payment"]>, "balance" | "nextDueDate">;
+};
+
+export const documentName = ({ type, series, number }: Pick<SalesDocumentSummary, "type" | "series" | "number">) =>
+  `${type === "boleta" ? "Boleta" : "Factura"} ${series}-${number}`;
+
+/** A payment is of one branch and one currency: the documents of each, first the ones due before. */
+export function unpaidAccounts<T extends UnpaidDocument>(documents: readonly T[]) {
+  const accounts = new Map<string, { branchId: string; currency: Currency; documents: T[] }>();
+  const sorted = [...documents].sort(
+    (a, b) =>
+      (a.payment.nextDueDate ?? "").localeCompare(b.payment.nextDueDate ?? "") ||
+      a.series.localeCompare(b.series) ||
+      a.number - b.number,
+  );
+  for (const document of sorted) {
+    const { branchId, currency } = document;
+    const key = `${branchId} ${currency}`;
+    const account = accounts.get(key) ?? { branchId, currency, documents: [] };
+    account.documents.push(document);
+    accounts.set(key, account);
+  }
+  return [...accounts].map(([key, account]) => ({ key, ...account }));
+}
+
+export const owedOf = (documents: readonly UnpaidDocument[]) =>
+  toAmount(sum(documents.map(({ payment }) => payment.balance)));
+
+/** Money received, on the documents in their order: each one is paid whole before the next. */
+export function spreadPayment(received: string, documents: readonly UnpaidDocument[], currency: Currency) {
+  let rest = decimal(parseAmount(received, "amount", currency) ?? "0");
+  const amounts: Record<string, string> = {};
+  for (const { id, payment } of documents) {
+    const part = rest.gt(payment.balance) ? decimal(payment.balance) : rest;
+    if (part.gt("0")) amounts[id] = toAmount(part);
+    rest = rest.minus(part);
+  }
+  return amounts;
+}
+
+/** What the amounts typed for each document add up to. What is not an amount yet counts as nothing. */
+export const totalOf = (amounts: Readonly<Record<string, string>>, currency: Currency) =>
+  toAmount(sum(Object.values(amounts).map((amount) => parseAmount(amount, "amount", currency) ?? "0")));
+
+export interface PaymentTyped {
+  method: CollectionMethod | "";
+  reference: string;
+  receivedDate: string;
+  received: string;
+  /** By document, as typed. */
+  amounts: Readonly<Record<string, string>>;
+}
+
+/** Checks a payment as the API will. What is wrong, by field or document; or what to send. */
+export function checkCollection(
+  { method, reference, receivedDate, received, amounts }: PaymentTyped,
+  {
+    customerId,
+    currency,
+    documents,
+    today,
+  }: { customerId: string; currency: Currency; documents: readonly UnpaidDocument[]; today: string },
+): { errors: Record<string, string>; request: RecordCollectionRequest | null } {
+  const errors: Record<string, string> = {};
+  const paid: RecordCollectionRequest["documents"] = [];
+  for (const { id, payment } of documents) {
+    const typed = amounts[id]?.trim();
+    if (!typed) continue;
+    const amount = parseAmount(typed, "amount", currency);
+    if (amount === null) errors[id] = "Escribe un monto válido.";
+    else if (decimal(amount).gt(payment.balance)) errors[id] = `Debe ${formatMoney(payment.balance, currency)}.`;
+    else if (decimal(amount).gt("0")) paid.push({ documentId: id, amount });
+  }
+  const total = parseAmount(received, "amount", currency);
+  if (!total && received) errors.received = "Escribe un monto válido, como 120.50.";
+  else if (!total || decimal(total).eq("0")) errors.received = "Escribe cuánto recibiste.";
+  else if (decimal(total).gt(owedOf(documents))) {
+    errors.received = `Es más de lo que debe: ${formatMoney(owedOf(documents), currency)}.`;
+  } else if (Object.keys(errors).length === 0 && !decimal(totalOf(amounts, currency)).eq(total)) {
+    errors.received = `En los comprobantes repartiste ${formatMoney(totalOf(amounts, currency), currency)}.`;
+  } else if (paid.length > MAX_DOCUMENTS) {
+    errors.received = `Paga ${paid.length} comprobantes y cada cobro puede tener ${MAX_DOCUMENTS}. Regístralo en partes.`;
+  }
+  if (!method) errors.method = "Elige cómo te pagó.";
+  if (!isIsoDate(receivedDate)) errors.receivedDate = "Escribe la fecha.";
+  else if (receivedDate > today) errors.receivedDate = "No puede ser futura.";
+  if (!method || Object.keys(errors).length > 0) return { errors, request: null };
+  // Hidden for cash, though it was typed for another method.
+  const note = method === "cash" ? "" : reference.trim();
+  return {
+    errors,
+    request: { customerId, method, receivedDate, ...(note ? { reference: note } : {}), documents: paid },
+  };
+}
+/** As in the API. */
+const MAX_DOCUMENTS = 100;
