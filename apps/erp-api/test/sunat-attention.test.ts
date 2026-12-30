@@ -8,7 +8,7 @@ import { createBranch } from "../src/services/branches";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { issueSalesDocument } from "../src/services/sales-documents";
-import { listSunatAttention } from "../src/services/sunat-attention";
+import { listSunatAttention, listSunatDays } from "../src/services/sunat-attention";
 import { dispatchDocument } from "../src/services/sunat-sending";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
@@ -109,6 +109,30 @@ describe("when a document needs attention", () => {
     // The deadline of a rejected one says nothing.
     expect((await reasonsOf(30))[ids.rejected ?? ""]).toBe("stopped");
     expect((await list(1)).counts).toEqual({ due_soon: 0, late: 0, stopped: 3, delayed: 4 });
+  });
+});
+
+describe("issued against accepted", () => {
+  it("counts each document once, by its day, and only of the branch asked", async () => {
+    const { tenantId, main, north, issue, age } = await setUp();
+    for (const status of schema.salesDocument.status.enumValues) await issue("boleta", status, main);
+    await issue("factura", "accepted", north);
+    await age(await issue("factura", "accepted", main), 1);
+    const today = toLimaDateString(new Date());
+    const yesterday = toLimaDateString(new Date(Date.now() - 86_400_000));
+    const days = async (
+      query: { branchId?: string; from?: string; to?: string; page?: number; pageSize?: number } = {},
+    ) => listSunatDays(db, tenantId, systemBranches(), { page: 1, pageSize: 50, ...query });
+    const none = { rejected: 0, closed: 0, open: 0 };
+    const old = { day: yesterday, issued: 1, accepted: 1, ...none };
+    expect((await days()).days).toEqual([
+      { day: today, issued: 13, accepted: 3, rejected: 1, closed: 3, open: 6 },
+      old,
+    ]);
+    expect((await days({ branchId: north })).days).toEqual([{ day: today, issued: 1, accepted: 1, ...none }]);
+    expect((await days({ to: yesterday })).days).toEqual([old]);
+    expect((await days({ from: today })).total).toBe(1);
+    expect(await days({ page: 2, pageSize: 1 })).toMatchObject({ total: 2, days: [old] });
   });
 });
 

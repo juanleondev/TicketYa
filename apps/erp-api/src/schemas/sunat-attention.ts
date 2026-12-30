@@ -1,5 +1,6 @@
 import { limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
+import { daySchema } from "./fields";
 import { issueSchema } from "./sunat-sending";
 
 /** Most urgent first. */
@@ -24,6 +25,8 @@ export const attentionDocumentSchema = z.object({
   type: z.enum(["factura", "boleta"]),
   series: z.string(),
   number: z.number().int(),
+  /** Null in a boleta without a customer. */
+  customerId: z.uuid().nullable(),
   customerName: z.string().nullable(),
   currency: z.enum(["PEN", "USD"]),
   total: z.string(),
@@ -49,3 +52,25 @@ export const sunatAttentionResponseSchema = pageInfoSchema.extend({
   documents: z.array(attentionDocumentSchema),
 });
 export type SunatAttentionResponse = z.infer<typeof sunatAttentionResponseSchema>;
+
+export const sunatDaysQuerySchema = sunatAttentionQuerySchema
+  .extend({ from: daySchema.optional(), to: daySchema.optional() })
+  .refine(({ from, to }) => !from || !to || from <= to, { path: ["to"] });
+export type SunatDaysQuery = z.infer<typeof sunatDaysQuerySchema>;
+
+/** What was issued on a day against what SUNAT accepted. `issued` is the sum of the others. */
+export const sunatDaySchema = z.object({
+  day: limaDateSchema,
+  issued: z.number().int(),
+  /** Also the ones voided later. */
+  accepted: z.number().int(),
+  rejected: z.number().int(),
+  /** Closed by a person without being accepted. */
+  closed: z.number().int(),
+  /** Still without a final answer. */
+  open: z.number().int(),
+});
+export type SunatDay = z.infer<typeof sunatDaySchema>;
+/** Only the days with documents, newest first. */
+export const sunatDaysResponseSchema = pageInfoSchema.extend({ days: z.array(sunatDaySchema) });
+export type SunatDaysResponse = z.infer<typeof sunatDaysResponseSchema>;
