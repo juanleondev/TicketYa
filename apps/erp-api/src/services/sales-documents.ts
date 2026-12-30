@@ -96,19 +96,22 @@ export async function issueSalesDocument(
   const late = soldAt !== undefined;
 
   const { guides, guideLines } = await holdGuideLines(w, input);
-  // What a guide took out was already sold, whatever changed since then.
-  const allLeft = !input.lines.some(({ productId }) => productId);
+  const sellsNow = input.lines.flatMap(({ productId }) => productId ?? []);
+  // Only what guides took out: like a late sale, nothing that was closed since then stops it.
+  const alreadyLeft = late || (guides.length > 0 && sellsNow.length === 0);
   const products = await holdProducts(
     tx,
     tenantId,
     input.lines.flatMap(({ productId }, index) => productId ?? guideLines[index]?.productId ?? []),
-    { includeInactive: !movesStock || late || allLeft },
+    { includeInactive: !movesStock || late || guides.length > 0 },
   );
-  const customer = input.customerId ? await holdCustomer(w, input.customerId, late || guides.length > 0) : null;
+  // Already locked: only checks that they can be sold.
+  if (guides.length > 0 && !late) await holdProducts(tx, tenantId, sellsNow, { includeInactive: !movesStock });
+  const customer = input.customerId ? await holdCustomer(w, input.customerId, alreadyLeft) : null;
   if (type === "factura" && !(customer?.docType === "ruc" && isValidRuc(customer.docNumber))) {
     fail(409, "Para emitir una factura el cliente debe tener un RUC válido.");
   }
-  const place = await holdActiveBranch(w, branchId, { includeInactive: late });
+  const place = await holdActiveBranch(w, branchId, { includeInactive: alreadyLeft });
 
   const issuedAt = new Date();
   const issueDate = toLimaDateString(issuedAt);
@@ -186,7 +189,7 @@ export async function issueSalesDocument(
     ));
   }
 
-  const { ruc, seriesId, series, number } = await takeNumber(w, branchId, type, { includeInactive: late });
+  const { ruc, seriesId, series, number } = await takeNumber(w, branchId, type, { includeInactive: alreadyLeft });
   // `takeNumber` holds the company, so this is still the one of that RUC.
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
   if (!issuer) throw new Error("The company is missing");

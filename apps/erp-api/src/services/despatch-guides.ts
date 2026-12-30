@@ -22,7 +22,7 @@ import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
 import { holdActiveBranch } from "./branches";
 import { whatIsLeft } from "./credit-notes";
 import { takeNumber } from "./document-series";
-import { canBeInvoiced, invoicedOf, STANDING_STATUSES } from "./guide-invoicing";
+import { canBeInvoiced, invoicedOf, STANDING_STATUSES, stands } from "./guide-invoicing";
 import { holdProducts } from "./products";
 import { defaultWarehouse, holdCustomer, issuerCopies, type SalesDocumentRow } from "./sales-documents";
 import { moveStock } from "./stock";
@@ -45,7 +45,6 @@ export interface SavedGuide {
 
 /** Longest code SUNAT accepts in a line. */
 const MAX_CODE_LENGTH = 30;
-const stands = (status: DespatchGuideRow["status"]) => STANDING_STATUSES.some((standing) => standing === status);
 
 /**
  * Issues a sender's guide: stock, number, guide and lines, all or nothing. Like a sales document it is
@@ -403,8 +402,9 @@ async function assertInDocument(
   };
   for (const { line, quantity } of sold) {
     // What it invoices of a guide left with that guide.
-    add(notSent, line.productId, decimal(line.guideLineId ? "0" : line.quantity));
-    add(notCredited, line.productId, quantity);
+    const mine = !line.guideLineId;
+    add(notSent, line.productId, decimal(mine ? line.quantity : "0"));
+    add(notCredited, line.productId, mine ? quantity : decimal("0"));
   }
   for (const { productId, quantity } of sent) add(notSent, productId, decimal(quantity).times("-1"));
   const name = `${document.series}-${document.number}`;

@@ -27,7 +27,7 @@ import {
 import { cancelTransfer, issueTransferGuide, sendTransfer } from "../src/services/stock-transfers";
 import { createTenant, useDb, writeAs } from "./helpers";
 
-const { despatchGuide, despatchGuideLine, salesDocument, stockBalance } = schema;
+const { branch, despatchGuide, despatchGuideLine, salesDocument, stockBalance } = schema;
 const db = useDb();
 const today = toLimaDateString(new Date());
 
@@ -325,9 +325,67 @@ describe("invoiced", () => {
     expect(await left()).toBe("2.0000");
   });
 
-  it("whatever was deactivated or deleted since the goods left", async () => {
-    const { as, nail, invoice } = await setUpInvoicing();
+  it("whatever was closed since the goods left, but nothing new of it", async () => {
+    const { as, main, nail, guide, customer, invoice } = await setUpInvoicing();
     await as((w) => updateProduct(w, ["owner"], nail, { active: false }));
-    await invoice("5");
+    const mixed = (productId?: string) =>
+      as((w) =>
+        issueSalesDocument(w, {
+          branchId: main,
+          type: "factura",
+          customerId: customer.id,
+          currency: "PEN",
+          lines: [
+            { guide: { id: guide.id, position: 1 }, quantity: "1", unitPrice: "10" },
+            { ...(productId ? { productId } : { description: "Flete" }), quantity: "1", unitPrice: "10" },
+          ],
+          payment: { condition: "cash", payments: [{ method: "cash" }] },
+        }),
+      );
+    await mixed();
+    await expect(mixed(nail)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Clavo") });
+    const unit = await as((w) => units.create(w, { name: "Caja", sunatCode: "BX" }));
+    const bolt = await as((w) => createProduct(w, ["owner"], { name: "Perno", unitId: unit.id }));
+    await mixed(bolt.id);
+    // Its last goods left with the guide, so it could be closed before the factura.
+    await db.update(branch).set({ active: false }).where(eq(branch.id, main));
+    await expect(mixed(bolt.id)).rejects.toMatchObject({ status: 409 });
+    await invoice("3");
+  });
+
+  it("not once the guide is not valid", async () => {
+    const { guide, invoice, left } = await setUpInvoicing();
+    await db.update(despatchGuide).set({ status: "voided" }).where(eq(despatchGuide.id, guide.id));
+    expect(await left()).toBeNull();
+    await expect(invoice("1")).rejects.toMatchObject({
+      status: 409,
+      message: "La guía T001-1 no es válida para SUNAT: no se puede facturar.",
+    });
+  });
+
+  it("a guide of that factura takes only its other lines, less what a credit note took back", async () => {
+    const { as, main, nail, customer, guide, issue, set } = await setUpInvoicing();
+    const { document } = await as((w) =>
+      issueSalesDocument(w, {
+        branchId: main,
+        type: "factura",
+        customerId: customer.id,
+        currency: "PEN",
+        lines: [
+          { guide: { id: guide.id, position: 1 }, quantity: "5", unitPrice: "10" },
+          { productId: nail, quantity: "3", unitPrice: "10" },
+        ],
+        payment: { condition: "cash", payments: [{ method: "cash" }] },
+      }),
+    );
+    await set(document.id, "accepted");
+    const send = (quantity: string) => issue({ salesDocumentId: document.id, lines: [{ productId: nail, quantity }] });
+    await expect(send("4")).rejects.toMatchObject({ status: 409 });
+    const lines = [{ position: 2, quantity: "2" }];
+    await as((w) =>
+      issueCreditNote(w, document.id, { reasonCode: "07", reason: "Devolvió", returnsGoods: true, lines }),
+    );
+    await expect(send("2")).rejects.toMatchObject({ status: 409 });
+    await send("1");
   });
 });

@@ -18,9 +18,16 @@ const UNIT_REASONS = Object.entries(CREDIT_NOTE_REASONS)
   .filter(([, { credits }]) => credits !== "amount")
   .map(([code]) => code);
 
-/** A guide of a sale whose goods are not in any factura, boleta or sale of the register yet. */
-export const canBeInvoiced = (guide: Pick<GuideRow, "reason" | "salesDocumentId" | "movesStock">) =>
-  guide.reason === "sale" && !guide.salesDocumentId && guide.movesStock;
+export const stands = (status: GuideRow["status"]) => STANDING_STATUSES.some((standing) => standing === status);
+
+/** Those that a document may name for SUNAT. */
+const MAX_GUIDES = 100;
+
+type Kind = Pick<GuideRow, "reason" | "salesDocumentId" | "movesStock" | "status">;
+/** Not sold already with a factura, a boleta or a sale of the register. */
+const isUnsold = (guide: Kind) => !guide.salesDocumentId && guide.movesStock;
+/** Whether its goods are to be invoiced, now or once SUNAT accepts it. */
+export const canBeInvoiced = (guide: Kind) => guide.reason === "sale" && isUnsold(guide) && stands(guide.status);
 
 /**
  * What the documents that stand have invoiced of each line of a guide, by id. An accepted credit note gives it back
@@ -79,6 +86,7 @@ export async function holdGuideLines(
   const ids = [...new Set(lines.flatMap(({ guide }) => guide?.id ?? []))];
   if (ids.length === 0) return { guides: [], guideLines: [] };
   branches.assertCanWrite(branchId);
+  if (ids.length > MAX_GUIDES) fail(409, `Un comprobante puede facturar ${MAX_GUIDES} guías como máximo.`);
   const rows = await tx
     .select()
     .from(despatchGuide)
@@ -91,8 +99,9 @@ export async function holdGuideLines(
   for (const guide of guides.values()) {
     const name = `${guide.series}-${guide.number}`;
     if (guide.reason !== "sale") fail(409, `La guía ${name} no es de una venta: no se puede facturar.`);
-    if (!canBeInvoiced(guide)) fail(409, `Los productos de la guía ${name} ya se vendieron con otro comprobante.`);
+    if (!isUnsold(guide)) fail(409, `Los productos de la guía ${name} ya se vendieron con otro comprobante.`);
     if (guide.recipientId !== customerId) fail(409, `El cliente debe ser el destinatario de la guía ${name}.`);
+    if (!stands(guide.status)) fail(409, `La guía ${name} no es válida para SUNAT: no se puede facturar.`);
     // The document names it, and until then its goods may not leave.
     if (guide.status !== "accepted") fail(409, `SUNAT todavía no aceptó la guía ${name}: no se puede facturar.`);
   }
