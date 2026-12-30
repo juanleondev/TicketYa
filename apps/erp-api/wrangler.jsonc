@@ -68,7 +68,7 @@
         "TICKETYA_APP_URL": "https://ticketya-web-staging.jjleoncamilo.workers.dev"
       },
       "services": [{ "binding": "TICKETYA", "service": "ticketya-api-staging", "entrypoint": "ErpService" }],
-      "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_STAGING_HYPERDRIVE_ID__" }],
+      "hyperdrive": [{ "binding": "ERP_DB", "id": "67802273f8554bb281cc68a44b8c2ca9" }],
       "ratelimits": [{ "name": "ERP_PUBLIC_LIMIT", "namespace_id": "7802", "simple": { "limit": 60, "period": 60 } }],
       "queues": {
         "producers": [{ "binding": "ERP_SENDS", "queue": "ticketya-erp-sends-staging" }],

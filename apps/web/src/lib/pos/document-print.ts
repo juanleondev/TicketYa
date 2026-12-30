@@ -3,12 +3,14 @@ import { apiErrorMessage, apiErrorStatus, apiErrorText, parseResponse, posApi } 
 import { type LocalSaleNote, localDb } from "../local-db";
 import { runSync } from "./sync-engine";
 
-type PrintRoute = ReturnType<typeof posApi>["api"]["v1"]["pos"]["sale-notes"][":id"]["document"]["print"]["$post"];
-type PrintAnswer = InferResponseType<PrintRoute, 200>;
+type DocumentRoutes = ReturnType<typeof posApi>["api"]["v1"]["pos"]["sale-notes"][":id"]["document"];
+type PrintAnswer = InferResponseType<DocumentRoutes["print"]["$post"], 200>;
 /** A boleta or factura with everything its paper needs. */
 export type PrintableDocument = Extract<PrintAnswer, { status: "ready" }>["document"];
 /** `offline`: the question never reached the server. */
 export type DocumentAnswer = PrintAnswer | { status: "offline" };
+export type LinkAnswer = InferResponseType<DocumentRoutes["share"]["$post"], 200> | { status: "offline" };
+type NoDocument = { status: "unavailable" | "offline" | "pending" } | { status: "refused"; reason: string };
 
 /** Longer than the server waits for the ERP. */
 const REQUEST_TIMEOUT_MS = 8000;
@@ -30,15 +32,36 @@ const statusOf = async (noteId: string) => (await localDb.saleNotes.get(noteId))
  * Asks for the document of a sale. When it is `ready`, it already counts as given to the customer: print it. With
  * `onlyCheck` it is `available` instead, and does not count. Never rejects.
  */
-export async function askDocument(
+export const askDocument = (
   noteId: string,
   sellerId: string,
-  {
-    signal,
-    onlyCheck,
-    timeoutMs = REQUEST_TIMEOUT_MS,
-  }: { signal?: AbortSignal; onlyCheck?: boolean; timeoutMs?: number } = {},
-): Promise<DocumentAnswer> {
+  { onlyCheck, ...limits }: { signal?: AbortSignal; onlyCheck?: boolean; timeoutMs?: number } = {},
+): Promise<DocumentAnswer> =>
+  askAbout(noteId, limits, (signal) =>
+    parseResponse(
+      posApi().api.v1.pos["sale-notes"][":id"].document.print.$post(
+        { param: { id: noteId }, json: { sellerId, onlyCheck } },
+        { init: { signal } },
+      ),
+    ),
+  );
+
+/** A link with which the customer opens it. When it is `ready`, it counts as given too. Never rejects. */
+export const askDocumentLink = (noteId: string, sellerId: string): Promise<LinkAnswer> =>
+  askAbout(noteId, {}, (signal) =>
+    parseResponse(
+      posApi().api.v1.pos["sale-notes"][":id"].document.share.$post(
+        { param: { id: noteId }, json: { sellerId } },
+        { init: { signal } },
+      ),
+    ),
+  );
+
+async function askAbout<T>(
+  noteId: string,
+  { signal, timeoutMs = REQUEST_TIMEOUT_MS }: { signal?: AbortSignal; timeoutMs?: number },
+  ask: (signal: AbortSignal) => Promise<T>,
+): Promise<T | NoDocument> {
   if (signal?.aborted) return { status: "unavailable" };
   // By hand: older iPads have no `AbortSignal.any`.
   const controller = new AbortController();
@@ -51,12 +74,7 @@ export async function askDocument(
     status = await statusOf(noteId);
     const reason = status && NOT_RECORDED[status];
     if (reason) return { status: "refused", reason };
-    return await parseResponse(
-      posApi().api.v1.pos["sale-notes"][":id"].document.print.$post(
-        { param: { id: noteId }, json: { sellerId, onlyCheck } },
-        { init: { signal: controller.signal } },
-      ),
-    );
+    return await ask(controller.signal);
   } catch (error) {
     if (controller.signal.aborted) return { status: "unavailable" };
     const code = apiErrorStatus(error);

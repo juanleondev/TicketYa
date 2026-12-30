@@ -2,7 +2,7 @@
 
 import { computeSaleNoteTotals, formatLimaDateTime, formatPEN, formatSaleNoteNumber } from "@ticketya/shared";
 import { useLiveQuery } from "dexie-react-hooks";
-import { CircleAlert, CircleCheck, CircleSlash, Clock, LoaderCircle, Printer, ReceiptText } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleSlash, Clock, LoaderCircle, Printer, ReceiptText, Share2 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DocumentStateBadge } from "@/components/sale-document-badge";
@@ -14,12 +14,14 @@ import { useDeviceRegistration } from "@/lib/device";
 import { type LocalSaleNote, localDb } from "@/lib/local-db";
 import { customerDocLabel } from "@/lib/pos/customer";
 import { documentLabel } from "@/lib/pos/document";
+import { useBootstrap } from "@/lib/pos/hooks";
 import { canPrint, type NoteDocument, useNoteDocuments, voidOf } from "@/lib/pos/note-documents";
 import { documentNotice, documentNumber } from "@/lib/sale-document";
 import { OtherRegisterNotice } from "./other-register-notice";
 import { PrintDocumentButton } from "./print-document-button";
 import { usePrintNote } from "./print-provider";
 import { ResendButton } from "./resend-button";
+import { ShareDocumentDialog, type SharedDocument } from "./share-document-dialog";
 
 type StatusFilter = "all" | LocalSaleNote["syncStatus"];
 
@@ -58,6 +60,8 @@ export function HistoryList() {
     setLimit(PAGE_SIZE);
   }, [statusParam]);
   const print = usePrintNote();
+  /** Here and not in its row: a filter takes the row away when the note is sent, and the link would be lost. */
+  const [sharing, setSharing] = useState<SharedDocument | null>(null);
 
   // One extra row tells whether there is more to show.
   const notes = useLiveQuery(
@@ -129,7 +133,13 @@ export function HistoryList() {
       ) : (
         <ul className="grid gap-2">
           {visible.map((note) => (
-            <HistoryRow key={note.id} note={note} document={documents.get(note.id)} onReprint={() => print(note)} />
+            <HistoryRow
+              key={note.id}
+              note={note}
+              document={documents.get(note.id)}
+              onReprint={() => print(note)}
+              onShare={setSharing}
+            />
           ))}
         </ul>
       )}
@@ -139,6 +149,8 @@ export function HistoryList() {
           Ver más
         </Button>
       )}
+
+      {sharing && <ShareDocumentDialog shared={sharing} onClose={() => setSharing(null)} />}
     </main>
   );
 }
@@ -161,20 +173,24 @@ function HistoryRow({
   note,
   document: entry,
   onReprint,
+  onShare,
 }: {
   note: LocalSaleNote;
   document: NoteDocument | undefined;
   onReprint: () => void;
+  onShare: (shared: SharedDocument) => void;
 }) {
   const { total } = computeSaleNoteTotals(note.items, note.discount);
   const status = STATUS[note.syncStatus];
+  // Without it no document will ever come.
+  const hasErp = Boolean(useBootstrap()?.documents);
   const StatusIcon = status.icon;
   const { customer, requestedDocument } = note;
   const device = useDeviceRegistration();
   const notice = entry?.document && documentNotice({ ...entry.document, void: voidOf(entry) });
 
   return (
-    <li className="grid gap-2 rounded-xl border bg-card p-4 sm:grid-cols-[1fr_auto] sm:items-center">
+    <li className="grid gap-2 rounded-xl border bg-card p-4 sm:grid-cols-[minmax(16rem,1fr)_auto] sm:items-center">
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono font-semibold">{formatSaleNoteNumber(note.series, note.number)}</span>
@@ -225,10 +241,28 @@ function HistoryRow({
           summary={`${formatSaleNoteNumber(note.series, note.number)} · ${formatPEN(total)} · ${formatLimaDateTime(note.issuedAt)}`}
         />
         {requestedDocument && canPrint(entry) && (
-          <PrintDocumentButton
-            note={{ ...note, requestedDocument }}
-            type={entry?.document?.type ?? requestedDocument}
-          />
+          <>
+            <PrintDocumentButton
+              note={{ ...note, requestedDocument }}
+              type={entry?.document?.type ?? requestedDocument}
+            />
+            {hasErp && (
+              <Button
+                variant="outline"
+                className="h-11 px-4"
+                onClick={() =>
+                  onShare({
+                    note,
+                    type: entry?.document?.type ?? requestedDocument,
+                    number: entry?.document ? documentNumber(entry.document) : null,
+                  })
+                }
+              >
+                <Share2 aria-hidden />
+                Enviar {documentLabel(entry?.document?.type ?? requestedDocument).toLowerCase()}
+              </Button>
+            )}
+          </>
         )}
         {/* A copy of a void sale would look like a good one. */}
         {!entry?.voided && (
