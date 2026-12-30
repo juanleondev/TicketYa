@@ -7,13 +7,16 @@ import { FakeProvider } from "../src/einvoicing/fake";
 import { FakeGuideProvider } from "../src/einvoicing/fake-guide";
 import { systemBranches } from "../src/lib/branch-access";
 import type { SendJob } from "../src/lib/send-queue";
+import type { CloseGuideRequest } from "../src/schemas/despatch-guides";
 import { createBranch } from "../src/services/branches";
+import { closeGuide } from "../src/services/close-guide";
 import { issueDespatchGuide } from "../src/services/despatch-guides";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
 import { createProduct } from "../src/services/products";
-import { issueSalesDocument } from "../src/services/sales-documents";
+import { defaultWarehouse, issueSalesDocument } from "../src/services/sales-documents";
+import { saveCountLines, startCount } from "../src/services/stock-counts";
 import { listSunatAttention } from "../src/services/sunat-attention";
 import { saveSunatGuideAccount } from "../src/services/sunat-guide-account";
 import {
@@ -99,7 +102,7 @@ async function setUp() {
     return row?.quantity;
   };
   const filesOf = (id: string) => db.select().from(sunatFile).where(eq(sunatFile.guideId, id));
-  return { tenantId, as, sunat, issue, sell, run, follow, sendingOf, pass, stock, filesOf, now };
+  return { tenantId, branchId, nail, as, sunat, issue, sell, run, follow, sendingOf, pass, stock, filesOf, now };
 }
 
 describe("each answer of SUNAT", () => {
@@ -284,7 +287,7 @@ describe("the guides that need attention", () => {
       )
     ).guides;
 
-  it("waits a few minutes for SUNAT, and forgets what is over in a week", async () => {
+  it("waits a few minutes for SUNAT, and keeps what is over", async () => {
     const { tenantId, issue } = await setUp();
     const issuedAt = Date.now();
     for (const status of despatchGuide.status.enumValues) {
@@ -299,7 +302,7 @@ describe("the guides that need attention", () => {
     const waiting = ["pending", "processing", "sending", "unknown"];
     expect(await statuses(4 * MINUTE)).toEqual(over);
     expect(await statuses(6 * MINUTE)).toEqual([...over, ...waiting].sort());
-    expect(await statuses(8 * DAY)).toEqual(waiting);
+    expect(await statuses(60 * DAY)).toEqual([...over, ...waiting].sort());
   });
 
   it("has the newest first, with the last reason SUNAT gave and its own last day", async () => {
@@ -315,6 +318,21 @@ describe("the guides that need attention", () => {
     expect(first[0]).toMatchObject({ issues: [], lastDay: toLimaDateString(new Date(Date.now() + DAY)) });
   });
 
+  it("forgets one that its owner closed, also as expired", async () => {
+    const { tenantId, as, issue, follow, pass, now } = await setUp();
+    const [first, second] = [await issue(), await issue()];
+    pass(2);
+    // The first one expired by itself, and the second when it was closed.
+    expect((await follow(first)).status).toBe("expired");
+    const request = { reason: "El camión no llegó a salir", checkedInSunat: true, goods: "never_left" } as const;
+    const listed = async () => (await attention(tenantId, now().getTime())).first.map(({ id }) => id);
+    expect(await listed()).toEqual([second, first]);
+    await as((w) => closeGuide(w, second, { as: "expired", ...request }, now()));
+    expect(await listed()).toEqual([first]);
+    await as((w) => closeGuide(w, first, { as: "cancelled", ...request }, now()));
+    expect(await listed()).toEqual([]);
+  });
+
   it("says apart whether the guides are being sent", async () => {
     const { tenantId, sunat, issue, follow } = await setUp();
     expect((await attention(tenantId)).sending).toBe("on");
@@ -322,5 +340,163 @@ describe("the guides that need attention", () => {
     sunat.next("account_blocked");
     await follow(await issue(), 1);
     expect((await attention(tenantId)).sending).toBe("paused");
+  });
+});
+
+describe("the owner closes one", () => {
+  async function setUpToClose() {
+    const tenant = await setUp();
+    const { as, now, stock } = tenant;
+    const close = (id: string, how: CloseGuideRequest["as"], more: Partial<CloseGuideRequest> = {}) =>
+      as((w) =>
+        closeGuide(
+          w,
+          id,
+          { as: how, reason: "El camión no llegó a salir", checkedInSunat: true, goods: "returned", ...more },
+          now(),
+        ),
+      );
+    const refused = async (...args: Parameters<typeof close>) => {
+      const before = await stock();
+      const error = await close(...args).then(
+        () => null,
+        ({ status, message }: { status: number; message: string }) => ({ status, message }),
+      );
+      expect(await stock()).toBe(before);
+      return error;
+    };
+    return { ...tenant, close, refused };
+  }
+
+  it("voided in SUNAT's portal: its goods come back once, and the history says why", async () => {
+    const { tenantId, issue, follow, close, refused, stock } = await setUpToClose();
+    const id = await issue();
+    await follow(id);
+    expect(await refused(id, "cancelled")).toMatchObject({ status: 409 });
+    expect(await refused(id, "voided", { checkedInSunat: false })).toMatchObject({ status: 409 });
+    expect(await refused(id, "voided", { goods: undefined })).toMatchObject({ status: 400 });
+    expect(await refused(id, "voided", { reason: "Error" })).toMatchObject({ status: 400 });
+    const both = await Promise.allSettled([close(id, "voided"), close(id, "voided")]);
+    expect(both.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(await stock()).toBe("0.0000");
+    const [entry] = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "despatch_guide.voided")));
+    expect(entry).toMatchObject({
+      userId: expect.any(String),
+      before: { status: "accepted" },
+      after: { document: "T001-1", status: "voided", reason: "El camión no llegó a salir", goods: "returned" },
+    });
+  });
+
+  it.each<[FakeScenario, string]>([
+    ["rejected", "rejected"],
+    ["invalid", "needs_fix"],
+  ])("one that SUNAT did not take (%s) gives its goods back", async (scenario, status) => {
+    const { sunat, issue, follow, close, refused, stock } = await setUpToClose();
+    sunat.next(scenario);
+    const id = await issue();
+    expect((await follow(id)).status).toBe(status);
+    for (const how of ["voided", "accepted", "expired"] as const) {
+      expect(await refused(id, how)).toMatchObject({ status: 409 });
+    }
+    await close(id, "superseded", { checkedInSunat: false });
+    expect(await stock()).toBe("0.0000");
+    expect(await refused(id, "cancelled")).toMatchObject({ status: 409 });
+  });
+
+  it("one that nobody sent in time, with its goods still out", async () => {
+    const { issue, follow, pass, close, stock } = await setUpToClose();
+    const id = await issue();
+    pass(2);
+    expect((await follow(id)).status).toBe("expired");
+    expect(await stock()).toBe("-2.0000");
+    await close(id, "cancelled", { goods: "never_left" });
+    expect(await stock()).toBe("0.0000");
+  });
+
+  it("one that SUNAT may have waits for its last day, and for someone to look it up", async () => {
+    const { sunat, issue, follow, pass, close, refused, sendingOf } = await setUpToClose();
+    sunat.next("timeout_before_arriving");
+    const id = await issue();
+    await follow(id, 1);
+    expect(await refused(id, "cancelled")).toMatchObject({
+      status: 409,
+      message: expect.stringContaining("SUNAT puede tener esta guía"),
+    });
+    pass(2);
+    expect(await refused(id, "expired", { checkedInSunat: false })).toMatchObject({ status: 409 });
+    await close(id, "expired");
+    expect(await sendingOf(id)).toMatchObject({ status: "expired", nextTryAt: null });
+    expect((await follow(id)).calls).toEqual(["send:unknown"]);
+    expect(await refused(id, "cancelled")).toMatchObject({
+      status: 409,
+      message: "Esta guía ya se cerró y sus productos ya volvieron al stock.",
+    });
+  });
+
+  it("one whose ticket SUNAT has not finished waits a day more", async () => {
+    const { sunat, tenantId, issue, run, pass, close, refused, stock } = await setUpToClose();
+    const id = await issue();
+    pass(1);
+    sunat.next("processing");
+    await run({ tenantId, guideId: id });
+    pass(23 / 24);
+    expect(await refused(id, "superseded")).toMatchObject({
+      status: 409,
+      message: "SUNAT todavía puede aceptar esta guía. Si en una hora no aparece en su portal, intenta otra vez.",
+    });
+    pass(2 / 24);
+    await close(id, "superseded");
+    expect(await stock()).toBe("0.0000");
+  });
+
+  it("with a count typed late, its goods are counted again", async () => {
+    const { as, branchId, nail, issue, sunat, follow, close, stock } = await setUpToClose();
+    sunat.next("rejected");
+    const id = await issue();
+    await follow(id);
+    const warehouseId = await as((w) => defaultWarehouse(w, branchId));
+    const count = await as((w) => startCount(w, { warehouseId, familyId: null, note: null }));
+    const countedAt = new Date().toISOString();
+    await close(id, "cancelled", { goods: "never_left" });
+    expect(await stock()).toBe("0.0000");
+    const lines = [{ productId: nail, quantity: "0", countedAt }];
+    await expect(as((w) => saveCountLines(w, count.id, { lines }))).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("a conflict is replaced, or confirmed as ours without moving stock", async () => {
+    const { sunat, issue, follow, close, refused, sendingOf, stock } = await setUpToClose();
+    sunat.next("conflict", "conflict");
+    const [replaced, ours] = [await issue(), await issue()];
+    for (const id of [replaced, ours]) expect((await follow(id)).status).toBe("conflict");
+    expect(await refused(replaced, "cancelled")).toMatchObject({ status: 409 });
+    expect(await refused(replaced, "superseded", { checkedInSunat: false })).toMatchObject({ status: 409 });
+    await close(replaced, "superseded");
+    expect(await stock()).toBe("-2.0000");
+    await close(ours, "accepted", { goods: undefined });
+    expect(await stock()).toBe("-2.0000");
+    expect((await sendingOf(ours)).status).toBe("accepted");
+  });
+
+  it("not while a worker waits for SUNAT", async () => {
+    const { sunat, issue, run, tenantId, refused, sendingOf } = await setUpToClose();
+    const id = await issue();
+    const send = sunat.send.bind(sunat);
+    sunat.send = async (payload) => {
+      expect(await refused(id, "cancelled")).toMatchObject({ message: expect.stringContaining("unos minutos") });
+      return send(payload);
+    };
+    await run({ tenantId, guideId: id });
+    expect((await sendingOf(id)).status).toBe("accepted");
+  });
+
+  it("the time when the goods came back is between the guide and now", async () => {
+    const { issue, refused } = await setUpToClose();
+    const id = await issue();
+    for (const returnedAt of ["2020-01-01T00:00:00.000Z", new Date(Date.now() + 86_400_000).toISOString()]) {
+      expect(await refused(id, "cancelled", { returnedAt })).toMatchObject({ status: 400 });
+    }
   });
 });

@@ -63,9 +63,9 @@ export const attentionGuideSchema = attentionDocumentSchema
   .pick({ id: true, branchId: true, series: true, number: true, issueDate: true, lastDay: true, issues: true })
   .extend({
     recipientName: z.string(),
-    /** Its goods left the stock when it was issued, and nothing brings them back if it is never accepted. */
+    /** Its goods left the stock when it was issued. If it is never accepted, they come back when the owner closes it. */
     movesStock: z.boolean(),
-    /** `rejected` and `expired` are over: only another guide can carry the goods. */
+    /** `rejected` and `expired` are over: only another guide can carry the goods. It stays here until the owner closes it. */
     status: z.enum(["pending", "sending", "processing", "unknown", "needs_fix", "conflict", "rejected", "expired"]),
   });
 export type AttentionGuide = z.infer<typeof attentionGuideSchema>;

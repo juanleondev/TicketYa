@@ -41,8 +41,10 @@ export function describeGuide(
   now = new Date(),
 ): { title: string; help: string } {
   const status = actualStatus(guide, now);
-  // Its goods left the stock when it was issued, and nothing brings them back.
-  const stock = guide.movesStock ? " Su stock ya se descontó y no vuelve solo: corrígelo con un ajuste." : "";
+  // Its goods left the stock when it was issued, and come back when it is closed. An adjustment would bring them twice.
+  const stock = guide.movesStock
+    ? " El dueño debe cerrar esta e indicar dónde están los productos, para que su stock vuelva."
+    : "";
   if (status === "rejected") {
     return {
       title: "SUNAT la rechazó",

@@ -36,8 +36,6 @@ const DAY_MS = 24 * 60 * 60_000;
 /** One that failed is news for this long: its document is valid, and nobody may want to do anything about it. */
 const FAILED_VOID_DAYS = 7;
 const MAX_VOIDS = 50;
-/** The same for a guide that will not be accepted: nothing marks that its goods went with another one. */
-const FAILED_GUIDE_DAYS = 7;
 /** Shorter than for documents, because the goods are waiting. SUNAT usually answers in seconds. */
 const GUIDE_WAIT_MS = 5 * 60_000;
 const MAX_GUIDES = 50;
@@ -236,7 +234,7 @@ async function listVoids(
   };
 }
 
-/** Those that nobody should wait for any more, and those that SUNAT takes too long to answer. */
+/** Those that will not be accepted, until their owner closes them and says where the goods are, and those that SUNAT takes too long to answer. */
 async function listGuides(
   db: Database,
   env: Bindings,
@@ -247,7 +245,20 @@ async function listGuides(
 ): Promise<SunatAttentionResponse["guides"]> {
   const stopped = and(
     inArray(despatchGuide.status, ["needs_fix", "conflict", "rejected", "expired"]),
-    gte(despatchGuide.updatedAt, new Date(now.getTime() - FAILED_GUIDE_DAYS * DAY_MS)),
+    // One closed as expired keeps the status that it may have reached by itself.
+    notExists(
+      db
+        .select({ id: auditLog.id })
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.tenantId, tenantId),
+            eq(auditLog.entity, "despatch_guide"),
+            eq(auditLog.entityId, sql`${despatchGuide.id}::text`),
+            eq(auditLog.action, "despatch_guide.closed"),
+          ),
+        ),
+    ),
   );
   const silent = and(
     inArray(despatchGuide.status, ["pending", "sending", "processing", "unknown"]),

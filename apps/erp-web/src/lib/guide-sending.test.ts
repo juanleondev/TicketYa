@@ -23,10 +23,16 @@ describe("describeGuide", () => {
     expect(say("pending", { lastDay: "2026-12-29" }).help).toContain("Emite otra guía");
   });
 
+  it("never asks for an adjustment: closing the guide brings its goods back", () => {
+    for (const status of ["rejected", "expired", "needs_fix", "conflict"] as const) {
+      expect(say(status).help).not.toMatch(/ajuste/i);
+    }
+  });
+
   it("warns about the stock only if the guide moved it", () => {
-    expect(say("rejected").help).toContain("corrígelo con un ajuste");
-    expect(say("rejected", { movesStock: false }).help).not.toContain("ajuste");
-    expect(say("unknown").help).not.toContain("ajuste");
+    expect(say("rejected").help).toContain("El dueño debe cerrar esta");
+    expect(say("rejected", { movesStock: false }).help).not.toContain("cerrar");
+    expect(say("unknown").help).not.toContain("cerrar");
   });
 
   it("does not promise to send it while nothing leaves", () => {

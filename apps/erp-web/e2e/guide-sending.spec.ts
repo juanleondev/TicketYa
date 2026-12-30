@@ -86,7 +86,7 @@ test("one that SUNAT rejects is announced on every screen, with what to do", asy
   const guides = page.getByRole("region", { name: "1 guía por revisar" });
   await expect(guides).toContainText("SUNAT la rechazó");
   await expect(guides).toContainText("Respuesta de SUNAT");
-  await expect(guides).toContainText("corrígelo con un ajuste");
+  await expect(guides).toContainText("El dueño debe cerrar esta e indicar dónde están los productos");
   await expect(guides.getByRole("button")).toHaveCount(0);
   await expect(page.getByText("Los comprobantes están en orden")).toBeVisible();
 

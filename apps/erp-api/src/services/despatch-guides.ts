@@ -44,6 +44,7 @@ export interface SavedGuide {
   invoiced: Map<string, Decimal>;
 }
 
+export const GUIDE_NOT_FOUND = "Guía no encontrada.";
 /** Longest code SUNAT accepts in a line. */
 const MAX_CODE_LENGTH = 30;
 
@@ -579,7 +580,7 @@ export async function readDespatchGuide(
     .leftJoin(salesDocument, withDocument)
     .leftJoin(stockTransfer, withTransfer)
     .where(and(eq(despatchGuide.tenantId, tenantId), eq(despatchGuide.id, id), branches.where(despatchGuide.branchId)));
-  if (!found) fail(404, "Guía no encontrada.");
+  if (!found) fail(404, GUIDE_NOT_FOUND);
   const lines = await db
     .select()
     .from(despatchGuideLine)
