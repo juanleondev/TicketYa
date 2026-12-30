@@ -291,7 +291,8 @@ test.describe("a blocked account", () => {
   test("stops everything until the owner resumes it", async ({ newClient }) => {
     const { tenantId, owner, issue } = await setUp(newClient);
     const get = async () => (await (await owner.get("/api/v1/sunat-sending")).json()).sending;
-    expect(await get()).toEqual({ pause: null, unresolved: {} });
+    const guides = { pause: null, unresolved: {} };
+    expect(await get()).toEqual({ pause: null, unresolved: {}, guides });
     expect(await errorOf(await owner.post("/api/v1/sunat-sending/resume"))).toEqual([
       409,
       "El envío a SUNAT no está en pausa.",
@@ -307,6 +308,7 @@ test.describe("a blocked account", () => {
     expect(await get()).toEqual({
       pause: { since: expect.any(String), issues: [{ code: expect.any(String), message: expect.any(String) }] },
       unresolved: { pending: 2 },
+      guides,
     });
     expect(await sendingOf(owner, waiting)).toMatchObject({
       status: "pending",

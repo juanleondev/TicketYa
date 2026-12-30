@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext, APIResponse } from "@playwright/test";
 import { toLimaDateString } from "@ticketya/shared";
-import { Client } from "pg";
 import { type Business, expect, openErp, test } from "./ticketya";
 
 /**
@@ -19,17 +18,6 @@ async function answer(response: APIResponse, status = 200) {
 const get = async (client: APIRequestContext, path: string) => answer(await client.get(`/api/v1/${path}`));
 const post = async (client: APIRequestContext, path: string, data: object, status = 201) =>
   answer(await client.post(`/api/v1/${path}`, { data, headers: { "Idempotency-Key": randomUUID() } }), status);
-
-/** What SUNAT answers to a guide: nothing sends them yet. */
-async function acceptGuide(id: string) {
-  const client = new Client({ connectionString: process.env.ERP_E2E_DATABASE_URL });
-  await client.connect();
-  try {
-    await client.query("update despatch_guide set status = 'accepted' where id = $1", [id]);
-  } finally {
-    await client.end();
-  }
-}
 
 /** The second store with its register, and a seller. */
 async function openSecondStore({ owner }: Business) {
@@ -241,7 +229,10 @@ test("what is bought, moved, sold, sent, returned and voided matches in both bra
     expected.north -= 6;
     await expectStock();
 
-    await acceptGuide(guide.id);
+    // SUNAT, which here is the fake, accepts it.
+    await expect
+      .poll(async () => (await get(erp, `despatch-guides/${guide.id}`)).guide.status, { timeout: 30_000 })
+      .toBe("accepted");
     const { document } = await post(erp, "sales-documents", {
       branchId: north.id,
       type: "factura",

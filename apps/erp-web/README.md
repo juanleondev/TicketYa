@@ -125,6 +125,10 @@ as a purchase: mount it to open it, and `onDone` gets the one that was saved or 
 `VehicleDialog` and `CarrierDialog` (`src/components/despatch-guides/transport-dialogs.tsx`) also work over another
 screen: `onSaved` gets the one that was saved.
 
+`/despatch-guides/new` issues one. Its rules are in `src/lib/guide-form.ts`, without React. `CarriageFields` and
+`checkCarriage` are how the goods travel, the same for any guide. A sale of the register
+already took its goods out of the stock; for another reason it is asked, never guessed.
+
 ## Tests
 
 ```sh
