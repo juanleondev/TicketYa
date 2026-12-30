@@ -304,7 +304,7 @@ function Line({
         {line.product ? (
           <p className="font-medium text-sm">{line.product.name}</p>
         ) : (
-          <div className="grid gap-2 sm:grid-cols-[1fr_9rem]">
+          <div className="grid gap-2">
             {field("description", "Descripción", (props) => (
               <Input
                 {...props}

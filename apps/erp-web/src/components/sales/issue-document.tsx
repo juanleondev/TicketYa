@@ -155,7 +155,7 @@ function DraftForm({
   }
 
   return (
-    <div ref={form} className="grid items-start gap-4 lg:grid-cols-[1fr_18rem]">
+    <div ref={form} className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_18rem]">
       {/* Disabled while it is sent, also after leaving and coming back. */}
       <fieldset disabled={sending !== null} className="grid min-w-0 gap-4">
         <Section title="Comprobante">
@@ -219,7 +219,7 @@ function DraftForm({
           />
         </Section>
       </fieldset>
-      <aside aria-label="Resumen" className="grid gap-4 rounded-xl border bg-card p-4 shadow-sm lg:sticky lg:top-20">
+      <aside aria-label="Resumen" className="grid gap-4 rounded-xl border bg-card p-4 shadow-sm xl:sticky xl:top-20">
         <Totals totals={checked.totals} currency={draft.currency} igvPercentage={percentage} />
         {reviewing ? null : <FormError error={refusal} />}
         {attempts > 0 && draft.lines.length > 0 && !checked.request ? (

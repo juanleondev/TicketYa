@@ -53,7 +53,7 @@ export function IssuedDocument({
           ? "Pagada al contado"
           : `Al crédito, vence el ${formatDate(document.payment.dueDate)}`}
       </p>
-      <p className="text-muted-foreground text-sm">Sucursal {branchName}</p>
+      <p className="text-muted-foreground text-sm">Emitida en {branchName}</p>
       {shortages.length > 0 || notice || document.needsReview ? (
         <ul className="mt-4 grid gap-1 rounded-lg bg-warning/15 px-3 py-2 text-sm text-warning">
           {shortages.map(({ productId, warehouseId, balance }) => (

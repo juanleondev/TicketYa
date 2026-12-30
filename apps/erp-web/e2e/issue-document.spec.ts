@@ -433,3 +433,15 @@ test("prices of another currency are refused, and a failed refresh loses nothing
   await expect(line(page, 1).getByLabel("Precio")).toHaveValue("3.40");
   await expect(review(page)).toBeVisible();
 });
+
+test("the lines can be read next to the menu of a small laptop", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await page.goto(PATH);
+  await addProduct(page, "martillo", "Martillo");
+  const name = await line(page, 1).getByText("Martillo carpintero").boundingBox();
+  const section = await line(page, 1).boundingBox();
+  const summary = await page.getByRole("complementary", { name: "Resumen" }).boundingBox();
+  expect(name?.width).toBeGreaterThan(150);
+  // Below the lines, not on top of them.
+  expect(summary?.y).toBeGreaterThan((section?.y ?? 0) + (section?.height ?? 0));
+});
