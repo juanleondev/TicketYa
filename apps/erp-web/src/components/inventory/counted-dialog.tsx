@@ -8,12 +8,13 @@ export const asksAboutCounts = (error: unknown) =>
   apiErrorStatus(error) === 409 && apiErrorMessage(error).includes("Indica si ese conteo ya incluía");
 
 /**
- * Asks which products were already in the warehouse when they were counted. Those must not come in twice.
+ * Asks which products a count already had in, or already out if they are `leaving`. Those must not move twice.
  * The API only names one of them, so all are listed: marking one that nobody counted changes nothing.
  */
 export function CountedDialog({
   question,
   products,
+  leaving = false,
   pending,
   error,
   onAnswer,
@@ -21,6 +22,7 @@ export function CountedDialog({
 }: {
   question: string;
   products: readonly { id: string; code: string; name: string }[];
+  leaving?: boolean;
   pending: boolean;
   error: unknown;
   onAnswer: (countedProductIds: string[]) => void;
@@ -29,7 +31,7 @@ export function CountedDialog({
   const unique = [...new Map(products.map((product) => [product.id, product])).values()];
   return (
     <FormDialog
-      title="¿El conteo ya incluía estos productos?"
+      title={leaving ? "¿El conteo ya descontaba estos productos?" : "¿El conteo ya incluía estos productos?"}
       description={question}
       pending={pending}
       error={error}
@@ -38,8 +40,9 @@ export function CountedDialog({
       submitLabel="Registrar"
     >
       <p className="text-sm">
-        Marca los que ya estaban en el almacén cuando se contaron: su stock no aumentará. Si no marcas ninguno, todos se
-        suman a lo contado.
+        {leaving
+          ? "Marca los que ya habían salido del almacén cuando se contaron: su stock no bajará. Si no marcas ninguno, todos se restan de lo contado."
+          : "Marca los que ya estaban en el almacén cuando se contaron: su stock no aumentará. Si no marcas ninguno, todos se suman a lo contado."}
       </p>
       <fieldset disabled={pending} className="max-h-72 overflow-y-auto">
         {unique.map(({ id, code, name }) => (

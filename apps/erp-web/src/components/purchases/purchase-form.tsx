@@ -20,7 +20,6 @@ import { placesQuery } from "@/components/inventory/places";
 import { PartyDialog } from "@/components/parties/party-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoney } from "@/lib/amounts";
@@ -43,6 +42,7 @@ import {
 } from "@/lib/purchase-form";
 import { DOCUMENT_TYPES, formatPurchase, IGV_LABELS, isDocumentText } from "@/lib/purchases";
 import { useSaveKey } from "@/lib/save-key";
+import { CONTROL, DATE, Text, Total, TotalField } from "./controls";
 import { ProductDialog } from "./product-dialog";
 import { canBuy, canBuyIn } from "./purchase-list";
 import { type Supplier, SupplierInput } from "./supplier-input";
@@ -128,8 +128,6 @@ export function EditPurchase({ id }: { id: string }) {
 type Request = NonNullable<ReturnType<typeof checkPurchase>["request"]>;
 
 const WRONG = "[aria-invalid=true], input:invalid";
-const CONTROL = "h-11 lg:h-9";
-const DATE = "w-full [&_input]:h-11 lg:[&_input]:h-9";
 
 function PurchaseForm({
   draft: latest,
@@ -783,10 +781,6 @@ const NewButton = ({ label, onClick }: { label: string; onClick: () => void }) =
   </Button>
 );
 
-const Text = ({ onText, ...props }: { onText: (text: string) => void } & ComponentProps<"input">) => (
-  <Input autoComplete="off" className={CONTROL} {...props} onChange={(event) => onText(event.target.value)} />
-);
-
 const Select = ({
   options,
   ...props
@@ -799,32 +793,3 @@ const Select = ({
     ))}
   </NativeSelect>
 );
-
-const Total = ({ label, children }: { label: string; children: string }) => (
-  <div className="flex justify-between gap-4">
-    <span>{label}</span>
-    <span className="tabular-nums">{children}</span>
-  </div>
-);
-
-function TotalField({
-  label,
-  name,
-  hint,
-  error,
-  children,
-}: Pick<ComponentProps<typeof Field>, "label" | "hint" | "error" | "children"> & { name: string }) {
-  return (
-    <div className="grid grid-cols-[1fr_9rem] items-center gap-x-4 gap-y-1">
-      <label htmlFor={name}>{label}</label>
-      {children}
-      {error ? (
-        <p id={`${name}-error`} role="alert" className="col-span-2 text-destructive text-xs">
-          {error}
-        </p>
-      ) : hint ? (
-        <p className="col-span-2 text-muted-foreground text-xs">{hint}</p>
-      ) : null}
-    </div>
-  );
-}
