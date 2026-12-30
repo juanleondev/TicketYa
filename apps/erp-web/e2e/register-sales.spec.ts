@@ -174,7 +174,7 @@ test("a document that SUNAT rejects is issued again, and a void at the register 
   page,
   tenant,
 }, { config }) => {
-  const { sale, drill } = await setUp(
+  const { sale } = await setUp(
     tenant,
     await addTicketyaStores(config, tenant, ["Tienda Centro", "Tienda Nueva"]),
   );
