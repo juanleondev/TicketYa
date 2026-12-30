@@ -5,6 +5,7 @@ import {
   closingsOfGuide,
   type GuideClosingTyped,
   goodsOfGuide,
+  isInvoiced,
 } from "./close-guide";
 
 const guide = (values: Partial<ClosableGuide> = {}): ClosableGuide => ({
@@ -67,15 +68,22 @@ describe("checkGuideClosing", () => {
       goods: "returned",
       returnedAt: "2026-12-30T01:30:00.000Z",
     });
-    const outside = checkGuideClosing(typed({ goods: "outside", back }), guide()).request;
-    expect(outside).toMatchObject({ goods: "returned" });
-    expect(outside).not.toHaveProperty("returnedAt");
+    expect(checkGuideClosing(typed({ goods: "outside", back }), guide()).request).toMatchObject({
+      goods: "returned",
+      returnedAt: "2026-12-30T01:30:00.000Z",
+    });
+    expect(checkGuideClosing(typed({ back }), guide()).request).not.toHaveProperty("returnedAt");
     expect(checkGuideClosing(typed(), guide({ movesStock: false })).request).not.toHaveProperty("goods");
     const ours = checkGuideClosing(typed({ as: "accepted", checkedInSunat: true }), guide({ status: "conflict" }));
     expect(ours.request).not.toHaveProperty("goods");
   });
   it("goods still outside only travel with another guide", () => {
     expect(goodsOfGuide("superseded")).toContain("outside");
-    expect(goodsOfGuide("voided")).not.toContain("outside");
+    expect(goodsOfGuide("cancelled")).not.toContain("outside");
+  });
+  it("knows when a factura or boleta invoices it", () => {
+    expect(isInvoiced([{ quantity: "5.0000", toInvoice: "5" }])).toBe(false);
+    expect(isInvoiced([{ quantity: "5.0000", toInvoice: "3.0000" }])).toBe(true);
+    expect(isInvoiced([{ quantity: "5.0000", toInvoice: null }])).toBe(false);
   });
 });

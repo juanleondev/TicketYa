@@ -6,23 +6,31 @@ import type { BackTyped } from "@/lib/close-document";
 
 /** When the goods were back on the shelf: now, unless they say another time. */
 export function WhenBack({
+  legend = "¿Cuándo volvieron?",
+  now = "Ahora",
+  before = "Antes",
+  help = "Así no se cuentan dos veces si ya hiciste un conteo.",
   back,
   error,
   pending,
   onChange,
 }: {
+  legend?: string;
+  now?: string;
+  before?: string;
+  help?: string;
   back: BackTyped | null;
   error?: string;
   pending: boolean;
   onChange: (back: BackTyped | null) => void;
 }) {
   return (
-    <Options legend="¿Cuándo volvieron?" error={error} disabled={pending}>
-      <Option name="when" label="Ahora" checked={back === null} onChange={() => onChange(null)} />
+    <Options legend={legend} error={error} disabled={pending}>
+      <Option name="when" label={now} checked={back === null} onChange={() => onChange(null)} />
       <Option
         name="when"
-        label="Antes"
-        description="Así no se cuentan dos veces si ya hiciste un conteo."
+        label={before}
+        description={help}
         checked={back !== null}
         onChange={() => onChange({ day: toLimaDateString(new Date()), time: "" })}
       />

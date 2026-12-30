@@ -7,7 +7,7 @@ import { FakeProvider } from "../src/einvoicing/fake";
 import { FakeGuideProvider } from "../src/einvoicing/fake-guide";
 import { systemBranches } from "../src/lib/branch-access";
 import type { SendJob } from "../src/lib/send-queue";
-import type { CloseGuideRequest } from "../src/schemas/despatch-guides";
+import type { CloseGuideRequest, IssueDespatchGuideRequest } from "../src/schemas/despatch-guides";
 import { createBranch } from "../src/services/branches";
 import { closeGuide } from "../src/services/close-guide";
 import { issueDespatchGuide } from "../src/services/despatch-guides";
@@ -51,12 +51,12 @@ async function setUp() {
   const sunat = new FakeGuideProvider();
   let clock = Date.now() + MINUTE;
   const now = () => new Date(clock);
-  const issue = async () => {
+  const issue = async (reason: IssueDespatchGuideRequest["reason"] = { kind: "sale", movesStock: true }) => {
     const { guide } = await as((w) =>
       issueDespatchGuide(w, ["owner"], {
         branchId,
         recipientId,
-        reason: { kind: "sale", movesStock: true },
+        reason,
         transportDate: toLimaDateString(new Date()),
         transport: { kind: "private_light" },
         grossWeight: { value: "10", unit: "KGM" },
@@ -287,22 +287,23 @@ describe("the guides that need attention", () => {
       )
     ).guides;
 
-  it("waits a few minutes for SUNAT, and forgets what is over in a week", async () => {
+  it("waits a few minutes for SUNAT, and forgets in a week what is over, unless its goods are still out", async () => {
     const { tenantId, issue } = await setUp();
     const issuedAt = Date.now();
+    const lent = { kind: "other", description: "Préstamo", movesStock: false } as const;
     for (const status of despatchGuide.status.enumValues) {
-      await db
-        .update(despatchGuide)
-        .set({ status })
-        .where(eq(despatchGuide.id, await issue()));
+      for (const id of [await issue(), await issue(lent)]) {
+        await db.update(despatchGuide).set({ status }).where(eq(despatchGuide.id, id));
+      }
     }
     const statuses = async (after: number) =>
-      (await attention(tenantId, issuedAt + after)).first.map(({ status }) => status).sort();
+      (await attention(tenantId, issuedAt + after)).first.map(({ status }) => status);
     const over = ["conflict", "expired", "needs_fix", "rejected"];
     const waiting = ["pending", "processing", "sending", "unknown"];
-    expect(await statuses(4 * MINUTE)).toEqual(over);
-    expect(await statuses(6 * MINUTE)).toEqual([...over, ...waiting].sort());
-    expect(await statuses(8 * DAY)).toEqual(waiting);
+    const both = [...over, ...waiting].flatMap((status) => [status, status]);
+    expect((await statuses(4 * MINUTE)).sort()).toEqual(over.flatMap((status) => [status, status]));
+    expect((await statuses(6 * MINUTE)).sort()).toEqual(both.sort());
+    expect((await statuses(8 * DAY)).sort()).toEqual([...over, ...waiting, ...waiting].sort());
   });
 
   it("has the newest first, with the last reason SUNAT gave and its own last day", async () => {
@@ -402,7 +403,9 @@ describe("the owner closes one", () => {
   });
 
   it("one that SUNAT may have waits for its last day, and for someone to look it up", async () => {
-    const { sunat, issue, follow, pass, close, refused, sendingOf } = await setUpToClose();
+    const { tenantId, sunat, issue, follow, pass, close, refused, sendingOf, now } = await setUpToClose();
+    const listed = async () =>
+      (await listSunatAttention(db, env, tenantId, systemBranches(), { page: 1, pageSize: 50 }, now())).guides;
     sunat.next("timeout_before_arriving");
     const id = await issue();
     await follow(id, 1);
@@ -412,7 +415,9 @@ describe("the owner closes one", () => {
     });
     pass(2);
     expect(await refused(id, "expired", { checkedInSunat: false })).toMatchObject({ status: 409 });
+    expect((await listed()).total).toBe(1);
     await close(id, "expired");
+    expect((await listed()).total).toBe(0);
     expect(await sendingOf(id)).toMatchObject({ status: "expired", nextTryAt: null });
     expect((await follow(id)).calls).toEqual(["send:unknown"]);
     expect(await refused(id, "cancelled")).toMatchObject({

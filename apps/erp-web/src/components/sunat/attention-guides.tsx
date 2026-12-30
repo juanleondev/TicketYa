@@ -6,19 +6,20 @@ import { formatDate } from "@/lib/dates";
 import { documentNumber } from "@/lib/document-status";
 import { canRetryGuide, countGuides, describeGuide, isGuideWaiting } from "@/lib/guide-sending";
 import { describeDeadline, describeIssues } from "@/lib/sunat-attention";
-import { CloseGuide } from "./close-guide";
+import { CloseGuideButton, type GuideToClose } from "./close-guide";
 import { RetrySending } from "./retry-sending";
 
 /** The guides that SUNAT has not accepted, above the documents: their goods are waiting. */
 export function AttentionGuides({
   guides: { first, total, sending },
   mayRetry,
-  mayClose,
+  onClose,
   branchName,
 }: {
   guides: SunatAttentionResponse["guides"];
   mayRetry: boolean;
-  mayClose: boolean;
+  /** Opens the form to close one. Only for the owner. */
+  onClose: ((guide: GuideToClose) => void) | null;
   /** Only when the guides of several branches are together. */
   branchName?: (id: string) => string;
 }) {
@@ -46,7 +47,7 @@ export function AttentionGuides({
       </p>
       <ul className="mt-2 divide-y">
         {first.map((row) => {
-          const { title, help } = describeGuide(row, sending, { mayRetry, mayClose });
+          const { title, help } = describeGuide(row, sending, { mayRetry, mayClose: onClose !== null });
           const name = documentNumber(row);
           return (
             <li key={row.id} className="grid gap-1 py-3 text-sm">
@@ -69,7 +70,7 @@ export function AttentionGuides({
               {row.issues.length > 0 ? <span>{describeIssues(row.issues)}</span> : null}
               <span className="text-muted-foreground">{help}</span>
               {mayRetry && canRetryGuide(row, sending) ? <RetrySending id={row.id} name={name} what="guide" /> : null}
-              {mayClose ? <CloseGuide guide={row} name={name} /> : null}
+              {onClose ? <CloseGuideButton guide={{ ...row, name }} onClick={onClose} /> : null}
             </li>
           );
         })}

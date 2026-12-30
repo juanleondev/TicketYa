@@ -23,31 +23,38 @@ const GOODS = {
   outside: "Sí, y siguen afuera",
 };
 
-type Guide = ClosableGuide & { id: string };
+/** A count made after that guide already saw the goods go out twice. */
+const OTHER_GUIDE = {
+  legend: "¿Ya emitiste la otra guía?",
+  now: "Todavía no",
+  before: "Sí, a esta hora",
+  help: "Así no se cuentan dos veces si después hiciste un conteo.",
+};
 
-/** For the owner: voids or closes a guide. Nothing when the guide cannot be closed. */
-export function CloseGuide({ guide, name }: { guide: Guide; name: string }) {
-  // As it was when it opened: the screen reads it again behind.
-  const [closing, setClosing] = useState<Guide | null>(null);
+export type GuideToClose = ClosableGuide & { id: string; name: string };
+
+/** For the owner. Nothing when the guide cannot be closed. */
+export function CloseGuideButton({ guide, onClick }: { guide: GuideToClose; onClick: (guide: GuideToClose) => void }) {
+  if (closingsOfGuide(guide).length === 0) return null;
   const verb = guide.status === "accepted" ? "Anular" : "Cerrar";
   return (
-    <>
-      {closingsOfGuide(guide).length > 0 ? (
-        <Button
-          variant="outline"
-          className="h-11 w-fit lg:h-8"
-          aria-label={`${verb} la guía ${name}`}
-          onClick={() => setClosing(guide)}
-        >
-          {verb}
-        </Button>
-      ) : null}
-      {closing ? <CloseGuideDialog guide={closing} name={name} onClose={() => setClosing(null)} /> : null}
-    </>
+    <Button
+      variant="outline"
+      className="h-11 w-fit lg:h-8"
+      aria-label={`${verb} la guía ${guide.name}`}
+      onClick={() => onClick(guide)}
+    >
+      {verb}
+    </Button>
   );
 }
 
-function CloseGuideDialog({ guide, name, onClose }: { guide: Guide; name: string; onClose: () => void }) {
+/**
+ * Voids or closes a guide, as it was when it opened. Keep it outside of what is read again after a refusal: the guide may
+ * no longer be there, and the reason would go with it.
+ */
+export function CloseGuideDialog({ guide, onClose }: { guide: GuideToClose; onClose: () => void }) {
+  const { name } = guide;
   const { api } = useWorkspace();
   const saveKey = useSaveKey();
   const voids = guide.status === "accepted";
@@ -78,7 +85,7 @@ function CloseGuideDialog({ guide, name, onClose }: { guide: Guide; name: string
       title={`${voids ? "Anular" : "Cerrar"} la guía ${name}`}
       description={
         voids
-          ? "Primero anúlala en el portal de SUNAT, antes de que salgan los productos. Aquí queda registrada, y esto no se puede deshacer."
+          ? "Primero anúlala en el portal de SUNAT. Aquí solo queda registrada, y esto no se puede deshacer."
           : "Ya no se enviará a SUNAT. No se borra, y esto no se puede deshacer."
       }
       submitLabel={voids ? "Anular guía" : "Cerrar guía"}
@@ -130,7 +137,8 @@ function CloseGuideDialog({ guide, name, onClose }: { guide: Guide; name: string
                 name="goods"
                 label={GOODS[option]}
                 checked={goods === option}
-                onChange={() => change({ goods: option })}
+                // The time was of another question.
+                onChange={() => change({ goods: option, back: null })}
               />
             ))}
           </Options>
@@ -142,13 +150,27 @@ function CloseGuideDialog({ guide, name, onClose }: { guide: Guide; name: string
               onChange={(back) => change({ back })}
             />
           ) : null}
+          {goods === "outside" ? (
+            <WhenBack
+              {...OTHER_GUIDE}
+              back={typed.back}
+              error={shown.back}
+              pending={save.pending}
+              onChange={(back) => change({ back })}
+            />
+          ) : null}
           <p className="text-muted-foreground text-sm">
             Lo que esta guía descontó vuelve al stock.
-            {as === "superseded"
+            {as === "superseded" || goods === "outside"
               ? " La otra guía lo descuenta de nuevo: si todavía no la emitiste, hazlo enseguida."
               : null}
           </p>
         </>
+      ) : null}
+      {as && as !== "accepted" && !guide.movesStock ? (
+        <p className="text-muted-foreground text-sm">
+          Esta guía no movió stock. Si los productos no van a llegar, anula también su traslado o su venta.
+        </p>
       ) : null}
       <Reason
         value={typed.reason}

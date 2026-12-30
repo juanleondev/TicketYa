@@ -3,18 +3,19 @@ import type { DespatchGuide } from "@ticketya/erp-api/schemas/despatch-guides";
 import type { DocumentSending } from "@ticketya/erp-api/schemas/sunat-sending";
 import { branchScope } from "@ticketya/erp-api/session";
 import { formatLimaDateTime } from "@ticketya/shared";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ErrorState } from "@/components/common";
 import { Section } from "@/components/form/fields";
 import { FIRST_SEND_MS } from "@/components/sales/document-sending";
 import { SendingAttempts } from "@/components/sales/sending-attempts";
 import { useWorkspace } from "@/components/shell/workspace";
-import { CloseGuide } from "@/components/sunat/close-guide";
+import { CloseGuideButton, CloseGuideDialog, type GuideToClose } from "@/components/sunat/close-guide";
 import { DownloadFile } from "@/components/sunat/download-file";
 import { RetrySending } from "@/components/sunat/retry-sending";
 import { DOCUMENT_SENDING_KEY, useAttention } from "@/components/sunat/use-attention";
 import { Skeleton } from "@/components/ui/skeleton";
 import { parseResponse } from "@/lib/api";
+import { isInvoiced } from "@/lib/close-guide";
 import { canIssueGuides } from "@/lib/despatch-guides";
 import { type DocumentStatus, documentNumber, isMoving } from "@/lib/document-status";
 import {
@@ -73,11 +74,13 @@ function History({ guide, sending }: { guide: DespatchGuide; sending: DocumentSe
   const waiting = unsettled !== null && isGuideWaiting(unsettled);
   // While it is being sent, `nextTryAt` is only until when that may take.
   const busy = status === "sending" && nextTryAt !== null && Date.parse(nextTryAt) > Date.now();
-  const firstSend =
+  const justIssued =
     waiting &&
-    state === "on" &&
     Date.now() - Date.parse(guide.issuedAt) < FIRST_SEND_MS &&
     !attempts.some(({ outcome }) => outcome !== null);
+  const firstSend = justIssued && state === "on";
+  const invoiced = status === "accepted" && isInvoiced(guide.lines);
+  const [closing, setClosing] = useState<GuideToClose | null>(null);
   const open = unsettled && state && !busy && !firstSend ? { status: unsettled, state } : null;
   const situation = open
     ? describeGuide({ status: open.status, lastDay, movesStock: guide.movesStock }, open.state, { mayRetry, mayClose })
@@ -98,6 +101,10 @@ function History({ guide, sending }: { guide: DespatchGuide; sending: DocumentSe
           {nextTryAt && state === "on" && !busy ? ` Próximo intento: ${formatLimaDateTime(nextTryAt)}.` : null}
         </p>
       ) : null}
+      {mayClose && invoiced ? (
+        <p className="text-muted-foreground">Para anularla, primero anula la factura o boleta que la cobra.</p>
+      ) : null}
+      {closing ? <CloseGuideDialog guide={closing} onClose={() => setClosing(null)} /> : null}
       <SendingAttempts
         label="Historial de envíos"
         attempts={attempts}
@@ -122,10 +129,16 @@ function History({ guide, sending }: { guide: DespatchGuide; sending: DocumentSe
         {mayRetry && open && canRetryGuide({ status: open.status, lastDay }, open.state) ? (
           <RetrySending id={guide.id} name={documentNumber(guide)} what="guide" />
         ) : null}
-        {mayClose && (open || status === "accepted") ? (
-          <CloseGuide
-            guide={{ id: guide.id, status: status as DocumentStatus, lastDay, movesStock: guide.movesStock }}
-            name={documentNumber(guide)}
+        {mayClose && !busy && !justIssued && !invoiced ? (
+          <CloseGuideButton
+            guide={{
+              id: guide.id,
+              name: documentNumber(guide),
+              status: status as DocumentStatus,
+              lastDay,
+              movesStock: guide.movesStock,
+            }}
+            onClick={setClosing}
           />
         ) : null}
       </div>

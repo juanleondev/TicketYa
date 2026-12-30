@@ -50,17 +50,21 @@ export const GUIDE_CLOSINGS: Record<As, { label: string; description: string }> 
   cancelled: { label: "Los productos ya no viajan", description: "No se emitirá otra." },
 };
 
+/** A factura or boleta that stands invoices it: the API refuses its void, so nobody should void it in SUNAT first. */
+export const isInvoiced = (lines: { quantity: string; toInvoice: string | null }[]) =>
+  lines.some(({ quantity, toInvoice }) => toInvoice !== null && Number(toInvoice) < Number(quantity));
+
 /** `must`: it is for sure needed. `may`: only the API knows if SUNAT could have received it. */
 export function portalOf({ status }: ClosableGuide): "must" | "may" | null {
   if (status === "rejected" || status === "expired") return null;
   return status === "pending" || status === "needs_fix" ? "may" : "must";
 }
 
-/** Where the goods are. For the API those still `outside` are also back, until the other guide takes them out. */
+/** Where the goods are. For the API those still `outside` are back when the other guide takes them out. */
 type Goods = "never_left" | "returned" | "outside";
 
 export const goodsOfGuide = (as: As): Goods[] =>
-  as === "superseded" ? ["never_left", "returned", "outside"] : ["never_left", "returned"];
+  as === "superseded" || as === "voided" ? ["never_left", "returned", "outside"] : ["never_left", "returned"];
 
 export const asksGuideGoods = (as: As | "", { movesStock }: ClosableGuide) =>
   movesStock && as !== "" && as !== "accepted";
@@ -70,7 +74,7 @@ export interface GuideClosingTyped {
   reason: string;
   checkedInSunat: boolean;
   goods: Goods | "";
-  /** When they were back: only if it was not now. */
+  /** When they were back, or when the other guide was issued: only if it was not now. */
   back: BackTyped | null;
 }
 
@@ -87,7 +91,7 @@ export function checkGuideClosing(typed: GuideClosingTyped, guide: ClosableGuide
   }
   const needsGoods = asksGuideGoods(as, guide);
   if (needsGoods && !goods) errors.goods = "Elige una respuesta.";
-  const returnedAt = needsGoods && goods === "returned" && back ? toInstant(back) : undefined;
+  const returnedAt = needsGoods && (goods === "returned" || goods === "outside") && back ? toInstant(back) : undefined;
   if (returnedAt === null) errors.back = "Escribe el día y la hora.";
   if (!as || Object.keys(errors).length > 0) return { errors, request: null };
   const request = {

@@ -14,10 +14,10 @@ describe("describeGuide", () => {
 
   it("asks for another guide only when this one can no longer be accepted", () => {
     for (const status of ["rejected", "expired", "needs_fix"] as const) {
-      expect(say(status).help).toContain("Emite otra guía");
+      expect(say(status).help).toMatch(/emite otra guía/i);
     }
     for (const status of ["pending", "sending", "processing", "unknown", "conflict"] as const) {
-      expect(say(status).help).not.toContain("Emite otra guía");
+      expect(say(status).help).not.toMatch(/emite otra guía/i);
     }
     expect(say("processing", { lastDay: "2026-12-29" }).help).toContain("No emitas otra todavía");
     // SUNAT never got this one.

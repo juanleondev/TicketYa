@@ -195,6 +195,7 @@ test("the owner closes a rejected one from the list, and its goods come back", a
   await expect(dialog.getByText("al menos 10 letras")).toBeVisible();
   await dialog.getByLabel(/viajan con otra guía/).check();
   await dialog.getByLabel("Sí, y siguen afuera").check();
+  await expect(dialog.getByText("¿Ya emitiste la otra guía?")).toBeVisible();
   // An answer that does not fit the other one does not stay.
   await dialog.getByLabel(/ya no viajan/).check();
   await dialog.getByLabel("Motivo").fill("La dirección estaba mal escrita");
@@ -251,5 +252,50 @@ test("only the owner sees the button", async ({ page, tenant }) => {
   await expect(page.getByRole("button", { name: /^Cerrar/ })).toHaveCount(0);
   await page.goto(`/despatch-guides/${accepted}`);
   await expect(section(page)).toContainText("SUNAT la aceptó");
+  await expect(page.getByRole("button", { name: /^Anular/ })).toHaveCount(0);
+});
+
+test("one accepted behind is not cancelled, and the dialog says why", async ({ page, tenant }) => {
+  const { shop, issue, until } = await setUp(tenant);
+  const id = await issue("accepted");
+  await until(id, "accepted");
+  // The list as it was before SUNAT answered: only the first time.
+  const today = toLimaDateString(new Date());
+  let first = true;
+  await page.route("**/api/v1/sunat-attention?*", async (route) => {
+    const response = await route.fetch();
+    if (!first) return route.fulfill({ response });
+    const row = { id, branchId: shop.center.id, series: "T001", number: 1, issueDate: today, lastDay: today };
+    const more = { recipientName: "Constructora Peñón S.A.", movesStock: true, status: "pending", issues: [] };
+    const guides = { sending: "on", total: 1, first: [{ ...row, ...more }] };
+    await route.fulfill({ response, json: { ...(await response.json()), guides } });
+  });
+  await page.goto("/sales/attention");
+  await page.getByRole("button", { name: "Cerrar la guía T001-1" }).click();
+  first = false;
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/ya no viajan/).check();
+  await dialog.getByLabel("No, nunca salieron").check();
+  await dialog.getByLabel("Motivo").fill("El cliente se arrepintió");
+  await dialog.getByRole("button", { name: "Cerrar guía" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("SUNAT aceptó esta guía");
+  await expect(page.getByText("Todo está en orden")).toBeAttached();
+  await expect(dialog.getByRole("alert")).toContainText("SUNAT aceptó esta guía");
+});
+
+test("one that a factura invoices is not voided before that factura", async ({ page, tenant }) => {
+  const { shop, issue, until } = await setUp(tenant);
+  const id = await issue("accepted");
+  await until(id, "accepted");
+  const { guide } = await tenant.read<{ guide: { recipient: { id: string } } }>(`/api/v1/despatch-guides/${id}`);
+  await tenant.write("POST", "/api/v1/sales-documents", {
+    branchId: shop.center.id,
+    type: "factura",
+    customerId: guide.recipient.id,
+    payment: { condition: "cash", payments: [{ method: "cash" }] },
+    lines: [{ guide: { id, position: 1 }, quantity: "2", unitPrice: "10" }],
+  });
+  await page.goto(`/despatch-guides/${id}`);
+  await expect(section(page)).toContainText("primero anula la factura o boleta");
   await expect(page.getByRole("button", { name: /^Anular/ })).toHaveCount(0);
 });

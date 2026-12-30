@@ -27,6 +27,7 @@ const {
   registerSale,
   salesDocument,
   salesVoid,
+  stockMovement,
   sunatAnswer,
   sunatAttempt,
   UNRESOLVED_STATUSES,
@@ -36,7 +37,7 @@ const DAY_MS = 24 * 60 * 60_000;
 /** One that failed is news for this long: its document is valid, and nobody may want to do anything about it. */
 const FAILED_VOID_DAYS = 7;
 const MAX_VOIDS = 50;
-/** The same for a guide that will not be accepted: nothing marks that its goods went with another one. */
+/** The same for a guide that will not be accepted, unless it took goods out: those are missing until it is closed. */
 const FAILED_GUIDE_DAYS = 7;
 /** Shorter than for documents, because the goods are waiting. SUNAT usually answers in seconds. */
 const GUIDE_WAIT_MS = 5 * 60_000;
@@ -247,7 +248,21 @@ async function listGuides(
 ): Promise<SunatAttentionResponse["guides"]> {
   const stopped = and(
     inArray(despatchGuide.status, ["needs_fix", "conflict", "rejected", "expired"]),
-    gte(despatchGuide.updatedAt, new Date(now.getTime() - FAILED_GUIDE_DAYS * DAY_MS)),
+    or(gte(despatchGuide.updatedAt, new Date(now.getTime() - FAILED_GUIDE_DAYS * DAY_MS)), despatchGuide.movesStock),
+    // One closed as expired already gave its goods back.
+    notExists(
+      db
+        .select({ id: stockMovement.id })
+        .from(stockMovement)
+        .where(
+          and(
+            eq(stockMovement.tenantId, tenantId),
+            eq(stockMovement.sourceType, "despatch_guide"),
+            eq(stockMovement.sourceId, sql`${despatchGuide.id}::text`),
+            isNotNull(stockMovement.reversesId),
+          ),
+        ),
+    ),
   );
   const silent = and(
     inArray(despatchGuide.status, ["pending", "sending", "processing", "unknown"]),

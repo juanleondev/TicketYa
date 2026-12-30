@@ -258,7 +258,7 @@ What this asks of the code:
 > reason in `sunat_alert` (`services/sunat-alerts.ts`), after each answer and in every scheduled run. Nobody is told outside
 > the ERP yet: that is what a provider of emails would read.
 > The same screen has the voids that failed, need a fix or have waited for a day (`voids`). They are not in `sunat_alert` yet.
-> Nor are the guides that SUNAT did not accept, or has not accepted 5 minutes after they were issued (`guides`). One that is over leaves the list after 7 days.
+> Nor are the guides that SUNAT did not accept, or has not accepted 5 minutes after they were issued (`guides`). One that is over leaves the list after 7 days, or when the owner closes it if it took goods out of the stock.
 > Voids of facturas and boletas are built (`voiding.ts`), and accepted by the test service when sent by the adapter alone.
 > Closing by hand is built too, for a document (`services/close-document.ts`): it gives back the goods and the debt, and then the
 > sale can be issued again; for a void (`services/close-void.ts`); and for a guide (`services/close-guide.ts`).
