@@ -7,6 +7,7 @@ import { type BranchAccess, systemBranches } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import { nextNumber } from "../lib/numbers";
 import type { Write } from "../lib/write";
+import type { DespatchGuide, TransferGuideRequest } from "../schemas/despatch-guides";
 import type {
   CancelTransferRequest,
   ReceiveTransferRequest,
@@ -18,6 +19,7 @@ import type {
   TransfersResponse,
 } from "../schemas/stock-transfers";
 import { holdActiveWarehouse } from "./branches";
+import { cancelGuideOf, lastGuideOf, saveTransferGuide } from "./despatch-guides";
 import { describeLine, holdProducts, PRODUCT_NOT_FOUND, paddedCode } from "./products";
 import { movedBetween, moveStock, reverseStock, type StockLine } from "./stock";
 import { WAREHOUSE_NOT_FOUND } from "./warehouses";
@@ -138,6 +140,7 @@ export async function getTransfer(
     .orderBy(asc(stockTransferLine.position));
   return {
     ...toTransfer(row),
+    guide: await lastGuideOf(db, tenantId, id),
     lines: lines.map((line) => ({ ...line, product: { ...line.product, code: paddedCode(line.product.code) } })),
   };
 }
@@ -208,6 +211,7 @@ export async function sendTransfer(w: Write, input: SendTransferRequest): Promis
       sentBy: userId,
     })
     .returning();
+  if (!row) throw new Error("The transfer was not inserted");
   await tx.insert(stockTransferLine).values(numbered.map((line) => ({ ...line, tenantId, transferId: id })));
   await audit({
     action: "stock_transfer.sent",
@@ -215,7 +219,15 @@ export async function sendTransfer(w: Write, input: SendTransferRequest): Promis
     entityId: id,
     after: { ...row, lines: numbered.map(describeLine) },
   });
+  if (input.guide) await saveTransferGuide(w, row, numbered, input.guide);
   return { transfer: await getTransfer(tx, tenantId, w.branches, id), shortages };
+}
+
+/** For one that was sent without a guide, or whose guide was refused. */
+export async function issueTransferGuide(w: Write, id: string, input: TransferGuideRequest): Promise<DespatchGuide> {
+  const { row, lines } = await lockSent(w, id);
+  w.branches.assertCanWrite(row.fromBranchId);
+  return saveTransferGuide(w, row, lines, input);
 }
 
 /** Locks one that is still on the road, with its lines. It must be locked before anything else. */
@@ -323,6 +335,7 @@ export async function cancelTransfer(
   const { tx, tenantId, userId, branches, audit } = w;
   const { row: before, lines } = await lockSent(w, id);
   branches.assertCanWrite(before.fromBranchId);
+  await cancelGuideOf(w, id);
   const counted = { since: before.sentAt, warehouseId: before.fromWarehouseId, productIds: productsOf(lines) };
   await reverseStock(w, { type: "transfer", id, occurredAt: await movedBetween(w, counted, countedProductIds) });
   const cancelledAt = new Date();

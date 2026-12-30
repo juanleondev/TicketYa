@@ -13,7 +13,8 @@ import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty, deleteParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
 import { createProduct } from "../src/services/products";
-import { issueSalesDocument } from "../src/services/sales-documents";
+import { defaultWarehouse, issueSalesDocument } from "../src/services/sales-documents";
+import { cancelTransfer, issueTransferGuide, sendTransfer } from "../src/services/stock-transfers";
 import { createTenant, useDb, writeAs } from "./helpers";
 
 const { despatchGuide, despatchGuideLine, salesDocument, stockBalance } = schema;
@@ -186,4 +187,56 @@ it("keeps its branch open until it is resolved", async () => {
   });
   await db.update(despatchGuide).set({ status: "accepted" }).where(eq(despatchGuide.id, guide.id));
   await close();
+});
+
+describe("of a transfer", () => {
+  async function onTheRoad() {
+    const { tenantId, as, main, nail } = await setUp();
+    const place = { address: "Jr. Norte 45", ubigeo: "150110" };
+    const south = (await as((w) => createBranch(w, { name: "Sur", establishmentCode: "0002", ...place }))).id;
+    const [fromWarehouseId, toWarehouseId] = [
+      await as((w) => defaultWarehouse(w, main)),
+      await as((w) => defaultWarehouse(w, south)),
+    ];
+    const guide = {
+      transportDate: today,
+      transport: { kind: "private_light" as const },
+      grossWeight: { value: "1", unit: "KGM" as const },
+      packages: 1,
+    };
+    const lines = [{ productId: nail, quantity: "2" }];
+    const { transfer } = await as((w) => sendTransfer(w, { fromWarehouseId, toWarehouseId, lines, guide }));
+    if (!transfer.guide) throw new Error("no guide");
+    const row = eq(despatchGuide.id, transfer.guide.id);
+    return { tenantId, as, transfer, guide, row, guideId: transfer.guide.id };
+  }
+
+  it("goes to the company itself, with the codes of both branches", async () => {
+    const { tenantId, guideId } = await onTheRoad();
+    const request = toGuideRequest(await readDespatchGuide(db, tenantId, systemBranches(), guideId));
+    expect(guideRequestSchema.parse(request)).toMatchObject({
+      recipient: { idType: "ruc", idNumber: "20999999991", name: "Empresa de prueba" },
+      reason: { kind: "branch_transfer" },
+      origin: { ubigeo: "150101", establishmentCode: "0000" },
+      destination: { ubigeo: "150110", address: "Jr. Norte 45", establishmentCode: "0002" },
+      relatedDocuments: [],
+    });
+  });
+
+  it("is not cancelled while SUNAT may have its guide", async () => {
+    const { as, transfer, row } = await onTheRoad();
+    for (const state of [{ status: "unknown" }, { status: "accepted" }, { status: "pending", sendTries: 1 }] as const) {
+      await db.update(despatchGuide).set(state).where(row);
+      await expect(as((w) => cancelTransfer(w, transfer.id, { reason: "No salió" }))).rejects.toMatchObject({
+        status: 409,
+        message: "SUNAT puede tener la guía T001-1 de este traslado. Anúlala primero.",
+      });
+    }
+  });
+
+  it("gets another guide when SUNAT refused the first one", async () => {
+    const { as, transfer, guide, row } = await onTheRoad();
+    await db.update(despatchGuide).set({ status: "rejected" }).where(row);
+    expect(await as((w) => issueTransferGuide(w, transfer.id, guide))).toMatchObject({ number: 2 });
+  });
 });

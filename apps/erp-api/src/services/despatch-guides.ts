@@ -5,7 +5,7 @@ import { isValidRuc, toLimaDateString } from "@ticketya/shared";
 import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { type GuideRequestInput, guideRequestSchema } from "../einvoicing/guide";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
-import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
+import { type BranchAccess, lockBranchRow, systemBranches } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import { inSnapshot, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
@@ -16,6 +16,7 @@ import type {
   DespatchGuidesResponse,
   IssueDespatchGuideRequest,
   IssueDespatchGuideResponse,
+  TransferGuideRequest,
 } from "../schemas/despatch-guides";
 import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
 import { holdActiveBranch } from "./branches";
@@ -25,15 +26,18 @@ import { holdProducts } from "./products";
 import { defaultWarehouse, holdCustomer, issuerCopies, type SalesDocumentRow } from "./sales-documents";
 import { moveStock } from "./stock";
 
-const { company, despatchGuide, despatchGuideLine, party, salesDocument } = schema;
+const { company, despatchGuide, despatchGuideLine, party, salesDocument, stockTransfer } = schema;
 export type DespatchGuideRow = typeof despatchGuide.$inferSelect;
 export type DespatchGuideLineRow = typeof despatchGuideLine.$inferSelect;
 type RelatedDocument = DespatchGuide["salesDocument"];
+type RelatedTransfer = DespatchGuide["transfer"];
+type Branch = Awaited<ReturnType<typeof holdActiveBranch>>;
 /** Everything saved of a guide, its lines in order. */
 export interface SavedGuide {
   guide: DespatchGuideRow;
   lines: DespatchGuideLineRow[];
   salesDocument: RelatedDocument;
+  transfer: RelatedTransfer;
 }
 
 /** Longest code SUNAT accepts in a line. */
@@ -52,8 +56,8 @@ export async function issueDespatchGuide(
   roles: readonly Role[],
   input: IssueDespatchGuideRequest,
 ): Promise<IssueDespatchGuideResponse> {
-  const { tx, tenantId, userId } = w;
-  const { branchId, reason, transport } = input;
+  const { tx, tenantId } = w;
+  const { branchId, reason } = input;
   // Before anything else, so that nobody learns from the errors what another branch has.
   w.branches.assertCanWrite(branchId);
 
@@ -61,10 +65,6 @@ export async function issueDespatchGuide(
   if (reason.kind === "other" && reason.movesStock && !roles.some((role) => role === "owner" || role === "warehouse")) {
     fail(403, "Solo el almacén puede sacar productos sin una venta.");
   }
-  if (transport.kind === "public" && !isValidRuc(transport.carrier.ruc)) {
-    fail(409, "El RUC del transportista no existe. Revísalo.");
-  }
-
   const document = input.salesDocumentId ? await holdSalesDocument(w, input.salesDocumentId, input) : null;
   const products = await holdProducts(
     tx,
@@ -79,24 +79,17 @@ export async function issueDespatchGuide(
       : await lockRow(tx, party, tenantId, input.recipientId, "Destinatario no encontrado.");
   const place = await holdActiveBranch(w, branchId);
 
-  // After waiting for the others: at midnight the day may have changed.
-  const issuedAt = new Date();
-  const issueDate = toLimaDateString(issuedAt);
-  if (input.transportDate < issueDate) fail(409, "La fecha del traslado no puede ser anterior a hoy.");
-
   const copies = input.lines.map(({ productId, description, unit = "NIU", quantity }) => {
     const row = productId ? products.get(productId) : undefined;
     if (productId && !row) throw new Error("A product was not held");
-    if (row && isServiceUnit(row.unit.sunatCode)) {
-      fail(409, `"${row.name}" es un servicio: no va en una guía.`);
-    }
+    if (row) return copyOf(row, quantity, description);
     return {
-      productId: row?.id ?? null,
-      code: row ? (row.sku && row.sku.length <= MAX_CODE_LENGTH ? row.sku : String(row.code).padStart(6, "0")) : null,
-      sunatCode: row?.sunatCode ?? null,
-      description: description ?? row?.name ?? "",
-      unitName: row?.unit.name ?? SUNAT_UNITS[unit],
-      unitSunatCode: row?.unit.sunatCode ?? unit,
+      productId: null,
+      code: null,
+      sunatCode: null,
+      description: description ?? "",
+      unitName: SUNAT_UNITS[unit],
+      unitSunatCode: unit,
       quantity: toQuantity(quantity),
     };
   });
@@ -121,31 +114,85 @@ export async function issueDespatchGuide(
     ));
   }
 
-  const { ruc, seriesId, series, number } = await takeNumber(w, branchId, "despatch_guide");
+  const saved = await saveGuide(w, input, {
+    id,
+    place,
+    reason: reason.kind,
+    reasonText: reason.kind === "other" ? reason.description : null,
+    recipient,
+    document,
+    transfer: null,
+    destination: input.destination,
+    movesStock,
+    lines: copies,
+  });
+  return { guide: toResponse(saved), shortages };
+}
+
+type Held = Awaited<ReturnType<typeof holdProducts>>;
+function copyOf(row: Held extends Map<string, infer Row> ? Row : never, quantity: string, description = row.name) {
+  if (isServiceUnit(row.unit.sunatCode)) fail(409, `"${row.name}" es un servicio: no va en una guía.`);
+  return {
+    productId: row.id,
+    code: row.sku && row.sku.length <= MAX_CODE_LENGTH ? row.sku : String(row.code).padStart(6, "0"),
+    sunatCode: row.sunatCode,
+    description,
+    unitName: row.unit.name,
+    unitSunatCode: row.unit.sunatCode,
+    quantity: toQuantity(quantity),
+  };
+}
+
+type GuideContent = Pick<DespatchGuideRow, "id" | "reason" | "reasonText" | "movesStock"> & {
+  /** Where the goods leave from. */
+  place: Branch;
+  /** Null: the company itself. */
+  recipient: typeof party.$inferSelect | null;
+  document: SalesDocumentRow | null;
+  transfer: Pick<typeof stockTransfer.$inferSelect, "id" | "number"> | null;
+  /** One of our branches, or somewhere else. */
+  destination: Branch | { address: string; ubigeo: string };
+  lines: Pick<
+    DespatchGuideLineRow,
+    "productId" | "code" | "sunatCode" | "description" | "unitName" | "unitSunatCode" | "quantity"
+  >[];
+};
+
+/** Gives it a number and saves it. The last step: everything else must be locked, and the stock moved. */
+async function saveGuide(
+  w: Write,
+  { transportDate, transport, grossWeight, packages, note }: TransferGuideRequest,
+  { place, recipient, document, transfer, destination, lines: copies, ...content }: GuideContent,
+): Promise<SavedGuide> {
+  const { tx, tenantId, userId } = w;
+  // After waiting for the others: at midnight the day may have changed.
+  const issuedAt = new Date();
+  const issueDate = toLimaDateString(issuedAt);
+  if (transportDate < issueDate) fail(409, "La fecha del traslado no puede ser anterior a hoy.");
+  if (transport.kind === "public" && !isValidRuc(transport.carrier.ruc)) {
+    fail(409, "El RUC del transportista no existe. Revísalo.");
+  }
+
+  const { ruc, seriesId, series, number } = await takeNumber(w, place.id, "despatch_guide");
   // `takeNumber` holds the company, so this is still the one of that RUC.
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
   if (!issuer) throw new Error("The company is missing");
-  if (reason.kind === "sale" && recipient.docType === "ruc" && recipient.docNumber === ruc) {
+  if (content.reason === "sale" && recipient?.docType === "ruc" && recipient.docNumber === ruc) {
     fail(409, "El destinatario de una venta no puede ser tu propia empresa.");
   }
   if (transport.kind === "public" && transport.carrier.ruc === ruc) {
     fail(409, "El transportista no puede ser tu propia empresa. Elige transporte privado.");
   }
-  const from = issuerCopies(issuer, place);
-  if (!from.issuerAddress || !from.issuerUbigeo) {
-    // `issuerCopies` took them from the company.
-    if (from.issuerAddress !== place.address && from.issuerAddress === issuer.address) {
-      fail(409, "Falta el ubigeo de tu empresa. Complétalo primero en sus datos.");
-    }
-    fail(409, `Falta la dirección o el ubigeo de la sucursal "${place.name}". Complétalos primero.`);
-  }
+  const origin = addressOf(issuer, place);
+  const ours = "establishmentCode" in destination;
+  const arrival = ours ? addressOf(issuer, destination) : destination;
 
   const [guide] = await tx
     .insert(despatchGuide)
     .values({
-      id,
+      ...content,
       tenantId,
-      branchId,
+      branchId: place.id,
       seriesId,
       series,
       number,
@@ -153,43 +200,156 @@ export async function issueDespatchGuide(
       issueDate,
       issuedBy: userId,
       issuerRuc: ruc,
-      ...from,
-      reason: reason.kind,
-      reasonText: reason.kind === "other" ? reason.description : null,
-      recipientId: recipient.id,
-      recipientDocType: recipient.docType,
-      recipientDocNumber: recipient.docNumber,
-      recipientName: recipient.name,
+      ...issuerCopies(issuer, place),
+      recipientId: recipient?.id,
+      recipientDocType: recipient?.docType ?? "ruc",
+      recipientDocNumber: recipient?.docNumber ?? ruc,
+      recipientName: recipient?.name ?? issuer.legalName,
       salesDocumentId: document?.id,
-      transportDate: input.transportDate,
+      transferId: transfer?.id,
+      transportDate,
       transport,
-      grossWeight: input.grossWeight.value,
-      weightUnit: input.grossWeight.unit,
-      packages: input.packages,
-      originAddress: from.issuerAddress,
-      originUbigeo: from.issuerUbigeo,
-      destinationAddress: input.destination.address,
-      destinationUbigeo: input.destination.ubigeo,
-      note: input.note,
-      movesStock,
+      grossWeight: grossWeight.value,
+      weightUnit: grossWeight.unit,
+      packages,
+      originAddress: origin.address,
+      originUbigeo: origin.ubigeo,
+      destinationAddress: arrival.address,
+      destinationUbigeo: arrival.ubigeo,
+      destinationEstablishmentCode: ours ? destination.establishmentCode : null,
+      note,
     })
     .returning();
   if (!guide) throw new Error("The guide was not inserted");
   const lines = await tx
     .insert(despatchGuideLine)
-    .values(copies.map((line, index) => ({ ...line, tenantId, guideId: id, position: index + 1 })))
+    .values(copies.map((line, index) => ({ ...line, tenantId, guideId: guide.id, position: index + 1 })))
     .returning();
   lines.sort((a, b) => a.position - b.position);
 
-  const saved = { guide, lines, salesDocument: document && related(document) };
+  const saved = {
+    guide,
+    lines,
+    salesDocument: document && related(document),
+    transfer: transfer && { id: transfer.id, number: transfer.number },
+  };
   assertSunatTakesIt(saved);
   await w.audit({
     action: "despatch_guide.created",
     entity: "despatch_guide",
-    entityId: id,
-    after: { ...guide, document: document && `${document.series}-${document.number}` },
+    entityId: guide.id,
+    after: {
+      ...guide,
+      ...(document && { document: `${document.series}-${document.number}` }),
+      ...(transfer && { transfer: transfer.number }),
+    },
   });
-  return { guide: toResponse(saved), shortages };
+  return saved;
+}
+
+/** Where a branch is, or why nothing can leave or arrive there. */
+function addressOf(issuer: typeof company.$inferSelect, place: Branch) {
+  const { issuerAddress: address, issuerUbigeo: ubigeo } = issuerCopies(issuer, place);
+  if (address && ubigeo) return { address, ubigeo };
+  // `issuerCopies` took them from the company.
+  if (place.establishmentCode === "0000" && issuer.address) {
+    fail(409, "Falta el ubigeo de tu empresa. Complétalo primero en sus datos.");
+  }
+  return fail(409, `Falta la dirección o el ubigeo de la sucursal "${place.name}". Complétalos primero.`);
+}
+
+/**
+ * The guide of a transfer between branches, which the caller has locked with its products. The transfer moves the
+ * stock, so the guide moves none. One at a time: another only when SUNAT refused the one before.
+ */
+export async function saveTransferGuide(
+  w: Write,
+  transfer: typeof stockTransfer.$inferSelect,
+  lines: { productId: string; quantity: string }[],
+  input: TransferGuideRequest,
+): Promise<DespatchGuide> {
+  const { tx, tenantId } = w;
+  if (transfer.fromBranchId === transfer.toBranchId) {
+    fail(409, "Entre almacenes de la misma sucursal no hace falta una guía.");
+  }
+  const [current] = await standingGuidesOf(w, transfer.id);
+  if (current) fail(409, `Este traslado ya tiene la guía ${current.series}-${current.number}.`);
+  const ids = lines.map(({ productId }) => productId);
+  const products = await holdProducts(tx, tenantId, ids, { includeInactive: true });
+  // In the same order as `moveStock`. Whoever sends needs no access to the other branch.
+  const places = new Map<string, Branch>();
+  for (const id of [transfer.fromBranchId, transfer.toBranchId].sort()) {
+    const branches = id === transfer.fromBranchId ? w.branches : systemBranches();
+    places.set(id, await holdActiveBranch({ tx, tenantId, branches }, id));
+  }
+  const [place, destination] = [places.get(transfer.fromBranchId), places.get(transfer.toBranchId)];
+  if (!place || !destination) throw new Error("A branch was not held");
+  const saved = await saveGuide(w, input, {
+    id: newId(),
+    place,
+    reason: "branch_transfer",
+    reasonText: null,
+    recipient: null,
+    document: null,
+    transfer,
+    destination,
+    movesStock: false,
+    lines: lines.map(({ productId, quantity }) => {
+      const row = products.get(productId);
+      if (!row) throw new Error("A product was not held");
+      return copyOf(row, quantity);
+    }),
+  });
+  return toResponse(saved);
+}
+
+/** Locked, after their transfer. */
+const standingGuidesOf = ({ tx, tenantId }: Write, transferId: string) =>
+  tx
+    .select()
+    .from(despatchGuide)
+    .where(
+      and(
+        eq(despatchGuide.tenantId, tenantId),
+        eq(despatchGuide.transferId, transferId),
+        inArray(despatchGuide.status, STANDING_STATUSES),
+      ),
+    )
+    .for("no key update");
+
+/** When its transfer is cancelled. One that SUNAT may have has to be voided there first. */
+export async function cancelGuideOf(w: Write, transferId: string): Promise<void> {
+  for (const guide of await standingGuidesOf(w, transferId)) {
+    if (guide.status !== "pending" || guide.sendTries > 0) {
+      fail(409, `SUNAT puede tener la guía ${guide.series}-${guide.number} de este traslado. Anúlala primero.`);
+    }
+    await w.tx
+      .update(despatchGuide)
+      .set({ status: "cancelled", sendNextAt: null })
+      .where(and(eq(despatchGuide.tenantId, w.tenantId), eq(despatchGuide.id, guide.id)));
+    await w.audit({
+      action: "despatch_guide.cancelled",
+      entity: "despatch_guide",
+      entityId: guide.id,
+      before: { status: guide.status },
+      after: { document: `${guide.series}-${guide.number}`, status: "cancelled" },
+    });
+  }
+}
+
+export async function lastGuideOf(db: Pick<Database, "select">, tenantId: string, transferId: string) {
+  const [guide] = await db
+    .select({
+      id: despatchGuide.id,
+      series: despatchGuide.series,
+      number: despatchGuide.number,
+      status: despatchGuide.status,
+    })
+    .from(despatchGuide)
+    .where(and(eq(despatchGuide.tenantId, tenantId), eq(despatchGuide.transferId, transferId)))
+    .orderBy(desc(despatchGuide.issuedAt), desc(despatchGuide.id))
+    .limit(1);
+  return guide ?? null;
 }
 
 /** Locks the factura or boleta of the goods, so that several guides together never take more than it has. */
@@ -300,7 +460,7 @@ export function toGuideRequest({ guide, lines, salesDocument: document }: SavedG
       name: guide.recipientName,
       address: null,
     },
-    reason: guide.reason === "other" ? { kind: "other", description: guide.reasonText ?? "" } : { kind: "sale" },
+    reason: guide.reason === "other" ? { kind: "other", description: guide.reasonText ?? "" } : { kind: guide.reason },
     transport:
       transport.kind === "public"
         ? { ...transport, handoverDate: transportDate }
@@ -312,7 +472,11 @@ export function toGuideRequest({ guide, lines, salesDocument: document }: SavedG
       address: guide.originAddress,
       establishmentCode: guide.establishmentCode,
     },
-    destination: { ubigeo: guide.destinationUbigeo, address: guide.destinationAddress, establishmentCode: null },
+    destination: {
+      ubigeo: guide.destinationUbigeo,
+      address: guide.destinationAddress,
+      establishmentCode: guide.destinationEstablishmentCode,
+    },
     lines: lines.map((line) => ({
       code: line.code,
       // Nobody checks yet that it is in Catalog 25, and a wrong one uses up the number (R9). Saved, not sent.
@@ -327,7 +491,11 @@ export function toGuideRequest({ guide, lines, salesDocument: document }: SavedG
 }
 
 /** What the list and the guide share. */
-function toSummary(guide: DespatchGuideRow, document: RelatedDocument): DespatchGuideSummary {
+function toSummary(
+  guide: DespatchGuideRow,
+  document: RelatedDocument,
+  transfer: RelatedTransfer,
+): DespatchGuideSummary {
   const { id, branchId, series, number, status, issueDate, transportDate } = guide;
   return {
     id,
@@ -345,13 +513,14 @@ function toSummary(guide: DespatchGuideRow, document: RelatedDocument): Despatch
     },
     reason: { kind: guide.reason, description: guide.reasonText },
     salesDocument: document,
+    transfer,
     transportDate,
   };
 }
 
-function toResponse({ guide, lines, salesDocument: document }: SavedGuide): DespatchGuide {
+function toResponse({ guide, lines, salesDocument: document, transfer }: SavedGuide): DespatchGuide {
   return {
-    ...toSummary(guide, document),
+    ...toSummary(guide, document, transfer),
     issuer: {
       ruc: guide.issuerRuc,
       name: guide.issuerName,
@@ -363,7 +532,11 @@ function toResponse({ guide, lines, salesDocument: document }: SavedGuide): Desp
     grossWeight: { value: guide.grossWeight, unit: guide.weightUnit },
     packages: guide.packages,
     origin: { ubigeo: guide.originUbigeo, address: guide.originAddress },
-    destination: { ubigeo: guide.destinationUbigeo, address: guide.destinationAddress },
+    destination: {
+      ubigeo: guide.destinationUbigeo,
+      address: guide.destinationAddress,
+      establishmentCode: guide.destinationEstablishmentCode,
+    },
     note: guide.note,
     movesStock: guide.movesStock,
     lines: lines.map(({ id: _i, tenantId: _t, guideId: _g, createdAt: _c, updatedAt: _u, ...line }) => line),
@@ -375,6 +548,12 @@ const withDocument = and(
   eq(salesDocument.id, despatchGuide.salesDocumentId),
 );
 
+const withTransfer = and(
+  eq(stockTransfer.tenantId, despatchGuide.tenantId),
+  eq(stockTransfer.id, despatchGuide.transferId),
+);
+const transferFields = { id: stockTransfer.id, number: stockTransfer.number };
+
 /** All the rows of a guide, or 404. Queues pass `systemBranches()`. */
 export async function readDespatchGuide(
   db: Pick<Database, "select">,
@@ -383,9 +562,10 @@ export async function readDespatchGuide(
   id: string,
 ): Promise<SavedGuide> {
   const [found] = await db
-    .select({ guide: despatchGuide, document: salesDocument })
+    .select({ guide: despatchGuide, document: salesDocument, transfer: transferFields })
     .from(despatchGuide)
     .leftJoin(salesDocument, withDocument)
+    .leftJoin(stockTransfer, withTransfer)
     .where(and(eq(despatchGuide.tenantId, tenantId), eq(despatchGuide.id, id), branches.where(despatchGuide.branchId)));
   if (!found) fail(404, "Guía no encontrada.");
   const lines = await db
@@ -393,7 +573,7 @@ export async function readDespatchGuide(
     .from(despatchGuideLine)
     .where(and(eq(despatchGuideLine.tenantId, tenantId), eq(despatchGuideLine.guideId, id)))
     .orderBy(asc(despatchGuideLine.position));
-  return { guide: found.guide, lines, salesDocument: found.document && related(found.document) };
+  return { ...found, lines, salesDocument: found.document && related(found.document) };
 }
 
 export const getDespatchGuide = async (db: Database, tenantId: string, branches: BranchAccess, id: string) =>
@@ -413,6 +593,7 @@ export async function listDespatchGuides(
     query.status ? eq(despatchGuide.status, query.status) : undefined,
     query.recipientId ? eq(despatchGuide.recipientId, query.recipientId) : undefined,
     query.salesDocumentId ? eq(despatchGuide.salesDocumentId, query.salesDocumentId) : undefined,
+    query.transferId ? eq(despatchGuide.transferId, query.transferId) : undefined,
     series ? eq(despatchGuide.series, series) : undefined,
     number ? eq(despatchGuide.number, Number(number)) : undefined,
     query.from ? gte(despatchGuide.issueDate, query.from) : undefined,
@@ -421,9 +602,10 @@ export async function listDespatchGuides(
   const [[count], rows] = await Promise.all([
     db.select({ total: sql<number>`count(*)::int` }).from(despatchGuide).where(where),
     db
-      .select({ guide: despatchGuide, document: salesDocument })
+      .select({ guide: despatchGuide, document: salesDocument, transfer: transferFields })
       .from(despatchGuide)
       .leftJoin(salesDocument, withDocument)
+      .leftJoin(stockTransfer, withTransfer)
       .where(where)
       .orderBy(desc(despatchGuide.issuedAt), desc(despatchGuide.id))
       .limit(pageSize)
@@ -433,6 +615,6 @@ export async function listDespatchGuides(
     page,
     pageSize,
     total: count?.total ?? 0,
-    guides: rows.map((row) => toSummary(row.guide, row.document && related(row.document))),
+    guides: rows.map((row) => toSummary(row.guide, row.document && related(row.document), row.transfer)),
   };
 }
