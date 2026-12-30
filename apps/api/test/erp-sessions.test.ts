@@ -311,6 +311,7 @@ describe("ErpService", () => {
         () => erp.listStores(secret, tenantId),
         () => erp.confirmMessages(secret, tenantId, ["x"]),
         () => erp.readMessage(secret, tenantId, "x"),
+        () => erp.listSales(secret, tenantId, { from: "2026-12-01T05:00:00Z", to: "2026-12-02T05:00:00Z" }),
       ]) {
         expect(await errorOf(call)).toBe("Wrong ERP_SERVICE_SECRET");
       }

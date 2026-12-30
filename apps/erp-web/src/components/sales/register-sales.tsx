@@ -10,11 +10,13 @@ import { EmptyState, Notice, PageHeader } from "@/components/common";
 import { placesQuery } from "@/components/inventory/places";
 import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
+import { buttonVariants } from "@/components/ui/button";
 import { formatMoney } from "@/lib/amounts";
 import { parseResponse } from "@/lib/api";
 import { NO_BRANCH } from "@/lib/branches";
 import { documentNumber } from "@/lib/document-status";
 import type { Column, ListQuery } from "@/lib/list";
+import { DIFFERENCES_PATH } from "@/lib/register-sale-differences";
 import {
   describeStatus,
   REGISTER_SALE_STATUSES,
@@ -26,6 +28,7 @@ import {
 } from "@/lib/register-sales";
 import { DOCUMENT_TYPES } from "@/lib/sales-document";
 import { cn } from "@/lib/utils";
+import { DifferencesNotice } from "./register-differences";
 import { SalesTabs } from "./sales-tabs";
 import { ToneBadge } from "./status-badge";
 
@@ -123,6 +126,14 @@ export function RegisterSales() {
       <PageHeader
         title="Ventas de cajas"
         description="Lo que venden tus cajas de TicketYa. Su stock se descuenta solo, y también se emite el comprobante que pidió el cliente."
+        actions={
+          <Link
+            href={DIFFERENCES_PATH}
+            className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-11 lg:h-9")}
+          >
+            Cuadre con las cajas
+          </Link>
+        }
       />
       <SalesList />
     </>
@@ -179,6 +190,7 @@ function SalesList() {
   return (
     <div className="grid gap-4">
       <WithoutBranch />
+      <DifferencesNotice />
       <DataList
         queryKey={["register-sales", branchFilter.branchId ?? "all"]}
         fetchPage={fetchPage}
