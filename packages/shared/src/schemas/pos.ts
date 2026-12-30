@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 import { posOpenLoanSchema } from "./cash-movement";
-import { isoDateTimeSchema, paymentMethodSchema, ticketSettingsSchema } from "./common";
+import { isoDateTimeSchema, paymentMethodSchema, requestedDocumentSchema, ticketSettingsSchema } from "./common";
 import { productSchema } from "./product";
 import { syncPullQuerySchema, syncPullResponseSchema, syncPushRequestSchema, syncPushResponseSchema } from "./sync";
 
@@ -60,6 +60,13 @@ export const posBootstrapResponseSchema = z.object({
     .nullable(),
   /** Whether other businesses share their catalog with this one (`GET /pos/products/:id/elsewhere`). */
   sharedCatalogs: z.boolean(),
+  /** Set when the ERP issues boletas and facturas for this business: the seller can choose one. */
+  documents: z
+    .object({
+      /** The register's initial choice. Null: only the sale note. */
+      default: requestedDocumentSchema.nullable(),
+    })
+    .nullable(),
 });
 export type PosBootstrapResponse = z.infer<typeof posBootstrapResponseSchema>;
 

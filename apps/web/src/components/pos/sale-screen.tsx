@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { posApi } from "@/lib/api";
 import { buildSaleNoteDraft, cartTotals } from "@/lib/pos/cart";
+import { currentRequest, hasFreeLine } from "@/lib/pos/document";
 import { useCatalogIndex, useOnline, usePaymentMethods } from "@/lib/pos/hooks";
 import { issueSaleNote } from "@/lib/pos/issue";
 import { LIVE_MIN_LENGTH, liveHits } from "@/lib/pos/live-search";
@@ -178,6 +179,9 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
     if (index.findExact(typed) || looksLikeBarcode(typed)) void addScanned(typed);
   }
 
+  // `documents` is missing in bootstraps stored before it existed.
+  const request = currentRequest(cart, bootstrap.documents ?? null);
+
   async function issue(check: PaymentCheck) {
     if (!seller) return;
     const draft = buildSaleNoteDraft(cart, {
@@ -189,6 +193,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       tendered: check.tendered,
       issuedAt: new Date().toISOString(),
       newId,
+      request: request && request.document !== "none" ? { ...request, document: request.document } : null,
     });
     // Same validation as the server, so a stored note is never rejected for its shape.
     if (!saleNoteInputSchema.safeParse({ ...draft, number: 1 }).success) {
@@ -319,6 +324,10 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
         onOpenChange={setPaymentOpen}
         total={total}
         methods={methods}
+        request={request}
+        onRequestChange={(next) => dispatch({ type: "setRequest", request: next })}
+        customer={cart.customer}
+        hasFreeLine={hasFreeLine(cart.items)}
         onConfirm={issue}
       />
       <CustomerDialog

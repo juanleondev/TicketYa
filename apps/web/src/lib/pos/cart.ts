@@ -2,9 +2,11 @@ import {
   type Cents,
   computeSaleNoteTotals,
   type Product,
+  type RequestedDocument,
   type SaleNoteInput,
   type SaleNoteTotals,
 } from "@ticketya/shared";
+import { chooseDocument, type DocumentRequest } from "./document";
 
 export type CustomerDocType = NonNullable<NonNullable<SaleNoteInput["customer"]>["docType"]>;
 
@@ -33,6 +35,8 @@ export interface CartState {
   /** Note-level discount, applied after item discounts. */
   discount: Cents;
   customer: CartCustomer | null;
+  /** Document chosen in the payment dialog; null until then, so the register's default applies. */
+  request: DocumentRequest | null;
 }
 
 export type CartAction =
@@ -50,9 +54,12 @@ export type CartAction =
   | { type: "remove"; id: string }
   | { type: "setNoteDiscount"; discount: Cents }
   | { type: "setCustomer"; customer: CartCustomer | null }
+  | { type: "setRequest"; request: DocumentRequest }
   | { type: "clear" };
 
-export const emptyCart: CartState = { items: [], discount: 0, customer: null };
+export const emptyCart: CartState = { items: [], discount: 0, customer: null, request: null };
+
+const NO_CUSTOMER: CartCustomer = { docType: null, docNumber: "", name: "" };
 
 /** Gross amount of a line before its discount. */
 export function lineGross(item: Pick<CartItem, "quantity" | "unitPrice">): Cents {
@@ -140,7 +147,15 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
     case "setNoteDiscount":
       return clampNoteDiscount({ ...state, discount: Math.max(0, Math.round(action.discount)) });
     case "setCustomer":
-      return { ...state, customer: action.customer };
+      return {
+        ...state,
+        customer: action.customer,
+        request:
+          state.request &&
+          chooseDocument({ ...state.request, customer: NO_CUSTOMER }, state.request.document, action.customer),
+      };
+    case "setRequest":
+      return { ...state, request: action.request };
     case "clear":
       return emptyCart;
   }
@@ -168,6 +183,8 @@ export interface SaleNoteDraftContext {
   tendered: Cents | null;
   issuedAt: string;
   newId: () => string;
+  /** With a document, its customer is the sale's. */
+  request?: { document: RequestedDocument; customer: CartCustomer } | null;
 }
 
 /** Sale note without its number, which is assigned when it is stored. */
@@ -180,7 +197,8 @@ export function buildSaleNoteDraft(state: CartState, context: SaleNoteDraftConte
     registerId: context.registerId,
     series: context.series,
     sellerId: context.sellerId,
-    customer: toSaleNoteCustomer(state.customer),
+    customer: toSaleNoteCustomer(context.request?.customer ?? state.customer),
+    requestedDocument: context.request?.document ?? null,
     items: state.items.map((item) => ({
       id: item.id,
       productId: item.productId,

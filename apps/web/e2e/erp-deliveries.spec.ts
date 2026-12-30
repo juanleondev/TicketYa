@@ -7,19 +7,10 @@ import {
   openAdminSection,
   openPayment,
   signUpAndOnboard,
+  sql,
   stubPrint,
   unlockPos,
 } from "./helpers";
-
-/** `database_id` of the local D1 in apps/api/wrangler.jsonc. */
-const DATABASE = "00000000-0000-0000-0000-000000000000";
-
-/** No screen turns the ERP on, on purpose, and only the ERP makes a sale fail: both are set in the local D1. */
-async function sql(page: Page, statement: string) {
-  const url = `http://localhost:8787/cdn-cgi/local/explorer/api/d1/database/${DATABASE}/raw`;
-  const response = await page.request.post(url, { data: { sql: statement } });
-  expect(response.ok(), await response.text()).toBe(true);
-}
 
 async function sell(page: Page, description: string, price: string, noteNumber: string) {
   await addFreeItem(page, description, price);
