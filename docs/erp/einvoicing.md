@@ -257,10 +257,12 @@ What this asks of the code:
 > What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`), and saved once for each
 > reason in `sunat_alert` (`services/sunat-alerts.ts`), after each answer and in every scheduled run. Nobody is told outside
 > the ERP yet: that is what a provider of emails would read.
-> Voids of facturas and boletas are built (`voiding.ts`) and tested with the fake adapter only. Closing a document by hand
-> is built too (`services/close-document.ts`): it gives back the goods and the debt, and then the sale can be issued again.
-> Still a design: alerts of voids, closing a void by hand, the alerts of guides, the document that replaces another without
-> moving stock again (below), and checking a closed one again during the 7 days after.
+> The same screen has the voids that failed, need a fix or have waited for a day (`voids`). They are not in `sunat_alert` yet.
+> Voids of facturas and boletas are built (`voiding.ts`), and accepted by the test service when sent by the adapter alone.
+> Closing by hand is built too, for a document (`services/close-document.ts`): it gives back the goods and the debt, and then the
+> sale can be issued again; for a void (`services/close-void.ts`); and for a guide (`services/close-guide.ts`).
+> Still a design: the alerts of guides, the contingency guide, the document that replaces another without moving stock again
+> (below), and checking a closed one again during the 7 days after.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs,
@@ -331,7 +333,9 @@ and only then becomes `voided`.
   processed, the void is tried once more before it ends as `refused`.
 - `refused` (SUNAT says the document cannot be voided) and `late` (the 7 days are over and no notice may have reached
   SUNAT; one in `needs_fix` is only looked at when a person tries it again) alert: what is left is a credit note. A void still in progress never becomes `late`
-  by itself: a person closes it as `done` or `late` after looking in SUNAT's portal.
+  by itself: a person closes it as `done` or `late` after looking in SUNAT's portal (`services/close-void.ts`). As `late`,
+  only a day after a notice whose ticket SUNAT has not settled, or half an hour after one it never answered: until then it
+  could void the document. If it does it later, that person closes the same void as `done`.
 - **One at a time**: while a void is unresolved, no credit note or second void for that document, and while a credit note is
   unresolved or accepted, no void. Before issuing a credit note, check **under a lock** that it plus
   the document's other credit notes, accepted or unresolved, do not exceed the document, by line and in total. Otherwise

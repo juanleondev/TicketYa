@@ -1,6 +1,6 @@
 import { schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import type { FakeScenario } from "../src/einvoicing/fake";
 import { FakeProvider } from "../src/einvoicing/fake";
@@ -139,7 +139,8 @@ it("keeps the file, SUNAT's answer and the history, and leaves no alert of a sal
   const history = await db
     .select()
     .from(auditLog)
-    .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "despatch_guide.sent")));
+    .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "despatch_guide.sent")))
+    .orderBy(asc(auditLog.id));
   expect(history.at(-1)).toMatchObject({ entityId: id, userId: null, after: { status: "accepted" } });
   expect(await db.select().from(sunatAlert).where(eq(sunatAlert.tenantId, tenantId))).toEqual([]);
 });
