@@ -6,7 +6,15 @@ import { fail } from "../lib/errors";
 import type { Bindings } from "../types";
 import { isErpAvailable } from "./erp-catalog";
 
-const { member, saleNote } = schema;
+const { domainEvent, member, saleNote } = schema;
+
+const LEFT_OUT = "Esta venta no se envió al ERP, así que no tiene comprobante.";
+/** Sales that the ERP does not have, and will not have until someone decides it. */
+const HELD = {
+  review: "Un administrador todavía tiene que decidir si esta venta se envía al ERP.",
+  left_out: LEFT_OUT,
+  skipped: LEFT_OUT,
+};
 
 /** The seller is waiting with the customer. */
 const PRINT_TIMEOUT_MS = 5000;
@@ -33,8 +41,20 @@ export async function printSaleDocument(
     .select({ id: member.id })
     .from(member)
     .where(and(eq(member.organizationId, tenantId), eq(member.userId, sellerId)));
-  if (!seller) fail(403, "Este vendedor ya no es del negocio.");
+  // Not a 403: the register takes it as being deactivated.
+  if (!seller) fail(409, "Este vendedor ya no es del negocio. Otro vendedor tiene que imprimirlo.");
   if (!(await isErpAvailable(env, db, tenantId))) return { status: "unavailable" };
+  const [event] = await db
+    .select({ hold: domainEvent.deliveryHold })
+    .from(domainEvent)
+    .where(
+      and(
+        eq(domainEvent.tenantId, tenantId),
+        eq(domainEvent.aggregateId, saleNoteId),
+        eq(domainEvent.type, "sale_note.issued"),
+      ),
+    );
+  if (event?.hold) return { status: "refused", reason: HELD[event.hold] };
   try {
     return await printErpDocument({ env }, { tenantId, saleNoteId, userId: sellerId }, PRINT_TIMEOUT_MS);
   } catch (error) {
