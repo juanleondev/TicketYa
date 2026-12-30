@@ -48,7 +48,11 @@ export const guideTransportSchema = z.discriminatedUnion("kind", [
 ]);
 
 const reasonSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("sale") }),
+  z.strictObject({
+    kind: z.literal("sale"),
+    /** False when the goods already left with a sale of the register. With a factura or a boleta they always did. */
+    movesStock: z.boolean().default(true),
+  }),
   z.strictObject({
     kind: z.literal("other"),
     description: cleanText(100).pipe(z.string().min(3)),

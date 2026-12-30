@@ -33,7 +33,8 @@ export const despatchGuideRoutes = new Hono<AppEnv>()
     return c.json(body);
   })
   .post("/", requireRole("sales", "warehouse"), validate("json", issueDespatchGuideRequestSchema), async (c) => {
-    const body: IssueDespatchGuideResponse = await write(c, (w) => issueDespatchGuide(w, c.req.valid("json")), {
+    const { roles } = c.get("session");
+    const body: IssueDespatchGuideResponse = await write(c, (w) => issueDespatchGuide(w, roles, c.req.valid("json")), {
       requireKey: true,
     });
     return c.json(body, 201);

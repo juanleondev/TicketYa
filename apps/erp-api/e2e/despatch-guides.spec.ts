@@ -166,8 +166,22 @@ test.describe("issue", () => {
     expect(await stockOf(nail.id)).toBe("-2.0000");
   });
 
+  test("what a register sold already left the stock", async ({ newClient }) => {
+    const { owner, nail, guide, stockOf } = await setUp(newClient);
+    const saved = await issued(owner, guide({ reason: { kind: "sale", movesStock: false } }));
+    expect(saved).toMatchObject({ shortages: [], guide: { reason: { kind: "sale" }, movesStock: false } });
+    expect(await stockOf(nail.id)).toBe("0.0000");
+  });
+
   test("each way of travelling, from the address of each branch", async ({ newClient }) => {
     const { owner, north, guide } = await setUp(newClient);
+    // The main branch is at the address of the company.
+    await owner.patch("/api/v1/company", { data: { ubigeo: null } });
+    expect(await errorOf(await issue(owner, guide()))).toEqual([
+      409,
+      "Falta el ubigeo de tu empresa. Complétalo primero en sus datos.",
+    ]);
+    await owner.patch("/api/v1/company", { data: PLACE });
     const place = { address: "Jr. Norte 45", ubigeo: "150110" };
     expect(await errorOf(await issue(owner, guide({ branchId: north.id })))).toEqual([
       409,
@@ -338,7 +352,14 @@ test.describe("who", () => {
     expect((await issue(request, guide())).status()).toBe(401);
     expect((await request.get(PATH)).status()).toBe(401);
     const { guide: saved } = await issued(await newClient(tenantId, "warehouse"), guide());
-    await issued(await newClient(tenantId, "sales"), guide());
+    const seller = await newClient(tenantId, "sales");
+    await issued(seller, guide());
+    const gift = (movesStock: boolean) => guide({ reason: { kind: "other", description: "Muestras", movesStock } });
+    expect(await errorOf(await issue(seller, gift(true)))).toEqual([
+      403,
+      "Solo el almacén puede sacar productos sin una venta.",
+    ]);
+    await issued(seller, gift(false));
     const accountant = await newClient(tenantId, "accountant");
     expect(await errorOf(await issue(accountant, guide()))).toEqual([403, "No tienes permiso para hacer esto."]);
     expect((await accountant.get(`${PATH}/${saved.id}`)).status()).toBe(200);
@@ -348,7 +369,7 @@ test.describe("who", () => {
     expect(await errorOf(await elsewhere.get(`${PATH}/${saved.id}`))).toEqual([404, "Guía no encontrada."]);
     expect(await (await elsewhere.get(PATH)).json()).toMatchObject({ total: 0, guides: [] });
     expect((await elsewhere.get(`${PATH}?branchId=${main.id}`)).status()).toBe(403);
-    expect(await (await owner.get(PATH)).json()).toMatchObject({ total: 2 });
+    expect(await (await owner.get(PATH)).json()).toMatchObject({ total: 3 });
   });
 
   test("never with the data of another business", async ({ newClient }) => {

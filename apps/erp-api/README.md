@@ -351,7 +351,9 @@ works like a sales document: a number, copies of everything it prints, born `pen
 
 - **The goods leave the stock once.** A guide without a sales document takes them out, from the default warehouse of
   its branch. With `salesDocumentId` they already left with that factura or boleta, so the guide moves nothing, and all
-  the guides of a document together cannot take more than it sold. For `other` reasons whoever issues it says it.
+  the guides of a document together cannot take more units of a product than it sold, nor than its credit notes
+  left. Lines of free text are not compared. For goods that left with a sale of the register, say `movesStock: false`.
+  For `other` reasons whoever issues it says it, and only the warehouse and the owner may take goods out that way.
   Until the factura of a guide can be issued from it, a factura made by hand for the same goods takes them out again.
 - Weight and packages are always asked for: there is no default.
 - The freeze trigger covers every column except the state of the sending, also those added later.

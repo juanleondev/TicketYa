@@ -7,9 +7,10 @@ import { systemBranches } from "../src/lib/branch-access";
 import type { Write } from "../src/lib/write";
 import type { IssueDespatchGuideRequest } from "../src/schemas/despatch-guides";
 import { createBranch, updateBranch } from "../src/services/branches";
+import { issueCreditNote } from "../src/services/credit-notes";
 import { issueDespatchGuide, readDespatchGuide, toGuideRequest } from "../src/services/despatch-guides";
 import { addInitialIgvRate } from "../src/services/igv-rates";
-import { createParty } from "../src/services/parties";
+import { createParty, deleteParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
 import { createProduct } from "../src/services/products";
 import { issueSalesDocument } from "../src/services/sales-documents";
@@ -35,7 +36,7 @@ async function setUp() {
   const input = (more: Partial<IssueDespatchGuideRequest> = {}): IssueDespatchGuideRequest => ({
     branchId: main,
     recipientId: customer.id,
-    reason: { kind: "sale" },
+    reason: { kind: "sale", movesStock: true },
     transportDate: today,
     transport: { kind: "public", carrier: { ruc: "20999999001", name: "Transportes", mtcNumber: null } },
     grossWeight: { value: "10", unit: "KGM" },
@@ -44,21 +45,17 @@ async function setUp() {
     lines: [{ productId: nail, quantity: "2" }],
     ...more,
   });
-  const issue = (more?: Partial<IssueDespatchGuideRequest>) => as((w) => issueDespatchGuide(w, input(more)));
-  const sell = (movesStock = true) =>
+  const issue = (more?: Partial<IssueDespatchGuideRequest>) => as((w) => issueDespatchGuide(w, ["owner"], input(more)));
+  const sell = () =>
     as((w) =>
-      issueSalesDocument(
-        w,
-        {
-          branchId: main,
-          type: "factura",
-          customerId: customer.id,
-          currency: "PEN",
-          lines: [{ productId: nail, quantity: "2", unitPrice: "1.5" }],
-          payment: { condition: "cash", payments: [{ method: "cash" }] },
-        },
-        { movesStock },
-      ),
+      issueSalesDocument(w, {
+        branchId: main,
+        type: "factura",
+        customerId: customer.id,
+        currency: "PEN",
+        lines: [{ productId: nail, quantity: "2", unitPrice: "1.5" }],
+        payment: { condition: "cash", payments: [{ method: "cash" }] },
+      }),
     );
   return { tenantId, as, main, nail, issue, sell };
 }
@@ -95,7 +92,7 @@ it("30 guides at once get 30 consecutive numbers, and the stock of all of them",
 });
 
 describe("of a sales document", () => {
-  it("not when it does not stand, nor when its goods left with another guide", async () => {
+  it("not when it does not stand", async () => {
     const { issue, sell } = await setUp();
     const { document } = await sell();
     await db.update(salesDocument).set({ status: "rejected" }).where(eq(salesDocument.id, document.id));
@@ -103,10 +100,50 @@ describe("of a sales document", () => {
       status: 409,
       message: "El comprobante F001-1 no es válido: no puede tener una guía.",
     });
-    const { document: invoiced } = await sell(false);
-    await expect(issue({ salesDocumentId: invoiced.id })).rejects.toMatchObject({
+  });
+
+  it("not for what a credit note took back, which does not block the rest either", async () => {
+    const { as, nail, issue, sell } = await setUp();
+    const lines = (quantity: string) => [{ productId: nail, quantity }];
+    const accepted = async () => {
+      const { document } = await sell();
+      await db.update(salesDocument).set({ status: "accepted" }).where(eq(salesDocument.id, document.id));
+      return document.id;
+    };
+    const cancelled = await accepted();
+    const note = { reason: "Se anuló", returnsGoods: true };
+    await as((w) => issueCreditNote(w, cancelled, { reasonCode: "01", ...note }));
+    await expect(issue({ salesDocumentId: cancelled, lines: lines("1") })).rejects.toMatchObject({
       status: 409,
-      message: "Los productos del comprobante F001-2 ya salieron con otra guía.",
+      message: 'Del comprobante F001-1 quedan 0 de "Clavo" por enviar.',
+    });
+
+    const half = await accepted();
+    await issue({ salesDocumentId: half, lines: lines("1") });
+    await as((w) => issueCreditNote(w, half, { reasonCode: "07", ...note, lines: [{ position: 1, quantity: "1" }] }));
+    await issue({ salesDocumentId: half, lines: lines("1") });
+    await expect(issue({ salesDocumentId: half, lines: lines("1") })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("does not take a deleted customer when the document has none", async () => {
+    const { as, main, issue } = await setUp();
+    const { document } = await as((w) =>
+      issueSalesDocument(w, {
+        branchId: main,
+        type: "boleta",
+        customerId: null,
+        currency: "PEN",
+        lines: [{ description: "Algo", quantity: "1", unitPrice: "1" }],
+        payment: { condition: "cash", payments: [{ method: "cash" }] },
+      }),
+    );
+    const gone = await as((w) =>
+      createParty(w, ["owner"], { docType: "dni", docNumber: "12345678", name: "Rosa Prueba", isCustomer: true }),
+    );
+    await as((w) => deleteParty(w, gone.id));
+    const lines = [{ description: "Algo", quantity: "1" }];
+    await expect(issue({ salesDocumentId: document.id, recipientId: gone.id, lines })).rejects.toMatchObject({
+      status: 404,
     });
   });
 

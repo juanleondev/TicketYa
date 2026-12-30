@@ -1,5 +1,6 @@
 import { type Database, newId, schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, toQuantity } from "@ticketya/erp-db/decimal";
+import type { Role } from "@ticketya/erp-db/roles";
 import { isValidRuc, toLimaDateString } from "@ticketya/shared";
 import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { type GuideRequestInput, guideRequestSchema } from "../einvoicing/guide";
@@ -18,12 +19,13 @@ import type {
 } from "../schemas/despatch-guides";
 import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
 import { holdActiveBranch } from "./branches";
+import { whatIsLeft } from "./credit-notes";
 import { takeNumber } from "./document-series";
 import { holdProducts } from "./products";
 import { defaultWarehouse, holdCustomer, issuerCopies, type SalesDocumentRow } from "./sales-documents";
 import { moveStock } from "./stock";
 
-const { company, despatchGuide, despatchGuideLine, party, salesDocument, salesDocumentLine } = schema;
+const { company, despatchGuide, despatchGuideLine, party, salesDocument } = schema;
 export type DespatchGuideRow = typeof despatchGuide.$inferSelect;
 export type DespatchGuideLineRow = typeof despatchGuideLine.$inferSelect;
 type RelatedDocument = DespatchGuide["salesDocument"];
@@ -47,6 +49,7 @@ const stands = (status: DespatchGuideRow["status"]) => STANDING_STATUSES.some((s
  */
 export async function issueDespatchGuide(
   w: Write,
+  roles: readonly Role[],
   input: IssueDespatchGuideRequest,
 ): Promise<IssueDespatchGuideResponse> {
   const { tx, tenantId, userId } = w;
@@ -54,9 +57,10 @@ export async function issueDespatchGuide(
   // Before anything else, so that nobody learns from the errors what another branch has.
   w.branches.assertCanWrite(branchId);
 
-  const issuedAt = new Date();
-  const issueDate = toLimaDateString(issuedAt);
-  if (input.transportDate < issueDate) fail(409, "La fecha del traslado no puede ser anterior a hoy.");
+  // Without a sale behind it, it takes goods out like an adjustment does.
+  if (reason.kind === "other" && reason.movesStock && !roles.some((role) => role === "owner" || role === "warehouse")) {
+    fail(403, "Solo el almacén puede sacar productos sin una venta.");
+  }
   if (transport.kind === "public" && !isValidRuc(transport.carrier.ruc)) {
     fail(409, "El RUC del transportista no existe. Revísalo.");
   }
@@ -71,9 +75,14 @@ export async function issueDespatchGuide(
   );
   const recipient =
     reason.kind === "sale"
-      ? await holdCustomer(w, input.recipientId, document !== null)
+      ? await holdCustomer(w, input.recipientId, Boolean(document?.customerId))
       : await lockRow(tx, party, tenantId, input.recipientId, "Destinatario no encontrado.");
   const place = await holdActiveBranch(w, branchId);
+
+  // After waiting for the others: at midnight the day may have changed.
+  const issuedAt = new Date();
+  const issueDate = toLimaDateString(issuedAt);
+  if (input.transportDate < issueDate) fail(409, "La fecha del traslado no puede ser anterior a hoy.");
 
   const copies = input.lines.map(({ productId, description, unit = "NIU", quantity }) => {
     const row = productId ? products.get(productId) : undefined;
@@ -94,7 +103,7 @@ export async function issueDespatchGuide(
   if (document) await assertInDocument(w, document, copies);
 
   const id = newId();
-  const movesStock = reason.kind === "other" ? reason.movesStock : document === null;
+  const movesStock = reason.movesStock && document === null;
   const toMove = copies.flatMap(({ productId, quantity }, index) =>
     movesStock && productId ? [{ productId, quantity, line: String(index + 1) }] : [],
   );
@@ -124,6 +133,10 @@ export async function issueDespatchGuide(
   }
   const from = issuerCopies(issuer, place);
   if (!from.issuerAddress || !from.issuerUbigeo) {
+    // `issuerCopies` took them from the company.
+    if (from.issuerAddress !== place.address && from.issuerAddress === issuer.address) {
+      fail(409, "Falta el ubigeo de tu empresa. Complétalo primero en sus datos.");
+    }
     fail(409, `Falta la dirección o el ubigeo de la sucursal "${place.name}". Complétalos primero.`);
   }
 
@@ -191,20 +204,21 @@ async function holdSalesDocument(w: Write, id: string, input: IssueDespatchGuide
   if (document.customerId && document.customerId !== input.recipientId) {
     fail(409, `El destinatario debe ser el cliente del comprobante ${name}.`);
   }
-  if (!document.movesStock) fail(409, `Los productos del comprobante ${name} ya salieron con otra guía.`);
   return document;
 }
 
-/** Every product is in the document, and with its other guides there is no more than what was sold. */
+/**
+ * Every product is in the document. With its other guides there is no more than what was sold, and none takes
+ * more than what its credit notes left. The notes do not say if what they credit had been sent, so both limits
+ * are apart: otherwise, what was sent and returned would block the rest.
+ */
 async function assertInDocument(
-  { tx, tenantId }: Write,
+  w: Write,
   document: SalesDocumentRow,
   lines: Pick<DespatchGuideLineRow, "productId" | "description" | "quantity">[],
 ) {
-  const sold = await tx
-    .select({ productId: salesDocumentLine.productId, quantity: salesDocumentLine.quantity })
-    .from(salesDocumentLine)
-    .where(and(eq(salesDocumentLine.tenantId, tenantId), eq(salesDocumentLine.documentId, document.id)));
+  const { tx, tenantId } = w;
+  const { left: sold } = await whatIsLeft(w, document);
   const sent = await tx
     .select({ productId: despatchGuideLine.productId, quantity: despatchGuideLine.quantity })
     .from(despatchGuideLine)
@@ -219,21 +233,26 @@ async function assertInDocument(
         inArray(despatchGuide.status, STANDING_STATUSES),
       ),
     );
-  const left = new Map<string, Decimal>();
-  const add = (productId: string | null, quantity: Decimal) => {
-    if (productId) left.set(productId, (left.get(productId) ?? decimal("0")).plus(quantity));
+  const notSent = new Map<string, Decimal>();
+  const notCredited = new Map<string, Decimal>();
+  const add = (to: Map<string, Decimal>, productId: string | null, quantity: Decimal) => {
+    if (productId) to.set(productId, (to.get(productId) ?? decimal("0")).plus(quantity));
   };
-  for (const { productId, quantity } of sold) add(productId, decimal(quantity));
-  for (const { productId, quantity } of sent) add(productId, decimal(quantity).times("-1"));
+  for (const { line, quantity } of sold) {
+    add(notSent, line.productId, decimal(line.quantity));
+    add(notCredited, line.productId, quantity);
+  }
+  for (const { productId, quantity } of sent) add(notSent, productId, decimal(quantity).times("-1"));
   const name = `${document.series}-${document.number}`;
   for (const { productId, description, quantity } of lines) {
     if (!productId) continue;
-    const before = left.get(productId);
-    if (!before) fail(409, `"${description}" no está en el comprobante ${name}.`);
-    add(productId, decimal(quantity).times("-1"));
+    const [unsent, uncredited] = [notSent.get(productId), notCredited.get(productId)];
+    if (!unsent || !uncredited) fail(409, `"${description}" no está en el comprobante ${name}.`);
+    const before = unsent.lt(uncredited) ? unsent : uncredited;
     if (before.lt(quantity)) {
       fail(409, `Del comprobante ${name} quedan ${before.toFixed()} de "${description}" por enviar.`);
     }
+    for (const left of [notSent, notCredited]) add(left, productId, decimal(quantity).times("-1"));
   }
 }
 
