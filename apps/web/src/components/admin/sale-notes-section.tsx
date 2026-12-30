@@ -338,6 +338,9 @@ function SaleNoteDialog({ id, showStore, onClose }: { id: string | null; showSto
               {note.exportedAt ? (
                 <Badge variant="outline">Exportada {formatLimaDateTime(note.exportedAt)}</Badge>
               ) : null}
+              {note.requestedDocument ? (
+                <Badge variant="outline">{note.requestedDocument === "factura" ? "Factura" : "Boleta"} pedida</Badge>
+              ) : null}
               {note.customerName || note.customerDocNumber ? (
                 <span className="text-sm">
                   Cliente: {note.customerName ?? ""}{" "}

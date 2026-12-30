@@ -16,7 +16,17 @@ import type {
 } from "../schemas/stock";
 import { paddedCode, searchProducts } from "./products";
 
-const { product, registerSale, salesDocument, stockBalance, stockMovement, unit, warehouse } = schema;
+const {
+  product,
+  purchase,
+  registerSale,
+  salesDocument,
+  stockBalance,
+  stockMovement,
+  supplierCreditNote,
+  unit,
+  warehouse,
+} = schema;
 
 type Reader = Pick<Database, "select">;
 type Place = Pick<StockQuery, "branchId" | "warehouseId">;
@@ -169,6 +179,23 @@ const DOCUMENTS: Partial<
       .from(salesDocument)
       .where(and(eq(salesDocument.tenantId, tenantId), inArray(id, ids)));
     return rows.map((row) => ({ ...row, number: String(row.number) }));
+  },
+  purchase: async (db, tenantId, ids) => {
+    const { id, series, number } = purchase;
+    const rows = await db
+      .select({ id, series, number })
+      .from(purchase)
+      .where(and(eq(purchase.tenantId, tenantId), inArray(id, ids)));
+    // A draft may have no number, but it moves nothing. Not `factura`: that would look like one of ours.
+    return rows.map((row) => ({ ...row, type: "purchase", number: row.number ?? "" }));
+  },
+  supplier_credit_note: async (db, tenantId, ids) => {
+    const { id, series, number } = supplierCreditNote;
+    const rows = await db
+      .select({ id, series, number })
+      .from(supplierCreditNote)
+      .where(and(eq(supplierCreditNote.tenantId, tenantId), inArray(id, ids)));
+    return rows.map((row) => ({ ...row, type: "supplier_credit_note" }));
   },
   sale_note: async (db, tenantId, ids) => {
     const { saleNoteId, series, number } = registerSale;

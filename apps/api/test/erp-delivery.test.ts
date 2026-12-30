@@ -86,6 +86,14 @@ async function setup(enabledAgo: number | null = HOUR) {
 const types = (messages: Message[]) => messages.map((message) => message.type).sort();
 
 describe("messages", () => {
+  it.each(["boleta", "factura", null, undefined] as const)("carries the document asked for: %s", async (document) => {
+    const { sell, deliver, sent } = await setup();
+    // Wrong data does not reject the sale: the ERP decides what to do with it.
+    await sell({ requestedDocument: document, customer: { docType: "ruc", docNumber: "123", name: null } });
+    await deliver();
+    expect(sent[0]?.data).toMatchObject({ requestedDocument: document ?? null, customer: { docNumber: "123" } });
+  });
+
   it("sends the whole sale as the contract says", async () => {
     const { tenantId, ids, sell, deliver, sent, events } = await setup();
     const erpProduct = newId();

@@ -59,6 +59,8 @@ export const register = sqliteTable(
     lastNumber: integer("last_number").notNull().default(0),
     deviceTokenHash: text("device_token_hash"),
     active: integer("active", { mode: "boolean" }).notNull().default(true),
+    /** Initial choice of the seller in a business with the ERP. Null: only the sale note. */
+    defaultDocument: text("default_document", { enum: ["boleta", "factura"] }),
     ...timestamps,
   },
   (t) => [

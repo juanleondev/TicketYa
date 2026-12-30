@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type AdminRegister, formatLimaDateTime } from "@ticketya/shared";
+import { type AdminRegister, formatLimaDateTime, type RequestedDocument } from "@ticketya/shared";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -22,14 +22,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
 import { saveDeviceRegistration, useDeviceRegistration } from "@/lib/device";
 import { localDb } from "@/lib/local-db";
+import { DOCUMENT_CHOICES, documentLabel } from "@/lib/pos/document";
 import { EmptyState, ErrorState, Field, LoadingRows, PageHeader, Spinner } from "./common";
-import { useRegisters, useStores } from "./queries";
+import { useErpDeliverySummary, useRegisters, useStores } from "./queries";
 
 export function RegistersSection() {
   const registers = useRegisters();
   const stores = useStores();
   const activeStores = stores.data?.stores.filter((store) => store.active) ?? [];
   const device = useDeviceRegistration();
+  const hasErp = useErpDeliverySummary().data?.enabled === true;
   const [creating, setCreating] = useState(false);
   const [confirming, setConfirming] = useState<AdminRegister | null>(null);
   const [toggling, setToggling] = useState<AdminRegister | null>(null);
@@ -52,6 +54,11 @@ export function RegistersSection() {
         </p>
       ) : null}
 
+      {hasErp ? (
+        <p className="mb-4 text-muted-foreground text-sm">
+          "Empieza en" es el documento elegido al abrir el cobro. El vendedor puede cambiarlo en cada venta.
+        </p>
+      ) : null}
       {registers.isPending ? <LoadingRows /> : null}
       {registers.isError ? <ErrorState error={registers.error} onRetry={() => registers.refetch()} /> : null}
       {registers.data && registers.data.registers.length === 0 ? <EmptyState title="Aún no hay cajas" /> : null}
@@ -64,6 +71,7 @@ export function RegistersSection() {
                 <TableHead>Tienda</TableHead>
                 <TableHead>Serie</TableHead>
                 <TableHead className="text-right">Último número</TableHead>
+                {hasErp ? <TableHead>Empieza en</TableHead> : null}
                 <TableHead>Dispositivo</TableHead>
                 <TableHead className="sr-only">Acciones</TableHead>
               </TableRow>
@@ -82,6 +90,11 @@ export function RegistersSection() {
                     <TableCell>{register.storeName}</TableCell>
                     <TableCell className="font-mono">{register.series}</TableCell>
                     <TableCell className="text-right tabular-nums">{register.lastNumber}</TableCell>
+                    {hasErp ? (
+                      <TableCell>
+                        <DefaultDocumentSelect register={register} />
+                      </TableCell>
+                    ) : null}
                     <TableCell>
                       <div className="flex flex-wrap gap-1">
                         {!register.active ? null : register.hasDevice ? (
@@ -94,7 +107,7 @@ export function RegistersSection() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <div className="flex justify-end gap-2">
+                      <div className="flex flex-wrap justify-end gap-2">
                         {register.active ? (
                           <Button size="sm" variant="outline" onClick={() => setConfirming(register)}>
                             Activar este dispositivo
@@ -219,6 +232,40 @@ function CreateRegisterDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Document a sale starts with at this register. It gets there with its next sync. */
+function DefaultDocumentSelect({ register }: { register: AdminRegister }) {
+  const queryClient = useQueryClient();
+  const update = useMutation({
+    mutationFn: (defaultDocument: RequestedDocument | null) =>
+      parseResponse(
+        adminApi.api.v1.admin.registers[":id"].$patch({ param: { id: register.id }, json: { defaultDocument } }),
+      ),
+    onSuccess: ({ register: { name, defaultDocument } }) =>
+      toast.success(`${name} empezará en: ${documentLabel(defaultDocument ?? "none")}.`),
+    onError: (error) => toast.error(apiErrorMessage(error, "No se pudo cambiar la caja.")),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["admin", "registers"] }),
+  });
+  const value = update.isPending ? update.variables : register.defaultDocument;
+  return (
+    <NativeSelect
+      className="min-w-44"
+      aria-label={`Documento con que empieza ${register.name}`}
+      value={value ?? "none"}
+      disabled={update.isPending}
+      onChange={(event) => {
+        const next = event.target.value;
+        update.mutate(next === "none" ? null : (next as RequestedDocument));
+      }}
+    >
+      {DOCUMENT_CHOICES.map((choice) => (
+        <NativeSelectOption key={choice.value} value={choice.value}>
+          {choice.label}
+        </NativeSelectOption>
+      ))}
+    </NativeSelect>
   );
 }
 

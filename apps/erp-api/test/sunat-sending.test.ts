@@ -26,7 +26,7 @@ import {
 import { newPfx } from "./einvoicing/certificates";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
-const { auditLog, salesDocument, sunatAnswer, sunatFile, sunatPause } = schema;
+const { auditLog, salesDocument, sunatAccount, sunatAnswer, sunatFile, sunatPause } = schema;
 const db = useDb();
 const MINUTE = 60_000;
 const CASH: PaymentRequest = { condition: "cash", payments: [{ method: "cash" }] };
@@ -414,6 +414,25 @@ describe("what is left behind", () => {
     await dispatchDocument(db, { ...env, ERP_ENV: "production" }, { tenantId, documentId });
     expect((await sendingOf(documentId)).status).toBe("unknown");
     expect(await as(wakeDocuments)).toEqual([{ tenantId, documentId }]);
+  });
+
+  it("a certificate saved while a worker was starting is used at once", async () => {
+    const { tenantId, as, issue } = await setUp();
+    const id = await issue();
+    const production = { ...env, ERP_ENV: "production" } as typeof env;
+    // The owner's save commits right after the worker found no account.
+    const racing = new Proxy(db, {
+      get: (target, key) => {
+        const value = Reflect.get(target, key);
+        if (key !== "transaction") return typeof value === "function" ? value.bind(target) : value;
+        return async (...args: Parameters<typeof db.transaction>) => {
+          if ((await db.$count(sunatAccount, eq(sunatAccount.tenantId, tenantId))) === 0) await saveAccount(as);
+          return target.transaction(...args);
+        };
+      },
+    });
+    const now = new Date(Date.now() + MINUTE);
+    expect(await dispatchDocument(racing, production, { tenantId, documentId: id }, { now: () => now })).toEqual(now);
   });
 
   it("a message of a document that does not exist is dropped", async () => {

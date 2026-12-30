@@ -1,6 +1,6 @@
 {
-  "id": "1504c9be-5c38-4f32-b285-6025b2afdfef",
-  "prevId": "4f0a6cd0-d7d0-4d87-b21d-3e4009872f76",
+  "id": "acfc4c21-eb02-4025-b617-522eae845af2",
+  "prevId": "2c5fdb4b-4d71-4149-b6e7-bb9d5e52ae98",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -508,6 +508,234 @@
         "warehouse_default_check": {
           "name": "warehouse_default_check",
           "value": "\"warehouse\".\"active\" or not \"warehouse\".\"is_default\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.collection": {
+      "name": "collection",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "branch_id": {
+          "name": "branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "method": {
+          "name": "method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "received_date": {
+          "name": "received_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "total": {
+          "name": "total",
+          "type": "numeric(14, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "voided_at": {
+          "name": "voided_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "voided_by": {
+          "name": "voided_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "void_reason": {
+          "name": "void_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "collection_customer_idx": {
+          "name": "collection_customer_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "received_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "collection_date_idx": {
+          "name": "collection_date_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "received_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "collection_tenant_id_company_tenant_id_fk": {
+          "name": "collection_tenant_id_company_tenant_id_fk",
+          "tableFrom": "collection",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "collection_branch_fk": {
+          "name": "collection_branch_fk",
+          "tableFrom": "collection",
+          "tableTo": "branch",
+          "columnsFrom": [
+            "tenant_id",
+            "branch_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "collection_customer_fk": {
+          "name": "collection_customer_fk",
+          "tableFrom": "collection",
+          "tableTo": "party",
+          "columnsFrom": [
+            "tenant_id",
+            "customer_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "collection_tenant_id_key": {
+          "name": "collection_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "collection_check": {
+          "name": "collection_check",
+          "value": "\"collection\".\"total\" > 0 and \"collection\".\"currency\" in ('PEN', 'USD')\n        and \"collection\".\"method\" in ('cash', 'wallet', 'card', 'transfer', 'other', 'retention')"
+        },
+        "collection_void_check": {
+          "name": "collection_void_check",
+          "value": "num_nulls(\"collection\".\"voided_at\", \"collection\".\"voided_by\", \"collection\".\"void_reason\") in (0, 3)"
         }
       },
       "isRLSEnabled": false
@@ -3876,6 +4104,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "collection_id": {
+          "name": "collection_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reverses_id": {
+          "name": "reverses_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "reference": {
           "name": "reference",
           "type": "text",
@@ -3930,6 +4170,48 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "receivable_payment_collection_idx": {
+          "name": "receivable_payment_collection_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "collection_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "receivable_payment_reverses_idx": {
+          "name": "receivable_payment_reverses_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "reverses_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -3960,6 +4242,36 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "receivable_payment_collection_fk": {
+          "name": "receivable_payment_collection_fk",
+          "tableFrom": "receivable_payment",
+          "tableTo": "collection",
+          "columnsFrom": [
+            "tenant_id",
+            "collection_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "receivable_payment_reverses_fk": {
+          "name": "receivable_payment_reverses_fk",
+          "tableFrom": "receivable_payment",
+          "tableTo": "receivable_payment",
+          "columnsFrom": [
+            "tenant_id",
+            "reverses_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3977,7 +4289,7 @@
       "checkConstraints": {
         "receivable_payment_check": {
           "name": "receivable_payment_check",
-          "value": "\"receivable_payment\".\"amount\" > 0 and \"receivable_payment\".\"method\" in ('cash', 'wallet', 'card', 'transfer', 'other')"
+          "value": "\"receivable_payment\".\"amount\" <> 0 and (\"receivable_payment\".\"amount\" < 0) = (\"receivable_payment\".\"reverses_id\" is not null)\n        and (\"receivable_payment\".\"reverses_id\" is null or \"receivable_payment\".\"collection_id\" is not null)\n        and \"receivable_payment\".\"method\" in ('cash', 'wallet', 'card', 'transfer', 'other', 'retention')"
         }
       },
       "isRLSEnabled": false
