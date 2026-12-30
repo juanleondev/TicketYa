@@ -149,10 +149,11 @@ describe("products elsewhere", () => {
   });
 
   it("finds products that mean the same with Workers AI", async () => {
+    // Words that the trial catalog does not have: it may load at any moment, and would match too.
     const [a, b] = await Promise.all([
-      ownerWith("A", [{ externalId: "1", name: "Kitchen faucet chrome", price: 100 }]),
+      ownerWith("A", [{ externalId: "1", name: "Velvet sofa", price: 100 }]),
       ownerWith("B", [
-        { externalId: "2", name: "Kitchen tap chrome", price: 200 },
+        { externalId: "2", name: "Velvet couch", price: 200 },
         { externalId: "3", name: "Claw hammer", price: 300 },
       ]),
     ]);
@@ -160,7 +161,7 @@ describe("products elsewhere", () => {
     const bindings = { AI: createFakeAi().ai, VECTORIZE: createFakeVectorize().index };
     await embedPendingProducts(bindings, db, b.tenantId);
     expect((await elsewhere(a, "1", bindings)).products).toMatchObject([
-      { name: "Kitchen tap chrome", price: 200, match: "similar" },
+      { name: "Velvet couch", price: 200, match: "similar" },
     ]);
   });
 });

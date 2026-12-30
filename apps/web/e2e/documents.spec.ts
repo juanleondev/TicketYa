@@ -270,4 +270,13 @@ test("the panel shows the number and the state that the ERP gave each document",
   await expect(detail.getByRole("region", { name: "Comprobante" })).toContainText(
     "La boleta B001-00000007 sigue vigente en SUNAT hasta que termine su anulación en el ERP.",
   );
+  // The ERP answers that it needs someone.
+  const reason = "SUNAT no aceptó la nota de crédito de esta anulación.";
+  await sql(
+    page,
+    `UPDATE sale_document SET revision = 9, status = json_set(status, '$.revision', 9, '$.void', json('${JSON.stringify({ requestId: null, state: "pending", reason })}')) WHERE tenant_id = '${tenantId}' AND revision = 1`,
+  );
+  await page.reload();
+  await row(1).getByRole("button", { name: "Ver detalle" }).click();
+  await expect(detail.getByRole("region", { name: "Comprobante" })).toContainText(reason);
 });
