@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
+  useHeldCount,
   useLastSyncAt,
   useOnline,
   useOtherRegisterUnsent,
@@ -43,6 +44,7 @@ export function SyncIndicator() {
   const otherPending = otherRegister ? unsentTotal(otherRegister) : 0;
   const rejected = useRejectedCount();
   const rejectedCash = useRejectedCashCount();
+  const held = useHeldCount();
   const lastSyncAt = useLastSyncAt();
   const { running, lastError } = useSyncState();
   const now = useNow(30_000);
@@ -85,6 +87,15 @@ export function SyncIndicator() {
         >
           <CircleAlert className="size-4" aria-hidden />
           {rejected === 1 ? "1 nota rechazada" : `${rejected} notas rechazadas`}
+        </Link>
+      )}
+      {held > 0 && (
+        <Link
+          href="/pos/history?status=held"
+          className="inline-flex items-center gap-1.5 rounded-full bg-warning/15 px-2.5 py-1 font-medium text-warning tabular-nums hover:bg-warning/25"
+        >
+          <CircleAlert className="size-4" aria-hidden />
+          {held === 1 ? "1 nota por revisar" : `${held} notas por revisar`}
         </Link>
       )}
       {rejectedCash > 0 && (

@@ -35,13 +35,15 @@ export interface OutboxStore<T extends OutboxRecord> {
   nextBatch(afterSeq: number, limit: number): Promise<PendingEntry<T>[]>;
   markSynced(seqs: number[], ids: string[], syncedAt: string): Promise<void>;
   markRejected(seq: number, id: string, reason: string): Promise<void>;
+  /** The server keeps it apart, and a person decides: its entry stays, to ask again on the next run. */
+  markHeld(id: string, discarded: boolean): Promise<void>;
   /** Keeps the entries for a later attempt. */
   markFailed(seqs: number[]): Promise<void>;
   /** Removes entries whose record is gone. */
   drop(seqs: number[]): Promise<void>;
 }
 
-/** Sends one batch; the server answers which ids it stored (or already had) and which it refused. */
+/** Sends one batch; the server answers which ids it stored (or already had), refused or keeps apart. */
 export type PushRecords<T extends OutboxRecord> = (records: T[]) => Promise<SyncPushResponse>;
 
 export interface OutboxResult {
@@ -66,7 +68,7 @@ export interface ProcessOutboxOptions {
  * Pushes one type of outbox entry in batches until there is none left.
  * Entries go out in `seq` order, so a loan always reaches the server before
  * its repayment. Accepted records become `synced`, rejected ones `rejected`
- * with the server's reason. Network and server errors stop the run and keep
+ * with the server's reason, and those it keeps apart `held` or `discarded`. Network and server errors stop the run and keep
  * the records pending (re-thrown so the caller can show them). A 400 means
  * the batch did not validate as a whole; the batch is retried one record at
  * a time so one bad record cannot block the rest, and a single record that
@@ -104,17 +106,20 @@ export async function processOutbox<T extends OutboxRecord>(
 
     const accepted = new Set(response.accepted);
     const rejected = new Map(response.rejected.map((item) => [item.id, item.reason]));
+    const held = new Map(response.held?.map((item) => [item.id, item.discarded]));
     const synced: PendingEntry<T>[] = [];
     const unanswered: number[] = [];
     for (const pending of batch) {
       const id = pending.record?.id;
       if (!id) continue;
       const reason = rejected.get(id);
+      const discarded = held.get(id);
       if (accepted.has(id)) synced.push(pending);
       else if (reason !== undefined) {
         await store.markRejected(pending.seq, id, reason);
         result.rejected++;
-      } else unanswered.push(pending.seq);
+      } else if (discarded !== undefined) await store.markHeld(id, discarded);
+      else unanswered.push(pending.seq);
     }
     if (synced.length > 0) {
       await store.markSynced(

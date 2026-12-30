@@ -72,6 +72,11 @@ export const posBootstrapResponseSchema = z.object({
 });
 export type PosBootstrapResponse = z.infer<typeof posBootstrapResponseSchema>;
 
+export const posBootstrapQuerySchema = z.object({
+  /** What the register could not send before asking. Missing in registers that have not updated. */
+  unsent: z.coerce.number().int().nonnegative().optional(),
+});
+
 // ---------------------------------------------------------------------------
 // Catalog pull and sale note push (same protocol as the old /v1/sync routes)
 

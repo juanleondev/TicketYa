@@ -21,6 +21,7 @@ import {
   setMeta,
 } from "../local-db";
 import { type OutboxRecord, type OutboxStore, PushHttpError, type PushRecords, processOutbox } from "./outbox";
+import { getUnsent, unsentTotal } from "./unsent";
 import { uploadPendingVouchers } from "./vouchers";
 
 /**
@@ -140,6 +141,17 @@ function dexieOutboxStore<L extends SyncedRecord, T extends OutboxRecord>(
         await localDb.outbox.delete(seq);
       });
     },
+    async markHeld(id, discarded) {
+      const status = discarded ? "discarded" : "held";
+      await table
+        .where("id")
+        .equals(id)
+        .filter((record) => record.syncStatus !== "synced" && record.syncStatus !== status)
+        .modify((record) => {
+          record.syncStatus = status;
+          delete record.rejectReason;
+        });
+    },
     async markFailed(seqs) {
       await localDb.outbox
         .where("seq")
@@ -200,7 +212,10 @@ async function pullBootstrap(
   device: DeviceRegistration,
 ): Promise<Omit<PosBootstrapResponse, "sellers" | "paymentMethods"> | null> {
   const requestedAt = new Date().toISOString();
-  const { sellers, paymentMethods, ...bootstrap } = await parseResponse(api.api.v1.pos.bootstrap.$get());
+  const unsent = unsentTotal(await getUnsent((record) => record.registerId === device.registerId));
+  const { sellers, paymentMethods, ...bootstrap } = await parseResponse(
+    api.api.v1.pos.bootstrap.$get({ query: { unsent: String(unsent) } }),
+  );
   return localDb.transaction("rw", [localDb.meta, localDb.sellers, localDb.paymentMethods], async () => {
     if (!(await isCurrent(device))) return null;
     await localDb.sellers.clear();

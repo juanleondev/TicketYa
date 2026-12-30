@@ -42,7 +42,7 @@ test("what the server refused is sent again only when a person confirms it", asy
   await page.unroute("**/api/v1/pos/sale-notes");
   await page.unroute("**/api/v1/pos/cash-movements");
   await expect(page.getByRole("button", { name: "Sincronizar ahora" })).toBeEnabled();
-  const synced = page.waitForResponse(/\/api\/v1\/pos\/bootstrap$/);
+  const synced = page.waitForResponse(/\/api\/v1\/pos\/bootstrap\b/);
   await page.reload();
   await enterPin(page);
   await synced;
