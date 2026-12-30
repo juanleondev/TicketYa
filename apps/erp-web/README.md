@@ -58,6 +58,12 @@ brings what follows. In a form of its own:
   typed: check it with `parseAmount` before sending, which gives null.
 - `useSaveKey` for the `Idempotency-Key` of what a retry would duplicate.
 
+### SUNAT account
+
+`/settings/sunat` saves the certificate and the SOL login. Secrets only travel to the API: nothing gives them
+back, and the request that carries them is forgotten when its dialog closes. Tests make their own certificate
+with `apps/erp-api/test/einvoicing/certificates.ts`; never use a real one.
+
 ### Districts
 
 `@ticketya/shared/ubigeo` has the districts of Peru by INEI code, the one SUNAT asks for: `findDistrict`,
