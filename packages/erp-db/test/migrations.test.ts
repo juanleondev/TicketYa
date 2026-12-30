@@ -82,6 +82,21 @@ describe("migrations", () => {
     await expect(applyMigrations(database.url, dir)).rejects.toThrow("late is older than the last applied migration");
   });
 
+  it("stop when an applied migration was replaced by a regenerated copy", async () => {
+    await applyMigrations(database.url);
+    const journal = readJournal();
+    const last = journal.at(-1);
+    if (!last) throw new Error("no migrations");
+    writeJournal([...journal.slice(0, -1), { ...last, when: last.when + 1 }]);
+    await expect(applyMigrations(database.url, dir)).rejects.toThrow(`${last.when} is missing from the journal`);
+  });
+
+  it("accept an older release deployed again", async () => {
+    await applyMigrations(database.url);
+    writeJournal(readJournal().slice(0, -1));
+    expect(await applyMigrations(database.url, dir)).toEqual([]);
+  });
+
   it("stop when an applied migration was edited", async () => {
     await applyMigrations(database.url);
     const tag = readJournal()[0]?.tag;
