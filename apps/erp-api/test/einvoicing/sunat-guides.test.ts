@@ -267,6 +267,11 @@ describe("asking for a ticket", () => {
       { kind: "not_reported", retryable: false, issues: [{ code: "1001", message: "Texto" }] },
     ],
     [
+      "99 for the account: asking again would say the same",
+      { body: { codRespuesta: "99", indCdrGenerado: "0", error: failed("0111") } },
+      { kind: "account_blocked", ended: true },
+    ],
+    [
       "99 without the CDR that it says there is",
       { body: { codRespuesta: "99", indCdrGenerado: "1", error: failed("2554") } },
       { kind: "unknown", issues: [{ code: "2554" }, { code: "UNREADABLE" }] },

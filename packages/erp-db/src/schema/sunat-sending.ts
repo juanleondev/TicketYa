@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { check, foreignKey, index, jsonb, pgTable, text, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { bytea, id, instant, timestamps } from "./columns";
+import { despatchGuide } from "./despatch-guide";
 import { salesDocument } from "./sales-document";
 import { salesVoid } from "./sales-void";
 import { sunatAccount } from "./sunat-account";
@@ -12,9 +13,10 @@ export const sunatFile = pgTable(
   {
     id: id(),
     tenantId: tenantId(),
-    /** What it is about: one of the two. */
+    /** What it is about: one of the three. */
     documentId: uuid("document_id"),
     voidId: uuid("void_id"),
+    guideId: uuid("guide_id"),
     /** Whose certificate signed it. Null: the fake, which has none. */
     accountId: uuid("account_id"),
     /** As SUNAT names it, without extension. */
@@ -28,6 +30,12 @@ export const sunatFile = pgTable(
     unique("sunat_file_tenant_id_key").on(t.tenantId, t.id),
     index("sunat_file_document_idx").on(t.tenantId, t.documentId, t.id),
     index("sunat_file_void_idx").on(t.tenantId, t.voidId, t.id).where(sql`${t.voidId} is not null`),
+    index("sunat_file_guide_idx").on(t.tenantId, t.guideId, t.id).where(sql`${t.guideId} is not null`),
+    foreignKey({
+      name: "sunat_file_guide_fk",
+      columns: [t.tenantId, t.guideId],
+      foreignColumns: [despatchGuide.tenantId, despatchGuide.id],
+    }).onDelete("restrict"),
     foreignKey({
       name: "sunat_file_document_fk",
       columns: [t.tenantId, t.documentId],
@@ -38,7 +46,7 @@ export const sunatFile = pgTable(
       columns: [t.tenantId, t.voidId],
       foreignColumns: [salesVoid.tenantId, salesVoid.id],
     }).onDelete("restrict"),
-    check("sunat_file_owner_check", sql`num_nonnulls(${t.documentId}, ${t.voidId}) = 1`),
+    check("sunat_file_owner_check", sql`num_nonnulls(${t.documentId}, ${t.voidId}, ${t.guideId}) = 1`),
     foreignKey({
       name: "sunat_file_account_fk",
       columns: [t.tenantId, t.accountId],
@@ -53,9 +61,10 @@ export const sunatAttempt = pgTable(
   {
     id: id(),
     tenantId: tenantId(),
-    /** What it is about: one of the two. */
+    /** What it is about: one of the three. */
     documentId: uuid("document_id"),
     voidId: uuid("void_id"),
+    guideId: uuid("guide_id"),
     kind: text("kind", { enum: ["send", "lookup"] }).notNull(),
     /** What was sent. Null when the file could not even be made, and nothing left. */
     fileId: uuid("file_id"),
@@ -65,6 +74,12 @@ export const sunatAttempt = pgTable(
     unique("sunat_attempt_tenant_id_key").on(t.tenantId, t.id),
     index("sunat_attempt_document_idx").on(t.tenantId, t.documentId, t.id),
     index("sunat_attempt_void_idx").on(t.tenantId, t.voidId, t.id).where(sql`${t.voidId} is not null`),
+    index("sunat_attempt_guide_idx").on(t.tenantId, t.guideId, t.id).where(sql`${t.guideId} is not null`),
+    foreignKey({
+      name: "sunat_attempt_guide_fk",
+      columns: [t.tenantId, t.guideId],
+      foreignColumns: [despatchGuide.tenantId, despatchGuide.id],
+    }).onDelete("restrict"),
     foreignKey({
       name: "sunat_attempt_document_fk",
       columns: [t.tenantId, t.documentId],
@@ -75,7 +90,7 @@ export const sunatAttempt = pgTable(
       columns: [t.tenantId, t.voidId],
       foreignColumns: [salesVoid.tenantId, salesVoid.id],
     }).onDelete("restrict"),
-    check("sunat_attempt_owner_check", sql`num_nonnulls(${t.documentId}, ${t.voidId}) = 1`),
+    check("sunat_attempt_owner_check", sql`num_nonnulls(${t.documentId}, ${t.voidId}, ${t.guideId}) = 1`),
     foreignKey({
       name: "sunat_attempt_file_fk",
       columns: [t.tenantId, t.fileId],
@@ -112,14 +127,18 @@ export const sunatAnswer = pgTable(
   ],
 );
 
-/** The sending of a business stopped, because its login or its certificate fails for every document. */
+/**
+ * The sending of a business stopped, because its login or its certificate fails for every document. Guides have a
+ * login of their own, and stop apart.
+ */
 export const sunatPause = pgTable(
   "sunat_pause",
   {
     id: id(),
     tenantId: tenantId(),
-    /** The one that found out. */
-    documentId: uuid("document_id").notNull(),
+    /** The one that found out: a guide pauses the guides, and a document the rest. */
+    documentId: uuid("document_id"),
+    guideId: uuid("guide_id"),
     /** What SUNAT said: `[{ code, message }]`. */
     issues: jsonb("issues").$type<{ code: string; message: string }[]>().notNull(),
     /** Null while it is paused. */
@@ -129,7 +148,18 @@ export const sunatPause = pgTable(
     ...timestamps,
   },
   (t) => [
-    uniqueIndex("sunat_pause_current_idx").on(t.tenantId).where(sql`${t.resumedAt} is null`),
+    uniqueIndex("sunat_pause_current_idx")
+      .on(t.tenantId)
+      .where(sql`${t.resumedAt} is null and ${t.documentId} is not null`),
+    uniqueIndex("sunat_pause_current_guides_idx")
+      .on(t.tenantId)
+      .where(sql`${t.resumedAt} is null and ${t.guideId} is not null`),
+    foreignKey({
+      name: "sunat_pause_guide_fk",
+      columns: [t.tenantId, t.guideId],
+      foreignColumns: [despatchGuide.tenantId, despatchGuide.id],
+    }).onDelete("restrict"),
+    check("sunat_pause_owner_check", sql`num_nonnulls(${t.documentId}, ${t.guideId}) = 1`),
     foreignKey({
       name: "sunat_pause_document_fk",
       columns: [t.tenantId, t.documentId],
