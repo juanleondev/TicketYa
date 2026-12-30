@@ -1,0 +1,224 @@
+import { type Database, schema } from "@ticketya/erp-db";
+import { sum, toQuantity } from "@ticketya/erp-db/decimal";
+import type { Role } from "@ticketya/erp-db/roles";
+import { limaDayRange } from "@ticketya/shared";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
+import type { BranchAccess } from "../lib/branch-access";
+import { fail } from "../lib/errors";
+import { COST_ROLES } from "../schemas/products";
+import type {
+  ProductStock,
+  StockListResponse,
+  StockMovementsQuery,
+  StockMovementsResponse,
+  StockQuery,
+} from "../schemas/stock";
+import { paddedCode, searchProducts } from "./products";
+
+const { product, stockBalance, stockMovement, unit, warehouse } = schema;
+
+type Place = Pick<StockQuery, "branchId" | "warehouseId">;
+/** Balances of a place, or of the whole company, with their warehouse. */
+const inPlace = (tenantId: string, { branchId, warehouseId }: Place) =>
+  and(
+    eq(stockBalance.tenantId, tenantId),
+    branchId ? eq(warehouse.branchId, branchId) : undefined,
+    warehouseId ? eq(stockBalance.warehouseId, warehouseId) : undefined,
+  );
+const ofBalance = and(eq(warehouse.tenantId, stockBalance.tenantId), eq(warehouse.id, stockBalance.warehouseId));
+
+const productFields = {
+  id: product.id,
+  code: product.code,
+  sku: product.sku,
+  name: product.name,
+  active: product.active,
+  unit: { id: unit.id, name: unit.name, sunatCode: unit.sunatCode },
+};
+const ofProduct = and(eq(unit.tenantId, product.tenantId), eq(unit.id, product.unitId));
+type ProductFields = Omit<ProductStock["product"], "code"> & { code: number };
+
+/** Adds to each product what every warehouse has. */
+async function withBalances(
+  db: Database,
+  tenantId: string,
+  place: Place,
+  products: ProductFields[],
+): Promise<ProductStock[]> {
+  if (products.length === 0) return [];
+  const ids = products.map(({ id }) => id);
+  const rows = await db
+    .select({
+      productId: stockBalance.productId,
+      warehouseId: stockBalance.warehouseId,
+      branchId: warehouse.branchId,
+      quantity: stockBalance.quantity,
+    })
+    .from(stockBalance)
+    .innerJoin(warehouse, ofBalance)
+    .where(and(inPlace(tenantId, place), inArray(stockBalance.productId, ids)))
+    .orderBy(asc(warehouse.branchId), desc(warehouse.isDefault), asc(warehouse.id));
+  return products.map((row) => {
+    const warehouses = rows
+      .filter(({ productId }) => productId === row.id)
+      .map(({ productId: _, ...balance }) => balance);
+    return {
+      product: { ...row, code: paddedCode(row.code) },
+      quantity: toQuantity(sum(warehouses.map(({ quantity }) => quantity))),
+      warehouses,
+    };
+  });
+}
+
+const LEVELS: Record<NonNullable<StockQuery["level"]>, (total: SQL) => SQL> = {
+  positive: (total) => sql`${total} > 0`,
+  zero: (total) => sql`${total} = 0`,
+  negative: (total) => sql`${total} < 0`,
+};
+
+/** Every active product, also without stock, and the others while something of them is left. */
+export async function listStock(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  { branchId, warehouseId, level, page, pageSize, ...filter }: StockQuery,
+): Promise<StockListResponse> {
+  branches.readStockOfEveryBranch();
+  const place = { branchId, warehouseId };
+  const totals = db
+    .select({
+      productId: stockBalance.productId,
+      quantity: sql<string>`sum(${stockBalance.quantity})`.as("total"),
+      // Not the total: 5 in a warehouse and -5 in another is not nothing.
+      some: sql<boolean>`bool_or(${stockBalance.quantity} <> 0)`.as("some"),
+    })
+    .from(stockBalance)
+    .innerJoin(warehouse, ofBalance)
+    .where(inPlace(tenantId, place))
+    .groupBy(stockBalance.productId)
+    .as("totals");
+  const { where: found, orderBy } = await searchProducts(db, tenantId, filter);
+  const where = and(
+    found,
+    or(and(eq(product.active, true), isNull(product.deletedAt)), totals.some),
+    level && LEVELS[level](sql`coalesce(${totals.quantity}, 0)`),
+  );
+  const [[count], rows] = await Promise.all([
+    db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(product)
+      .leftJoin(totals, eq(totals.productId, product.id))
+      .where(where),
+    db
+      .select(productFields)
+      .from(product)
+      .innerJoin(unit, ofProduct)
+      .leftJoin(totals, eq(totals.productId, product.id))
+      .where(where)
+      .orderBy(...orderBy)
+      .limit(pageSize)
+      .offset((page - 1) * pageSize),
+  ]);
+  return { page, pageSize, total: count?.total ?? 0, stock: await withBalances(db, tenantId, place, rows) };
+}
+
+/** One product in the whole company. Also a deleted one: documents keep pointing to it. */
+export async function getStock(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  id: string,
+): Promise<ProductStock> {
+  branches.readStockOfEveryBranch();
+  const rows = await db
+    .select(productFields)
+    .from(product)
+    .innerJoin(unit, ofProduct)
+    .where(and(eq(product.tenantId, tenantId), eq(product.id, id)));
+  const [found] = await withBalances(db, tenantId, {}, rows);
+  return found ?? fail(404, "Producto no encontrado.");
+}
+
+/** Newest first, in the order the balances changed. Only of the branches they read. */
+export async function listMovements(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  roles: readonly Role[],
+  { productId, branchId, warehouseId, from, to, page, pageSize }: StockMovementsQuery,
+): Promise<StockMovementsResponse> {
+  const where = and(
+    eq(stockMovement.tenantId, tenantId),
+    branches.where(warehouse.branchId, branchId),
+    warehouseId ? eq(stockMovement.warehouseId, warehouseId) : undefined,
+    productId ? eq(stockMovement.productId, productId) : undefined,
+    from ? gte(stockMovement.createdAt, limaDayRange(from, from).start) : undefined,
+    to ? lt(stockMovement.createdAt, limaDayRange(to, to).end) : undefined,
+  );
+  const ofMovement = and(eq(warehouse.tenantId, stockMovement.tenantId), eq(warehouse.id, stockMovement.warehouseId));
+  const [[count], rows] = await Promise.all([
+    db.select({ total: sql<number>`count(*)::int` }).from(stockMovement).innerJoin(warehouse, ofMovement).where(where),
+    db
+      .select({
+        row: stockMovement,
+        branchId: warehouse.branchId,
+        product: { id: product.id, code: product.code, sku: product.sku, name: product.name },
+      })
+      .from(stockMovement)
+      .innerJoin(warehouse, ofMovement)
+      .innerJoin(product, and(eq(product.tenantId, stockMovement.tenantId), eq(product.id, stockMovement.productId)))
+      .where(where)
+      // Two of the same product and warehouse may share the millisecond, never the sequence.
+      .orderBy(desc(stockMovement.createdAt), desc(stockMovement.sequence), desc(stockMovement.id))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize),
+  ]);
+  const seesCost = roles.some((role) => COST_ROLES.includes(role));
+  return {
+    page,
+    pageSize,
+    total: count?.total ?? 0,
+    movements: rows.map(({ row, branchId, product: { code, ...about } }) => ({
+      id: row.id,
+      product: { ...about, code: paddedCode(code) },
+      branchId,
+      warehouseId: row.warehouseId,
+      quantity: row.quantity,
+      balance: row.balance,
+      unit: { name: row.unitName, sunatCode: row.unitSunatCode },
+      reason: row.reason,
+      source: { type: row.sourceType, id: row.sourceId, line: row.sourceLine },
+      reversesId: row.reversesId,
+      occurredAt: row.occurredAt.toISOString(),
+      createdAt: row.createdAt.toISOString(),
+      userId: row.userId,
+      ...(seesCost && { unitCost: row.unitCost }),
+    })),
+  };
+}
+
+/**
+ * Daily check, for every business: each balance is the sum of its movements, which are numbered without
+ * gaps. A difference is a bug or a change made by hand, so it fails and names them; it corrects nothing.
+ */
+export async function checkStock(db: Database): Promise<void> {
+  // One statement, so it sees every movement with its balance, even while others sell.
+  const { rows } = await db.execute<{ tenant_id: string; product_id: string; warehouse_id: string }>(sql`
+    with moved as (
+      select tenant_id, product_id, warehouse_id, sum(quantity) as quantity, count(*) as movements, max(sequence) as last
+      from stock_movement group by tenant_id, product_id, warehouse_id
+    )
+    select tenant_id, product_id, warehouse_id
+    from moved full join stock_balance b using (tenant_id, product_id, warehouse_id)
+    where moved.quantity is distinct from b.quantity
+      or moved.last is distinct from b.last_sequence
+      or moved.movements is distinct from b.last_sequence
+    order by 1, 2, 3`);
+  if (rows.length === 0) return;
+  for (const row of rows.slice(0, 100)) {
+    console.error(
+      `Stock does not match: tenant ${row.tenant_id} product ${row.product_id} warehouse ${row.warehouse_id}`,
+    );
+  }
+  throw new Error(`The stock of ${rows.length} products does not match their movements`);
+}

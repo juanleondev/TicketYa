@@ -80,6 +80,9 @@ answer is 409 and nothing is read or saved.
 | POST   | `/api/v1/products`              | warehouse  | Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.                                    |
 | PATCH  | `/api/v1/products/:id`          | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                              |
 | DELETE | `/api/v1/products/:id`          | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                         |
+| GET    | `/api/v1/stock`                 | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.              |
+| GET    | `/api/v1/stock/:id`             | all        | The same of one product, by its id, also if it was deleted.                                                    |
+| GET    | `/api/v1/stock/movements`       | all        | Newest first. `productId`, `branchId`, `warehouseId`, `from`, `to`. Only of the branches they read.            |
 | GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.           |
 | POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                            |
 | GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.     |
@@ -231,8 +234,12 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
   transferred, adjusted and counted.
 - A sale takes stock from the default warehouse of its own branch, never from another branch.
 - A movement keeps a copy of the unit and the cost. The cost only goes to `COST_ROLES`.
-- A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/schema/stock.ts`); it needs
+- A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/stock.ts`); it needs
   no migration.
+- **Read** it with `src/services/stock-reads.ts`. The movements of a product in a warehouse are its kardex:
+  `balance` is what was left after each one.
+- Every day at 12:00 in Lima `checkStock` compares the balances with the movements. If they differ, the run
+  fails and the log names the business, the product and the warehouse. Nothing is corrected by itself.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
@@ -266,7 +273,7 @@ API on 8797 and a Worker made for the tests (`e2e/sunat`) on 8796; all must be f
 
 ## Scheduled work
 
-`scheduled` in `src/index.ts` loads the exchange rate. `wrangler dev` does not run it by itself:
+`scheduled` in `src/index.ts` loads the exchange rate and, at 12:00 in Lima, checks the stock. `wrangler dev` does not run it by itself:
 `curl localhost:8788/cdn-cgi/local/scheduled`.
 
 ## Staging and production
