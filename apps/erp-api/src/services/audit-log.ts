@@ -1,9 +1,44 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { limaDayRange } from "@ticketya/shared";
-import { and, desc, eq, gte, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm";
 import { AUDIT_HIDDEN_FIELDS, type AuditLogQuery, type AuditLogResponse } from "../schemas/audit-log";
 
-const { auditLog } = schema;
+const { auditLog, branch, brand, party, productFamily, productGroup, unit, warehouse } = schema;
+
+/** Fields with the id of another row, and where its name is. */
+const NAMED = {
+  familyId: productFamily,
+  groupId: productGroup,
+  brandId: brand,
+  unitId: unit,
+  supplierId: party,
+  warehouseId: warehouse,
+  fromWarehouseId: warehouse,
+  toWarehouseId: warehouse,
+  branchId: branch,
+  fromBranchId: branch,
+  toBranchId: branch,
+  /** Several of them, or `all`. */
+  branches: branch,
+};
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Deleted rows too: the history still needs their names. */
+async function namesIn(db: Database, tenantId: string, rows: { before: unknown; after: unknown }[]) {
+  const sides = rows.flatMap(({ before, after }) => [before, after]) as (Record<string, unknown> | null)[];
+  const found = await Promise.all(
+    Object.entries(NAMED).map(async ([field, table]) => {
+      const ids = new Set(sides.flatMap((side) => side?.[field]));
+      const valid = [...ids].filter((id) => typeof id === "string" && UUID.test(id)) as string[];
+      if (valid.length === 0) return [];
+      return db
+        .select({ id: table.id, name: table.name })
+        .from(table)
+        .where(and(eq(table.tenantId, tenantId), inArray(table.id, valid)));
+    }),
+  );
+  return Object.fromEntries(found.flat().map(({ id, name }) => [id, name]));
+}
 
 /** Matches the text in any value of a row, without case. Never in the names of its fields. */
 function contains(column: typeof auditLog.before | typeof auditLog.after, text: string) {
@@ -43,5 +78,5 @@ export async function listAuditLog(
     ...entry,
     createdAt: createdAt.toISOString(),
   }));
-  return { page, pageSize, total, entries };
+  return { page, pageSize, total, entries, names: await namesIn(db, tenantId, rows) };
 }
