@@ -11,8 +11,8 @@ next one until it passes. The details are in the linked guides.
 
 These stop the launch. Do not work around them:
 
-- [ ] Every row of "After loading" in [backups.md](backups.md#after-loading) is done. Today some are pending: a restored
-      copy could repeat document numbers.
+- [ ] Somebody rehearsed a whole [restore](backups.md#restore) in staging, with every row of "After loading". Its commands exist and have
+      tests, but nobody ran them on Neon or Cloudflare. Without them a restored copy repeats document numbers.
 - [ ] The owner and the accountant answered the [open questions](einvoicing.md#6-open-questions). Two stop everything: the company
       must **not** be obliged to use an OSE, and the prices of the registers **must include IGV**. The code takes the IGV out of them.
 - [ ] If the products come today from the SQL Server agent, try the way back in staging: "Volver a usar" on the agent, in

@@ -148,9 +148,10 @@ point the ERP to it. The damaged one stays, to look for what the copy does not h
    npx wrangler hyperdrive update <id> --caching-disabled --connection-string='<the new one, role erp_app>'
    ```
 
-8. Tell the users the time of the copy: what they typed only in the ERP after it must be typed again,
-   except the documents recovered in step 6.
-9. Delete `~/erp-restore`.
+8. When SUNAT has answered (Comprobantes), run `after-restore typed --apply` once more if it left any credit note.
+9. Tell the users the time of the copy: what they typed only in the ERP after it must be typed again (products, customers, purchases,
+   payments, adjustments, voids), except the documents recovered in steps 6 and 8.
+10. Delete `~/erp-restore`.
 
 ### After loading
 
@@ -162,7 +163,7 @@ part needs before the ERP opens again:
 | No document number is used twice                                     | [Raise the series](#raise-the-series), before anything else. It never gives a number back: a gap is legal                                                     | Done (D2)     |
 | What SUNAT received after the copy is known as ours                  | [Say what may have been sent](#say-what-may-have-been-sent), before the ERP opens                                                                             | Done (D3, D6) |
 | Documents of register sales issued after the copy are back           | [Get the documents again](#get-the-documents-again), before the ERP opens. Each sale keeps its number and its date                                            | Done (D1, D6) |
-| Documents typed in the ERP after the copy are back, with their stock | From the damaged database, or by hand from the printed ones                                                                                                   | Pending (D6)  |
+| Documents typed in the ERP after the copy are back, with their stock | [Load the documents typed in the ERP](#load-the-documents-typed-in-the-erp), from the damaged database or from their XML                                      | Done (D6)     |
 | Sales, voids and links confirmed after the copy arrive again         | [Get the sales again](#get-the-sales-again): TicketYa forgets the receipts since the copy **started** and sends them again; the ERP ignores the ones it has   | Done (E3)     |
 | No sale gets a second document, debt or stock movement               | The same command, **before** the sales arrive                                                                                                                 | Done (E2, D6) |
 | Registers get the products as they are in the copy                   | In TicketYa, Catálogo › ERP › Sincronizar ahora, in each business. It copies everything and does not depend on the old cursor. The nightly copy does the same | Done (E1)     |
@@ -243,7 +244,42 @@ copy has it without one:
 - **A credit note made by hand** has to be issued again from its document, for the same total: it takes the number that it had. Until
   then, the void of its sale waits.
 
-What TicketYa had not been told when the database failed is not in the file. Look for it in the damaged database.
+What TicketYa had not been told when the database failed is not in the file. If the damaged database can still be read, the next command takes it from
+there.
+
+#### Load the documents typed in the ERP
+
+The facturas, boletas and credit notes that somebody issued in the ERP after the copy. After getting the documents of the registers, with the same two
+variables, and again with `--apply`:
+
+```sh
+pnpm --filter @ticketya/erp-api after-restore typed
+```
+
+It reads the damaged database (`ERP_DAMAGED_DATABASE_URL`). If that is not possible, download the XML of each document that the copy lacks from SUNAT's
+portal, or ask the customer for it, and add `--files <folder>`. **Only put there documents that SUNAT accepted and that are not void, and none of a
+register sale**: a file does not say it, and that sale would get a second document. Look in TicketYa for a sale of the same time and total.
+
+Each one is issued again with its number, date, lines and customer, so its goods leave and its debt is back, and it keeps the file that was signed. When the
+ERP opens it asks SUNAT for the facturas and sends the same file of the rest, as in the next section. The ones that are here are left out, so it can be run
+again. Without `--apply` it does everything and undoes it, so its list is what would happen. It ends with an error if any is `NOT LOADED`, and says why:
+
+- **A product that the copy lacks** becomes free text and moves no stock. If it had no IGV, or if the IGV of a product was changed after the copy, the
+  document would have another IGV: it is not loaded until someone creates or corrects the product.
+- **A credit note** needs its document accepted here. If that one is also being recovered, run the command again after opening. From a file, its goods
+  come back if its reason allows it. Add `--kept FC01-3` for each one whose goods did not.
+- **A series that is missing**: follow "Series created after the copy", and run it again.
+
+What the XML does not say:
+
+- How it was paid. One paid at once has the method "Otro". A boleta counts as paid: if it was on credit, its debt has to be written down apart.
+- Payments received after the copy. Record them again.
+- Who issued it: it is left empty.
+
+A document that invoices a guide which is here moves no stock, because the guide did. The guide still looks as not invoiced: do not invoice it again.
+
+**Guides and voids have no command.** SUNAT's portal keeps the guides typed after the copy: correct the stock with an adjustment, and never
+issue them again. A document that was voided after the copy is still valid here: void it again with "Anular", within its 7 days.
 
 #### Say what may have been sent
 
@@ -269,7 +305,8 @@ npx wrangler d1 execute DB --remote --env production --command "UPDATE domain_ev
 
 They arrive with the next runs of TicketYa's cron, in batches.
 
-**Each of those tasks replaces its row with a tested command.** No ERP goes to production with a row still pending.
+All of this was tested with local databases and stand-ins of SUNAT and TicketYa, never with Neon, Cloudflare or the real SUNAT. **Rehearse a whole restore in
+staging before going to production**, and add a row here for whatever a new feature leaves out of the copy.
 
 ## Tests
 

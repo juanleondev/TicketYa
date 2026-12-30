@@ -8,6 +8,7 @@ import { isUrgent, loadDocuments, WHAT } from "./documents";
 import { numbersIn, raiseSeries } from "./numbers";
 import { markSent } from "./sent";
 import { parseNumbers, parseStatuses, type UsedNumber } from "./ticketya";
+import { filesIn, loadTyped, readFolder } from "./typed";
 
 /**
  * What to do after loading a backup and before the ERP opens again, following docs/erp/backups.md. Without
@@ -20,10 +21,13 @@ const USAGE = `Usage: pnpm --filter @ticketya/erp-api after-restore <step> [--ap
     --skip <n>                numbers to skip in every series for the documents nobody saw (1000)
   documents  the sales of the registers get the documents that they had, never a second one
     --sales <file>            the answer of TicketYa to documents.sql
+  typed      facturas, boletas and credit notes typed in the ERP after the copy, from their XML
+    --files <folder>          XML files, from SUNAT's portal or a customer. Also reads ERP_DAMAGED_DATABASE_URL
+    --kept <FC01-3>           a credit note whose goods did not come back; can be repeated
   sent       what was waiting for SUNAT in the copy may have reached it
   --apply    write the changes
-Reads ERP_RESTORE_DATABASE_URL (the new database, owner role). \`numbers\` also reads ERP_DAMAGED_DATABASE_URL,
-if the damaged one can still be read.`;
+Reads ERP_RESTORE_DATABASE_URL (the new database, owner role). \`numbers\` and \`typed\` also read
+ERP_DAMAGED_DATABASE_URL, if the damaged one can still be read.`;
 
 async function withDb<T>(name: string, run: (db: Database) => Promise<T>): Promise<T> {
   const url = process.env[name];
@@ -47,6 +51,14 @@ function placeOf(url: string): string {
   return `${host}:${port}/${database}`;
 }
 
+function damagedUrl(): string | undefined {
+  const { ERP_DAMAGED_DATABASE_URL: damaged, ERP_RESTORE_DATABASE_URL: restored } = process.env;
+  if (damaged && restored && placeOf(damaged) === placeOf(restored)) {
+    throw new Error("The damaged database and the new one are the same.");
+  }
+  return damaged;
+}
+
 function parseSeen(text: string): UsedNumber {
   const [, tenantId, series, number] = /^(.+)\/([A-Z][0-9A-Z]{3})-(\d{1,8})$/.exec(text) ?? [];
   if (!tenantId || !series || !Number(number)) throw new Error(`"${text}" is not like <tenant>/F001-250.`);
@@ -68,9 +80,7 @@ async function numbers(args: string[]) {
   const skip = Number(values.skip);
   if (!values.sales || !/^\d{1,6}$/.test(values.skip)) throw new Error(USAGE);
 
-  const { ERP_DAMAGED_DATABASE_URL: damaged, ERP_RESTORE_DATABASE_URL: restored } = process.env;
-  if (damaged && restored && placeOf(damaged) === placeOf(restored))
-    throw new Error("The damaged database and the new one are the same.");
+  const damaged = damagedUrl();
   const used = [
     ...parseNumbers(readFileSync(values.sales, "utf8")),
     ...values.seen.map(parseSeen),
@@ -118,6 +128,30 @@ async function documents(args: string[]) {
   if (known.some(isUrgent)) process.exitCode = 2;
 }
 
+async function typed(args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      files: { type: "string" },
+      kept: { type: "string", multiple: true, default: [] },
+      apply: { type: "boolean", default: false },
+    },
+  });
+  const damaged = damagedUrl();
+  if (!values.files && !damaged) throw new Error(USAGE);
+  const files = [
+    ...(values.files ? readFolder(values.files) : []),
+    ...(damaged ? await withDb("ERP_DAMAGED_DATABASE_URL", filesIn) : []),
+  ];
+  const done = await withDb("ERP_RESTORE_DATABASE_URL", (db) => loadTyped(db, files, values));
+  console.table(done.map(({ name, total, result, note }) => ({ document: name, total, result, note })));
+  const left = done.filter(({ result }) => result === "NOT LOADED").length;
+  console.log(
+    `${done.length - left} of ${done.length} documents ${values.apply ? "loaded." : `would load. ${NOT_APPLIED}`}`,
+  );
+  if (left > 0) process.exitCode = 2;
+}
+
 async function sent(args: string[]) {
   const { values } = parseArgs({ args, options: { apply: { type: "boolean", default: false } } });
   const { documents, voids, guides } = await withDb("ERP_RESTORE_DATABASE_URL", (db) => markSent(db, values));
@@ -129,6 +163,7 @@ async function main() {
   const [step, ...args] = process.argv.slice(2);
   if (step === "numbers") return numbers(args);
   if (step === "documents") return documents(args);
+  if (step === "typed") return typed(args);
   if (step === "sent") return sent(args);
   throw new Error(USAGE);
 }

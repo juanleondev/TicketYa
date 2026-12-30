@@ -18,7 +18,7 @@ import {
   type SalesDocumentResponse,
 } from "../schemas/sales-documents";
 import { holdActiveBranch } from "./branches";
-import { takeAgain, takeNumber } from "./document-series";
+import { type GivenNumber, takeAgain, takeNumber } from "./document-series";
 import { holdProducts } from "./products";
 import { creditReceivable, isCredited } from "./receivables";
 import { recoveredNotesFor, takeRecovered } from "./recovered-documents";
@@ -146,6 +146,8 @@ export async function issueCreditNote(
   w: Write,
   affectedId: string,
   input: IssueCreditNoteRequest,
+  /** The number and the date that it already had: see `after-restore typed`. */
+  known?: GivenNumber,
 ): Promise<SalesDocumentResponse> {
   const { tx, tenantId, userId } = w;
   const affected = await lockBranchRow(w, salesDocument, affectedId, "Comprobante no encontrado.");
@@ -163,7 +165,8 @@ export async function issueCreditNote(
   const amounts = priceCredits(credits, affected.igvPercentage);
   const totals = totalsOf(amounts);
   const had = await recoveredNotesFor(w, affectedId);
-  const given = had.find(({ total }) => total === totals.total);
+  const recovered = known ? undefined : had.find(({ total }) => total === totals.total);
+  const given = known ?? recovered;
   const missing = sum([totals.total, ...had.map(({ total }) => total)]);
   if (had.length > 0 && !given && missing.gt(sum(left.map(({ total }) => total)))) {
     const names = had.map(({ series, number, total }) => `${series}-${number} por S/ ${total}`).join(" y ");
@@ -176,7 +179,7 @@ export async function issueCreditNote(
   if (!issuer) throw new Error("The company is missing");
 
   const id = newId();
-  const issuedAt = new Date();
+  const issuedAt = given?.issuedAt ?? new Date();
   const { customerId, customerDocType, customerDocNumber, customerName, customerAddress } = affected;
   const [document] = await tx
     .insert(salesDocument)
@@ -238,7 +241,7 @@ export async function issueCreditNote(
     entityId: id,
     after: { affected: `${affected.series}-${affected.number}`, ...after },
   });
-  if (given) await takeRecovered(w, given, id);
+  if (recovered) await takeRecovered(w, recovered, id);
   return { document: toResponse(saved) };
 }
 
