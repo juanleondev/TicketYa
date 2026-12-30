@@ -6,7 +6,8 @@ exported to Excel and, eventually, sent to the customer's ERP.
 
 See [docs/STACK.md](docs/STACK.md) for the architecture and decisions.
 The MVP endpoint contract and code ownership live in
-[docs/mvp-contract.md](docs/mvp-contract.md).
+[docs/mvp-contract.md](docs/mvp-contract.md). The ERP that connects to it is
+described in [docs/ERP.md](docs/ERP.md).
 
 ## Repository layout
 
