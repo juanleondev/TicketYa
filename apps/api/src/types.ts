@@ -16,8 +16,12 @@ export interface Bindings {
   /** Product embeddings (1024 dims, cosine), only bound in staging/production. */
   VECTORIZE?: VectorizeIndex;
   APP_URL: string;
+  /** Origin of the ERP web app, where a finished ERP sign-in returns. */
+  ERP_APP_URL: string;
   /** Secret, set with `wrangler secret put` (or `.dev.vars` locally). */
   BETTER_AUTH_SECRET: string;
+  /** Secret shared with the ERP API. Without it, `ErpService` refuses every call. */
+  ERP_SERVICE_SECRET?: string;
   /** Overrides the Susii API URL, only for local development and tests. */
   SUSII_API_URL?: string;
 }

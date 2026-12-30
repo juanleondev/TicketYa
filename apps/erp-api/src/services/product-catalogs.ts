@@ -1,0 +1,149 @@
+import { type Database, schema, type Transaction } from "@ticketya/erp-db";
+import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
+import type { PgTable } from "drizzle-orm/pg-core";
+import { conflicts, fail } from "../lib/errors";
+import { lockRow } from "../lib/transaction";
+import type { Write } from "../lib/write";
+
+const { brand, productFamily, productGroup, unit } = schema;
+type CatalogTable = typeof productFamily | typeof productGroup | typeof brand | typeof unit;
+
+interface Catalog<T extends CatalogTable> {
+  table: T;
+  /** Name of the table, for the audit log. */
+  entity: string;
+  notFound: string;
+  /** Unique index and the message when it rejects a name. */
+  duplicate: Record<string, string>;
+  /** Why it cannot be deleted while `isUsed`. */
+  inUse: string;
+  /** Rows that are not deleted and point to it. Whoever adds one locks this row first, with `lockRow`. */
+  isUsed: (tx: Transaction, tenantId: string, id: string) => Promise<boolean>;
+}
+
+/** The operations of a short list of the company: families, groups, brands and units. */
+function catalogOf<T extends CatalogTable>(options: Catalog<T>) {
+  const { entity, notFound, inUse, isUsed } = options;
+  const table = options.table as CatalogTable;
+  type Row = T["$inferSelect"];
+  type Values = Omit<T["$inferInsert"], "id" | "tenantId" | "createdAt" | "updatedAt" | "deletedAt" | "deletedBy">;
+  const onConflict = conflicts(options.duplicate);
+
+  async function change({ tx }: Write, id: string, values: object): Promise<Row> {
+    const [after] = await tx
+      .update(table as PgTable)
+      .set(values)
+      .where(eq(table.id, id))
+      .returning()
+      .catch(onConflict);
+    if (!after) throw new Error(`The ${entity} was not updated`);
+    return after as Row;
+  }
+
+  return {
+    notFound,
+
+    /** In Spanish alphabetical order. */
+    async list(db: Database, tenantId: string, filter?: SQL): Promise<Row[]> {
+      const rows = await db
+        .select()
+        .from(table as PgTable)
+        .where(and(eq(table.tenantId, tenantId), isNull(table.deletedAt), filter))
+        .orderBy(sql`${table.name} collate "es-x-icu"`, table.id);
+      return rows as Row[];
+    },
+
+    async create({ tx, tenantId, audit }: Write, values: Values): Promise<Row> {
+      const [row] = await tx
+        .insert(table as PgTable)
+        .values({ ...values, tenantId })
+        .returning()
+        .catch(onConflict);
+      if (!row) throw new Error(`The ${entity} was not inserted`);
+      await audit({ action: `${entity}.created`, entity, entityId: (row as Row).id, after: row });
+      return row as Row;
+    },
+
+    async update(w: Write, id: string, values: Partial<Values>): Promise<Row> {
+      const before = await lockRow(w.tx, table, w.tenantId, id, notFound);
+      const after = await change(w, id, values);
+      await w.audit({ action: `${entity}.updated`, entity, entityId: id, before, after });
+      return after;
+    },
+
+    /** Soft delete, only while nothing uses it. */
+    async remove(w: Write, id: string): Promise<void> {
+      const before = await lockRow(w.tx, table, w.tenantId, id, notFound);
+      if (await isUsed(w.tx, w.tenantId, id)) fail(409, inUse);
+      const after = await change(w, id, { deletedAt: new Date(), deletedBy: w.userId });
+      await w.audit({ action: `${entity}.deleted`, entity, entityId: id, before, after });
+    },
+  };
+}
+
+const hasGroups = async (tx: Transaction, tenantId: string, familyId: string) =>
+  (await tx.$count(
+    productGroup,
+    and(eq(productGroup.tenantId, tenantId), eq(productGroup.familyId, familyId), isNull(productGroup.deletedAt)),
+  )) > 0;
+
+export const families = catalogOf({
+  table: productFamily,
+  entity: "product_family",
+  notFound: "Familia no encontrada.",
+  duplicate: { product_family_name_idx: "Ya tienes una familia con ese nombre." },
+  inUse: "No puedes eliminar la familia porque tiene grupos.",
+  isUsed: hasGroups,
+});
+
+export const groups = catalogOf({
+  table: productGroup,
+  entity: "product_group",
+  notFound: "Grupo no encontrado.",
+  duplicate: { product_group_name_idx: "Esta familia ya tiene un grupo con ese nombre." },
+  inUse: "No puedes eliminar el grupo porque tiene productos.",
+  isUsed: async () => false,
+});
+
+export const brands = catalogOf({
+  table: brand,
+  entity: "brand",
+  notFound: "Marca no encontrada.",
+  duplicate: { brand_name_idx: "Ya tienes una marca con ese nombre." },
+  inUse: "No puedes eliminar la marca porque tiene productos.",
+  isUsed: async () => false,
+});
+
+export const units = catalogOf({
+  table: unit,
+  entity: "unit",
+  notFound: "Unidad no encontrada.",
+  duplicate: { unit_name_idx: "Ya tienes una unidad con ese nombre." },
+  inUse: "No puedes eliminar la unidad porque tiene productos.",
+  isUsed: async () => false,
+});
+
+export const listGroups = (db: Database, tenantId: string, familyId?: string) =>
+  groups.list(db, tenantId, familyId ? eq(productGroup.familyId, familyId) : undefined);
+
+export async function createGroup(w: Write, input: { familyId: string; name: string }) {
+  await lockRow(w.tx, productFamily, w.tenantId, input.familyId, families.notFound);
+  return groups.create(w, input);
+}
+
+const DEFAULT_UNITS = [
+  ["Unidad", "NIU"],
+  ["Kilogramo", "KGM"],
+  ["Metro", "MTR"],
+  ["Litro", "LTR"],
+  ["Galón", "GLL"],
+  ["Caja", "BX"],
+  ["Paquete", "PK"],
+  ["Juego", "SET"],
+  ["Par", "PR"],
+] as const;
+
+/** The usual ones, so that a new company can add products right away. */
+export async function addDefaultUnits(w: Write) {
+  for (const [name, sunatCode] of DEFAULT_UNITS) await units.create(w, { name, sunatCode });
+}

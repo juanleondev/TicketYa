@@ -25,12 +25,16 @@ export function apiErrorStatus(error: unknown): number | undefined {
   return error instanceof DetailedError && typeof error.statusCode === "number" ? error.statusCode : undefined;
 }
 
+/** A mistake in what the user entered, found before sending it. Its message is for them. */
+export class InputError extends Error {}
+
 /** What to tell the user about a failed request. The API already writes its errors in Spanish. */
 export function apiErrorMessage(error: unknown): string {
   if (error instanceof DetailedError) {
     const data = (error.detail as { data?: unknown } | undefined)?.data;
     if (data && typeof data === "object" && "error" in data && typeof data.error === "string") return data.error;
   }
+  if (error instanceof InputError) return error.message;
   // fetch rejects with a TypeError when the network is down.
   if (error instanceof TypeError) return "No hay conexión con el servidor. Revisa tu internet.";
   return "Ocurrió un error inesperado. Inténtalo de nuevo.";

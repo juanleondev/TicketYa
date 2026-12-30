@@ -49,6 +49,9 @@ updating this document.
 | `phone`           | `requireCompanion`: `Authorization: Bearer <companionToken>`; SHA-256 hex in `companion_link.token_hash`, link not revoked or expired, register active | `tenantId`, `registerId`, `storeId`, `companionLinkId` |
 | `public`          | none                                                                                                                                                   |                                                        |
 
+Writes with the admin session also need the `Origin` of the app (`APP_URL`), which browsers always
+send; any other, or none, answers 403.
+
 Device tokens: 32 random bytes, base64url, returned once by
 `POST /api/v1/admin/registers/:id/activate`; re-activation replaces the hash
 (the old device gets 401). An inactive register (`active = false`) gets 403 on every device route
@@ -62,12 +65,13 @@ All admin paths are under `/api/v1/admin`, all POS paths under `/api/v1/pos`.
 
 ### Platform
 
-| Method   | Path                                     | Auth            | Request             | Response                     | Notes                                                                                                                                   |
-| -------- | ---------------------------------------- | --------------- | ------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| GET/POST | `/api/auth/*`                            | public          | Better Auth         | Better Auth                  | Email + password, organization plugin. `organization.create` sets the active organization.                                              |
-| GET      | `/api/health`                            | public          | —                   | `{ status: "ok" }`           | Existing.                                                                                                                               |
-| POST     | `/api/v1/connectors/:connectorId/ingest` | agent           | `ingestBatchSchema` | `ingestResponseSchema` (202) | Existing. Enqueues to `INGEST_QUEUE`.                                                                                                   |
-| GET      | `/api/v1/files/logo`                     | device or admin | —                   | image bytes                  | Streams R2 `tenants/<tenantId>/logo` with its content type; 404 without logo. `Cache-Control: no-cache` (clients key on `logoVersion`). |
+| Method   | Path                                     | Auth              | Request                   | Response                     | Notes                                                                                                                                                                                               |
+| -------- | ---------------------------------------- | ----------------- | ------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET/POST | `/api/auth/*`                            | public            | Better Auth               | Better Auth                  | Email + password, organization plugin. `organization.create` sets the active organization.                                                                                                          |
+| GET      | `/api/v1/erp/authorize`                  | session, any role | `?state=` (43 characters) | 302                          | ERP sign-in, a browser navigation: goes back to the ERP with a one-time code, or to `/login?next=…` without a session. 403 without the ERP. See [ERP.md](ERP.md#6-sign-in-shared-by-both-products). |
+| GET      | `/api/health`                            | public            | —                         | `{ status: "ok" }`           | Existing.                                                                                                                                                                                           |
+| POST     | `/api/v1/connectors/:connectorId/ingest` | agent             | `ingestBatchSchema`       | `ingestResponseSchema` (202) | Existing. Enqueues to `INGEST_QUEUE`.                                                                                                                                                               |
+| GET      | `/api/v1/files/logo`                     | device or admin   | —                         | image bytes                  | Streams R2 `tenants/<tenantId>/logo` with its content type; 404 without logo. `Cache-Control: no-cache` (clients key on `logoVersion`).                                                             |
 
 ### Admin: onboarding and settings
 

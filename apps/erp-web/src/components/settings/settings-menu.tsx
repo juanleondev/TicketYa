@@ -1,8 +1,7 @@
 "use client";
 
-import { ChevronRightIcon, HistoryIcon, type LucideIcon } from "lucide-react";
+import { Building2Icon, ChevronRightIcon, HistoryIcon, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { EmptyState } from "@/components/common";
 import { useWorkspace } from "@/components/shell/workspace";
 
 interface Item {
@@ -10,31 +9,32 @@ interface Item {
   label: string;
   description: string;
   icon: LucideIcon;
+  /** The API refuses everyone else. */
+  ownerOnly?: boolean;
 }
 
-/** Only for the owner: the API refuses everyone else. */
-const OWNER_ITEMS: readonly Item[] = [
+const ITEMS: readonly Item[] = [
+  {
+    href: "/settings/company",
+    label: "Empresa",
+    description: "RUC, razón social, dirección, logo y tasa de IGV.",
+    icon: Building2Icon,
+  },
   {
     href: "/settings/audit-log",
     label: "Historial de cambios",
     description: "Quién registró, cambió o eliminó cada dato, y cuándo.",
     icon: HistoryIcon,
+    ownerOnly: true,
   },
 ];
 
 export function SettingsMenu() {
   const { session } = useWorkspace();
-  if (!session.roles.includes("owner")) {
-    return (
-      <EmptyState
-        title="No tienes permiso para la configuración"
-        description="Pide los cambios que necesites a quien administra tu empresa."
-      />
-    );
-  }
+  const isOwner = session.roles.includes("owner");
   return (
     <ul className="grid gap-3 md:grid-cols-2">
-      {OWNER_ITEMS.map(({ href, label, description, icon: Icon }) => (
+      {ITEMS.filter(({ ownerOnly }) => isOwner || !ownerOnly).map(({ href, label, description, icon: Icon }) => (
         <li key={href}>
           <Link
             href={href}

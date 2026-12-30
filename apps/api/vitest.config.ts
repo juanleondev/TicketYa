@@ -9,7 +9,11 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: "./wrangler.jsonc" },
         miniflare: {
-          bindings: { TEST_MIGRATIONS: migrations, BETTER_AUTH_SECRET: "test-secret-at-least-32-characters-long" },
+          bindings: {
+            TEST_MIGRATIONS: migrations,
+            BETTER_AUTH_SECRET: "test-secret-at-least-32-characters-long",
+            ERP_SERVICE_SECRET: "erp-service-secret",
+          },
         },
       }),
     ],

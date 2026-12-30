@@ -2,7 +2,7 @@ import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  transpilePackages: ["@ticketya/erp-api", "@ticketya/shared"],
+  transpilePackages: ["@ticketya/erp-api", "@ticketya/erp-db", "@ticketya/shared"],
   redirects: async () => [{ source: "/", destination: "/sales", permanent: false }],
 };
 
