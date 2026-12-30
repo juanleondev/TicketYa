@@ -7,6 +7,7 @@ import { auditLogRoutes } from "./routes/audit-log";
 import { branchRoutes } from "./routes/branches";
 import { companyRoutes } from "./routes/company";
 import { documentSeriesRoutes } from "./routes/document-series";
+import { exchangeRateRoutes } from "./routes/exchange-rates";
 import { healthRoutes } from "./routes/health";
 import { igvRateRoutes } from "./routes/igv-rates";
 import { meRoutes } from "./routes/me";
@@ -27,6 +28,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/brands", brandRoutes)
   .route("/v1/company", companyRoutes)
   .route("/v1/document-series", documentSeriesRoutes)
+  .route("/v1/exchange-rates", exchangeRateRoutes)
   .route("/v1/igv-rates", igvRateRoutes)
   .route("/v1/me", meRoutes)
   .route("/v1/parties", partyRoutes)

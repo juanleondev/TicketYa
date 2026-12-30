@@ -1,4 +1,7 @@
 import { app } from "./app";
+import { openDb } from "./lib/db";
+import { createRateSource } from "./lib/rate-source";
+import { loadExchangeRate } from "./services/exchange-rates";
 import type { Bindings } from "./types";
 
 // Compile-time check that `Bindings` matches the wrangler-generated `Env`.
@@ -6,4 +9,14 @@ export type _BindingsMatchWrangler = Env extends Omit<Bindings, "ERP_DEV_SESSION
 const _bindingsMatchWrangler: _BindingsMatchWrangler = true;
 void _bindingsMatchWrangler;
 
-export default { fetch: app.fetch } satisfies ExportedHandler<Bindings>;
+export default {
+  fetch: app.fetch,
+  async scheduled(_controller, env) {
+    const { db, close } = openDb(env);
+    try {
+      await loadExchangeRate(db, createRateSource(env));
+    } finally {
+      await close();
+    }
+  },
+} satisfies ExportedHandler<Bindings>;
