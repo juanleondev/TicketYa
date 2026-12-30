@@ -445,8 +445,10 @@ A void follows the same steps with `getVoidStatus`. SUNAT answers voids and summ
   RS 000097-2012). So there is no paper before that. It is an address, `https://e-factura.sunat.gob.pe/...?hashqr=...`; which
   element has it is **[unconfirmed]**, so `guideQrOf` looks for the address in the whole CDR.
 - On the road, the driver shows the QR, on paper or on a screen, **or** tells the inspector the RUC of the sender and
-  the series and number of the guide (the same resolution, article 6 of RS 000255-2015). So a guide that was accepted without its
-  CDR is printed too, without a QR and saying that.
+  the series and number of the guide (the same resolution, article 6 of RS 000255-2015). So if a CDR brings no address, the guide is
+  printed without a QR, saying that.
+- **Without the CDR nothing is printed**, even if the guide is `accepted` (SUNAT said that it already had it): the same
+  article only supports the move of whoever has the accepted CDR. The ERP cannot ask for a lost one yet.
 - **SUNAT's answer moves no stock.** The goods of a guide that was refused stay out until a person says what became of
   them. That action is not built yet, nor the void of a guide, its alerts and the contingency guide.
 

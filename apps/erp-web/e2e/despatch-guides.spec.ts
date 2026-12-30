@@ -191,16 +191,22 @@ test("printed with SUNAT's QR, alone on the paper, and only once it is accepted"
   await page.getByRole("button", { name: "Imprimir en 80 mm" }).click();
   await expect(printed).toHaveAttribute("data-printed", /size: 80mm \d{3}mm; margin: 0/);
 
-  // Accepted, but its answer never came whole.
+  // SUNAT's answer comes without the address, or never came.
+  let cdr = true;
   await page.route("**/sending", async (route) => {
     const response = await route.fetch();
     const { sending } = await response.json();
-    await route.fulfill({ response, json: { sending: { ...sending, qr: null } } });
+    const files = { ...sending.files, cdr };
+    await route.fulfill({ response, json: { sending: { ...sending, files, qr: null } } });
   });
   await page.reload();
   await a4.click();
   await expect(paper).toContainText(/Sin código QR\..* indica el RUC \d{11} y la guía T001-1/);
   await expect(paper.locator("svg")).toHaveCount(0);
+  cdr = false;
+  await page.reload();
+  await expect(page.getByText("Los productos no pueden salir sin ella.")).toBeVisible({ timeout: 30_000 });
+  await expect(a4).toHaveCount(0);
   // Its QR could not be read: no paper without it.
   await page.unroute("**/sending");
   await page.route("**/sending", (route) => route.abort());

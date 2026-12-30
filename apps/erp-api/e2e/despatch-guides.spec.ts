@@ -688,7 +688,8 @@ test.describe("sending", () => {
   test("there is no QR while SUNAT processes it", async ({ newClient }) => {
     const { owner, guide } = await setUp(newClient);
     const { id } = (await issued(owner, guide(says("processing")))).guide;
-    expect(await sendingOf(owner, id)).toMatchObject({ qr: null });
+    await until(owner, id, "processing");
+    expect(await sendingOf(owner, id)).toMatchObject({ status: "processing", qr: null });
   });
 
   test("a blocked login stops the guides and not the facturas, until the owner resumes them", async ({ newClient }) => {

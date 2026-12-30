@@ -8,11 +8,11 @@ import { formatDate } from "@/lib/dates";
 import { documentNumber } from "@/lib/document-status";
 import { DRIVER_IDS, describeTransport, formatWeight } from "@/lib/guides";
 import { DOC_TYPES, formatAddress } from "@/lib/parties";
-import { PRINTED_TYPES } from "@/lib/printed-document";
+import { DOCUMENT_TYPES } from "@/lib/sales-document";
 
 interface Props {
   guide: DespatchGuide;
-  /** What SUNAT gave for its QR. Null when it accepted the guide and we never got its answer whole. */
+  /** What SUNAT gave for its QR. Null if its answer (CDR) does not bring it. */
   qr: string | null;
   logo?: string;
   phone?: string | null;
@@ -120,7 +120,7 @@ function shipmentOf(guide: DespatchGuide): Fact[] {
     ["Destinatario", recipient.name],
     [DOC_TYPES[recipient.docType], recipient.docNumber],
     ["Motivo", reason.kind === "other" ? `Otros: ${reason.description}` : REASONS[reason.kind]],
-    ...(salesDocument ? [[PRINTED_TYPES[salesDocument.type], documentNumber(salesDocument)] satisfies Fact] : []),
+    ...(salesDocument ? [[DOCUMENT_TYPES[salesDocument.type], documentNumber(salesDocument)] satisfies Fact] : []),
     ["Partida", formatAddress(guide.origin)],
     ["Llegada", formatAddress(guide.destination)],
     ...(guide.note ? [["Nota", guide.note] satisfies Fact] : []),

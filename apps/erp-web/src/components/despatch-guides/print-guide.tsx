@@ -41,6 +41,15 @@ export function PrintGuide({ guide }: { guide: DespatchGuide }) {
       </div>
     );
   }
+  // SUNAT only lets the goods move for whoever has its answer, so a paper would say more than what is true.
+  if (sending.data && !sending.data.files.cdr) {
+    return (
+      <p role="alert" className="w-full max-w-prose text-destructive text-sm">
+        No se puede imprimir: SUNAT aceptó la guía, pero no tenemos su constancia (CDR). Los productos no pueden salir sin
+        ella. Pide a tu contador que la consiga en SUNAT.
+      </p>
+    );
+  }
   const waiting = !sending.data || places.isLoading || logo.isLoading;
   return (
     <>
