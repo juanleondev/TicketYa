@@ -257,8 +257,8 @@ What this asks of the code:
 > What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`), and saved once for each
 > reason in `sunat_alert` (`services/sunat-alerts.ts`), after each answer and in every scheduled run. Nobody is told outside
 > the ERP yet: that is what a provider of emails would read.
-> Voids of facturas and boletas are built (`voiding.ts`) and tested with the fake adapter only. Alerts of voids,
-> the queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
+> The same screen has the voids that failed, need a fix or have waited for a day (`voids`). They are not in `sunat_alert` yet.
+> Voids of facturas and boletas are built (`voiding.ts`) and tested with the fake adapter only. The queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs,

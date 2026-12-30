@@ -77,7 +77,9 @@ async function showDelayed(page: Page, id: string, branchId: string, sending = "
   };
   const counts = { due_soon: 0, late: 0, stopped: 0, delayed: 1 };
   await page.route("**/api/v1/sunat-attention?*", (route) =>
-    route.fulfill({ json: { page: 1, pageSize: 50, total: 1, sending, counts, documents: [document] } }),
+    route.fulfill({
+      json: { page: 1, pageSize: 50, total: 1, sending, counts, documents: [document], voidTotal: 0, voids: [] },
+    }),
   );
 }
 
@@ -232,4 +234,28 @@ test("compares each day what was issued with what SUNAT accepted", async ({ page
   await page.getByLabel("Hasta").fill("01/01/2020");
   await page.getByLabel("Hasta").press("Enter");
   await expect(page.getByText("No hay resultados")).toBeVisible();
+});
+
+test("a void that SUNAT refuses is shown, and its document is still valid", async ({ page, tenant }) => {
+  const { issue } = await setUp(tenant);
+  const id = await issue("refused");
+  type Read = { document: { status: string; void: { status: string } | null } };
+  const read = async () => (await tenant.read<Read>(`/api/v1/sales-documents/${id}`)).document;
+  await expect.poll(async () => (await read()).status, { timeout: 20_000 }).toBe("accepted");
+  const reason = "Error en el DNI";
+  await tenant.write("POST", `/api/v1/sales-documents/${id}/void`, { reason, notDelivered: true, goodsLeft: false });
+  await expect.poll(async () => (await read()).void?.status, { timeout: 20_000 }).toBe("processing");
+  await tenant.write("POST", `/api/v1/sales-documents/${id}/void/sending/retry`, {});
+  await expect.poll(async () => (await read()).void?.status, { timeout: 20_000 }).toBe("refused");
+
+  await page.goto("/customers");
+  await expect(banner(page)).toContainText("Anulaciones que SUNAT no confirmó: 1.");
+  await banner(page).getByRole("link", { name: "Revisar" }).click();
+  const voids = page.getByRole("region", { name: "1 anulación por revisar" });
+  await expect(voids).toContainText("SUNAT no aceptó anularlo");
+  await expect(voids).toContainText("Respuesta de SUNAT");
+  await expect(page.getByText("Los demás están en orden")).toBeVisible();
+  await voids.getByRole("link", { name: "Boleta B001-1" }).click();
+  await expect(page).toHaveURL(`/sales/${id}`);
+  await expect(page.getByText("Aceptado", { exact: true }).first()).toBeVisible();
 });

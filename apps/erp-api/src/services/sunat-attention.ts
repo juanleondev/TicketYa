@@ -1,11 +1,14 @@
 import { type Database, schema } from "@ticketya/erp-db";
-import { and, asc, desc, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, lte, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { Issue } from "../einvoicing/provider";
+import { VOID_DAYS } from "../einvoicing/voiding";
 import type { BranchAccess } from "../lib/branch-access";
 import {
   ATTENTION_REASONS,
   type AttentionDocument,
   type AttentionReason,
+  type AttentionVoid,
   type SunatAttentionQuery,
   type SunatAttentionResponse,
   type SunatDaysQuery,
@@ -15,7 +18,12 @@ import type { Bindings } from "../types";
 import { attentionReason, lastDay, WATCHED_STATUSES } from "./sunat-deadlines";
 import { sendingState } from "./sunat-sending";
 
-const { salesDocument, sunatAnswer, sunatAttempt, UNRESOLVED_STATUSES } = schema;
+const { auditLog, salesDocument, salesVoid, sunatAnswer, sunatAttempt, UNRESOLVED_STATUSES } = schema;
+
+const DAY_MS = 24 * 60 * 60_000;
+/** One that failed is news for this long: its document is valid, and nobody may want to do anything about it. */
+const FAILED_VOID_DAYS = 7;
+const MAX_VOIDS = 50;
 
 /**
  * Sales documents that SUNAT has not accepted and somebody has to know about, most urgent first.
@@ -56,7 +64,7 @@ export async function listSunatAttention(
       ),
   );
   const urgency = sql`array_position(array[${sql.raw(ATTENTION_REASONS.map((name) => `'${name}'`).join(", "))}], ${watched.reason})`;
-  const [sending, counted, rows] = await Promise.all([
+  const [sending, counted, rows, voids] = await Promise.all([
     sendingState(db, env, tenantId),
     db
       .with(watched)
@@ -72,6 +80,7 @@ export async function listSunatAttention(
       .orderBy(urgency, asc(watched.lastDay), asc(watched.id))
       .limit(pageSize)
       .offset((page - 1) * pageSize),
+    listVoids(db, tenantId, branches, branchId, now),
   ]);
   const of = (name: AttentionReason) => counted.find((row) => row.reason === name)?.documents ?? 0;
   const counts = Object.fromEntries(ATTENTION_REASONS.map((name) => [name, of(name)])) as Record<
@@ -81,6 +90,7 @@ export async function listSunatAttention(
   const issues = await lastIssues(
     db,
     tenantId,
+    "documentId",
     rows.map(({ id }) => id),
   );
   return {
@@ -90,6 +100,104 @@ export async function listSunatAttention(
     sending,
     counts,
     documents: rows.map((row) => ({ ...row, issues: issues.get(row.id) ?? [] })) as AttentionDocument[],
+    ...voids,
+  };
+}
+
+/** The last void of each document, when SUNAT did not void it or has not answered for a day. */
+async function listVoids(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  branchId: string | undefined,
+  now: Date,
+): Promise<{ voidTotal: number; voids: AttentionVoid[] }> {
+  const newer = alias(salesVoid, "newer");
+  const note = alias(salesDocument, "note");
+  const failed = and(
+    inArray(salesVoid.status, [...schema.FAILED_VOID_STATUSES]),
+    gte(salesVoid.updatedAt, new Date(now.getTime() - FAILED_VOID_DAYS * DAY_MS)),
+    // Whoever closed it by hand already knows.
+    notExists(
+      db
+        .select({ id: auditLog.id })
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.tenantId, tenantId),
+            eq(auditLog.entity, "sales_void"),
+            eq(auditLog.entityId, sql`${salesVoid.id}::text`),
+            eq(auditLog.action, "sales_void.closed"),
+          ),
+        ),
+    ),
+    // It was solved with a credit note.
+    notExists(
+      db
+        .select({ id: note.id })
+        .from(note)
+        .where(
+          and(
+            eq(note.tenantId, tenantId),
+            eq(note.affectedId, salesDocument.id),
+            inArray(note.status, [...UNRESOLVED_STATUSES, "accepted"]),
+          ),
+        ),
+    ),
+  );
+  const silent = and(
+    inArray(salesVoid.status, ["pending", "sending", "processing", "unknown"]),
+    lt(salesVoid.createdAt, new Date(now.getTime() - DAY_MS)),
+  );
+  const rows = await db
+    .select({
+      id: salesVoid.id,
+      documentId: salesDocument.id,
+      branchId: salesDocument.branchId,
+      type: salesDocument.type,
+      series: salesDocument.series,
+      number: salesDocument.number,
+      customerName: salesDocument.customerName,
+      issueDate: salesDocument.issueDate,
+      lastDay: sql<string>`(${salesDocument.issueDate} + ${sql.raw(String(VOID_DAYS))})::text`,
+      status: salesVoid.status,
+      total: sql<number>`(count(*) over ())::int`,
+    })
+    .from(salesVoid)
+    .innerJoin(
+      salesDocument,
+      and(eq(salesDocument.tenantId, salesVoid.tenantId), eq(salesDocument.id, salesVoid.documentId)),
+    )
+    .where(
+      and(
+        eq(salesVoid.tenantId, tenantId),
+        branches.where(salesDocument.branchId, branchId),
+        or(eq(salesVoid.status, "needs_fix"), silent, failed),
+        notExists(
+          db
+            .select({ id: newer.id })
+            .from(newer)
+            .where(
+              and(
+                eq(newer.tenantId, tenantId),
+                eq(newer.documentId, salesVoid.documentId),
+                sql`${newer.id} > ${salesVoid.id}`,
+              ),
+            ),
+        ),
+      ),
+    )
+    .orderBy(asc(salesDocument.issueDate), asc(salesVoid.id))
+    .limit(MAX_VOIDS);
+  const issues = await lastIssues(
+    db,
+    tenantId,
+    "voidId",
+    rows.map(({ id }) => id),
+  );
+  return {
+    voidTotal: rows[0]?.total ?? 0,
+    voids: rows.map(({ id, total: _total, ...row }) => ({ ...row, issues: issues.get(id) ?? [] }) as AttentionVoid),
   };
 }
 
@@ -134,23 +242,23 @@ export async function listSunatDays(
 }
 
 /** Of the last answer that has any: a lookup that finds another document under the number says nothing. */
-async function lastIssues(db: Database, tenantId: string, ids: string[]): Promise<Map<string, Issue[]>> {
+async function lastIssues(
+  db: Database,
+  tenantId: string,
+  owner: "documentId" | "voidId",
+  ids: string[],
+): Promise<Map<string, Issue[]>> {
   if (ids.length === 0) return new Map();
+  const ownerId = sunatAttempt[owner];
   const issues = sql<Issue[]>`${sunatAnswer.detail}->'issues'`;
   const rows = await db
-    .selectDistinctOn([sunatAttempt.documentId], { documentId: sunatAttempt.documentId, issues })
+    .selectDistinctOn([ownerId], { id: ownerId, issues })
     .from(sunatAttempt)
     .innerJoin(
       sunatAnswer,
       and(eq(sunatAnswer.tenantId, sunatAttempt.tenantId), eq(sunatAnswer.attemptId, sunatAttempt.id)),
     )
-    .where(
-      and(
-        eq(sunatAttempt.tenantId, tenantId),
-        inArray(sunatAttempt.documentId, ids),
-        sql`jsonb_array_length(${issues}) > 0`,
-      ),
-    )
-    .orderBy(sunatAttempt.documentId, desc(sunatAttempt.id));
-  return new Map(rows.flatMap(({ documentId, issues }) => (documentId ? [[documentId, issues]] : [])));
+    .where(and(eq(sunatAttempt.tenantId, tenantId), inArray(ownerId, ids), sql`jsonb_array_length(${issues}) > 0`))
+    .orderBy(ownerId, desc(sunatAttempt.id));
+  return new Map(rows.flatMap(({ id, issues }) => (id ? [[id, issues]] : [])));
 }

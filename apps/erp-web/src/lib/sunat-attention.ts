@@ -1,12 +1,19 @@
 import type {
   AttentionDocument,
   AttentionReason,
+  AttentionVoid,
   SunatAttentionResponse,
 } from "@ticketya/erp-api/schemas/sunat-attention";
 import type { DocumentSending } from "@ticketya/erp-api/schemas/sunat-sending";
 import { toLimaDateString } from "@ticketya/shared";
 import { formatDate } from "./dates";
 
+export const TYPES = {
+  factura: "Factura",
+  boleta: "Boleta",
+  factura_credit_note: "Nota de crédito",
+  boleta_credit_note: "Nota de crédito",
+};
 const OTHER_DOCUMENT = "SUNAT tiene otro comprobante con este número";
 export type Sending = SunatAttentionResponse["sending"];
 
@@ -25,7 +32,7 @@ export function describeCounts(counts: Record<AttentionReason, number>): string 
   return new Intl.ListFormat("es", { type: "conjunction" }).format(parts);
 }
 
-type Deadline = Pick<AttentionDocument, "status" | "lastDay">;
+type Deadline = { status: AttentionDocument["status"] | AttentionVoid["status"]; lastDay: string };
 
 /** What is left to send it. Null when sending it is no longer possible. */
 export function describeDeadline({ status, lastDay }: Deadline, now = new Date()): string | null {
@@ -68,6 +75,35 @@ export function describeSituation(
   if (sending === "not_ready") return { title, help: "Se enviará cuando la conexión con SUNAT esté lista." };
   return { title, help: `Lo seguimos intentando.${mayRetry ? " También puedes enviarlo ahora." : ""}` };
 }
+
+/** What happened to a void, and what to do. Until SUNAT voids it, its document is valid. */
+export function describeVoid({ status }: Pick<AttentionVoid, "status">): { title: string; help: string } {
+  if (status === "refused") {
+    return {
+      title: "SUNAT no aceptó anularlo",
+      help: "Sigue siendo válido. Si no corresponde, emite una nota de crédito.",
+    };
+  }
+  if (status === "late") {
+    return {
+      title: "Pasó el plazo para anularlo",
+      help: "Sigue siendo válido. Si no corresponde, emite una nota de crédito.",
+    };
+  }
+  if (status === "needs_fix") {
+    return {
+      title: "SUNAT no recibió la anulación por un dato errado",
+      help: "Sigue siendo válido. Avísanos para corregirlo.",
+    };
+  }
+  return {
+    title: "SUNAT todavía no confirma la anulación",
+    help: "Lo seguimos intentando. Mientras tanto, el comprobante sigue siendo válido.",
+  };
+}
+
+/** "1 anulación" or "3 anulaciones". */
+export const countVoids = (total: number) => `${total} ${total === 1 ? "anulación" : "anulaciones"}`;
 
 /** Sending it again can help, and the API allows it. */
 export const canRetry = ({ status, reason }: Pick<AttentionDocument, "status" | "reason">, sending: Sending) =>

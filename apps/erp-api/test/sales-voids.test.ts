@@ -14,6 +14,7 @@ import { createProduct } from "../src/services/products";
 import { defaultWarehouse, getSalesDocument, issueSalesDocument } from "../src/services/sales-documents";
 import { requestVoid } from "../src/services/sales-voids";
 import { applyCount, saveCountLines, startCount } from "../src/services/stock-counts";
+import { listSunatAttention } from "../src/services/sunat-attention";
 import {
   dispatchJob,
   findOverdue,
@@ -472,5 +473,72 @@ describe("closed by hand", () => {
     });
     await dispatchJob(db, env, { tenantId, voidId }, options);
     expect(refused).toMatchObject({ status: 409, message: expect.stringContaining("se está enviando") });
+  });
+});
+
+describe("what its owner must look at", () => {
+  async function watch() {
+    const all = await setUp();
+    const { tenantId, accepted, request, sunat, options, as, follow } = all;
+    const id = await accepted();
+    const voidWith = async (...scenarios: FakeScenario[]) => {
+      const { id: voidId } = await request(id);
+      sunat.next(...scenarios);
+      await follow(id, voidId);
+      return voidId;
+    };
+    const list = () =>
+      listSunatAttention(db, env, tenantId, systemBranches(), { page: 1, pageSize: 50 }, options.now());
+    const seen = async () => (await list()).voids.map(({ documentId, status }) => [documentId, status]);
+    const close = (as_: "done" | "late") =>
+      as((w) => closeVoid(w, id, { as: as_, reason: "Lo vi en el portal", checkedInSunat: true }, options.now()));
+    return { ...all, id, voidWith, list, seen, close };
+  }
+
+  it("one that SUNAT refused, for a week or until it is credited", async () => {
+    const { as, id, voidWith, list, seen, pass } = await watch();
+    await voidWith("refused");
+    const { total, voidTotal, voids } = await list();
+    expect([total, voidTotal]).toEqual([0, 1]);
+    expect(voids[0]).toMatchObject({
+      documentId: id,
+      status: "refused",
+      type: "factura",
+      customerName: "Cliente S.A.",
+    });
+    expect(voids[0]?.issues).toHaveLength(1);
+    expect(Date.parse(voids[0]?.lastDay ?? "") - Date.parse(voids[0]?.issueDate ?? "")).toBe(7 * 24 * 60 * MINUTE);
+    pass(8);
+    expect(await seen()).toEqual([]);
+    pass(-8);
+    await as((w) => issueCreditNote(w, id, NOTE));
+    expect(await seen()).toEqual([]);
+  });
+
+  it("one with wrong data, until its owner closes it", async () => {
+    const { id, voidWith, seen, close, pass } = await watch();
+    await voidWith("invalid");
+    expect(await seen()).toEqual([[id, "needs_fix"]]);
+    pass(30);
+    expect(await seen()).toEqual([[id, "needs_fix"]]);
+    await close("late");
+    expect(await seen()).toEqual([]);
+  });
+
+  it("one without an answer for a day, and only the last of each document", async () => {
+    const { id, voidWith, request, seen, pass } = await watch();
+    await voidWith("refused");
+    await request(id);
+    expect(await seen()).toEqual([]);
+    pass(1);
+    expect(await seen()).toEqual([[id, "pending"]]);
+  });
+
+  it("nothing of one that SUNAT voided", async () => {
+    const { voidWith, seen, documentOf, id, pass } = await watch();
+    await voidWith("accepted");
+    pass(2);
+    expect((await documentOf(id)).status).toBe("voided");
+    expect(await seen()).toEqual([]);
   });
 });

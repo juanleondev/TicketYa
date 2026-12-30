@@ -123,6 +123,43 @@ test("one that SUNAT refuses leaves the document valid, and it can be credited",
   ]);
 });
 
+test("one that SUNAT refuses is in what has to be looked at, in the branches of each user", async ({
+  newClient,
+  newBranchClient,
+}) => {
+  const { tenantId, main, north, owner, accepted } = await setUp(newClient);
+  const id = await accepted();
+  await created(ask(owner, id, { ...VOID, reason: "Error [sunat:refused]" }));
+  await untilVoid(owner, id, "refused");
+  const look = async (client: APIRequestContext, query = "") => {
+    const { total, voidTotal, voids } = await (await client.get(`/api/v1/sunat-attention${query}`)).json();
+    expect([total, voidTotal]).toEqual([0, voids.length]);
+    return voids;
+  };
+  const mine = [
+    {
+      documentId: id,
+      branchId: main.id,
+      type: "factura",
+      series: "F001",
+      number: 1,
+      customerName: "Cliente S.A.",
+      issueDate: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
+      lastDay: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
+      status: "refused",
+      issues: [{ code: expect.any(String), message: expect.any(String) }],
+    },
+  ];
+  expect(await look(owner)).toEqual(mine);
+  expect(await look(await newBranchClient(tenantId, [main.id], "sales"))).toEqual(mine);
+  expect(await look(await newBranchClient(tenantId, [north.id], "sales"))).toEqual([]);
+  expect(await look(owner, `?branchId=${north.id}`)).toEqual([]);
+  expect(await look(await newClient(newTenantId(), "owner"))).toEqual([]);
+  // Credited: there is nothing more to do.
+  await created(send(owner, `sales-documents/${id}/credit-notes`, NOTE));
+  expect(await look(owner)).toEqual([]);
+});
+
 test("one with wrong data waits for the owner, who tries again", async ({ newClient }) => {
   const { owner, accepted } = await setUp(newClient);
   const id = await accepted();
