@@ -129,7 +129,10 @@ Rules:
   `docs/erp/einvoicing.md`.
 - **Each effect of a sale is recorded once.** Goods move with the first of the sale, the guide
   or the document. Debt and payments come from the sale note or, for a document that has none,
-  from the document; never from a guide. A document that names a sale note waits for it.
+  from the document; never from a guide. A document that names a sale note
+  never records them itself, not even while that sale has not arrived. If the sale was left
+  out for being from before the ERP, the document is issued all the same and moves no stock
+  unless the goods left after the opening count.
 - A void or a link that arrives before its sale is kept and applied when the sale arrives.
 - **Older news never replaces newer.** Two different messages about the same thing can
   arrive in the wrong order: a document accepted, then pending; a free-text item linked to
