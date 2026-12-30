@@ -43,7 +43,8 @@ export default defineConfig({
       name: "ticketya",
       cwd: TICKETYA_DIR,
       command: [
-        `rm -rf ${TICKETYA_STATE}`,
+        // The first server to start also clears the registry: a dead one of the last run would answer.
+        `rm -rf ${TICKETYA_STATE} ${API_DIR}/${REGISTRY_DIR}`,
         `pnpm exec wrangler d1 migrations apply DB --local --persist-to ${TICKETYA_STATE}`,
         `pnpm exec wrangler dev --port ${TICKETYA_PORT} --inspector-port ${TICKETYA_PORT + 1000} --persist-to ${TICKETYA_STATE} --var ERP_SERVICE_SECRET:${SERVICE_SECRET} --var BETTER_AUTH_SECRET:e2e-secret-at-least-32-characters-long`,
       ].join(" && "),
