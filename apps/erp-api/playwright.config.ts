@@ -6,6 +6,8 @@ if (!databaseUrl) throw new Error("Run the e2e tests with `pnpm test:e2e`, which
 const PORT = 8788;
 /** The same Worker with the production configuration, to check what it must refuse. */
 const PRODUCTION_PORT = 8798;
+/** A Worker made for the tests, with what no endpoint uses yet. See e2e/sunat. */
+const SUNAT_PORT = 8799;
 
 const server = (name: string, port: number, flags: string) => ({
   name,
@@ -25,6 +27,13 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   reporter: [["list"], ["html", { open: "never" }]],
   use: { baseURL: `http://127.0.0.1:${PORT}` },
-  metadata: { productionUrl: `http://127.0.0.1:${PRODUCTION_PORT}` },
-  webServer: [server("api", PORT, ""), server("production", PRODUCTION_PORT, "--env production")],
+  metadata: {
+    productionUrl: `http://127.0.0.1:${PRODUCTION_PORT}`,
+    sunatUrl: `http://127.0.0.1:${SUNAT_PORT}`,
+  },
+  webServer: [
+    server("api", PORT, ""),
+    server("production", PRODUCTION_PORT, "--env production"),
+    server("sunat", SUNAT_PORT, "--config e2e/sunat/wrangler.jsonc"),
+  ],
 });
