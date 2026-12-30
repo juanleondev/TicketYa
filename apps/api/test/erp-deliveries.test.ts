@@ -21,14 +21,12 @@ async function setup(enabledAgo: number | null = HOUR) {
     .first<{ id: string }>();
   let number = 0;
   const event = (saleNoteId: string, type = "sale_note.issued") =>
-    env.DB.prepare("SELECT * FROM domain_event WHERE aggregate_id = ? AND type = ?")
-      .bind(saleNoteId, type)
-      .first<{
-        id: string;
-        delivery_hold: string | null;
-        published_at: number | null;
-        next_delivery_at: number | null;
-      }>();
+    env.DB.prepare("SELECT * FROM domain_event WHERE aggregate_id = ? AND type = ?").bind(saleNoteId, type).first<{
+      id: string;
+      delivery_hold: string | null;
+      published_at: number | null;
+      next_delivery_at: number | null;
+    }>();
   /** Sold `ago` ms ago and received now. Waits until the delivery that follows the sync has run. */
   const sell = async (ago = 0) => {
     const id = newId();

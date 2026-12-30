@@ -52,6 +52,8 @@ test("an owner sees the sales the ERP does not have, resends one and decides abo
 
   await page.goto("/admin");
   await expect(nav.getByRole("link", { name: "Envíos al ERP 2 por revisar" })).toBeVisible();
+  // On a tablet the menu scrolls sideways; the badge at its end must not widen the page.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.screen.width)).toBeLessThanOrEqual(0);
   await nav.getByRole("link", { name: /Envíos al ERP/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Envíos al ERP" })).toBeVisible();
   const row = (number: number) => page.getByRole("row", { name: new RegExp(`NV01-0000000${number}`) });
@@ -66,10 +68,7 @@ test("an owner sees the sales the ERP does not have, resends one and decides abo
   await expect(row(3)).toContainText("El ERP no pudo procesarla.");
   await row(3).getByRole("button", { name: "Reenviar" }).click();
   await expect(page.getByText("Se está enviando de nuevo.")).toBeVisible();
-  await expect(async () => {
-    await page.reload();
-    await expect(row(3)).toContainText("Enviada. Falta que el ERP confirme.", { timeout: 3_000 });
-  }).toPass();
+  await expect(row(3)).toContainText("Enviada. Falta que el ERP confirme.");
 
   await page.getByRole("tab", { name: "Por decidir (2)" }).click();
   await row(1).getByRole("button", { name: "No enviar" }).click();

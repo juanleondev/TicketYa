@@ -158,7 +158,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         </div>
         <nav
           aria-label="Administración"
-          className="flex gap-1 overflow-x-auto px-3 pb-2 md:grid md:gap-0.5 md:overflow-visible md:pb-0"
+          className="relative flex gap-1 overflow-x-auto px-3 pb-2 md:grid md:gap-0.5 md:overflow-visible md:pb-0"
         >
           {nav.map((item) => {
             const active = item.href === "/admin" ? pathname === "/admin" : pathname.startsWith(item.href);

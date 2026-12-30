@@ -157,7 +157,7 @@ export function ErpDeliveriesSection() {
         <p className="max-w-2xl text-muted-foreground text-sm">{VIEWS[view].help}</p>
         {view === "review" && rows.length > 1 ? (
           <div className="flex gap-2">
-            <Button size="sm" disabled={busy} onClick={() => confirmSend(rows)}>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => confirmSend(rows)}>
               Enviar las {rows.length}
             </Button>
             <Button
