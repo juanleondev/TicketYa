@@ -90,7 +90,7 @@ export function LookupNotice({
       {!differs
         ? `Datos de ${source}. Revísalos antes de guardar.`
         : name !== data.name
-          ? `${source} lo tiene como ${data.name}.`
+          ? `${source} lo tiene como «${data.name}».`
           : `En ${source} su dirección es ${formatAddress(data)}.`}
       {differs ? (
         <Button type="button" variant="outline" size="sm" className="mt-2 flex h-9" onClick={() => onTake(data)}>
