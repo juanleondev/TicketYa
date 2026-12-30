@@ -91,6 +91,86 @@ test("a document with its lines, payment and stock, as SUNAT accepts it", async 
   await expect(page.getByRole("list", { name: "Pagos" })).toContainText("Billetera digital · N.º 0099");
 });
 
+/** A boleta in the first branch. The fake SUNAT answers what the line asks for. */
+async function issueFor(tenant: Tenant, scenario: string) {
+  const { branches } = await tenant.read<{ branches: { id: string }[] }>("/api/v1/branches");
+  const lines = [{ description: `Taladro [sunat:${scenario}]`, quantity: "1", unitPrice: "118" }];
+  const payment = { condition: "cash", payments: [{ method: "cash" }] };
+  const body = { branchId: branches[0]?.id, type: "boleta", customerId: null, lines, payment };
+  return (await tenant.write<{ document: { id: string } }>("POST", "/api/v1/sales-documents", body)).document.id;
+}
+
+test("what happened with SUNAT, its files, and sending it again", async ({ page, tenant }) => {
+  await setUp(tenant);
+  const history = page.getByRole("list", { name: "Historial de envíos" });
+  const again = page.getByRole("button", { name: /otra vez/ });
+
+  const rejected = await issueFor(tenant, "rejected");
+  await page.goto(`/sales/${rejected}`);
+  await expect(history).toContainText("SUNAT lo rechazó");
+  await expect(history).toContainText("Respuesta de SUNAT");
+  await expect(page.getByText("Emite otro comprobante")).toBeVisible();
+  await expect(again).toHaveCount(0);
+  for (const [button, file] of [
+    ["Descargar XML", /^\d{11}-03-B001-1\.xml$/],
+    ["Descargar CDR", /^R-\d{11}-03-B001-1\.zip$/],
+  ] as const) {
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: button }).click();
+    expect((await download).suggestedFilename()).toMatch(file);
+  }
+  await page.route("**/sending/xml", (route) => route.abort());
+  await page.getByRole("button", { name: "Descargar XML" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "No hay conexión" })).toBeVisible();
+
+  const waiting = await issueFor(tenant, "unavailable");
+  await page.goto(`/sales/${waiting}`);
+  await expect(history.getByRole("listitem")).toHaveCount(1, { timeout: 20_000 });
+  await expect(history).toContainText("SUNAT no lo recibió");
+  await expect(page.getByText("Próximo intento")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Descargar CDR" })).toHaveCount(0);
+  await again.click();
+  await expect(history.getByRole("listitem")).toHaveCount(2, { timeout: 20_000 });
+
+  await tenant.signIn("accountant");
+  await page.reload();
+  await expect(history.getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Descargar XML" })).toBeVisible();
+  await expect(again).toHaveCount(0);
+  await tenant.signIn("warehouse");
+  await page.reload();
+  await expect(page.getByText("Movimientos de stock")).toBeVisible();
+  await expect(page.getByText("Envío a SUNAT")).toHaveCount(0);
+});
+
+test("does not offer what cannot be done: paused, of another document, or of a branch only to read", async ({
+  page,
+  tenant,
+}) => {
+  await setUp(tenant);
+  const { branches } = await tenant.read<{ branches: { id: string }[] }>("/api/v1/branches");
+  const again = page.getByRole("button", { name: /otra vez/ });
+
+  const waiting = await issueFor(tenant, "unavailable");
+  await tenant.signInAt([branches[1]?.id as string], "sales", "accountant");
+  await page.goto(`/sales/${waiting}`);
+  await expect(page.getByText("SUNAT todavía no lo acepta")).toBeVisible({ timeout: 20_000 });
+  await expect(again).toHaveCount(0);
+
+  await tenant.signIn("owner");
+  const conflict = await issueFor(tenant, "conflict");
+  await page.goto(`/sales/${conflict}`);
+  await expect(page.getByText("SUNAT tiene otro comprobante con este número")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Descargar XML" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Descargar CDR" })).toHaveCount(0);
+
+  // The screen is open when the sending is paused.
+  const blocked = await issueFor(tenant, "account_blocked");
+  await page.goto(`/sales/${blocked}`);
+  await expect(page.getByText("Se enviará cuando se reanude el envío.")).toBeVisible({ timeout: 20_000 });
+  await expect(again).toHaveCount(0);
+});
+
 test("a credit note is taken off what was sold, and leads to what it credits", async ({ page, tenant }) => {
   const { inDollars } = await setUp(tenant);
   type Status = { document: { status: string } };
@@ -112,6 +192,10 @@ test("a credit note is taken off what was sold, and leads to what it credits", a
   await page.getByRole("link", { name: "FC01-1" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Nota de crédito de factura FC01-1" })).toBeVisible();
   await expect(page.getByText("Devolvió uno")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Historial de envíos" })).toContainText("SUNAT lo aceptó", {
+    timeout: 20_000,
+  });
+  await expect(page.getByRole("button", { name: "Descargar CDR" })).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "F001-2" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Factura F001-2" })).toBeVisible();
 });
