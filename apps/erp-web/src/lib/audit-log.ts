@@ -15,6 +15,7 @@ export const ENTITIES: Record<string, string> = {
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
+  sales_document: "Comprobante de venta",
   unit: "Unidad",
 };
 
@@ -80,6 +81,28 @@ const FIELDS: Record<string, string> = {
   minPrice: "Precio mínimo",
   lastCostPen: "Último costo en soles",
   lastCostUsd: "Último costo en dólares",
+  number: "Número",
+  issuedAt: "Emitido",
+  issueDate: "Fecha de emisión",
+  soldAt: "Fecha de la venta",
+  issuerRuc: "RUC de la empresa",
+  issuerName: "Razón social",
+  issuerAddress: "Dirección de la sucursal",
+  issuerUbigeo: "Ubigeo de la sucursal",
+  customerDocType: "Tipo de documento del cliente",
+  customerDocNumber: "Documento del cliente",
+  customerName: "Nombre del cliente",
+  customerAddress: "Dirección del cliente",
+  currency: "Moneda",
+  exchangeRate: "Tipo de cambio",
+  igvPercentage: "Tasa de IGV",
+  taxed: "Gravado",
+  exempt: "Exonerado",
+  unaffected: "Inafecto",
+  igv: "IGV",
+  total: "Total",
+  movesStock: "Mueve stock",
+  status: "Estado",
 };
 
 const HIDDEN = new Set(AUDIT_HIDDEN_FIELDS);

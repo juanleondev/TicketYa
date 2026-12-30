@@ -15,6 +15,9 @@ export const AUDIT_HIDDEN_FIELDS = [
   "searchText",
   "partyId",
   "taxCheckedAt",
+  "seriesId",
+  "customerId",
+  "userId",
 ];
 
 const filtersSchema = pageQuerySchema.extend({

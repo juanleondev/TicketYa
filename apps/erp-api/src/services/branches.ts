@@ -1,5 +1,5 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
@@ -7,7 +7,7 @@ import type { BranchResponse, CreateBranchRequest, UpdateBranchRequest } from ".
 import { addDefaultSeries } from "./document-series";
 import { addWarehouse, assertWarehouseCanClose, WAREHOUSE_NOT_FOUND } from "./warehouses";
 
-const { branch, company, warehouse } = schema;
+const { branch, company, salesDocument, warehouse } = schema;
 type Branch = typeof branch.$inferSelect;
 
 export const BRANCH_NOT_FOUND = "Sucursal no encontrada.";
@@ -26,7 +26,21 @@ export type BranchBlocker = (tx: Transaction, tenantId: string, branchId: string
  * here, or to `warehouseBlockers` for what is kept per warehouse. They run with the branch locked, so whatever creates such data must call
  * `holdActiveBranch` first; otherwise it could slip in between the check and the change.
  */
-export const branchBlockers: BranchBlocker[] = [];
+export const branchBlockers: BranchBlocker[] = [
+  async (tx, tenantId, id) => {
+    const unresolved = await tx.$count(
+      salesDocument,
+      and(
+        eq(salesDocument.tenantId, tenantId),
+        eq(salesDocument.branchId, id),
+        inArray(salesDocument.status, schema.UNRESOLVED_STATUSES),
+      ),
+    );
+    return unresolved > 0
+      ? "Esta sucursal tiene comprobantes que SUNAT todavía no aceptó. Resuélvelos antes de desactivarla."
+      : null;
+  },
+];
 
 function toResponse(row: Branch): BranchResponse["branch"] {
   const { id, name, establishmentCode, address, ubigeo, phone, storeId, active } = row;

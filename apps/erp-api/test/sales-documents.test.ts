@@ -1,0 +1,222 @@
+import { schema } from "@ticketya/erp-db";
+import { and, asc, eq, getTableColumns, sql } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import { FakeProvider } from "../src/einvoicing/fake";
+import type { Write } from "../src/lib/write";
+import type { IssueSalesDocumentRequest } from "../src/schemas/sales-documents";
+import { createBranch, updateBranch } from "../src/services/branches";
+import { addInitialIgvRate } from "../src/services/igv-rates";
+import { createParty } from "../src/services/parties";
+import { units } from "../src/services/product-catalogs";
+import { createProduct, deleteProduct, updateProduct } from "../src/services/products";
+import { type IssueOptions, issueSalesDocument, toIssueRequest } from "../src/services/sales-documents";
+import { createTenant, useDb, writeAs } from "./helpers";
+
+const { auditLog, documentSeries, salesDocument, salesDocumentLine, stockBalance, stockMovement } = schema;
+const db = useDb();
+
+async function setUp() {
+  const { tenantId } = await createTenant(db);
+  const as = <T>(run: (w: Write) => Promise<T>) => writeAs(db, tenantId, run);
+  await as(addInitialIgvRate);
+  const main = (await as((w) => createBranch(w, { name: "Centro", establishmentCode: "0000" }))).id;
+  const north = (await as((w) => createBranch(w, { name: "Norte", establishmentCode: "0001" }))).id;
+  const unit = await as((w) => units.create(w, { name: "Unidad", sunatCode: "NIU" }));
+  const add = async (name: string, more = {}) =>
+    (await as((w) => createProduct(w, ["owner"], { name, unitId: unit.id, ...more }))).id;
+  const [nail, seed] = [await add("Clavo"), await add("Semilla", { igvType: "exempt" })];
+  const customer = await as((w) =>
+    createParty(w, ["owner"], { docType: "ruc", docNumber: "20999999027", name: "Cliente S.A.", isCustomer: true }),
+  );
+  const input = (more: Partial<IssueSalesDocumentRequest> = {}): IssueSalesDocumentRequest => ({
+    branchId: main,
+    type: "boleta",
+    customerId: null,
+    currency: "PEN",
+    lines: [{ productId: nail, quantity: "2", unitPrice: "1.5" }],
+    ...more,
+  });
+  const issue = (more: Partial<IssueSalesDocumentRequest> = {}, options?: IssueOptions) =>
+    as((w) => issueSalesDocument(w, input(more), options));
+  const saved = async (id: string) => {
+    const [document] = await db.select().from(salesDocument).where(eq(salesDocument.id, id));
+    const lines = await db
+      .select()
+      .from(salesDocumentLine)
+      .where(eq(salesDocumentLine.documentId, id))
+      .orderBy(asc(salesDocumentLine.position));
+    if (!document) throw new Error("no document");
+    return { document, lines };
+  };
+  const numbers = async (branchId: string) =>
+    (
+      await db
+        .select({ number: salesDocument.number })
+        .from(salesDocument)
+        .where(and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.branchId, branchId)))
+        .orderBy(asc(salesDocument.number))
+    ).map((row) => row.number);
+  return { tenantId, as, main, north, nail, seed, customer, issue, saved, numbers };
+}
+const upTo = (n: number) => Array.from({ length: n }, (_, index) => index + 1);
+
+describe("numbering", () => {
+  it("50 documents at once get 50 consecutive numbers, and the stock of all of them", async () => {
+    const { main, nail, issue, numbers } = await setUp();
+    await Promise.all(upTo(50).map(() => issue()));
+    expect(await numbers(main)).toEqual(upTo(50));
+    const [balance] = await db.select().from(stockBalance).where(eq(stockBalance.productId, nail));
+    expect(balance?.quantity).toBe("-100.0000");
+  });
+
+  it("two branches at once keep their own numbers", async () => {
+    const { main, north, issue, numbers } = await setUp();
+    await Promise.all(upTo(24).map((n) => issue({ branchId: n % 2 ? main : north })));
+    expect([await numbers(main), await numbers(north)]).toEqual([upTo(12), upTo(12)]);
+  });
+
+  it("one that fails uses no number and leaves nothing", async () => {
+    const { tenantId, main, as, issue, numbers } = await setUp();
+    const failing = as(async (w) => {
+      await issueSalesDocument(w, {
+        branchId: main,
+        type: "boleta",
+        customerId: null,
+        currency: "PEN",
+        lines: [{ description: "Algo", quantity: "1", unitPrice: "1" }],
+      });
+      throw new Error("late failure");
+    });
+    await expect(failing).rejects.toThrow("late failure");
+    expect((await issue()).document.number).toBe(1);
+    expect(await numbers(main)).toEqual([1]);
+    expect(await db.$count(salesDocumentLine, eq(salesDocumentLine.tenantId, tenantId))).toBe(1);
+  });
+
+  it("without an active series it moves no stock", async () => {
+    const { tenantId, main, issue } = await setUp();
+    await db
+      .update(documentSeries)
+      .set({ active: false })
+      .where(and(eq(documentSeries.branchId, main), eq(documentSeries.type, "boleta")));
+    await expect(issue()).rejects.toMatchObject({
+      status: 409,
+      message: 'La sucursal "Centro" no tiene una serie activa de boletas.',
+    });
+    expect(await db.$count(stockMovement, eq(stockMovement.tenantId, tenantId))).toBe(0);
+  });
+});
+
+describe("what is saved", () => {
+  it("can always be sent to SUNAT, with the amounts of the document", async () => {
+    const { customer, nail, seed, issue, saved } = await setUp();
+    const sunat = new FakeProvider();
+    const free = (description: string, quantity: string, unitPrice: string) => ({ description, quantity, unitPrice });
+    const cases: Partial<IssueSalesDocumentRequest>[] = [
+      {},
+      { type: "factura", customerId: customer.id },
+      { customerId: customer.id, lines: [free("Servicio de corte", "1", "900")] },
+      { lines: [{ productId: seed, quantity: "3.5", unitPrice: "2.3333333" }] },
+      {
+        lines: [
+          { productId: nail, quantity: "1", unitPrice: "0.03" },
+          { productId: seed, quantity: "1", unitPrice: "0.01" },
+        ],
+      },
+      { lines: Array(500).fill(free("Perno", "1", "1")) },
+      { lines: Array(300).fill(free("Tuerca", "3", "0.33")) },
+      { customerId: customer.id, lines: [free("Arena", "9999999.9999", "0.0333333"), free("Cal", "0.0001", "999999")] },
+      { lines: [{ ...free("Alambre\u0001 <n.° 8> & más", "2.25", "4.1234567"), unit: "KGM" }] },
+    ];
+    for (const more of cases) {
+      const { document } = await issue(more);
+      const rows = await saved(document.id);
+      const request = toIssueRequest(rows.document, rows.lines);
+      expect((await sunat.prepare(request)).fileName).toContain(`${document.series}-${document.number}`);
+      expect(request.totals.total).toBe(document.total);
+      expect((await sunat.issue(await sunat.prepare(request))).kind).toBe("accepted");
+    }
+  });
+
+  it("says the day and the hour of Lima", async () => {
+    const { issue, saved } = await setUp();
+    const rows = await saved((await issue()).document.id);
+    const issuedAt = new Date("2027-01-01T04:59:58.000Z");
+    const request = toIssueRequest({ ...rows.document, issuedAt, issueDate: "2026-12-31" }, rows.lines);
+    expect(request).toMatchObject({ issueDate: "2026-12-31", issueTime: "23:59:58" });
+  });
+
+  it("does not follow later changes of the product", async () => {
+    const { as, nail, issue, saved } = await setUp();
+    const { document } = await issue();
+    await as((w) => updateProduct(w, ["owner"], nail, { name: "Otro", igvType: "exempt" }));
+    expect((await saved(document.id)).lines[0]).toMatchObject({ description: "Clavo", igvType: "taxed" });
+    await expect(as((w) => deleteProduct(w, nail))).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("no column can be edited, only its state; and nothing can be deleted", async () => {
+    const { tenantId, issue, saved } = await setUp();
+    const { id } = (await issue()).document;
+    const before = await saved(id);
+    const where = sql`where id = ${id}`;
+    const values: Record<string, string> = { uuid: "gen_random_uuid()", boolean: "false", date: "'2020-01-01'" };
+    const columns = Object.values(getTableColumns(salesDocument)).filter(
+      ({ name }) => name !== "status" && name !== "updated_at",
+    );
+    for (const { name } of columns) {
+      const { rows } = await db.execute<{ type: string }>(
+        sql`select data_type as type from information_schema.columns where table_name = 'sales_document' and column_name = ${name}`,
+      );
+      const type = rows[0]?.type ?? "";
+      const value = values[type] ?? (type === "text" ? "'x'" : type.startsWith("timestamp") ? "'2020-01-01'" : "77");
+      const edit = db.execute(sql`update sales_document set ${sql.raw(`"${name}" = ${value}`)} ${where}`);
+      await expect(edit, name).rejects.toMatchObject({
+        cause: { message: expect.stringContaining("cannot be edited") },
+      });
+    }
+    await expect(db.execute(sql`delete from sales_document ${where}`)).rejects.toThrow();
+    const mine = eq(salesDocumentLine.tenantId, tenantId);
+    await expect(db.update(salesDocumentLine).set({ description: "x" }).where(mine)).rejects.toThrow();
+    await expect(db.delete(salesDocumentLine).where(mine)).rejects.toThrow();
+    expect(await saved(id)).toEqual(before);
+    await db.update(salesDocument).set({ status: "accepted" }).where(eq(salesDocument.id, id));
+    expect((await saved(id)).document.status).toBe("accepted");
+  });
+});
+
+describe("where the sale came from", () => {
+  it("goods that already left do not move stock again, even if the product was deactivated since", async () => {
+    const { tenantId, as, nail, issue, saved } = await setUp();
+    await as((w) => updateProduct(w, ["owner"], nail, { active: false }));
+    await expect(issue()).rejects.toMatchObject({ status: 409 });
+    const { document, shortages } = await issue({}, { movesStock: false });
+    expect(shortages).toEqual([]);
+    expect((await saved(document.id)).document.movesStock).toBe(false);
+    expect(await db.$count(stockMovement, eq(stockMovement.tenantId, tenantId))).toBe(0);
+  });
+
+  it("an earlier sale keeps its date, and the document has the one of today", async () => {
+    const { tenantId, issue } = await setUp();
+    const soldAt = new Date("2026-01-02T15:00:00.000Z");
+    const { document } = await issue({}, { soldAt });
+    expect(document.soldAt).toBe(soldAt.toISOString());
+    expect(Math.abs(Date.parse(document.issuedAt) - Date.now())).toBeLessThan(60_000);
+    const [movement] = await db.select().from(stockMovement).where(eq(stockMovement.tenantId, tenantId));
+    expect(movement).toMatchObject({ occurredAt: soldAt, sourceType: "sales_document", sourceId: document.id });
+  });
+});
+
+it("a branch with documents that SUNAT did not accept stays open", async () => {
+  const { tenantId, as, north, issue } = await setUp();
+  const line = { description: "Servicio", quantity: "1", unitPrice: "5" };
+  const { document } = await issue({ branchId: north, lines: [line] });
+  const close = () => as((w) => updateBranch(w, north, { active: false }));
+  await expect(close()).rejects.toMatchObject({
+    status: 409,
+    message: "Esta sucursal tiene comprobantes que SUNAT todavía no aceptó. Resuélvelos antes de desactivarla.",
+  });
+  await db.update(salesDocument).set({ status: "accepted" }).where(eq(salesDocument.id, document.id));
+  await close();
+  const audits = and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_document.created"));
+  expect(await db.$count(auditLog, audits)).toBe(1);
+});
