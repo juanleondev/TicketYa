@@ -1,8 +1,6 @@
 import { type Database, schema } from "@ticketya/erp-db";
-import { toLimaDateString } from "@ticketya/shared";
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Issue } from "../einvoicing/provider";
-import { DAYS_TO_SEND } from "../einvoicing/sending";
 import type { BranchAccess } from "../lib/branch-access";
 import {
   ATTENTION_REASONS,
@@ -12,19 +10,10 @@ import {
   type SunatAttentionResponse,
 } from "../schemas/sunat-attention";
 import type { Bindings } from "../types";
+import { attentionReason, lastDay, WATCHED_STATUSES } from "./sunat-deadlines";
 import { sendingState } from "./sunat-sending";
 
-const { salesDocument, sunatAnswer, sunatAttempt, UNRESOLVED_STATUSES } = schema;
-
-/** The retries of the first hour are normal. */
-const NORMAL_WAIT_MS = 60 * 60_000;
-
-const STOPPED = ["rejected", "needs_fix", "conflict"] as const;
-const WATCHED = [...UNRESOLVED_STATUSES, "rejected"] as const satisfies readonly AttentionDocument["status"][];
-
-const lastDay = sql<string>`(${salesDocument.issueDate} + case ${salesDocument.type}
-  when 'factura' then ${sql.raw(String(DAYS_TO_SEND.factura))}
-  when 'factura_credit_note' then ${sql.raw(String(DAYS_TO_SEND.factura))} else ${sql.raw(String(DAYS_TO_SEND.boleta))} end)`;
+const { salesDocument, sunatAnswer, sunatAttempt } = schema;
 
 /**
  * Sales documents that SUNAT has not accepted and somebody has to know about, most urgent first.
@@ -38,16 +27,6 @@ export async function listSunatAttention(
   { page, pageSize, branchId }: SunatAttentionQuery,
   now = new Date(),
 ): Promise<SunatAttentionResponse> {
-  const today = sql`${toLimaDateString(now)}::date`;
-  const issuedBefore = new Date(now.getTime() - NORMAL_WAIT_MS);
-  // The first that matches. A rejected one is no longer waiting for its deadline.
-  const reason = sql<AttentionReason | null>`case
-    when ${eq(salesDocument.status, "rejected")} then 'stopped'
-    when ${lastDay} < ${today} then 'late'
-    when ${lastDay} <= ${today} + 1 then 'due_soon'
-    when ${inArray(salesDocument.status, [...STOPPED])} then 'stopped'
-    when ${salesDocument.issuedAt} < ${issuedBefore.toISOString()}::timestamptz then 'delayed'
-  end`;
   const watched = db.$with("watched").as(
     db
       .select({
@@ -62,14 +41,14 @@ export async function listSunatAttention(
         issueDate: salesDocument.issueDate,
         lastDay: sql<string>`${lastDay}::text`.as("last_day"),
         status: salesDocument.status,
-        reason: reason.as("reason"),
+        reason: attentionReason(now).as("reason"),
       })
       .from(salesDocument)
       .where(
         and(
           eq(salesDocument.tenantId, tenantId),
           branches.where(salesDocument.branchId, branchId),
-          inArray(salesDocument.status, [...WATCHED]),
+          inArray(salesDocument.status, [...WATCHED_STATUSES]),
         ),
       ),
   );
