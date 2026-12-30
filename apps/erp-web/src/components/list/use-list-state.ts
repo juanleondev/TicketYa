@@ -88,7 +88,8 @@ export function useListState(names: readonly string[], source: string) {
       startTransition(() => setQ(value));
     },
     clearFilters: () => {
-      write(Object.fromEntries([...names, "page"].map((name) => [name, undefined])));
+      // Also those not on offer now, such as one that only makes sense in a branch: they would come back later.
+      write(Object.fromEntries([...address().keys()].map((name) => [name, undefined])));
       restart();
     },
   };

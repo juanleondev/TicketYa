@@ -1,6 +1,6 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
-import { toLimaDateString } from "@ticketya/shared";
+import { limaDayRange, toLimaDateString } from "@ticketya/shared";
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
@@ -23,7 +23,7 @@ import { rateForOperation } from "./exchange-rates";
 import { findIgvRate } from "./igv-rates";
 import { closePayable, openPayable } from "./payables";
 import { holdProducts, holdSupplier, paddedCode, recordLastCosts } from "./products";
-import { goodsMovedOn, moveStock, reverseStock } from "./stock";
+import { goodsMovedOn, movedBetween, moveStock, reverseStock } from "./stock";
 import { activeNotes, creditNotesOf, returnedByLine } from "./supplier-credit-notes";
 
 const { party, payable, product, purchase, purchaseLine } = schema;
@@ -285,7 +285,7 @@ export async function savePurchase(
   const { branchId } = await holdActiveWarehouse(w, input.warehouseId);
   const completed = input.draft ? undefined : await complete(w, input, products);
 
-  const { draft: _draft, lines: _lines, ...fields } = input;
+  const { draft: _draft, lines: _lines, countedProductIds, ...fields } = input;
   const values = {
     ...fields,
     branchId,
@@ -339,13 +339,17 @@ export async function savePurchase(
       dueDate: addDays(issueDate, row.paymentTermDays),
       amount: total,
     });
+    const { start: since, end: until } = limaDayRange(receivedDate, receivedDate);
+    const productIds = [...products.keys()];
+    const occurredAt = await movedBetween(
+      w,
+      { warehouseId: row.warehouseId, productIds, since, until },
+      countedProductIds,
+      goodsMovedOn(receivedDate) ?? row.registeredAt ?? undefined,
+    );
     await moveStock(
       w,
-      {
-        type: "purchase",
-        id: row.id,
-        occurredAt: goodsMovedOn(receivedDate) ?? row.registeredAt ?? undefined,
-      },
+      { type: "purchase", id: row.id, occurredAt },
       lines.after
         // A service, such as the freight, has a cost but no stock.
         .filter((line) => !isServiceUnit(products.get(line.productId)?.unit.sunatCode ?? ""))
@@ -406,7 +410,7 @@ export async function voidPurchase(w: Write, id: string, { reason }: VoidRequest
     .set({ status: "void", voidedAt: new Date(), voidedBy: userId, voidReason: reason })
     .where(and(mine(tenantId), eq(purchase.id, id)))
     .returning();
-  const { shortages } = await reverseStock(w, { type: "purchase", id });
+  const { shortages } = await reverseStock(w, { type: "purchase", id }, undefined, { neverMoved: true });
   await refreshLastCosts(w, products);
   await audit({ action: "purchase.voided", entity: "purchase", entityId: id, before, after });
   return { purchase: await getPurchase(tx, tenantId, w.branches, id), shortages };

@@ -17,6 +17,7 @@ export type _BindingsMatchWrangler = Env extends Omit<
   | "ERP_LOOKUP_TOKEN"
   | "ERP_SECRETS_KEY"
   | "ERP_SERVICE_SECRET"
+  | "ERP_SUNAT_GUIDES_PRODUCTION"
   | "ERP_SUNAT_PRODUCTION"
   | "TICKETYA"
 > & { TICKETYA: unknown }
