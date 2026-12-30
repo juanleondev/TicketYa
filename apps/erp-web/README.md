@@ -1,0 +1,34 @@
+# @ticketya/erp-web
+
+Web app of the ERP: Next.js on Cloudflare with OpenNext. Screens are in Spanish (Peru) and follow
+[`docs/BRANDING.md`](../../docs/BRANDING.md). It shares no code or deployment with `apps/web`; the
+few UI pieces both use are copies.
+
+## Run it
+
+Start the database and the API first (see [`apps/erp-api`](../erp-api/README.md)), then
+`pnpm --filter @ticketya/erp-web dev`, or `pnpm dev` for everything. Open http://localhost:3001.
+
+There is no sign-in yet (task A6). `next dev` signs you in as the owner of the first business of the
+seed. To be someone else, set the cookie `erp-dev-session` to a URI-encoded session, as in the README
+of the API. A deployed ERP answers 401 until A6.
+
+## Add a screen
+
+1. `src/app/(erp)/<section>/page.tsx`. The folder gives it the menu and the header; the menu is in
+   `src/components/shell/nav.ts`.
+2. Call the API with the typed client of `src/lib/api.ts`. Answers go through TanStack Query.
+3. `useWorkspace()` gives the session, the company and the branch the user works in. Send
+   `branch.id` with everything kept per branch, and put it in the query key, so that changing the
+   branch reloads the screen.
+4. `src/components/common.tsx` has the page header and the empty and error states.
+
+## Tests
+
+```sh
+pnpm --filter @ticketya/erp-web test        # logic, in Node
+pnpm --filter @ticketya/erp-web test:e2e    # screens on desktop and tablet, with the real API
+```
+
+The e2e suite needs the local Postgres and ports 3001 and 8788 free. It creates its own database and
+drops it at the end. Rows cannot be deleted, so each test uses its own business (`tenant`).

@@ -1,0 +1,123 @@
+"use client";
+
+import { Building2Icon } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import type { ReactNode } from "react";
+import { Logo } from "@/components/brand/logo";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { cn } from "@/lib/utils";
+import { ERP_NAV } from "./nav";
+import { useWorkspace, WorkspaceProvider } from "./workspace";
+
+export function ErpShell({ children }: { children: ReactNode }) {
+  return (
+    <WorkspaceProvider>
+      <a
+        href="#content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-card focus:px-3 focus:py-2 focus:shadow-sm"
+      >
+        Ir al contenido
+      </a>
+      <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr]">
+        <Sidebar />
+        {/* `clip`, not `hidden`: the header stays sticky while wide tables scroll on their own. */}
+        <div className="min-w-0 overflow-x-clip">
+          <WorkspaceBar />
+          <main id="content" tabIndex={-1} className="p-4 outline-none md:p-6 lg:p-8">
+            <div className="mx-auto max-w-7xl">{children}</div>
+          </main>
+        </div>
+      </div>
+    </WorkspaceProvider>
+  );
+}
+
+function Sidebar() {
+  const pathname = usePathname();
+  const { session } = useWorkspace();
+  return (
+    <aside className="border-b bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:border-r lg:border-b-0">
+      <div className="flex items-center justify-between gap-3 px-4 py-3 lg:px-5 lg:pt-6 lg:pb-4">
+        <Link href="/" aria-label="TicketYa ERP, inicio" className="flex items-center gap-2">
+          <Logo />
+          <span className="rounded-md bg-secondary px-1.5 py-0.5 font-medium text-secondary-foreground text-xs">
+            ERP
+          </span>
+        </Link>
+        <p className="truncate text-muted-foreground text-xs lg:hidden">{session.user.name}</p>
+      </div>
+      <nav
+        aria-label="Menú principal"
+        className="flex gap-1 overflow-x-auto px-3 pb-2 lg:grid lg:gap-0.5 lg:overflow-visible lg:pb-0"
+      >
+        {ERP_NAV.map(({ href, label, icon: Icon }) => {
+          const active = pathname === href || pathname.startsWith(`${href}/`);
+          return (
+            <Link
+              key={href}
+              href={href}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex h-11 items-center gap-2.5 whitespace-nowrap rounded-lg px-3 text-muted-foreground text-sm outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 lg:h-9",
+                active && "bg-sidebar-accent font-medium text-sidebar-accent-foreground hover:bg-sidebar-accent",
+              )}
+            >
+              <Icon className="size-4 shrink-0" aria-hidden />
+              {label}
+            </Link>
+          );
+        })}
+      </nav>
+      <p className="mt-auto hidden truncate border-t p-4 text-muted-foreground text-xs lg:block">{session.user.name}</p>
+    </aside>
+  );
+}
+
+/** Company and branch, always in sight: every document is issued for them. */
+function WorkspaceBar() {
+  const { company } = useWorkspace();
+  return (
+    <header className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-card px-4 py-2 md:px-6 lg:px-8">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <Building2Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        {company ? (
+          <p className="min-w-0 truncate text-sm">
+            <span className="font-medium">{company.legalName}</span>
+            <span className="ml-2 text-muted-foreground tabular-nums">RUC {company.ruc}</span>
+          </p>
+        ) : (
+          <p className="text-sm text-warning">Todavía no registras los datos de tu empresa.</p>
+        )}
+      </div>
+      <BranchPicker />
+    </header>
+  );
+}
+
+function BranchPicker() {
+  const { branches, branch, selectBranch } = useWorkspace();
+  if (!branch) return null;
+  if (branches.length === 1) {
+    return (
+      <p className="text-sm">
+        <span className="text-muted-foreground">Sucursal: </span>
+        <span className="font-medium">{branch.name}</span>
+      </p>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2 text-sm">
+      <label htmlFor="branch" className="text-muted-foreground">
+        Sucursal
+      </label>
+      <NativeSelect id="branch" value={branch.id} onChange={(event) => selectBranch(event.target.value)}>
+        {branches.map(({ id, name }) => (
+          <NativeSelectOption key={id} value={id}>
+            {name}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+    </div>
+  );
+}
