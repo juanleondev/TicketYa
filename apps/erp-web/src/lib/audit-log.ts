@@ -3,6 +3,7 @@ import { CREDIT_NOTE_REASONS } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { formatDate } from "./dates";
 import { DOCUMENT_STATUSES } from "./document-status";
+import { DOC_TYPES } from "./parties";
 import { IGV_TYPES } from "./products";
 import { describeRoles } from "./users";
 
@@ -27,6 +28,8 @@ export const ENTITIES: Record<string, string> = {
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
+  carrier: "Transportista",
+  driver: "Chofer",
   receivable: "Cuenta por cobrar",
   register_sale: "Venta de caja",
   sales_document: "Comprobante de venta",
@@ -36,6 +39,7 @@ export const ENTITIES: Record<string, string> = {
   supplier_credit_note: "Nota de crédito de proveedor",
   unit: "Unidad",
   user_access: "Acceso de usuario",
+  vehicle: "Vehículo",
 };
 
 const VERBS: Record<string, string> = {
@@ -59,6 +63,10 @@ const VERBS: Record<string, string> = {
   resumed: "Reanudó",
   credited: "Acreditó",
   settled: "Descontó el stock",
+  delivered: "Imprimió",
+  invoiced: "Emitió el comprobante",
+  held: "No pudo emitir el comprobante",
+  void_requested: "Pidió anular",
 };
 
 const FIELDS: Record<string, string> = {
@@ -70,6 +78,14 @@ const FIELDS: Record<string, string> = {
   ubigeo: "Ubigeo",
   allowNegativeStock: "Vender sin stock",
   phone: "Teléfono",
+  mtcNumber: "Registro del MTC",
+  idType: "Tipo de documento",
+  idNumber: "Número de documento",
+  firstNames: "Nombres",
+  lastNames: "Apellidos",
+  licence: "Licencia",
+  plate: "Placa",
+  description: "Descripción",
   establishmentCode: "Código de establecimiento",
   storeId: "Tienda de TicketYa",
   active: "En uso",
@@ -161,6 +177,9 @@ const FIELDS: Record<string, string> = {
   storeName: "Nombre de la tienda",
   pricesIncludeIgv: "Precios con IGV",
   requestedDocument: "Comprobante pedido",
+  documentProblem: "Por qué no se emitió",
+  documentProblemDetail: "Detalle",
+  documentTriedAt: "Último intento de emitirlo",
   waitingReason: "Motivo de la espera",
   movesStock: "Mueve stock",
   fromWarehouseId: "Almacén de salida",
@@ -195,6 +214,7 @@ const FIELDS: Record<string, string> = {
   reasonCode: "Tipo de nota de crédito",
   customer: "Cliente",
   method: "Medio de pago",
+  paper: "Papel",
   documents: "Comprobantes",
   solUser: "Usuario SOL",
   clientId: "ID de las credenciales",
@@ -220,11 +240,16 @@ const FIELDS: Record<string, string> = {
   destinationUbigeo: "Ubigeo de llegada",
   destinationEstablishmentCode: "Código de la sucursal de llegada",
   transfer: "Traslado",
+  guides: "Guías que factura",
 };
 
 /** Spanish names of the values of a field. */
 const VALUES: Record<string, Record<string, string>> = {
   igvType: IGV_TYPES,
+  docType: DOC_TYPES,
+  customerDocType: DOC_TYPES,
+  recipientDocType: DOC_TYPES,
+  idType: DOC_TYPES,
   type: {
     factura: "Factura",
     boleta: "Boleta",
@@ -256,9 +281,12 @@ const VALUES: Record<string, Record<string, string>> = {
     void: "Anulada",
     waiting: "En espera",
     to_invoice: "Sin comprobante",
+    invoiced: "Con comprobante",
+    void_pending: "Anulación pendiente",
     awaiting_sale: "Anulada antes de llegar",
   },
   waitingReason: { no_branch: "Su tienda no está enlazada a una sucursal" },
+  documentProblem: { customer: "Datos del cliente", amounts: "Importes", other: "Otro" },
   requestedDocument: { factura: "Factura", boleta: "Boleta" },
 };
 

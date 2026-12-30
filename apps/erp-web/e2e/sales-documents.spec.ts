@@ -226,6 +226,8 @@ test("printed in A4 and in 80 mm, alone on the paper and only while it is worth 
   await expect(paper.locator("svg")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1 })).toBeHidden();
 
+  await page.emulateMedia({ media: null });
+  await expect(page.getByText("impreso en A4")).toBeVisible();
   // It stays while the dialog may still need it, and goes away with the next touch.
   await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
   await expect(paper).toHaveCount(1);
@@ -240,8 +242,31 @@ test("printed in A4 and in 80 mm, alone on the paper and only while it is worth 
   await page.getByRole("button", { name: "Imprimir en 80 mm" }).click();
   await expect(printed).toHaveAttribute("data-printed", /size: 80mm/);
 
+  await expect(page.getByText("impreso en A4, y 2 veces más")).toBeVisible();
+
+  // After a slow answer the browser would refuse, so it asks for another touch.
+  await page.evaluate(() => {
+    document.body.removeAttribute("data-printed");
+    Object.defineProperty(navigator, "userActivation", { value: { isActive: false }, configurable: true });
+  });
+  await page.getByRole("button", { name: "Imprimir en 80 mm" }).click();
+  await expect(page.getByRole("button", { name: "Imprimir ahora" })).toBeVisible();
+  await expect(printed).not.toHaveAttribute("data-printed");
+  await page.getByRole("button", { name: "Imprimir ahora" }).click();
+  await expect(printed).toHaveAttribute("data-printed", /size: 80mm/);
+
+  // What cannot be written down is not printed.
+  await page.evaluate(() => document.body.removeAttribute("data-printed"));
+  await page.route("**/deliveries", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.continue(),
+  );
+  await page.getByRole("button", { name: "Imprimir A4 o guardar PDF" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "No se imprimió." })).toBeVisible();
+  await expect(printed).not.toHaveAttribute("data-printed");
+
   await page.goto(`/sales/${await issueFor(tenant, "rejected")}`);
   await expect(page.getByText("No es válido y su número")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Todavía no", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /Imprimir/ })).toHaveCount(0);
   await tenant.signIn("warehouse");
   await page.goto(`/sales/${id}`);

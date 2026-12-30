@@ -97,7 +97,7 @@ function DataListContent<Row>({
             />
           ))}
           {Object.entries(fields).map(([name, field]) => (
-            <Fragment key={name}>{field(filters[name] ?? "", (value) => setFilter(name, value))}</Fragment>
+            <Fragment key={name}>{field(latestFilters()[name] ?? "", (value) => setFilter(name, value))}</Fragment>
           ))}
           {dates ? (
             <>

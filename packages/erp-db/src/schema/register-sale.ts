@@ -15,6 +15,7 @@ import {
 import { branch } from "./branch";
 import { amount, id, instant, quantity, timestamps, unitPrice } from "./columns";
 import { product } from "./product";
+import { salesDocument } from "./sales-document";
 import { tenantId } from "./tenant";
 
 /** Every message of TicketYa about a sale, as it came, each one once. A ledger. */
@@ -44,12 +45,26 @@ export const ticketyaMessage = pgTable(
  * - `awaiting_sale`: its void came first.
  * - `waiting`: nothing was done with it yet; `waiting_reason` says why.
  * - `to_invoice`: its goods left the stock. It has no document.
+ * - `invoiced`: it has a document.
+ * - `void_pending`: void in TicketYa after having a document, which is still valid. Its goods are still out.
  * - `voided`: void in TicketYa, with its goods back.
  */
-export const REGISTER_SALE_STATUSES = ["awaiting_sale", "waiting", "to_invoice", "voided"] as const;
+export const REGISTER_SALE_STATUSES = [
+  "awaiting_sale",
+  "waiting",
+  "to_invoice",
+  "invoiced",
+  "void_pending",
+  "voided",
+] as const;
 export type RegisterSaleStatus = (typeof REGISTER_SALE_STATUSES)[number];
 /** `no_branch`: no branch is linked to its store. */
 export const REGISTER_SALE_WAITING_REASONS = ["no_branch"] as const;
+/**
+ * Why its document could not be issued. `customer` and `amounts` need someone; `other` is something of the business,
+ * such as a series, and is tried again by itself.
+ */
+export const REGISTER_SALE_DOCUMENT_PROBLEMS = ["customer", "amounts", "other"] as const;
 
 /** A sale of a TicketYa register, one row per sale note. Written only by `apps/erp-api/src/services/register-sales.ts`. */
 export const registerSale = pgTable(
@@ -78,6 +93,12 @@ export const registerSale = pgTable(
     pricesIncludeIgv: boolean("prices_include_igv"),
     /** Null when the customer took only the sale note. */
     requestedDocument: text("requested_document", { enum: ["boleta", "factura"] }),
+    documentId: uuid("document_id"),
+    documentProblem: text("document_problem", { enum: REGISTER_SALE_DOCUMENT_PROBLEMS }),
+    /** The problem in Spanish, as the user reads it. */
+    documentProblemDetail: text("document_problem_detail"),
+    /** Last time its document was tried. */
+    documentTriedAt: instant("document_tried_at"),
     voidedAt: instant("voided_at"),
     voidReason: text("void_reason"),
     /** Name of who voided it in TicketYa. */
@@ -88,13 +109,39 @@ export const registerSale = pgTable(
     unique("register_sale_tenant_id_key").on(t.tenantId, t.id),
     uniqueIndex("register_sale_note_idx").on(t.tenantId, t.saleNoteId),
     index("register_sale_status_idx").on(t.tenantId, t.status, t.soldAt),
+    // Read backwards by the list, which puts first those without a date.
+    index("register_sale_sold_idx").on(t.tenantId, t.soldAt, t.id),
+    index("register_sale_number_idx").on(t.tenantId, t.series, t.number),
     index("register_sale_waiting_idx").on(t.tenantId, t.storeId).where(sql`${t.status} = 'waiting'`),
     foreignKey({
       name: "register_sale_branch_fk",
       columns: [t.tenantId, t.branchId],
       foreignColumns: [branch.tenantId, branch.id],
     }).onDelete("restrict"),
-    check("register_sale_status_check", sql`${t.status} in ('awaiting_sale', 'waiting', 'to_invoice', 'voided')`),
+    foreignKey({
+      name: "register_sale_document_fk",
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [salesDocument.tenantId, salesDocument.id],
+    }).onDelete("restrict"),
+    uniqueIndex("register_sale_document_idx").on(t.tenantId, t.documentId),
+    // What `issueRequestedDocuments` looks for.
+    index("register_sale_pending_idx")
+      .on(t.tenantId, t.documentTriedAt)
+      .where(sql`${t.status} = 'to_invoice' and ${t.requestedDocument} is not null`),
+    check(
+      "register_sale_status_check",
+      sql`${t.status} in ('awaiting_sale', 'waiting', 'to_invoice', 'invoiced', 'void_pending', 'voided')`,
+    ),
+    check(
+      "register_sale_invoiced_check",
+      // A void one keeps the document that SUNAT did not accept.
+      sql`case when ${t.status} in ('invoiced', 'void_pending') then ${t.documentId} is not null else ${t.documentId} is null or ${t.status} = 'voided' end`,
+    ),
+    check(
+      "register_sale_problem_check",
+      sql`(${t.documentProblem} is null) = (${t.documentProblemDetail} is null)
+        and (${t.documentProblem} is null or (${t.status} = 'to_invoice' and ${t.documentProblem} in ('customer', 'amounts', 'other')))`,
+    ),
     check(
       "register_sale_waiting_check",
       sql`(${t.status} = 'waiting') = (${t.waitingReason} is not null) and (${t.waitingReason} is null or ${t.waitingReason} = 'no_branch')`,
@@ -105,9 +152,12 @@ export const registerSale = pgTable(
     ),
     check(
       "register_sale_void_check",
-      sql`num_nulls(${t.voidedAt}, ${t.voidReason}) = case when ${t.status} in ('awaiting_sale', 'voided') then 0 else 2 end`,
+      sql`num_nulls(${t.voidedAt}, ${t.voidReason}) = case when ${t.status} in ('awaiting_sale', 'void_pending', 'voided') then 0 else 2 end`,
     ),
-    check("register_sale_branch_check", sql`${t.status} <> 'to_invoice' or ${t.branchId} is not null`),
+    check(
+      "register_sale_branch_check",
+      sql`${t.status} not in ('to_invoice', 'invoiced', 'void_pending') or ${t.branchId} is not null`,
+    ),
     check(
       "register_sale_document_check",
       sql`${t.requestedDocument} is null or ${t.requestedDocument} in ('boleta', 'factura')`,

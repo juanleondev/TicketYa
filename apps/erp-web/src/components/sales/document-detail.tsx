@@ -24,6 +24,7 @@ import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
 import { CreditNotes, canCredit, isCreditable, isSale, useAnswered } from "./credit-notes";
+import { FirstDelivery } from "./deliveries";
 import { DocumentSending } from "./document-sending";
 import { PrintDocument } from "./print-document";
 import { StatusBadge } from "./status-badge";
@@ -132,6 +133,9 @@ function Detail({ document }: { document: SalesDocument }) {
                 {places.data?.branches.find(({ id }) => id === document.branchId)?.name ?? "—"}
               </Row>
               <Row label="Vendedor">{nameOfUser(users, document.issuedBy)}</Row>
+              <Row label="Entregado">
+                <FirstDelivery id={document.id} />
+              </Row>
               {Date.parse(document.issuedAt) - Date.parse(document.soldAt) >= 60_000 ? (
                 <Row label="Vendido">{formatLimaDateTime(document.soldAt)}</Row>
               ) : null}

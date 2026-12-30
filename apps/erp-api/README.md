@@ -107,17 +107,21 @@ for this machine.
 | POST   | `/api/v1/purchases/:id/void`                      | warehouse  | `{ reason }`. Undoes stock, debt and last cost. `shortages`: what was already sold.                                                      |
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
-| GET    | `/api/v1/payables`                                | warehouse  | What is owed, the first due first. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. Also for the accountant. |
-| GET    | `/api/v1/register-sales`                          | all        | Sales of the registers, newest first. `status`, `branchId`, `number`, `from`, `to`, `needsReview`. Also `/:id`.                          |
-| POST   | `/api/v1/register-sales/:id/retry`                | sales      | Tries a waiting one again. 409 when it does not wait, or its store still has no branch.                                                  |
+| GET    | `/api/v1/payables`                                | warehouse  | Owed, the first due first, with `totals`. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. And accountant.   |
+| GET    | `/api/v1/register-sales`                          | all        | Sales of the registers, newest first. `status`, `branchId`, `number`, `from`, `to`, `needsReview`, `awaitingDocument`. Also `/:id`.      |
+| POST   | `/api/v1/register-sales/:id/retry`                | sales      | Takes the stock of a waiting one now. 409 when it does not wait, or its store still has no branch.                                       |
+| POST   | `/api/v1/register-sales/:id/document`             | sales      | Issues the document it waits for, also with another `type` or `customerId`. Needs `Idempotency-Key`.                                     |
 | GET    | `/api/v1/sales-documents`                         | all        | With credit notes, newest first, and `totals`. By branch, type, status, customer, number, dates, `issuedBy`, `unpaid`, `affectedId`.     |
 | POST   | `/api/v1/sales-documents/search`                  | all        | The same with everything in the body, plus `q`: a number, or the name or document of the customer.                                       |
-| GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments and payments.                                                                                           |
-| POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                                |
+| GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments, payments and the guides it invoices.                                                                   |
+| POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta, also of the lines of a guide. Needs `Idempotency-Key`. Warns in `shortages`, `notice`.                     |
 | GET    | the same, `/:id/creditable`                       | owner      | What a new credit note of it could take of each line, and the stock where the goods would come back.                                     |
 | POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
 | GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `transferId`, `status`, `number`, `from`, `to`. Also `/:id`.                 |
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
+| GET    | `/api/v1/carriers`                                | sales      | Also `/drivers` and `/vehicles`: saved to fill in guides. Not paged. Also for the warehouse, like the rest.                              |
+| POST   | the same three                                    | sales      | With the fields of a guide. 409 if it repeats the RUC, the identity document or the plate.                                               |
+| PATCH  | the same, `/:id`                                  | sales      | Partial. The `idType` and `idNumber` of a driver change together. `DELETE` is a soft delete, always allowed.                             |
 | GET    | `/api/v1/collections`                             | sales      | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
 | POST   | `/api/v1/collections`                             | sales      | For one or several documents of a customer, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
 | POST   | `/api/v1/collections/:id/void`                    | owner      | `{ reason }`. The documents owe again. Nothing is erased.                                                                                |
@@ -140,6 +144,8 @@ for this machine.
 | POST   | `…/:id/guide`                                     | warehouse  | Its despatch guide, for one sent without it. Needs `Idempotency-Key`. 409 if it has one or is not on the road.                           |
 | POST   | `…/:id/receive`                                   | warehouse  | Of the branch it goes to. Every line; a `note` if something differs. 409 if it is not on the road.                                       |
 | POST   | `…/:id/cancel`                                    | warehouse  | Of the branch it left, with a `reason`: the goods go back. 409 if it is not on the road.                                                 |
+| GET    | `/api/v1/sales-documents/:id/deliveries`          | all        | Each time it was printed for the customer, oldest first. One that was given is credited, not voided.                                     |
+| POST   | `/api/v1/sales-documents/:id/deliveries`          | sales      | `{ method }`: `a4` or `80mm`. Before printing it. Needs `Idempotency-Key`. The accountant too. 409 when it is not valid any more.        |
 | GET    | `/api/v1/sales-documents/:id/sending`             | sales      | Where it is with SUNAT: attempts, answers, last day and which files there are. The accountant too, like the next two.                    |
 | GET    | `/api/v1/sales-documents/:id/sending/xml`         | sales      | The signed file that SUNAT has, or else the last one sent. 404 before the first.                                                         |
 | GET    | `/api/v1/sales-documents/:id/sending/cdr`         | sales      | The answer with which SUNAT accepted or rejected it, the zip as it came. 404 without.                                                    |
@@ -170,7 +176,8 @@ One file of each kind per area, so branches rarely touch the same lines:
 4. `src/routes/<area>.ts`, plus its import and its `.route()` line in `src/app.ts`. Everything
    under `/v1` already needs a session; add `requireRole("sales")` where only some roles may enter
    (the owner always may). The accountant only reads and exports: never add it to a write. The only
-   exceptions are exchange rates, credit terms and the deletion of customers and suppliers.
+   exceptions are exchange rates, credit terms, the deletion of customers and suppliers, and saving that a
+   sales document was printed, in every branch.
 5. `e2e/<area>.spec.ts`: success, invalid data, no session, wrong role, other tenant, not found,
    conflict, repeated request and, where it matters, concurrency.
 
@@ -241,8 +248,10 @@ test every endpoint with `newBranchClient` (`e2e/helpers.ts`).
 | -------------------- | ------------------ | ------------------ |
 | `owner`              | every branch       | every branch       |
 | `sales`, `warehouse` | the branches given | the branches given |
-| `accountant`         | every branch       | none               |
+| `accountant`         | every branch       | none (1)           |
 | both kinds           | every branch       | the branches given |
+
+(1) Except that a sales document was printed: whoever may read it may give it to the customer.
 
 Nothing is cached: taking a branch away counts from the next request. Queues and scheduled jobs act for
 the whole business: they pass `systemBranches()`.
@@ -370,17 +379,24 @@ or a boleta: stock, number, document, lines and receivable in one transaction. `
 
 `issueDespatchGuide` (`src/services/despatch-guides.ts`) issues a sender's guide for a sale or another reason. It
 works like a sales document: a number, copies of everything it prints, born `pending`, never edited or deleted.
-**Nothing sends it yet**, and issuing the factura of a guide is not built either.
+**Nothing sends it yet.**
 
 - **The goods leave the stock once.** A guide without a sales document takes them out, from the default warehouse of
   its branch. With `salesDocumentId` they already left with that factura or boleta, so the guide moves nothing, and all
   the guides of a document together cannot take more units of a product than it sold, nor than its credit notes
   left. Lines of free text are not compared. For goods that left with a sale of the register, say `movesStock: false`.
   For `other` reasons whoever issues it says it, and only the warehouse and the owner may take goods out that way.
-  Until the factura of a guide can be issued from it, a factura made by hand for the same goods takes them out again.
+- **Its factura or boleta names its lines** (`guide: { id, position }`, `src/services/guide-invoicing.ts`), all or a part
+  of them, of one or several guides of the same customer. Those lines move no stock; the others of the document do.
+  A factura made without naming the guide takes the goods out again.
+  - Only a sale's guide that SUNAT accepted. `toInvoice` of each line is what is left: a document that no longer stands
+    gives its units back, and so does an accepted credit note when the goods stayed with the customer.
+  - Undoing that document returns no stock, because the goods left with the guide.
 - **Between branches the guide belongs to a transfer** (`saveTransferGuide`), which moves the stock. Its recipient is the
   company itself, and it has at most one guide that stands. Cancelling the transfer cancels a guide that nobody sent;
   if SUNAT may have it, it must be voided there first.
+- Saved carriers, drivers and vehicles (`src/services/transport.ts`) only fill in the form. The guide copies what is typed
+  and does not point to them, so changing or deleting one changes no guide.
 - Weight and packages are always asked for: there is no default.
 - The freeze trigger covers every column except the state of the sending, also those added later.
 - `toGuideRequest(saved)` builds what SUNAT gets, and issuing checks it before the commit.
@@ -447,6 +463,8 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
 | --------------- | ----------------------------------------------------------------------------- |
 | `waiting`       | Saved, but its goods did not leave the stock. `waiting_reason` says why       |
 | `to_invoice`    | Its goods left the stock of `branch_id`. It has no document                   |
+| `invoiced`      | It has a document, in `document_id`                                           |
+| `void_pending`  | Void in TicketYa, but its document is still valid. Its goods are still out    |
 | `voided`        | Void in TicketYa, with its goods back                                         |
 | `awaiting_sale` | Its void came first. When the sale comes, it is `voided` without moving stock |
 
@@ -457,6 +475,12 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
 - A sale without a branch is only for who reads every branch: nobody else knows if it is theirs. Linking its store gives it one,
   also when it was voided meanwhile.
 - Nothing that changed since the sale stops it: stock below zero, a deleted product or a closed branch.
+- **The document is another step** (`src/services/register-sale-documents.ts`), only for a sale that asked for one, after its stock
+  is saved and confirmed. The sale stays locked, so it never has two documents, nor one after its void.
+- What stops the document stays in `document_problem`, with its words in `document_problem_detail`. `customer` and `amounts` wait for
+  someone; `other`, such as a branch without a series, is tried again by the scheduled run.
+- Documents have no discounts yet, so each line carries the price that was really paid. If the total is not exactly that of
+  the sale, or a line ends at S/ 0.00, nothing is issued.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.

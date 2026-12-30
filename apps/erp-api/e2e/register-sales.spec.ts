@@ -41,7 +41,7 @@ async function setUp(config: FullConfig, business: Business) {
 
   let number = 0;
   /** With `lines` of free text, besides the drill. */
-  const sell = async (quantity: number, lines = 1) => {
+  const sell = async (quantity: number, lines = 1, more: object = {}) => {
     number += 1;
     const item = { id: randomUUID(), description: "Taladro percutor", quantity, unitPrice: 25_990, discount: 990 };
     const extras = Array.from({ length: lines }, () => {
@@ -60,6 +60,7 @@ async function setUp(config: FullConfig, business: Business) {
       items: [{ ...item, productId: copy }, ...extras],
       payments: [{ id: randomUUID(), paymentMethodId: cash.id, amount }],
       issuedAt: new Date().toISOString(),
+      ...more,
     };
     const response = await owner.pos.post("/api/v1/pos/sale-notes", { headers, data: { saleNotes: [note] } });
     expect(await response.json()).toEqual({ accepted: [note.id], rejected: [] });
@@ -84,11 +85,15 @@ async function setUp(config: FullConfig, business: Business) {
     (await read("/api/v1/audit-log?entity=register_sale")).entries.map(({ action }: { action: string }) => action);
   const { series } = pos.register;
   const sales = async (query = "") => (await read(`/api/v1/register-sales${query}`)).sales;
+  const issue = (id: string, data: object = {}) =>
+    owner.erp.post(`/api/v1/register-sales/${id}/document`, { data, headers: { "Idempotency-Key": randomUUID() } });
   const retry = (id: string) => owner.erp.post(`/api/v1/register-sales/${id}/retry`);
   return {
     read,
     sales,
     retry,
+    issue,
+    post,
     series,
     sql,
     sell,
@@ -187,4 +192,46 @@ test("nobody else reads the register sales, and invalid filters are refused", as
   await openErp(other);
   expect((await other.owner.erp.get(`/api/v1/register-sales/${waiting.id}`)).status()).toBe(404);
   expect((await (await other.owner.erp.get("/api/v1/register-sales")).json()).total).toBe(0);
+});
+
+test("the boleta or factura asked for at the register is issued once, and a wrong RUC waits for someone", async ({
+  newBusiness,
+}, { config }) => {
+  const erp = await setUp(config, await newBusiness());
+  const { read, sales, sell, issue, retry, post, movements, unconfirmed, voidSale, link } = erp;
+  await link();
+  const named = await sell(1, 1, { requestedDocument: "boleta" });
+  const customer = { docType: "ruc", docNumber: "20999999999", name: "Cliente S.A.C." };
+  const wrong = await sell(1, 1, { requestedDocument: "factura", customer });
+  const find = async (saleNoteId: string) =>
+    (await sales()).find((sale: { saleNoteId: string }) => sale.saleNoteId === saleNoteId);
+  await expect.poll(async () => (await find(named))?.status, soon).toBe("invoiced");
+  await expect.poll(async () => (await find(wrong))?.documentProblem?.code, soon).toBe("customer");
+  await expect.poll(unconfirmed, soon).toBe(0);
+  expect(await movements()).toHaveLength(2);
+
+  const issued = await find(named);
+  const { document } = await read(`/api/v1/sales-documents/${issued.document.id}`);
+  expect(document).toMatchObject({ type: "boleta", number: 1, total: "255.00", payment: { balance: "0.00" } });
+
+  const waiting = await find(wrong);
+  expect(waiting.documentProblem.message).toBe("El RUC del cliente no es válido.");
+  expect((await sales("?awaitingDocument=true")).map(({ id }: { id: string }) => id)).toEqual([waiting.id]);
+  expect((await issue(waiting.id)).status()).toBe(409);
+  expect((await issue(waiting.id, { type: "nota" })).status()).toBe(400);
+  const data = { docType: "ruc", docNumber: "20999999027", name: "Cliente S.A.C.", isCustomer: true };
+  const { party } = await post("/api/v1/parties", data);
+  const fixed = await issue(waiting.id, { customerId: party.id });
+  expect(fixed.status(), await fixed.text()).toBe(201);
+  expect((await fixed.json()).sale).toMatchObject({
+    ...{ status: "invoiced", documentProblem: null, document: { type: "factura", number: 1 } },
+  });
+  expect((await issue(waiting.id)).status()).toBe(409);
+  expect((await retry(waiting.id)).status()).toBe(409);
+  expect(await movements()).toHaveLength(2);
+
+  // Its document is valid until SUNAT voids it, so the goods are still out.
+  await voidSale(named);
+  await expect.poll(async () => (await find(named))?.status, soon).toBe("void_pending");
+  expect(await movements()).toHaveLength(2);
 });

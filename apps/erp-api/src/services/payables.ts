@@ -1,6 +1,7 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { type DecimalInput, decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
-import { and, asc, count, eq, isNull, lte, ne } from "drizzle-orm";
+import { toLimaDateString } from "@ticketya/shared";
+import { and, asc, count, eq, gt, isNull, lt, lte, ne, sql, sum as total } from "drizzle-orm";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
@@ -140,6 +141,15 @@ export async function listPayables(
 ): Promise<PayablesResponse> {
   const ofPurchase = and(eq(purchase.tenantId, payable.tenantId), eq(purchase.id, payable.purchaseId));
   const ofSupplier = and(eq(party.tenantId, payable.tenantId), eq(party.id, payable.supplierId));
+  const today = toLimaDateString(new Date());
+  // Below zero, the supplier is the one who owes.
+  const overdueNow = and(gt(payable.balance, "0"), lt(payable.dueDate, today));
+  const ofStatus = {
+    open: ne(payable.balance, "0"),
+    overdue: overdueNow,
+    settled: eq(payable.balance, "0"),
+    all: undefined,
+  };
   const where = and(
     eq(payable.tenantId, tenantId),
     isNull(payable.deletedAt),
@@ -147,12 +157,22 @@ export async function listPayables(
     eq(purchase.status, "registered"),
     supplierId ? eq(payable.supplierId, supplierId) : undefined,
     currency ? eq(payable.currency, currency) : undefined,
-    // Below zero, the supplier is the one who owes.
-    status === "open" ? ne(payable.balance, "0") : status === "settled" ? eq(payable.balance, "0") : undefined,
+    ofStatus[status],
     dueTo ? lte(payable.dueDate, dueTo) : undefined,
   );
-  const [[counted], rows] = await Promise.all([
-    db.select({ total: count() }).from(payable).innerJoin(purchase, ofPurchase).where(where),
+  const [totals, rows] = await Promise.all([
+    db
+      .select({
+        currency: payable.currency,
+        rows: count(),
+        balance: total(payable.balance),
+        overdue: sql<string | null>`${total(payable.balance)} filter (where ${overdueNow})`,
+      })
+      .from(payable)
+      .innerJoin(purchase, ofPurchase)
+      .where(where)
+      .groupBy(payable.currency)
+      .orderBy(payable.currency),
     db
       .select({
         id: payable.id,
@@ -178,5 +198,16 @@ export async function listPayables(
       .limit(pageSize)
       .offset((page - 1) * pageSize),
   ]);
-  return { page, pageSize, total: counted?.total ?? 0, payables: rows };
+  return {
+    page,
+    pageSize,
+    total: totals.reduce((all, { rows }) => all + rows, 0),
+    payables: rows,
+    totals: totals.map(({ currency, balance, overdue }) => ({
+      currency,
+      balance: toAmount(balance ?? "0"),
+      overdue: toAmount(overdue ?? "0"),
+    })),
+    today,
+  };
 }
