@@ -1,14 +1,14 @@
 "use client";
 
-
-import { Building2Icon, ChevronRightIcon, DollarSignIcon, HistoryIcon, type LucideIcon, StoreIcon } from "lucide-react";
-
-  },
-  {
-
-import { Building2Icon, ChevronRightIcon, HistoryIcon, type LucideIcon, StoreIcon, UsersIcon } from "lucide-react";
-
-
+import {
+  Building2Icon,
+  ChevronRightIcon,
+  DollarSignIcon,
+  HistoryIcon,
+  type LucideIcon,
+  StoreIcon,
+  UsersIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { useWorkspace } from "@/components/shell/workspace";
 
