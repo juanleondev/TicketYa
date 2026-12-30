@@ -11,4 +11,5 @@ export * from "./party";
 export * from "./product";
 export * from "./product-catalogs";
 export * from "./stock";
+export * from "./stock-transfer";
 export * from "./user-access";

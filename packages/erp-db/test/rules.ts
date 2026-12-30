@@ -4,6 +4,8 @@ import type { Client } from "pg";
 const NO_SOFT_DELETE: Record<string, string> = {
   idempotency_key: "written and completed inside one transaction, then never touched",
   stock_balance: "the sum of its movements, which are a ledger",
+  stock_transfer: "it is cancelled, never deleted: it moved stock",
+  stock_transfer_line: "part of its transfer, which is never deleted",
 };
 
 /** Unique indexes of soft-deletable tables that also count deleted rows, because the value is never reused. */

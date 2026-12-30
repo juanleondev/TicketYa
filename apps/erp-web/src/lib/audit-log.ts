@@ -12,6 +12,7 @@ export const ENTITIES: Record<string, string> = {
   party: "Cliente o proveedor",
   party_address: "Dirección de entrega",
   product: "Producto",
+  stock_transfer: "Traslado",
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
@@ -24,6 +25,9 @@ const VERBS: Record<string, string> = {
   deleted: "Eliminó",
   restored: "Recuperó",
   loaded: "Cargó",
+  sent: "Envió",
+  received: "Recibió",
+  cancelled: "Anuló",
   reloaded: "Volvió a cargar",
 };
 

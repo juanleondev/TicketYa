@@ -82,6 +82,11 @@ answer is 409 and nothing is read or saved.
 | DELETE | `/api/v1/products/:id`          | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                         |
 | GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.           |
 | POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                            |
+| GET    | `/api/v1/stock-transfers`       | branches   | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.   |
+| GET    | `/api/v1/stock-transfers/:id`   | branches   | With its lines: what was sent and what arrived.                                                                |
+| POST   | `/api/v1/stock-transfers`       | warehouse  | Sends. Needs `Idempotency-Key` and to work in the branch it leaves. Answers `shortages` too.                   |
+| POST   | `…/:id/receive`                 | warehouse  | Of the branch it goes to. Every line; a `note` if something differs. 409 if it is not on the road.             |
+| POST   | `…/:id/cancel`                  | warehouse  | Of the branch it left, with a `reason`: the goods go back. 409 if it is not on the road.                       |
 | GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.     |
 | PUT    | `/api/v1/users/:userId/roles`   | owner      | Replaces roles and, if sent, `branches` (ids or `"all"`). No roles: no access. 404 before the company exists.  |
 
@@ -233,6 +238,14 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
 - A movement keeps a copy of the unit and the cost. The cost only goes to `COST_ROLES`.
 - A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/schema/stock.ts`); it needs
   no migration.
+
+**Transfers** (`src/services/stock-transfers.ts`) have two steps. Sending takes the goods out of the first
+warehouse (`transfer_out`); while the status is `sent` they are on the road, in the balance of no warehouse. What is
+in transit is the sum of the lines of those transfers. Receiving puts in the second one everything that was sent
+(`transfer_in`), and the difference with what arrived is an `adjustment` there, with the same source and line. So a
+transfer alone never changes the total of the company, transit included, and what was lost stays in sight. Whoever
+sends works in the first branch and whoever receives in the second: neither needs access to the other. A warehouse
+with a transfer on the road, from it or to it, cannot be deactivated.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
