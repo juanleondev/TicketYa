@@ -91,7 +91,16 @@ export class FakeGuideProvider implements GuideProvider {
       case "bad_certificate":
         return { kind: "rejected", issues: [BAD_CERTIFICATE], receipt: receiptOf(fileName), accountProblem: true };
       default:
-        return accepted(fileName, found.hash, found.scenario === "observed" ? [OBSERVED] : []);
+        return accepted(
+          fileName,
+          found.hash,
+          found.scenario === "observed" ? [OBSERVED] : [],
+          receiptOf(fileName, withQr(fileName)),
+        );
     }
   }
 }
+
+/** An address like the ones of SUNAT, which opens nothing there. */
+const withQr = (fileName: string) =>
+  `<ApplicationResponse><DocumentDescription>https://e-factura.sunat.gob.pe/v1/contribuyente/gre/comprobantes/descargaqr?hashqr=SIMULADO-${fileName}</DocumentDescription></ApplicationResponse>`;

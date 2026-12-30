@@ -446,6 +446,14 @@ A void follows the same steps with `getVoidStatus`. SUNAT answers voids and summ
 - A login refused for a ticket pauses the guides, because it is the same one of the sends. A ticket that ended
   with a problem of the account pauses them too, and after resuming the file is sent again.
 - Guides pause and resume apart from the other documents.
+- **The QR comes from SUNAT, inside the CDR** with which it accepts the guide ([official][rs123], which changes article 35 of
+  RS 000097-2012). So there is no paper before that. It is an address, `https://e-factura.sunat.gob.pe/...?hashqr=...`; which
+  element has it is **[unconfirmed]**, so `guideQrOf` looks for the address in the whole CDR.
+- On the road, the driver shows the QR, on paper or on a screen, **or** tells the inspector the RUC of the sender and
+  the series and number of the guide (the same resolution, article 6 of RS 000255-2015). So if a CDR brings no address, the guide is
+  printed without a QR, saying that.
+- **Without the CDR nothing is printed**, even if the guide is `accepted` (SUNAT said that it already had it): the same
+  article only supports the move of whoever has the accepted CDR. The ERP cannot ask for a lost one yet.
 - **SUNAT's answer moves no stock.** The goods of a guide that was refused stay out until a person says what became of
   them. The owner does it when closing the guide (`services/close-guide.ts`). The
   contingency guide is not built yet.

@@ -736,6 +736,7 @@ test.describe("sending", () => {
       paused: false,
       hash: expect.any(String),
       files: { xml: true, cdr: true },
+      qr: `https://e-factura.sunat.gob.pe/v1/contribuyente/gre/comprobantes/descargaqr?hashqr=SIMULADO-${COMPANY.ruc}-09-T001-1`,
       attempts: [
         { kind: "send", outcome: "processing" },
         { kind: "lookup", outcome: "accepted", hasReceipt: true },
@@ -762,10 +763,18 @@ test.describe("sending", () => {
       const { id } = (await issued(owner, guide(says(scenario)))).guide;
       await until(owner, id, status);
       expect(await stockOf(nail.id)).toBe("-2.0000");
+      expect((await sendingOf(owner, id)).qr).toBeNull();
       const retry = await owner.post(`${PATH}/${id}/sending/retry`);
       expect(retry.status()).toBe(status === "needs_fix" ? 202 : 409);
     });
   }
+
+  test("there is no QR while SUNAT processes it", async ({ newClient }) => {
+    const { owner, guide } = await setUp(newClient);
+    const { id } = (await issued(owner, guide(says("processing")))).guide;
+    await until(owner, id, "processing");
+    expect(await sendingOf(owner, id)).toMatchObject({ status: "processing", qr: null });
+  });
 
   test("one that SUNAT rejected needs attention, in its branch", async ({ newClient, newBranchClient }) => {
     const { owner, tenantId, main, north, guide } = await setUp(newClient);
