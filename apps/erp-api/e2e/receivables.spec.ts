@@ -73,8 +73,8 @@ test("the statement adds up: sales, payments and what is owed, without what was 
   const dollars = await sell("10", { currency: "USD" });
 
   const documents = [1, 2].map((number) => ({ type: "factura", series: "F001", number }));
-  const sale = { kind: "sale", date: daysAgo(0), dueDate: daysAgo(-60), method: null, reference: null };
-  const money = { date: daysAgo(0), dueDate: null, reference: null };
+  const sale = { kind: "sale", date: daysAgo(0), dueDate: daysAgo(-60), instalments: 1, method: null, reference: null };
+  const money = { date: daysAgo(0), dueDate: null, instalments: null, reference: null };
   const { accounts } = await statement();
   expect(accounts).toEqual([
     {

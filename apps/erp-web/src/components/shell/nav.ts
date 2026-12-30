@@ -1,4 +1,5 @@
 import {
+  HandCoinsIcon,
   HandshakeIcon,
   type LucideIcon,
   PackageIcon,
@@ -11,6 +12,7 @@ import {
 
 export const ERP_NAV: readonly { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/sales", label: "Ventas", icon: ReceiptTextIcon },
+  { href: "/collections", label: "Cobranzas", icon: HandCoinsIcon },
   { href: "/purchases", label: "Compras", icon: ShoppingCartIcon },
   { href: "/inventory", label: "Inventario", icon: PackageIcon },
   { href: "/despatch-guides", label: "Guías", icon: TruckIcon },
