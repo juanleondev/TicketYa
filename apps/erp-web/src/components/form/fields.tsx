@@ -181,6 +181,8 @@ export function FormDialog({
           onChange={() => setChanged(true)}
           onSubmit={(event) => {
             event.preventDefault();
+            // Drawn inside of another form, it would send that one too.
+            event.stopPropagation();
             if (!pending) onSubmit(new FormData(event.currentTarget));
           }}
         >
