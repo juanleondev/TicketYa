@@ -1,14 +1,8 @@
 import { z } from "zod";
-import { changesOf } from "./fields";
+import { changesOf, cleanText } from "./fields";
 
 // Lengths are those of the catalog message to TicketYa (`@ticketya/contracts`).
-/** Names pasted from a spreadsheet: one that looks the same must be the same for the unique index. */
-const cleanName = (max: number) =>
-  z
-    .string()
-    .transform((value) => value.normalize("NFC").replace(/\s+/g, " ").trim())
-    .pipe(z.string().min(1).max(max));
-const nameSchema = cleanName(120);
+const nameSchema = cleanText(120);
 const uuid = z.uuid().toLowerCase();
 
 /** Families and brands: only a name. */
@@ -68,7 +62,7 @@ export const SUNAT_UNITS = {
 const SUNAT_CODES = Object.keys(SUNAT_UNITS) as (keyof typeof SUNAT_UNITS)[];
 
 export const createUnitRequestSchema = z.object({
-  name: cleanName(32),
+  name: cleanText(32),
   /** A key of `SUNAT_UNITS`. */
   sunatCode: z.string().trim().toUpperCase().pipe(z.enum(SUNAT_CODES)),
 });

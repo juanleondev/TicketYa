@@ -17,28 +17,30 @@ export const SEED_CATALOGS = {
 
 /** Leaves alone a business that already has families: they may have been added by hand. */
 export async function seedProductCatalogs(db: Database) {
-  if (await db.$count(productFamily, eq(productFamily.tenantId, tenantId))) return;
-  const ids = SEED_CATALOGS;
-  await db
-    .insert(productFamily)
-    .values([
-      { id: ids.tools, tenantId, name: "Herramientas" },
-      { id: ids.pipes, tenantId, name: "Tuberías" },
-    ])
-    .onConflictDoNothing();
-  await db
-    .insert(productGroup)
-    .values([
-      { id: ids.drills, tenantId, familyId: ids.tools, name: "Taladros" },
-      { id: ids.pvc, tenantId, familyId: ids.pipes, name: "PVC" },
-    ])
-    .onConflictDoNothing();
-  await db.insert(brand).values({ id: ids.brand, tenantId, name: "Marca Demo" }).onConflictDoNothing();
-  await db
-    .insert(unit)
-    .values([
-      { id: ids.unit, tenantId, name: "Unidad", sunatCode: "NIU" },
-      { id: ids.meter, tenantId, name: "Metro", sunatCode: "MTR" },
-    ])
-    .onConflictDoNothing();
+  await db.transaction(async (tx) => {
+    if (await tx.$count(productFamily, eq(productFamily.tenantId, tenantId))) return;
+    const ids = SEED_CATALOGS;
+    await tx
+      .insert(productFamily)
+      .values([
+        { id: ids.tools, tenantId, name: "Herramientas" },
+        { id: ids.pipes, tenantId, name: "Tuberías" },
+      ])
+      .onConflictDoNothing();
+    await tx
+      .insert(productGroup)
+      .values([
+        { id: ids.drills, tenantId, familyId: ids.tools, name: "Taladros" },
+        { id: ids.pvc, tenantId, familyId: ids.pipes, name: "PVC" },
+      ])
+      .onConflictDoNothing();
+    await tx.insert(brand).values({ id: ids.brand, tenantId, name: "Marca Demo" }).onConflictDoNothing();
+    await tx
+      .insert(unit)
+      .values([
+        { id: ids.unit, tenantId, name: "Unidad", sunatCode: "NIU" },
+        { id: ids.meter, tenantId, name: "Metro", sunatCode: "MTR" },
+      ])
+      .onConflictDoNothing();
+  });
 }

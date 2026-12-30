@@ -65,7 +65,7 @@ for (const list of LISTS) {
       const { owner } = await createCompany(newClient);
       const extra = await extras(owner, one);
       const max = one === "unit" ? 32 : 120;
-      for (const name of [undefined, null, 5, "", "  ", "x".repeat(max + 1)]) {
+      for (const name of [undefined, null, 5, "", "  ", "\u200b", "x".repeat(max + 1)]) {
         expect(await errorOf(await owner.post(path, { data: { ...extra, name } }))).toEqual([
           400,
           'Dato inválido en "name".',
@@ -87,7 +87,7 @@ for (const list of LISTS) {
       const { owner } = await createCompany(newClient);
       const extra = await extras(owner, one);
       const results = await Promise.all(
-        ["Ñu dos", "ÑU DOS", "N\u0303u  dos", " Ñu\u00a0dos "].map((name) =>
+        ["Ñu dos", "ÑU DOS", "N\u0303u  dos", "\u200eÑu\u00a0d\u00ados\u200b"].map((name) =>
           owner.post(path, { data: { ...extra, name } }),
         ),
       );

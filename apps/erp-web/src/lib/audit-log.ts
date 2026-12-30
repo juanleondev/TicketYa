@@ -1,0 +1,106 @@
+import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
+
+/** Spanish names of what the audit log records. Whatever is missing here is shown as it comes. */
+export const ENTITIES: Record<string, string> = {
+  company: "Empresa",
+  company_logo: "Logo",
+  branch: "Sucursal",
+  warehouse: "Almacén",
+  document_series: "Serie",
+  igv_rate: "IGV",
+  exchange_rate: "Tipo de cambio",
+  party: "Cliente o proveedor",
+  party_address: "Dirección de entrega",
+  product_family: "Familia",
+  product_group: "Grupo",
+  brand: "Marca",
+  unit: "Unidad",
+};
+
+const VERBS: Record<string, string> = {
+  created: "Registró",
+  updated: "Cambió",
+  deleted: "Eliminó",
+  restored: "Recuperó",
+  loaded: "Cargó",
+  reloaded: "Volvió a cargar",
+};
+
+const FIELDS: Record<string, string> = {
+  ruc: "RUC",
+  legalName: "Razón social",
+  name: "Nombre",
+  tradeName: "Nombre comercial",
+  address: "Dirección",
+  ubigeo: "Ubigeo",
+  phone: "Teléfono",
+  establishmentCode: "Código de establecimiento",
+  active: "En uso",
+  isDefault: "Principal",
+  type: "Tipo",
+  series: "Serie",
+  nextNumber: "Siguiente número",
+  lastNumber: "Último número",
+  validFrom: "Vigente desde",
+  percentage: "Porcentaje",
+  date: "Fecha",
+  buy: "Compra",
+  sell: "Venta",
+  docType: "Tipo de documento",
+  docNumber: "Número de documento",
+  contactName: "Contacto",
+  contactPhone: "Teléfono del contacto",
+  contactEmail: "Correo del contacto",
+  isCustomer: "Es cliente",
+  isSupplier: "Es proveedor",
+  sellerName: "Vendedor",
+  paymentTermDays: "Días de crédito",
+  creditLimit: "Límite de crédito",
+  supplierCurrency: "Moneda",
+  label: "Nombre",
+  reference: "Referencia",
+  familyId: "Familia",
+  sunatCode: "Código SUNAT",
+};
+
+const HIDDEN = new Set(AUDIT_HIDDEN_FIELDS);
+
+/** `company.updated`: "Cambió · Empresa". */
+export function describeAction(action: string, entity: string): string {
+  const verb = action.slice(action.lastIndexOf(".") + 1);
+  return `${VERBS[verb] ?? verb} · ${ENTITIES[entity] ?? entity}`;
+}
+
+export interface Change {
+  field: string;
+  before: string;
+  after: string;
+}
+
+const isRow = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function text(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "boolean") return value ? "Sí" : "No";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+/** The fields that changed, in the order of the row. */
+export function describeChanges({
+  action,
+  before,
+  after,
+}: {
+  action: string;
+  before: unknown;
+  after: unknown;
+}): Change[] {
+  // Rows are only marked as deleted, so both sides are the same row: say what was deleted, or is back.
+  const old = isRow(before) && !action.endsWith(".restored") ? before : {};
+  const current = isRow(after) && !action.endsWith(".deleted") ? after : {};
+  return [...new Set([...Object.keys(old), ...Object.keys(current)])]
+    .filter((field) => !HIDDEN.has(field))
+    .map((field) => ({ field: FIELDS[field] ?? field, before: text(old[field]), after: text(current[field]) }))
+    .filter((change) => change.before !== change.after);
+}

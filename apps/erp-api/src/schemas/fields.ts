@@ -1,6 +1,21 @@
 import { z } from "zod";
 
 export const nameSchema = z.string().trim().min(1).max(200);
+/**
+ * Text for a unique index. Pasted from a spreadsheet or a web page it can carry invisible characters
+ * and odd spaces: two values that look the same must be the same.
+ */
+export const cleanText = (max: number) =>
+  z
+    .string()
+    .transform((value) =>
+      value
+        .normalize("NFC")
+        .replace(/\p{Cf}/gu, "")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .pipe(z.string().min(1).max(max));
 /** Optional text: `null` clears it. */
 export const optionalText = (max: number) => z.string().trim().min(1).max(max).nullable();
 /** INEI code of a district. The first two digits are the department, 01 to 25. */
