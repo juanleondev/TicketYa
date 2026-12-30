@@ -285,11 +285,17 @@ export async function lockOpenCount(w: Write, id: string): Promise<CountRow> {
   return row;
 }
 
+/** A product that has to be counted again, and why. */
+interface Refused {
+  productId: string;
+  message: string;
+}
+
 /** A count that was applied and saw the goods later knows better. */
-async function assertNotOutdated({ tx, tenantId }: Write, id: string, productIds: string[]) {
+async function findOutdated({ tx, tenantId }: Write, id: string, productIds: string[]): Promise<Refused[]> {
   const newer = alias(stockCountLine, "newer");
-  const [found] = await tx
-    .select({ name: stockCountLine.productName, number: stockCount.number })
+  const rows = await tx
+    .select({ productId: stockCountLine.productId, name: stockCountLine.productName, number: stockCount.number })
     .from(stockCountLine)
     .innerJoin(
       newer,
@@ -310,18 +316,20 @@ async function assertNotOutdated({ tx, tenantId }: Write, id: string, productIds
         inArray(stockCountLine.productId, productIds),
         isCounted,
       ),
-    )
-    .limit(1);
-  if (found) fail(409, `El conteo ${found.number} contó "${found.name}" después de esa hora. Cuéntalo de nuevo.`);
+    );
+  return rows.map(({ productId, name, number }) => ({
+    productId,
+    message: `El conteo ${number} contó "${name}" después de esa hora. Cuéntalo de nuevo.`,
+  }));
 }
 
 /**
  * For what is typed later. Someone registered in between something that says a day but not its hour, or that corrects the
  * stock: it may have been on the shelf already, or not, and only who counts it again knows.
  */
-async function assertNothingUnclear({ tx, tenantId }: Write, id: string, productIds: string[]) {
-  const [found] = await tx
-    .select({ name: stockCountLine.productName })
+async function findUnclear({ tx, tenantId }: Write, id: string, productIds: string[]): Promise<Refused[]> {
+  const rows = await tx
+    .select({ productId: stockCountLine.productId, name: stockCountLine.productName })
     .from(stockCountLine)
     .innerJoin(
       stockMovement,
@@ -347,11 +355,11 @@ async function assertNothingUnclear({ tx, tenantId }: Write, id: string, product
           and(eq(stockMovement.reason, "transfer_out"), isNotNull(stockMovement.reversesId)),
         ),
       ),
-    )
-    .limit(1);
-  if (found) {
-    fail(409, `Después de esa hora se registró un ingreso, devolución o ajuste de "${found.name}". Cuéntalo de nuevo.`);
-  }
+    );
+  return rows.map(({ productId, name }) => ({
+    productId,
+    message: `Después de esa hora se registró un ingreso, devolución o ajuste de "${name}". Cuéntalo de nuevo.`,
+  }));
 }
 
 /** Nobody replaces what someone else counted without having seen it. */
@@ -390,8 +398,16 @@ async function assertNotElsewhere({ tx, tenantId }: Write, { id, warehouseId }: 
   if (found) fail(409, `"${found.name}" ya está en el conteo ${found.number}, que sigue abierto.`);
 }
 
-/** Saves what was counted. It replaces what those products had, and moves no stock yet. */
-export async function saveCountLines(w: Write, id: string, input: SaveCountLinesRequest): Promise<CountLine[]> {
+/**
+ * Saves what was counted. It replaces what those products had, and moves no stock yet. With `onRefused`, it is told
+ * every product that has to be counted again, once or more, and has to undo it all.
+ */
+export async function saveCountLines(
+  w: Write,
+  id: string,
+  input: SaveCountLinesRequest,
+  onRefused?: (productId: string) => void,
+): Promise<CountLine[]> {
   const { tx, tenantId, userId, audit } = w;
   const count = await lockOpenCount(w, id);
   const now = Date.now();
@@ -446,8 +462,10 @@ export async function saveCountLines(w: Write, id: string, input: SaveCountLines
       },
     })
     .catch(onConflict);
-  await assertNotOutdated(w, id, ids);
-  await assertNothingUnclear(w, id, ids);
+  for (const { productId, message } of [...(await findOutdated(w, id, ids)), ...(await findUnclear(w, id, ids))]) {
+    if (!onRefused) fail(409, message);
+    onRefused(productId);
+  }
   const quantitiesOf = (rows: { productId: string; countedQuantity: string | null }[]) =>
     rows.flatMap(({ productId, countedQuantity }) =>
       countedQuantity === null
