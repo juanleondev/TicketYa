@@ -1,0 +1,211 @@
+import { fitsInQueue, type Message } from "@ticketya/contracts";
+import { createDb, type Database, schema } from "@ticketya/db";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
+import type { Bindings } from "../types";
+import { buildMessage, loadSales } from "./erp-messages";
+
+const { domainEvent, saleNote, tenantSettings } = schema;
+
+type EventRow = typeof domainEvent.$inferSelect;
+type DeliveryError = NonNullable<EventRow["deliveryError"]>;
+type DeliveryEnv = Pick<Bindings, "DB" | "SALES_QUEUE">;
+
+const ISSUED = "sale_note.issued";
+const VOIDED = "sale_note.voided";
+
+/** Events read, built and queued together. */
+const BATCH_SIZE = 25;
+/** The cron comes back in 10 minutes for the rest. */
+const MAX_BATCHES = 20;
+/** `sendBatch` takes 256 KB in all, a little of it for its own use. */
+const MAX_BATCH_BYTES = 250_000;
+
+const MINUTE = 60_000;
+/** How long an event stays reserved. If the Worker stops half way, it is sent again after this. */
+const LEASE_MS = 5 * MINUTE;
+/** Wait before trying again: four times longer after each attempt, up to `max`. */
+const RETRY = {
+  /** The queue took it, but the ERP has not confirmed it. */
+  unconfirmed: { first: 60 * MINUTE, max: 7 * 24 * 60 * MINUTE },
+  failed: { first: 5 * MINUTE, max: 6 * 60 * MINUTE },
+};
+
+function nextDelivery({ first, max }: { first: number; max: number }): SQL {
+  const wait = sql`min(${max}, ${first} << (2 * min(${domainEvent.deliveryAttempts} - 1, 10)))`;
+  return sql`${Date.now()} + ${wait}`;
+}
+
+/** Events that are still to be delivered, in the words of `domain_event_delivery_idx`. */
+const undelivered = and(isNull(domainEvent.confirmedAt), isNull(domainEvent.deliveryHold));
+
+/**
+ * Decides, once per event, whether the ERP has to get it (docs/ERP.md, section 4):
+ * - A sale received before the ERP was enabled is not sent: its goods left before the opening count.
+ * - One received later but issued before waits for someone to decide.
+ * - A void follows its sale: it waits with it, and is not sent if the sale never will be.
+ */
+async function classify(db: Database, tenantId: string, enabledAt: Date): Promise<void> {
+  const enabled = enabledAt.getTime();
+  const now = Date.now();
+  const unclassified = (type: string) =>
+    and(
+      eq(domainEvent.tenantId, tenantId),
+      eq(domainEvent.type, type),
+      undelivered,
+      isNull(domainEvent.nextDeliveryAt),
+    );
+  const issue = alias(domainEvent, "issue");
+  await db.batch([
+    db
+      .update(domainEvent)
+      .set({
+        deliveryHold: sql`case when ${saleNote.receivedAt} < ${enabled} then 'skipped' when ${saleNote.issuedAt} < ${enabled} then 'review' end`,
+        nextDeliveryAt: sql`case when ${saleNote.receivedAt} >= ${enabled} and ${saleNote.issuedAt} >= ${enabled} then ${now} end`,
+      })
+      .from(saleNote)
+      .where(and(unclassified(ISSUED), eq(saleNote.tenantId, tenantId), eq(saleNote.id, domainEvent.aggregateId))),
+    db
+      .update(domainEvent)
+      .set({
+        deliveryHold: sql`${issue.deliveryHold}`,
+        nextDeliveryAt: sql`case when ${issue.deliveryHold} is null then ${now} end`,
+      })
+      .from(issue)
+      .where(
+        and(
+          unclassified(VOIDED),
+          eq(issue.tenantId, tenantId),
+          eq(issue.aggregateId, domainEvent.aggregateId),
+          eq(issue.type, ISSUED),
+          or(isNull(issue.deliveryHold), eq(issue.deliveryHold, "skipped")),
+        ),
+      ),
+  ]);
+}
+
+/** Reserves the next events, so that a sync and the cron running at once do not send the same ones. */
+async function claim(db: Database, tenantId: string): Promise<EventRow[]> {
+  const now = Date.now();
+  const due = db
+    .select({ id: domainEvent.id })
+    .from(domainEvent)
+    .where(
+      and(
+        eq(domainEvent.tenantId, tenantId),
+        inArray(domainEvent.type, [ISSUED, VOIDED]),
+        undelivered,
+        lte(domainEvent.nextDeliveryAt, new Date(now)),
+      ),
+    )
+    .orderBy(asc(domainEvent.nextDeliveryAt), asc(domainEvent.createdAt))
+    .limit(BATCH_SIZE);
+  return db
+    .update(domainEvent)
+    .set({
+      deliveryAttempts: sql`${domainEvent.deliveryAttempts} + 1`,
+      nextDeliveryAt: new Date(now + LEASE_MS),
+    })
+    .where(inArray(domainEvent.id, due))
+    .returning();
+}
+
+async function markPublished(db: Database, tenantId: string, ids: string[]): Promise<void> {
+  await db
+    .update(domainEvent)
+    .set({ publishedAt: new Date(), deliveryError: null, nextDeliveryAt: nextDelivery(RETRY.unconfirmed) })
+    .where(and(eq(domainEvent.tenantId, tenantId), inArray(domainEvent.id, ids)));
+}
+
+async function markFailed(db: Database, tenantId: string, ids: string[], error: DeliveryError): Promise<void> {
+  if (ids.length === 0) return;
+  await db
+    .update(domainEvent)
+    .set({ deliveryError: error, nextDeliveryAt: nextDelivery(RETRY.failed) })
+    .where(and(eq(domainEvent.tenantId, tenantId), inArray(domainEvent.id, ids)));
+}
+
+function splitBySize(messages: Message[]): Message[][] {
+  const batches: Message[][] = [];
+  let size = 0;
+  for (const message of messages) {
+    const bytes = new TextEncoder().encode(JSON.stringify(message)).byteLength;
+    const last = batches.at(-1);
+    if (last && size + bytes <= MAX_BATCH_BYTES) {
+      last.push(message);
+      size += bytes;
+    } else {
+      batches.push([message]);
+      size = bytes;
+    }
+  }
+  return batches;
+}
+
+/** Returns false when the queue refused something: the rest would only fail too. */
+async function publish(env: DeliveryEnv, db: Database, tenantId: string, events: EventRow[]): Promise<boolean> {
+  const sales = await loadSales(db, tenantId, [...new Set(events.map((event) => event.aggregateId))]);
+  const ready: Message[] = [];
+  const invalid: string[] = [];
+  const tooLarge: string[] = [];
+  for (const event of events) {
+    try {
+      const message = buildMessage(event, sales);
+      if (fitsInQueue(message)) ready.push(message);
+      else tooLarge.push(event.id);
+    } catch (error) {
+      console.error("Could not build a message for the ERP", { tenantId, eventId: event.id, error });
+      invalid.push(event.id);
+    }
+  }
+  if (tooLarge.length > 0) console.error("Sales too large for the queue", { tenantId, eventIds: tooLarge });
+  await markFailed(db, tenantId, invalid, "invalid");
+  await markFailed(db, tenantId, tooLarge, "too_large");
+
+  for (const batch of splitBySize(ready)) {
+    const ids = batch.map((message) => message.id);
+    try {
+      await env.SALES_QUEUE.sendBatch(batch.map((body) => ({ body })));
+    } catch (error) {
+      console.error("The queue refused sales for the ERP", { tenantId, count: ids.length, error });
+      // Those not tried yet too: their reservation would only delay them.
+      const rest = ready.slice(ready.indexOf(batch[0] as Message)).map((message) => message.id);
+      await markFailed(db, tenantId, rest, "queue_failed");
+      return false;
+    }
+    // Only now. If this fails, the reservation ends and the same message is sent again.
+    await markPublished(db, tenantId, ids);
+  }
+  return true;
+}
+
+/**
+ * Puts the tenant's undelivered sales and voids in the queue of the ERP; nothing for a tenant
+ * without it. Never throws: whatever fails stays in the outbox for the next run.
+ */
+export async function deliverSales(env: DeliveryEnv, db: Database, tenantId: string): Promise<void> {
+  try {
+    const settings = await db.query.tenantSettings.findFirst({
+      where: eq(tenantSettings.tenantId, tenantId),
+      columns: { erpEnabledAt: true },
+    });
+    if (!settings?.erpEnabledAt) return;
+    await classify(db, tenantId, settings.erpEnabledAt);
+    for (let n = 0; n < MAX_BATCHES; n++) {
+      const events = await claim(db, tenantId);
+      if (events.length === 0 || !(await publish(env, db, tenantId, events)) || events.length < BATCH_SIZE) return;
+    }
+  } catch (error) {
+    console.error("Delivering sales to the ERP failed", { tenantId, error });
+  }
+}
+
+/** Cron: whatever the run after each sync could not send, and what the ERP has not confirmed. */
+export async function deliverAllSales(env: DeliveryEnv): Promise<void> {
+  const db = createDb(env.DB);
+  const tenants = await db
+    .select({ tenantId: tenantSettings.tenantId })
+    .from(tenantSettings)
+    .where(isNotNull(tenantSettings.erpEnabledAt));
+  for (const { tenantId } of tenants) await deliverSales(env, db, tenantId);
+}
