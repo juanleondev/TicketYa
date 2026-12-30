@@ -19,6 +19,7 @@ export * from "./purchase";
 export * from "./receivable";
 export * from "./register-sale";
 export * from "./sales-document";
+export * from "./sales-void";
 export * from "./stock";
 export * from "./stock-adjustment";
 export * from "./stock-count";

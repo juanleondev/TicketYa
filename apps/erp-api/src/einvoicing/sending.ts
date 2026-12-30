@@ -3,7 +3,7 @@
  * worker that follows them is `services/sunat-sending.ts`. They are explained in "Sending, errors and
  * timeouts" of docs/erp/einvoicing.md.
  */
-import type { Registered, SendOutcome, StatusOutcome } from "./provider";
+import type { Registered, SendOutcome, StatusOutcome, VoidOutcome } from "./provider";
 
 /** Days after the issue date to send each type and its credit notes: R1 and R2 in docs/erp/einvoicing.md. */
 export const DAYS_TO_SEND = { factura: 3, boleta: 5, factura_credit_note: 3, boleta_credit_note: 5 };
@@ -21,11 +21,13 @@ type SettledStatus = "accepted" | "rejected" | "voided" | "conflict" | "needs_fi
 export type PastAttempt = {
   kind: "send" | "lookup";
   at: Date;
-  outcome: (SendOutcome | StatusOutcome)["kind"] | null;
+  outcome: (SendOutcome | StatusOutcome | VoidOutcome)["kind"] | null;
   /** Of `not_reported`. */
   retryable?: boolean;
   /** Of `already_registered`. */
   invalid?: boolean;
+  /** Of `already_registered`, in a void. */
+  what?: "document" | "notice";
   /** Of `rejected`: refused for the company or its certificate, not for the document. */
   accountProblem?: boolean;
   /** With which to ask about it later, for what SUNAT does not answer at once. */

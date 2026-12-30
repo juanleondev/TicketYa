@@ -1,0 +1,332 @@
+import { schema } from "@ticketya/erp-db";
+import { and, asc, eq } from "drizzle-orm";
+import { describe, expect, it, vi } from "vitest";
+import { FakeProvider, type FakeScenario } from "../src/einvoicing/fake";
+import { systemBranches } from "../src/lib/branch-access";
+import type { IssueCreditNoteRequest } from "../src/schemas/sales-documents";
+import { createBranch } from "../src/services/branches";
+import { issueCreditNote } from "../src/services/credit-notes";
+import { addInitialIgvRate } from "../src/services/igv-rates";
+import { createParty } from "../src/services/parties";
+import { units } from "../src/services/product-catalogs";
+import { createProduct } from "../src/services/products";
+import { defaultWarehouse, getSalesDocument, issueSalesDocument } from "../src/services/sales-documents";
+import { requestVoid } from "../src/services/sales-voids";
+import { applyCount, saveCountLines, startCount } from "../src/services/stock-counts";
+import {
+  dispatchJob,
+  findOverdue,
+  getVoidSending,
+  resumeSending,
+  retryVoid,
+  wakeDocuments,
+} from "../src/services/sunat-sending";
+import { createTenant, env, useDb, writeAs } from "./helpers";
+
+const { auditLog, salesDocument, salesVoid, stockBalance, sunatFile } = schema;
+const db = useDb();
+const MINUTE = 60_000;
+const REASON = { reason: "Error en el RUC", notDelivered: true, goodsLeft: true } as const;
+const NOTE: IssueCreditNoteRequest = { reasonCode: "06", reason: "Devolvió todo", returnsGoods: true };
+
+/** Accepted sales on credit of 2 nails at S/ 59, a clock and a fake SUNAT that is told what to answer. */
+async function setUp() {
+  const { tenantId } = await createTenant(db);
+  const as = <T>(run: Parameters<typeof writeAs<T>>[2]) => writeAs(db, tenantId, run);
+  await as(addInitialIgvRate);
+  const branchId = (await as((w) => createBranch(w, { name: "Centro", establishmentCode: "0000" }))).id;
+  const unit = await as((w) => units.create(w, { name: "Unidad", sunatCode: "NIU" }));
+  const nail = (await as((w) => createProduct(w, ["owner"], { name: "Clavo", unitId: unit.id }))).id;
+  const { id: customerId } = await as((w) =>
+    createParty(w, ["owner"], {
+      docType: "ruc",
+      docNumber: "20999999027",
+      name: "Cliente S.A.",
+      isCustomer: true,
+      paymentTermDays: 30,
+      creditLimit: "10000",
+    }),
+  );
+  const sunat = new FakeProvider();
+  let clock = Date.now() + MINUTE;
+  const options = { provider: sunat, now: () => new Date(clock) };
+  const issue = async (type: "factura" | "boleta" = "factura") => {
+    const lines = [{ productId: nail, quantity: "2", unitPrice: "59" }];
+    const payment = { condition: "credit" } as const;
+    const input = { branchId, type, customerId, currency: "PEN" as const, lines, payment };
+    return (await as((w) => issueSalesDocument(w, input))).document.id;
+  };
+  const accepted = async (type?: "factura" | "boleta") => {
+    const documentId = await issue(type);
+    await dispatchJob(db, env, { tenantId, documentId }, options);
+    return documentId;
+  };
+  const request = (id: string, goodsLeft = true) => as((w) => requestVoid(w, id, { ...REASON, goodsLeft }));
+  /** Goes to when it asked to be called again, like the queue does. */
+  const follow = async (documentId: string, voidId: string, runs = 5) => {
+    for (let n = 0; n < runs; n++) {
+      const at = await dispatchJob(db, env, { tenantId, voidId }, options);
+      if (!at) break;
+      clock = Math.max(clock, at.getTime());
+    }
+    const { status, attempts } = await getVoidSending(db, tenantId, systemBranches(), documentId);
+    return { status, calls: attempts.map(({ kind, outcome }) => `${kind}:${outcome}`) };
+  };
+  const documentOf = (id: string) => getSalesDocument(db, tenantId, systemBranches(), id);
+  /** Status, debt and stock: what a void changes, and only when it is done. */
+  const stateOf = async (id: string) => {
+    const { status, payment } = await documentOf(id);
+    const [stock] = await db.select().from(stockBalance).where(eq(stockBalance.productId, nail));
+    return [status, payment?.balance, stock?.quantity];
+  };
+  const filesOf = async (voidId: string) =>
+    (await db.select().from(sunatFile).where(eq(sunatFile.voidId, voidId)).orderBy(asc(sunatFile.id))).map(
+      ({ fileName }) => fileName.split("-").at(-1),
+    );
+  const pass = (days: number) => {
+    clock += days * 24 * 60 * MINUTE;
+  };
+  return {
+    tenantId,
+    as,
+    branchId,
+    nail,
+    sunat,
+    issue,
+    accepted,
+    request,
+    follow,
+    documentOf,
+    stateOf,
+    filesOf,
+    pass,
+    options,
+  };
+}
+
+const VALID = ["accepted", "118.00", "-2.0000"];
+const VOIDED = ["voided", "0.00", "0.0000"];
+
+describe("each answer of SUNAT", () => {
+  it.each<["factura" | "boleta", FakeScenario, string, string[]]>([
+    ["factura", "accepted", "done", ["send:processing", "lookup:voided"]],
+    ["boleta", "accepted", "done", ["send:processing", "lookup:voided"]],
+    ["factura", "refused", "refused", ["send:processing", "lookup:refused"]],
+    ["factura", "invalid", "needs_fix", ["send:not_reported"]],
+    ["factura", "timeout_after_accepting", "done", ["send:unknown", "lookup:voided"]],
+    // First its number is taken, and with another number, its document is already voided.
+    [
+      "boleta",
+      "timeout_after_accepting",
+      "done",
+      ["send:unknown", "send:already_registered", "send:already_registered"],
+    ],
+  ])("a %s with %s ends as %s", async (type, scenario, status, calls) => {
+    const { sunat, accepted, request, follow, stateOf } = await setUp();
+    const id = await accepted(type);
+    const { id: voidId } = await request(id);
+    expect(await stateOf(id)).toEqual(VALID);
+    sunat.next(scenario);
+    expect(await follow(id, voidId)).toEqual({ status, calls });
+    expect(await stateOf(id)).toEqual(status === "done" ? VOIDED : VALID);
+  });
+
+  it("undoes the sale once, and says who changed the document", async () => {
+    const { tenantId, accepted, request, follow, stateOf, pass, options } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    await dispatchJob(db, env, { tenantId, voidId }, options);
+    pass(1);
+    await Promise.all([follow(id, voidId), follow(id, voidId), follow(id, voidId)]);
+    expect(await stateOf(id)).toEqual(VOIDED);
+    const entries = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_document.voided")));
+    expect(entries).toMatchObject([{ entityId: id, userId: null, after: { status: "voided", reason: REASON.reason } }]);
+  });
+
+  it.each([
+    [true, "10.0000"],
+    [false, "8.0000"],
+  ])("counted since the sale, and its goods left: %s", async (goodsLeft, stock) => {
+    const { as, branchId, nail, accepted, request, follow, stateOf } = await setUp();
+    const id = await accepted();
+    const warehouseId = await as((w) => defaultWarehouse(w, branchId));
+    // The shelf has 8: with the goods of the sale, or without them.
+    const { id: countId } = await as((w) => startCount(w, { warehouseId, familyId: null, note: null }));
+    await as((w) => saveCountLines(w, countId, { lines: [{ productId: nail, quantity: "8" }] }));
+    await as((w) => applyCount(w, countId));
+    const { id: voidId } = await request(id, goodsLeft);
+    await follow(id, voidId);
+    expect(await stateOf(id)).toEqual(["voided", "0.00", stock]);
+  });
+
+  it("goods that were back before a count, which was before the answer of SUNAT, are not added again", async () => {
+    const { as, branchId, nail, accepted, request, follow, stateOf } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    const warehouseId = await as((w) => defaultWarehouse(w, branchId));
+    const { id: countId } = await as((w) => startCount(w, { warehouseId, familyId: null, note: null }));
+    await as((w) => saveCountLines(w, countId, { lines: [{ productId: nail, quantity: "10" }] }));
+    await as((w) => applyCount(w, countId));
+    await follow(id, voidId);
+    expect(await stateOf(id)).toEqual(["voided", "0.00", "10.0000"]);
+  });
+
+  it("a ticket that says that it was already voided does not ask for ever", async () => {
+    const { sunat, accepted, request, follow, stateOf } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    const real = sunat.getVoidStatus.bind(sunat);
+    sunat.getVoidStatus = async (ref, ticket) => {
+      const answer = await real(ref, ticket);
+      return ticket ? { kind: "already_registered", what: "document", issues: [] } : answer;
+    };
+    const calls = ["send:processing", "lookup:already_registered", "lookup:voided"];
+    expect(await follow(id, voidId)).toEqual({ status: "done", calls });
+    expect(await stateOf(id)).toEqual(VOIDED);
+  });
+
+  it("a number that another system used is changed for the next one", async () => {
+    const { sunat, accepted, request, follow, filesOf } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    sunat.next("conflict");
+    expect((await follow(id, voidId)).status).toBe("done");
+    expect(await filesOf(voidId)).toEqual(["50001", "50002"]);
+  });
+
+  it("the same notice goes again after a failure of SUNAT", async () => {
+    const { sunat, accepted, request, follow, filesOf } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    sunat.next("unavailable", "timeout_before_arriving");
+    expect((await follow(id, voidId, 9)).status).toBe("done");
+    expect(await filesOf(voidId)).toEqual(["50001"]);
+  });
+
+  it("notices of a day never share a number", async () => {
+    const { tenantId, accepted, request, options, filesOf } = await setUp();
+    const ids = [await accepted(), await accepted(), await accepted()];
+    const voids = [];
+    for (const id of ids) voids.push((await request(id)).id);
+    await Promise.all(voids.map((voidId) => dispatchJob(db, env, { tenantId, voidId }, options)));
+    expect((await Promise.all(voids.map(filesOf))).flat().sort()).toEqual(["50001", "50002", "50003"]);
+  });
+});
+
+describe("the days run out", () => {
+  it("one that never left is late, and the document can be credited", async () => {
+    const { as, sunat, accepted, request, follow, stateOf, pass } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    pass(8);
+    expect(await follow(id, voidId)).toEqual({ status: "late", calls: ["send:late"] });
+    expect(await stateOf(id)).toEqual(VALID);
+    expect((await as((w) => issueCreditNote(w, id, NOTE))).document.type).toBe("factura_credit_note");
+    // It never reached SUNAT.
+    expect(
+      (await sunat.getVoidStatus({ issuerRuc: "20999999991", type: "factura", series: "F001", number: 1 })).kind,
+    ).toBe("not_found");
+  });
+
+  it("nobody can ask for it, and the credit note is offered", async () => {
+    const { accepted, request } = await setUp();
+    const id = await accepted();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 8 * 24 * 60 * MINUTE });
+    try {
+      await expect(request(id)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("7 días") });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("one that SUNAT has goes on", async () => {
+    const { tenantId, accepted, request, follow, pass, options } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    await dispatchJob(db, env, { tenantId, voidId }, options);
+    pass(8);
+    expect((await follow(id, voidId)).status).toBe("done");
+  });
+});
+
+describe("one at a time", () => {
+  it("no second void and no credit note until it fails", async () => {
+    const { as, sunat, accepted, request, follow, documentOf } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    await expect(request(id)).rejects.toMatchObject({ status: 409 });
+    await expect(as((w) => issueCreditNote(w, id, NOTE))).rejects.toMatchObject({ status: 409 });
+    sunat.next("refused");
+    await follow(id, voidId);
+    expect((await documentOf(id)).void).toMatchObject({ status: "refused", reason: REASON.reason });
+    // SUNAT may be asked again.
+    expect((await request(id)).void.status).toBe("pending");
+  });
+
+  it("a void and a credit note at the same time leave only one", async () => {
+    const { as, accepted, request } = await setUp();
+    for (let n = 0; n < 4; n++) {
+      const id = await accepted();
+      const results = await Promise.allSettled([request(id), as((w) => issueCreditNote(w, id, NOTE))]);
+      expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+      expect(results.find(({ status }) => status === "rejected")).toMatchObject({ reason: { status: 409 } });
+    }
+  });
+
+  it("not with a credit note, nor for one, nor before SUNAT accepts", async () => {
+    const { as, issue, accepted, request } = await setUp();
+    await expect(request(await issue())).rejects.toMatchObject({ status: 409 });
+    const id = await accepted();
+    const { document } = await as((w) => issueCreditNote(w, id, NOTE));
+    await expect(request(id)).rejects.toMatchObject({ status: 409 });
+    await expect(request(document.id)).rejects.toMatchObject({ status: 409 });
+    await db.update(salesDocument).set({ status: "rejected" }).where(eq(salesDocument.id, document.id));
+    expect((await request(id)).void.status).toBe("pending");
+  });
+});
+
+describe("the queue", () => {
+  it("finds a void whose message got lost, and wakes it with the documents", async () => {
+    const { tenantId, as, accepted, request } = await setUp();
+    const { id: voidId } = await request(await accepted());
+    const mine = (await findOverdue(db, new Date(Date.now() + 60 * MINUTE))).filter((job) => job.tenantId === tenantId);
+    expect(mine).toEqual([{ tenantId, voidId }]);
+    expect(await as(wakeDocuments)).toEqual([{ tenantId, voidId }]);
+  });
+
+  it("a person tries again one with wrong data, and never one that ended", async () => {
+    const { as, sunat, accepted, request, follow, filesOf } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    sunat.next("invalid");
+    await follow(id, voidId);
+    await as((w) => retryVoid(w, id));
+    expect((await follow(id, voidId)).status).toBe("done");
+    expect(await filesOf(voidId)).toEqual(["50001", "50002"]);
+    await expect(as((w) => retryVoid(w, id))).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("the account that is blocked stops it, and it goes on when resumed", async () => {
+    const { tenantId, as, sunat, accepted, request, follow } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    sunat.next("account_blocked");
+    expect(await follow(id, voidId)).toEqual({ status: "pending", calls: ["send:account_blocked"] });
+    await expect(as((w) => retryVoid(w, id))).rejects.toMatchObject({ status: 409 });
+    expect(await as(resumeSending)).toEqual([{ tenantId, voidId }]);
+    expect((await follow(id, voidId)).status).toBe("done");
+  });
+
+  it("the database keeps one open void per document", async () => {
+    const { tenantId, accepted, request } = await setUp();
+    const documentId = await accepted();
+    await request(documentId);
+    const again = db
+      .insert(salesVoid)
+      .values({ tenantId, documentId, reason: "Otra vez", goodsLeft: true, requestedBy: "u" });
+    await expect(again).rejects.toMatchObject({ cause: { constraint: "sales_void_current_idx" } });
+  });
+});

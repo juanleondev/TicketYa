@@ -116,6 +116,9 @@ for this machine.
 | GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments, payments and the guides it invoices.                                                                   |
 | POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta, also of the lines of a guide. Needs `Idempotency-Key`. Warns in `shortages`, `notice`.                     |
 | POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
+| POST   | the same, `/:id/void`                             | owner      | `{ reason, notDelivered, goodsLeft }`. Asks SUNAT to void it, within 7 days. Needs `Idempotency-Key`.                                    |
+| GET    | the same, `/:id/void/sending`                     | sales      | How its last void goes with SUNAT. Also for the accountant.                                                                              |
+| POST   | the same, `/:id/void/sending/retry`               | owner      | Tries it, or asks for it, now.                                                                                                           |
 | GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `transferId`, `status`, `number`, `from`, `to`. Also `/:id`.                 |
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
 | GET    | `/api/v1/carriers`                                | sales      | Also `/drivers` and `/vehicles`: saved to fill in guides. Not paged. Also for the warehouse, like the rest.                              |
@@ -488,6 +491,21 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
 
+### Voids
+
+`requestVoid(w, documentId, input)` (`src/services/sales-voids.ts`) asks SUNAT to void a factura or a boleta that it
+accepted, that the customer never got, and that is at most 7 days old. It is a row of `sales_void`, sent by the same
+queue as the documents, with the rules of `src/einvoicing/voiding.ts`.
+
+- **The document stays valid until SUNAT voids it.** Then `settled` marks it as `voided` and calls `undoSale`, in the
+  transaction that marks the void as `done`: the goods come back, nothing is owed, and what was paid is money to give
+  back. `goodsLeft` says whether the goods left the shelf, for who counted them meanwhile. If SUNAT refuses it, or the days run out, nothing changes and a credit note can be issued.
+- **One at a time**: no void while a credit note is accepted or on its way, and no credit note while a void is.
+- **Never one that was given**: with a row in `document_delivery` it cannot be voided, and it cannot be printed for the
+  customer while its void is open. No row proves nothing, so the owner confirms it too (`notDelivered`).
+- SUNAT answers with a ticket, and the queue asks for it a minute later. `POST /:id/void/sending/retry` asks now.
+- Order of the locks: the void, then its document. `requestVoid` only inserts, so it locks the document alone.
+
 ## Send to SUNAT
 
 `src/einvoicing` builds, signs and sends documents. `createProvider` chooses who is on the other side:
@@ -507,7 +525,7 @@ still not proven are in [`docs/erp/einvoicing.md`](../../docs/erp/einvoicing.md)
 
 ### The queue
 
-Issuing leaves the document `pending` and a message in the queue `ERP_SENDS`. `dispatchDocument`
+Issuing leaves the document `pending` and a message in the queue `ERP_SENDS`. `dispatchJob`
 (`src/services/sunat-sending.ts`) takes it from there, and `src/einvoicing/sending.ts` has the rules, without database.
 
 - **Postgres knows the state**, not the queue: a message only says "look at this document", so a repeated, late or lost one

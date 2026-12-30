@@ -257,7 +257,8 @@ What this asks of the code:
 > What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`), and saved once for each
 > reason in `sunat_alert` (`services/sunat-alerts.ts`), after each answer and in every scheduled run. Nobody is told outside
 > the ERP yet: that is what a provider of emails would read.
-> Voids, the queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
+> Voids of facturas and boletas are built (`voiding.ts`) and tested with the fake adapter only. Alerts of voids, closing a
+> void by hand, the queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs,
@@ -322,9 +323,12 @@ A number belongs to one document forever. When a daily summary is rejected, its 
 and only then becomes `voided`.
 
 - A void refused for its own data goes to `needs_fix`: correct it and send it again while the 7 days last.
-- `refused` (SUNAT says the document cannot be voided) and `late` (the 7 days are over and it is in `pending` or
-  `needs_fix`, or `getVoidStatus` says `not_found`) alert: what is
-  left is a credit note. A void still in progress never becomes `late`
+- Notices are numbered from 50001 each day, one count for facturas and one for boletas. A number that SUNAT already has is
+  changed for the next one: a second notice of the same document does no harm, and its answer is about the document.
+- A notice may be delivered twice. If the second one is refused, for example for the 7 days, while the first may still be
+  processed, the void is tried once more before it ends as `refused`.
+- `refused` (SUNAT says the document cannot be voided) and `late` (the 7 days are over and no notice may have reached
+  SUNAT; one in `needs_fix` is only looked at when a person tries it again) alert: what is left is a credit note. A void still in progress never becomes `late`
   by itself: a person closes it as `done` or `late` after looking in SUNAT's portal.
 - **One at a time**: while a void is unresolved, no credit note or second void for that document, and while a credit note is
   unresolved or accepted, no void. Before issuing a credit note, check **under a lock** that it plus
