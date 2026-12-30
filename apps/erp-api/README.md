@@ -123,6 +123,7 @@ for this machine.
 | POST   | the same, `/:id/void`                             | owner      | `{ reason, notDelivered, goodsLeft }`. Asks SUNAT to void it, within 7 days. Needs `Idempotency-Key`.                                    |
 | GET    | the same, `/:id/void/sending`                     | sales      | How its last void goes with SUNAT. Also for the accountant.                                                                              |
 | POST   | the same, `/:id/void/sending/retry`               | owner      | Tries it, or asks for it, now.                                                                                                           |
+| POST   | the same, `/:id/void/close`                       | owner      | `{ as, reason, checkedInSunat }`. Ends by hand one that SUNAT does not answer: `done` or `late`.                                         |
 | GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `transferId`, `status`, `number`, `from`, `to`. Also `/:id`.                 |
 | POST   | `/api/v1/despatch-guides/search`                  | all        | The same with everything in the body, plus `q`: a number, or the name or document of the recipient.                                      |
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
@@ -162,7 +163,7 @@ for this machine.
 | GET    | `/api/v1/sales-documents/:id/sending/cdr`         | sales      | The answer with which SUNAT accepted or rejected it, the zip as it came. 404 without.                                                    |
 | POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
 | POST   | `/api/v1/sales-documents/:id/close`               | owner      | `{ as, reason, checkedInSunat, goods, returnedAt }`: settles what the sending cannot. Goods and debt come back.                          |
-| GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, how many of each reason, and whether any is being sent.                       |
+| GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, the voids it did not take, and whether any is being sent.                     |
 | GET    | `/api/v1/sunat-attention/days`                    | all        | Issued against accepted, by day. `branchId`, `from`, `to`; `page` and `pageSize`.                                                        |
 | GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
 | POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
@@ -523,6 +524,10 @@ queue as the documents, with the rules of `src/einvoicing/voiding.ts`.
 - **Never one that was given**: with a row in `document_delivery` it cannot be voided, and it cannot be printed for the
   customer while its void is open. No row proves nothing, so the owner confirms it too (`notDelivered`).
 - SUNAT answers with a ticket, and the queue asks for it a minute later. `POST /:id/void/sending/retry` asks now.
+- One that SUNAT never answers is closed by its owner with `closeVoid` (`src/services/close-void.ts`): as `done`, the same
+  happens as when SUNAT says it, and as `late` the document stays valid. If SUNAT may have it, only after looking in its
+  portal, and as `late` only when what it has can no longer void it (`inSunatUntil`). One that ended without voiding can
+  still be closed as `done`, if SUNAT voided it later and there is no credit note.
 - Order of the locks: the void, then its document. `requestVoid` only inserts, so it locks the document alone.
 
 ## Send to SUNAT
