@@ -20,17 +20,22 @@ type State = Pick<RegisterSaleSummary, "status" | "requestedDocument" | "documen
 
 const isPending = ({ status, requestedDocument }: State) => status === "to_invoice" && requestedDocument !== null;
 
+/** Void at the register, but the credit note of its document could not be issued, or SUNAT rejected it. */
+const isStuckVoid = ({ status, documentProblem }: State) => status === "void_pending" && documentProblem !== null;
+
 /** SUNAT rejected it, for example: the sale has a document that is worth nothing. */
 const hasInvalidDocument = ({ status, document }: State) =>
   status === "invoiced" && document !== null && isInvalid(document.status);
 
 export function describeStatus(sale: State): string {
   if (hasInvalidDocument(sale)) return "Comprobante sin valor";
+  if (isStuckVoid(sale)) return "Anulación por resolver";
   if (!isPending(sale)) return REGISTER_SALE_STATUSES[sale.status];
   return sale.documentProblem ? "No se pudo emitir" : "Por emitir";
 }
 
 export function toneOf(sale: State): "good" | "bad" | "waiting" | "over" {
+  if (isStuckVoid(sale)) return "bad";
   if (isPending(sale)) return sale.documentProblem ? "bad" : "waiting";
   if (sale.status === "invoiced") return hasInvalidDocument(sale) ? "bad" : "good";
   return sale.status === "voided" || sale.status === "to_invoice" ? "over" : "waiting";

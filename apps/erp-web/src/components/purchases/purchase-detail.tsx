@@ -24,6 +24,7 @@ import { ChangeButton, Shortages } from "./purchase-changes";
 import { canBuyIn, canSeePurchases, NoPurchases } from "./purchase-list";
 import { PurchaseStatus } from "./purchase-status";
 import { RegisterSupplierPayment } from "./register-supplier-payment";
+import { RegisterSupplierRefund, SupplierRefunds } from "./supplier-refunds";
 
 export function PurchaseDetail({ id }: { id: string }) {
   const { api, session } = useWorkspace();
@@ -116,6 +117,10 @@ function PurchaseData({ purchase }: { purchase: Purchase }) {
                   shown={purchase.status === "registered" && balance > 0}
                 />
               ) : null}
+              <RegisterSupplierRefund
+                purchase={purchase}
+                owes={balance < 0 ? (payable?.balance.replace("-", "") ?? null) : null}
+              />
             </div>
           )
         }
@@ -178,6 +183,7 @@ function PurchaseData({ purchase }: { purchase: Purchase }) {
         <Lines purchase={purchase} />
         <Payments purchase={purchase} canChange={canChange} />
         <CreditNotes purchase={purchase} canChange={canChange} />
+        <SupplierRefunds purchase={purchase} />
       </div>
     </>
   );

@@ -24,6 +24,12 @@ export function saveFile(fileName: string, content: BlobPart, type?: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
+/** Saves the file of an answer of the API, with the name it says. */
+export async function saveResponse(response: Pick<Response, "headers" | "blob">, otherwise: string) {
+  const name = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
+  saveFile(name ?? otherwise, await response.blob());
+}
+
 /** Downloads an Excel. `fileName` goes without extension. */
 export async function saveXlsx(fileName: string, sheets: XlsxSheet[]) {
   const { buildXlsx, XLSX_CONTENT_TYPE } = await import("@ticketya/shared/xlsx");

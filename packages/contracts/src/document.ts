@@ -4,8 +4,9 @@ import { centsSchema, documentTypeSchema, reasonSchema, timestampSchema } from "
 
 /**
  * - `pending`: being issued, or waiting for SUNAT's answer.
- * - `in_review`: the sale stands but its document does not: it could not be issued, missed
- *   SUNAT's deadline, or was voided outside the ERP. Someone has to fix it there.
+ * - `in_review`: the sale stands but its document does not: it could not be issued, has something
+ *   to correct, missed SUNAT's deadline, or was closed or voided on its own. Someone has to fix it
+ *   in the ERP.
  * - `accepted` / `rejected`: SUNAT's answer (accepted with observations counts as accepted).
  * - `voided`: SUNAT accepted its void.
  * - `cancelled`: the sale is void and SUNAT never got the document nor will, also when it was
@@ -47,7 +48,7 @@ export const voidStatusSchema = z.object({
   requestId: z.uuid().nullable(),
   /** `accepted` is the only state in which the sale is void. After `rejected` it stays valid in both products. */
   state: z.enum(["pending", "accepted", "rejected"]),
-  /** Why it was rejected, in Spanish: the user reads it. */
+  /** Why it was rejected, or what a pending one waits for, in Spanish: the user reads it. */
   reason: reasonSchema.nullable(),
 });
 
@@ -70,6 +71,7 @@ export const documentStatusV1Schema = z
      */
     document: z
       .object({
+        /** While it has no number, it only tells one document from another: the ERP has none with that id. */
         id: z.uuid(),
         type: documentTypeSchema,
         ...numberFields,

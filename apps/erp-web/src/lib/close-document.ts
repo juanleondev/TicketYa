@@ -82,16 +82,25 @@ export const goodsOf = (as: As): Goods[] =>
 export const needsAnother = ({ as, goods }: Pick<ClosingTyped, "as" | "goods">, { type }: Closable) =>
   !isCreditNote(type) && (as === "superseded" || (as === "expired" && goods === "with_customer"));
 
+export interface BackTyped {
+  day: string;
+  time: string;
+}
+
 export interface ClosingTyped {
   as: As | "";
   reason: string;
   checkedInSunat: boolean;
   goods: Goods | "";
   /** When they were back: only if it was not now. */
-  back: { day: string; time: string } | null;
+  back: BackTyped | null;
 }
 
 export type ClosingErrors = Partial<Record<"as" | "reason" | "checkedInSunat" | "goods" | "back", string>>;
+
+/** Null until both are there. Lima is always UTC-5. */
+export const toInstant = ({ day, time }: BackTyped): string | null =>
+  isIsoDate(day) && /^\d\d:\d\d$/.test(time) ? new Date(`${day}T${time}:00-05:00`).toISOString() : null;
 
 /** What is missing, or what to send. */
 export function checkClosing(typed: ClosingTyped, document: Closable) {
@@ -103,18 +112,15 @@ export function checkClosing(typed: ClosingTyped, document: Closable) {
   if (isConflict(document) && !checkedInSunat) errors.checkedInSunat = "Primero búscalo en SUNAT.";
   const needsGoods = asksGoods(as, document);
   if (needsGoods && !goods) errors.goods = "Elige una respuesta.";
-  // Lima is always UTC-5.
-  const returnedAt = needsGoods && goods === "returned" && back ? `${back.day}T${back.time}:00-05:00` : null;
-  if (returnedAt && !(back && isIsoDate(back.day) && /^\d\d:\d\d$/.test(back.time))) {
-    errors.back = "Escribe el día y la hora.";
-  }
+  const returnedAt = needsGoods && goods === "returned" && back ? toInstant(back) : undefined;
+  if (returnedAt === null) errors.back = "Escribe el día y la hora.";
   if (!as || Object.keys(errors).length > 0) return { errors, request: null };
   const request = {
     as,
     reason,
     checkedInSunat: asksPortal(document) && checkedInSunat,
     ...(needsGoods && goods && { goods: goods === "never_left" ? goods : ("returned" as const) }),
-    ...(returnedAt && { returnedAt: new Date(returnedAt).toISOString() }),
+    ...(returnedAt && { returnedAt }),
   };
   return { errors, request };
 }

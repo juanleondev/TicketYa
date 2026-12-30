@@ -19,6 +19,7 @@ import { partyRoutes } from "./routes/parties";
 import { payableRoutes } from "./routes/payables";
 import { brandRoutes, productFamilyRoutes, productGroupRoutes, unitRoutes } from "./routes/product-catalogs";
 import { productRoutes } from "./routes/products";
+import { publicDocumentRoutes } from "./routes/public-documents";
 import { purchaseRoutes } from "./routes/purchases";
 import { receivableRoutes } from "./routes/receivables";
 import { refundRoutes } from "./routes/refunds";
@@ -42,11 +43,13 @@ import type { AppEnv } from "./types";
 // One line per area under `/v1`, in alphabetical order. All of them need a session.
 const app = new Hono<AppEnv>()
   .basePath("/api")
-  .use(logger())
+  // Without the token of a link, which opens the document of a customer.
+  .use(logger((line) => console.log(line.replace(/(\/public-documents\/)[^/\s]+/, "$1***"))))
   .use(withDb)
   .use(requireSameOrigin)
   .route("/auth", authRoutes)
   .route("/health", healthRoutes)
+  .route("/public-documents", publicDocumentRoutes)
   .use("/v1/*", requireSession)
   .route("/v1/audit-log", auditLogRoutes)
   .route("/v1/branches", branchRoutes)

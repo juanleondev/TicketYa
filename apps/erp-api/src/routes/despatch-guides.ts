@@ -6,6 +6,7 @@ import { write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
 import {
+  closeGuideRequestSchema,
   type DespatchGuideResponse,
   type DespatchGuidesResponse,
   despatchGuideListQuerySchema,
@@ -14,7 +15,8 @@ import {
   searchDespatchGuidesRequestSchema,
 } from "../schemas/despatch-guides";
 import { idParamSchema } from "../schemas/fields";
-import type { DocumentSendingResponse } from "../schemas/sunat-sending";
+import type { GuideSendingResponse } from "../schemas/sunat-sending";
+import { closeGuide } from "../services/close-guide";
 import { getDespatchGuide, issueDespatchGuide, listDespatchGuides } from "../services/despatch-guides";
 import { getGuideReceipt, getGuideSending, getSentGuide, retryGuide } from "../services/sunat-sending";
 import type { AppEnv } from "../types";
@@ -54,11 +56,25 @@ export const despatchGuideRoutes = new Hono<AppEnv>()
     await trySendSoon(c.env, [{ tenantId: c.get("tenantId"), guideId: body.guide.id }]);
     return c.json(body, 201);
   })
+  .post(
+    "/:id/close",
+    requireRole("owner"),
+    validate("param", idParamSchema),
+    validate("json", closeGuideRequestSchema),
+    async (c) => {
+      const { id } = c.req.valid("param");
+      await write(c, (w) => closeGuide(w, id, c.req.valid("json")));
+      const body: DespatchGuideResponse = {
+        guide: await getDespatchGuide(c.get("db"), c.get("tenantId"), c.get("branches"), id),
+      };
+      return c.json(body);
+    },
+  )
   // Whoever hands over the goods has to know if they may leave.
   .get("/:id/sending", validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const sending = await getGuideSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
-    const body: DocumentSendingResponse = { sending };
+    const body: GuideSendingResponse = { sending };
     return c.json(body);
   })
   .get("/:id/sending/xml", validate("param", idParamSchema), async (c) => {
@@ -75,6 +91,6 @@ export const despatchGuideRoutes = new Hono<AppEnv>()
     const { id } = c.req.valid("param");
     await trySendSoon(c.env, [await write(c, (w) => retryGuide(w, id))]);
     const sending = await getGuideSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
-    const body: DocumentSendingResponse = { sending };
+    const body: GuideSendingResponse = { sending };
     return c.json(body, 202);
   });

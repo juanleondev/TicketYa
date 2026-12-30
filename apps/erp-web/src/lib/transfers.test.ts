@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { subtract } from "./stock";
-import { checkQuantity, describeStatus, differenceOf } from "./transfers";
+import { checkQuantity, describeStatus, differenceOf, lacksGuide } from "./transfers";
 
 test("subtracts without losing digits", () => {
   expect(subtract("10.0000", "2.5")).toBe("7.5");
@@ -23,4 +23,16 @@ test("compares what arrived with what was sent", () => {
   expect(differenceOf("10.0000", "x")).toBeNull();
   expect(describeStatus({ status: "received", hasDifferences: true })).toBe("Recibido con diferencias");
   expect(describeStatus({ status: "sent", hasDifferences: false })).toBe("En camino");
+});
+
+test("only what is on the road to another branch, without a guide that counts, lacks one", () => {
+  const end = (id: string) => ({ branch: { id, name: id }, warehouse: { id: `w-${id}`, name: "Principal" } });
+  const transfer = { status: "sent" as const, from: end("a"), to: end("b"), guide: null };
+  const guide = (status: "pending" | "accepted" | "rejected") => ({ id: "g", series: "T001", number: 1, status });
+  expect(lacksGuide(transfer)).toBe(true);
+  expect(lacksGuide({ ...transfer, guide: guide("rejected") })).toBe(true);
+  expect(lacksGuide({ ...transfer, guide: guide("pending") })).toBe(false);
+  expect(lacksGuide({ ...transfer, guide: guide("accepted") })).toBe(false);
+  expect(lacksGuide({ ...transfer, to: end("a") })).toBe(false);
+  expect(lacksGuide({ ...transfer, status: "received" })).toBe(false);
 });

@@ -191,7 +191,7 @@ test("what was printed for the customer is credited, and what is being voided is
   await created(print(given));
   expect(await errorOf(await ask(owner, given))).toEqual([
     409,
-    "Este comprobante ya se imprimió para el cliente, así que no se puede anular. Emite una nota de crédito.",
+    "Este comprobante ya se entregó al cliente, así que no se puede anular. Emite una nota de crédito.",
   ]);
   await created(send(owner, `sales-documents/${given}/credit-notes`, NOTE));
 
@@ -201,9 +201,15 @@ test("what was printed for the customer is credited, and what is being voided is
     409,
     "Este comprobante tiene una anulación en curso, así que no se puede entregar.",
   ]);
+  expect((await owner.post(`/api/v1/sales-documents/${kept}/link`)).status()).toBe(409);
   // SUNAT refused it, so the document is as good as before.
   await untilVoid(owner, kept, "refused");
   await created(print(kept));
+
+  // Its link gives it too.
+  const linked = await accepted();
+  await created(owner.post(`/api/v1/sales-documents/${linked}/link`));
+  expect((await ask(owner, linked)).status()).toBe(409);
 
   // At once, only one of the two.
   const both = await accepted();

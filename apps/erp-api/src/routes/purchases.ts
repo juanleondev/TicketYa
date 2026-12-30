@@ -14,12 +14,15 @@ import {
   savePurchaseRequestSchema,
   supplierCreditNoteParamSchema,
   supplierCreditNoteRequestSchema,
+  supplierRefundParamSchema,
+  supplierRefundRequestSchema,
   updatePurchaseRequestSchema,
   type VoidPurchaseResponse,
   voidRequestSchema,
 } from "../schemas/purchases";
 import { deletePurchase, getPurchase, listPurchases, savePurchase, voidPurchase } from "../services/purchases";
 import { registerSupplierCreditNote, voidSupplierCreditNote } from "../services/supplier-credit-notes";
+import { recordSupplierRefund, voidSupplierRefund } from "../services/supplier-refunds";
 import type { AppEnv } from "../types";
 
 const idParam = validate("param", idParamSchema);
@@ -84,5 +87,28 @@ export const purchaseRoutes = new Hono<AppEnv>()
         return { purchase: await getPurchase(w.tx, w.tenantId, w.branches, id), shortages };
       };
       return c.json(await write<VoidPurchaseResponse>(c, run));
+    },
+  )
+  .post("/:id/refunds", canWrite, idParam, validate("json", supplierRefundRequestSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const run = async (w: Write) => {
+      await recordSupplierRefund(w, id, c.req.valid("json"));
+      return { purchase: await getPurchase(w.tx, w.tenantId, w.branches, id) };
+    };
+    return c.json(await write<PurchaseResponse>(c, run, { requireKey: true }), 201);
+  })
+  // Only the owner: whoever received the money must not be able to say that it never came.
+  .post(
+    "/:id/refunds/:refundId/void",
+    requireRole(),
+    validate("param", supplierRefundParamSchema),
+    validate("json", voidRequestSchema),
+    async (c) => {
+      const { id, refundId } = c.req.valid("param");
+      const run = async (w: Write) => {
+        await voidSupplierRefund(w, id, refundId, c.req.valid("json"));
+        return { purchase: await getPurchase(w.tx, w.tenantId, w.branches, id) };
+      };
+      return c.json(await write<PurchaseResponse>(c, run));
     },
   );

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
   foreignKey,
@@ -47,6 +48,7 @@ export const ticketyaMessage = pgTable(
  * - `to_invoice`: its goods left the stock. It has no document.
  * - `invoiced`: it has a document.
  * - `void_pending`: void in TicketYa after having a document, which is still valid. Its goods are still out.
+ *   `followDocuments` gives it a credit note.
  * - `voided`: void in TicketYa, with its goods back.
  */
 export const REGISTER_SALE_STATUSES = [
@@ -62,9 +64,10 @@ export type RegisterSaleStatus = (typeof REGISTER_SALE_STATUSES)[number];
 export const REGISTER_SALE_WAITING_REASONS = ["no_branch"] as const;
 /**
  * Why its document could not be issued. `customer` and `amounts` need someone; `other` is something of the business,
- * such as a series, and is tried again by itself.
+ * such as a series, and is tried again by itself. `document`: the one it had lost its validity, or SUNAT refused the
+ * credit note of a void sale.
  */
-export const REGISTER_SALE_DOCUMENT_PROBLEMS = ["customer", "amounts", "other"] as const;
+export const REGISTER_SALE_DOCUMENT_PROBLEMS = ["customer", "amounts", "other", "document"] as const;
 
 /** A sale of a TicketYa register, one row per sale note. Written only by `apps/erp-api/src/services/register-sales.ts`. */
 export const registerSale = pgTable(
@@ -147,7 +150,7 @@ export const registerSale = pgTable(
     check(
       "register_sale_problem_check",
       sql`(${t.documentProblem} is null) = (${t.documentProblemDetail} is null)
-        and (${t.documentProblem} is null or (${t.status} = 'to_invoice' and ${t.documentProblem} in ('customer', 'amounts', 'other')))`,
+        and (${t.documentProblem} is null or (${t.status} in ('to_invoice', 'void_pending') and ${t.documentProblem} in ('customer', 'amounts', 'other', 'document')))`,
     ),
     check(
       "register_sale_waiting_check",
@@ -169,6 +172,71 @@ export const registerSale = pgTable(
       "register_sale_document_check",
       sql`${t.requestedDocument} is null or ${t.requestedDocument} in ('boleta', 'factura')`,
     ),
+  ],
+);
+
+/**
+ * Every document that a sale has had: `register_sale.document_id` is only the last one, or none while it waits for
+ * another. A ledger.
+ */
+export const registerSaleDocument = pgTable(
+  "register_sale_document",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    registerSaleId: uuid("register_sale_id").notNull(),
+    documentId: uuid("document_id").notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    unique("register_sale_document_tenant_id_key").on(t.tenantId, t.id),
+    uniqueIndex("register_sale_document_document_idx").on(t.tenantId, t.documentId),
+    index("register_sale_document_sale_idx").on(t.tenantId, t.registerSaleId),
+    foreignKey({
+      name: "register_sale_document_sale_fk",
+      columns: [t.tenantId, t.registerSaleId],
+      foreignColumns: [registerSale.tenantId, registerSale.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "register_sale_document_document_fk",
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [salesDocument.tenantId, salesDocument.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+/**
+ * What TicketYa has to know about a sale: that its document, or the sale, changed. One row per sale, for the last
+ * change, because the message has the whole state. Triggers write it (`erp_report_register_sale`), whoever makes the
+ * change; `apps/erp-api/src/services/register-sale-reports.ts` sends it and saves what TicketYa has.
+ */
+export const registerSaleReport = pgTable(
+  "register_sale_report",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    registerSaleId: uuid("register_sale_id").notNull(),
+    /** When it changed, in ms, or one more than the last: it grows also after restoring an old copy of this database. */
+    revision: bigint("revision", { mode: "number" }).notNull(),
+    /** The last one that TicketYa has. */
+    confirmedRevision: bigint("confirmed_revision", { mode: "number" }).notNull().default(0),
+    /** Not before. Only counts while the last revision is not confirmed. */
+    nextTryAt: instant("next_try_at").notNull().defaultNow(),
+    /** Times in a row that it failed: each one waits longer. */
+    tries: integer("tries").notNull().default(0),
+    ...timestamps,
+  },
+  (t) => [
+    unique("register_sale_report_tenant_id_key").on(t.tenantId, t.id),
+    uniqueIndex("register_sale_report_sale_idx").on(t.tenantId, t.registerSaleId),
+    index("register_sale_report_due_idx")
+      .on(t.tenantId, t.nextTryAt)
+      .where(sql`${t.confirmedRevision} < ${t.revision}`),
+    foreignKey({
+      name: "register_sale_report_sale_fk",
+      columns: [t.tenantId, t.registerSaleId],
+      foreignColumns: [registerSale.tenantId, registerSale.id],
+    }).onDelete("restrict"),
   ],
 );
 

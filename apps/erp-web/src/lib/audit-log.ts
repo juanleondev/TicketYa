@@ -40,6 +40,7 @@ export const ENTITIES: Record<string, string> = {
   sunat_pause: "Pausa del envío a SUNAT",
   supplier_credit_note: "Nota de crédito de proveedor",
   supplier_payment: "Pago a proveedor",
+  supplier_refund: "Reembolso de proveedor",
   unit: "Unidad",
   user_access: "Acceso de usuario",
   vehicle: "Vehículo",
@@ -69,10 +70,13 @@ const VERBS: Record<string, string> = {
   settled: "Descontó el stock",
   closed: "Cerró",
   delivered: "Imprimió",
+  link_made: "Creó el enlace para el cliente",
+  link_turned_off: "Desactivó el enlace para el cliente",
   invoiced: "Emitió el comprobante",
   item_linked: "Concilió un ítem",
   held: "No pudo emitir el comprobante",
   void_requested: "Pidió anular",
+  reopened: "Quedó sin comprobante",
 };
 
 const FIELDS: Record<string, string> = {
@@ -306,7 +310,12 @@ const VALUES: Record<string, Record<string, string>> = {
     awaiting_sale: "Anulada antes de llegar",
   },
   waitingReason: { no_branch: "Su tienda no está enlazada a una sucursal" },
-  documentProblem: { customer: "Datos del cliente", amounts: "Importes", other: "Otro" },
+  documentProblem: {
+    customer: "Datos del cliente",
+    amounts: "Importes",
+    other: "Otro",
+    document: "Comprobante sin validez",
+  },
   problem: {
     free_text: "Escrito a mano",
     other_catalog: "De otro catálogo",

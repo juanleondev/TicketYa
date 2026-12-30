@@ -1,6 +1,6 @@
 import type { DespatchGuide, DespatchGuideSummary } from "@ticketya/erp-api/schemas/despatch-guides";
 import { formatQuantity } from "./amounts";
-import { type DocumentStatus, isInvalid } from "./document-status";
+import { type DocumentStatus, documentNumber, isInvalid } from "./document-status";
 
 export const describeGuideReason = ({ reason, transfer }: Pick<DespatchGuideSummary, "reason" | "transfer">) => {
   if (reason.kind === "sale") return "Venta";
@@ -27,3 +27,7 @@ export function describeLeaving(status: DocumentStatus): string | null {
   if (isInvalid(status)) return "Esta guía no tiene validez para SUNAT. Los productos no pueden viajar con ella.";
   return "Los productos no pueden salir hasta que SUNAT acepte la guía.";
 }
+
+/** The name of its files for SUNAT, without extension: 09 is its code of a sender's guide. */
+export const guideFileName = (guide: Pick<DespatchGuide, "issuer" | "series" | "number">) =>
+  `${guide.issuer.ruc}-09-${documentNumber(guide)}`;

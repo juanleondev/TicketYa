@@ -281,6 +281,34 @@
       "when": 1798636962058,
       "tag": "20261230132242_guide_sending",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798640600698,
+      "tag": "20261230142320_register_sale_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798642173540,
+      "tag": "20261230144933_document_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798643602654,
+      "tag": "20261230151322_supplier_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798645038990,
+      "tag": "20261230153718_register_sale_documents_had",
+      "breakpoints": true
     }
   ]
 }

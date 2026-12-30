@@ -113,10 +113,10 @@ Rules:
 | ----------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Products, prices, stock                         | ERP → TicketYa | TicketYa asks through a service binding: changes since a cursor, a full copy at night, and the current data of a product when it is opened |
 | Sale issued, sale voided, free-text item linked | TicketYa → ERP | `domain_event` outbox → Queue → ERP                                                                                                        |
-| Document status                                 | ERP → TicketYa | Outbox → Queue → TicketYa                                                                                                                  |
+| Document status                                 | ERP → TicketYa | A method of `ErpService`, right after the ERP commits                                                                                      |
 | A boleta or factura to print at the register    | ERP → TicketYa | A method of `ErpCatalog`, when the seller prints. The ERP saves that the customer got it: from then on it cannot be voided                 |
 | Receipt of a sale, void or link                 | ERP → TicketYa | A method of `ErpService`, right after the ERP commits                                                                                      |
-| Receipt of a document status                    | TicketYa → ERP | Not built (E5)                                                                                                                             |
+| Receipt of a document status                    | TicketYa → ERP | The answer of that method                                                                                                                  |
 
 - Every message has an id, a type, a version, the tenant and a time. A message
   built from an outbox row uses the row's id, so sending it again keeps the id
@@ -165,7 +165,22 @@ Rules:
   sale does.
 - **The document asked for at the register** is issued after its stock is saved, with the day it is issued as its date
   and the exact total of the sale. What cannot be issued stays in the sale with its reason until someone fixes it. A void
-  that comes before the document stops it for good; one that comes after stays pending until SUNAT voids the document.
+  that comes before the document stops it for good.
+- **A void that comes after the document** (`apps/erp-api/src/services/register-sale-follow.ts`) stays pending. Once SUNAT
+  has accepted the document, the ERP issues its credit note by itself, and the goods come back when SUNAT accepts the
+  note. If the document is rejected, voided or closed first, no note is needed. A partial credit note issued in the
+  ERP does not void the sale, and what came back with it does not come back twice.
+- **A sale that stands but whose document lost its validity** goes back to `to_invoice`, and waits for someone to issue
+  another one. Its goods and its money do not move.
+- **How the ERP tells the status of a document** (`apps/erp-api/src/services/register-sale-reports.ts`). The message has
+  the whole state, so only the last one of each sale matters: `register_sale_report` has one row per sale, with its
+  revision and the last one that TicketYa has. Triggers on `register_sale` and `sales_document` write it, whoever makes
+  the change. There is no queue: the ERP calls `ErpService.saveDocumentStatuses` after saving, and the ids it answers are the
+  receipt. What was not received is sent again after 5, 20, 80 and 320 minutes and then every 6 hours, by the next change
+  of that business or by the scheduled run. TicketYa keeps the last status of each sale in `sale_document`.
+  - The revision is the time in ms, or one more than the last, so it never goes back after restoring a backup.
+  - The number goes as soon as the document is issued, before SUNAT answers. `pdfPath` and `qrText` are still null.
+  - A document closed or voided in the ERP while its sale stands is `in_review`: the sale needs another one.
 - A sale whose store has no branch is kept as `waiting`. Linking the store takes its stock, and the scheduled run looks for any left behind.
 - Queues accept at most 128 KB per message. Instead of a larger one, such as a sale with hundreds of
   items, TicketYa queues a `message.large` with the same id, and the ERP asks for the whole message through the
@@ -389,7 +404,7 @@ Notes:
 | SUNAT      | Fake adapter                     | Beta service             | Production       |
 
 Each product is deployed on its own, also to production: see "ERP deploys" in the
-[README](../README.md). A pull request that touches the ERP gets its own Workers and a branch of
+[README](../README.md), and [erp/go-live.md](erp/go-live.md) for the first time in production. A pull request that touches the ERP gets its own Workers and a branch of
 the staging database. Neon's
 hours are counted per project, so staging and previews must not share production's. Credentials
 live only in Worker and GitHub secrets, except each company's certificate and SUNAT logins: they are stored per
