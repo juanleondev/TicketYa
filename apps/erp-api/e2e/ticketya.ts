@@ -4,7 +4,7 @@ import { test as base, COMPANY, expect } from "./helpers";
 
 export const TICKETYA_APP = "http://localhost:3000";
 export const ERP_APP = "http://localhost:3001";
-const PASSWORD = "correct-horse-battery";
+export const PASSWORD = "correct-horse-battery";
 
 /** Someone with a TicketYa account, in their own browser: `pos` and `erp` keep separate cookies. */
 export interface Person {
@@ -20,7 +20,7 @@ export interface Business {
 }
 
 export function location(response: APIResponse): URL {
-  expect(response.status()).toBe(302);
+  expect([302, 303]).toContain(response.status());
   return new URL(response.headers().location ?? "", ERP_APP);
 }
 
@@ -36,18 +36,18 @@ export async function signIn(person: Person): Promise<void> {
   const callback = location(await authorize(person));
   expect(callback.origin).toBe(ERP_APP);
   const done = await person.erp.get(callback.pathname + callback.search, { maxRedirects: 0 });
-  expect(location(done).href).toBe(`${ERP_APP}/`);
+  expect(location(done).href).toBe(`${ERP_APP}/?signed-in=1`);
 }
 
 /** `database_id` of the local D1 in apps/api/wrangler.jsonc. */
 const TICKETYA_DB = "00000000-0000-0000-0000-000000000000";
 
 /**
- * TicketYa has no endpoint for these, on purpose: they are done in its database, through the local
+ * Returns the answer as text. TicketYa has no endpoint for these, on purpose: they are done in its database, through the local
  * explorer of its own `wrangler dev`. Any other process that writes to the file, as
  * `wrangler d1 execute` does, makes the running Worker fail with SQLITE_BUSY from time to time.
  */
-export async function ticketyaSql(config: FullConfig, sql: string): Promise<void> {
+export async function ticketyaSql(config: FullConfig, sql: string): Promise<string> {
   const url = `${config.metadata.ticketyaUrl}/cdn-cgi/local/explorer/api/d1/database/${TICKETYA_DB}/raw`;
   const response = await fetch(url, {
     method: "POST",
@@ -56,6 +56,7 @@ export async function ticketyaSql(config: FullConfig, sql: string): Promise<void
   });
   const text = await response.text();
   if (!response.ok || JSON.parse(text).success !== true) throw new Error(`${response.status}: ${text}`);
+  return text;
 }
 
 interface Fixtures {
@@ -118,9 +119,9 @@ export const test = base.extend<Fixtures>({
   },
 });
 
-export function setErp(config: FullConfig, tenantId: string, enabled: boolean): Promise<void> {
+export async function setErp(config: FullConfig, tenantId: string, enabled: boolean): Promise<void> {
   const value = enabled ? "unixepoch() * 1000" : "NULL";
-  return ticketyaSql(config, `UPDATE tenant_settings SET erp_enabled_at = ${value} WHERE tenant_id = '${tenantId}'`);
+  await ticketyaSql(config, `UPDATE tenant_settings SET erp_enabled_at = ${value} WHERE tenant_id = '${tenantId}'`);
 }
 
 /** The owner signed in to the ERP, with the company registered. */

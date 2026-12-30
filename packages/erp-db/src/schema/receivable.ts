@@ -1,0 +1,116 @@
+import { sql } from "drizzle-orm";
+import { check, date, foreignKey, index, integer, pgTable, text, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { branch } from "./branch";
+import { amount, exchangeRateValue, id, instant, timestamps } from "./columns";
+import { party } from "./party";
+import { salesDocument } from "./sales-document";
+import { tenantId } from "./tenant";
+
+/** The kinds of TicketYa's register. */
+export const PAYMENT_METHODS = ["cash", "wallet", "card", "transfer", "other"] as const;
+
+/**
+ * What a sale has to be paid. Every document has one: a cash sale is born paid. `paid` is the sum of its
+ * payments, which are a ledger, and changes with them. Written by `apps/erp-api/src/services/receivables.ts`.
+ */
+export const receivable = pgTable(
+  "receivable",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    branchId: uuid("branch_id").notNull(),
+    documentId: uuid("document_id").notNull(),
+    /** Null only for a cash sale to someone who did not identify themselves. */
+    customerId: uuid("customer_id"),
+    currency: text("currency", { enum: ["PEN", "USD"] }).notNull(),
+    /** Of the document. Null in soles. */
+    exchangeRate: exchangeRateValue("exchange_rate"),
+    amount: amount("amount").notNull(),
+    paid: amount("paid").notNull(),
+    /** Of the last instalment; for a cash sale, the day it was issued. */
+    dueDate: date("due_date").notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    unique("receivable_tenant_id_key").on(t.tenantId, t.id),
+    uniqueIndex("receivable_document_idx").on(t.tenantId, t.documentId),
+    index("receivable_debt_idx").on(t.tenantId, t.customerId).where(sql`${t.paid} < ${t.amount}`),
+    foreignKey({
+      name: "receivable_branch_fk",
+      columns: [t.tenantId, t.branchId],
+      foreignColumns: [branch.tenantId, branch.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "receivable_document_fk",
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [salesDocument.tenantId, salesDocument.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "receivable_customer_fk",
+      columns: [t.tenantId, t.customerId],
+      foreignColumns: [party.tenantId, party.id],
+    }).onDelete("restrict"),
+    check("receivable_amount_check", sql`${t.amount} > 0 and ${t.paid} between 0 and ${t.amount}`),
+    check("receivable_customer_check", sql`${t.customerId} is not null or ${t.paid} = ${t.amount}`),
+    check(
+      "receivable_currency_check",
+      sql`${t.currency} in ('PEN', 'USD') and (${t.currency} = 'PEN') = (${t.exchangeRate} is null)`,
+    ),
+  ],
+);
+
+/** When a credit sale is paid, as agreed and as SUNAT was told. A ledger. */
+export const receivableInstalment = pgTable(
+  "receivable_instalment",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    receivableId: uuid("receivable_id").notNull(),
+    position: integer("position").notNull(),
+    amount: amount("amount").notNull(),
+    dueDate: date("due_date").notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    unique("receivable_instalment_tenant_id_key").on(t.tenantId, t.id),
+    uniqueIndex("receivable_instalment_position_idx").on(t.tenantId, t.receivableId, t.position),
+    foreignKey({
+      name: "receivable_instalment_receivable_fk",
+      columns: [t.tenantId, t.receivableId],
+      foreignColumns: [receivable.tenantId, receivable.id],
+    }).onDelete("restrict"),
+    check("receivable_instalment_amount_check", sql`${t.position} > 0 and ${t.amount} > 0`),
+  ],
+);
+
+/** Money received. A ledger. */
+export const receivablePayment = pgTable(
+  "receivable_payment",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    receivableId: uuid("receivable_id").notNull(),
+    method: text("method", { enum: PAYMENT_METHODS }).notNull(),
+    /** In the currency of the document. */
+    amount: amount("amount").notNull(),
+    /** Operation number of a transfer, a wallet or a card. */
+    reference: text("reference"),
+    paidAt: instant("paid_at").notNull(),
+    /** User id in TicketYa of who recorded it; null when the system did. */
+    userId: text("user_id"),
+    ...timestamps,
+  },
+  (t) => [
+    unique("receivable_payment_tenant_id_key").on(t.tenantId, t.id),
+    index("receivable_payment_receivable_idx").on(t.tenantId, t.receivableId),
+    foreignKey({
+      name: "receivable_payment_receivable_fk",
+      columns: [t.tenantId, t.receivableId],
+      foreignColumns: [receivable.tenantId, receivable.id],
+    }).onDelete("restrict"),
+    check(
+      "receivable_payment_check",
+      sql`${t.amount} > 0 and ${t.method} in ('cash', 'wallet', 'card', 'transfer', 'other')`,
+    ),
+  ],
+);

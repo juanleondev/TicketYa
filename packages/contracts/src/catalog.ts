@@ -67,6 +67,11 @@ export const catalogChangesV1Schema = z.object({
   /** Opaque: store it and send it back in the next request. Without changes, the one of the request, or a starting one such as `0`. */
   cursor: z.string().min(1).max(200),
   hasMore: z.boolean(),
+  /**
+   * Keep this one instead of `cursor` for the next time, because an older change may still be on its way.
+   * It repeats some products. When several pages have it, the first one counts.
+   */
+  resumeFrom: z.string().min(1).max(200).optional(),
 });
 export type CatalogChangesV1 = z.infer<typeof catalogChangesV1Schema>;
 

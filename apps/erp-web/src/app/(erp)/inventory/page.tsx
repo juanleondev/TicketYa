@@ -4,5 +4,5 @@ import { ComingSoon } from "@/components/common";
 export const metadata: Metadata = { title: "Inventario" };
 
 export default function InventoryPage() {
-  return <ComingSoon title="Inventario" description="Productos, precios y stock por almacén." />;
+  return <ComingSoon title="Inventario" description="Tus productos y sus precios." />;
 }

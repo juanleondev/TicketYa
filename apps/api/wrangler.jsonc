@@ -35,6 +35,9 @@
     ]
   },
   "triggers": { "crons": ["*/10 * * * *"] },
+  // The ERP, as a source of the catalog. Cloudflare refuses a binding to a Worker that does not exist,
+  // and each environment gets its ERP later, so there .github/scripts/bind-erp.sh turns the line on.
+  "services": [{ "binding": "ERP_CATALOG", "service": "ticketya-erp-api", "entrypoint": "ErpCatalog" }],
   // Bindings are not inherited by environments: keep both blocks in sync.
   // Resource IDs come from `wrangler d1 create`, `wrangler kv namespace create`, etc.
   // Workers AI and Vectorize (semantic search) are only bound in staging and
@@ -72,6 +75,7 @@
           { "queue": "ticketya-sales-dlq-staging", "max_batch_size": 10, "max_retries": 5 }
         ]
       },
+      // ERP_BINDING "services": [{ "binding": "ERP_CATALOG", "service": "ticketya-erp-api-staging", "entrypoint": "ErpCatalog" }],
       "triggers": { "crons": ["*/10 * * * *"] },
       "ai": { "binding": "AI" },
       "vectorize": [{ "binding": "VECTORIZE", "index_name": "ticketya-products-staging" }]
@@ -108,6 +112,7 @@
           { "queue": "ticketya-sales-dlq", "max_batch_size": 10, "max_retries": 5 }
         ]
       },
+      // ERP_BINDING "services": [{ "binding": "ERP_CATALOG", "service": "ticketya-erp-api", "entrypoint": "ErpCatalog" }],
       "triggers": { "crons": ["*/10 * * * *"] },
       "ai": { "binding": "AI" },
       "vectorize": [{ "binding": "VECTORIZE", "index_name": "ticketya-products" }]
@@ -142,6 +147,7 @@
           { "queue": "ticketya-sales-dlq-pr-xxx", "max_batch_size": 10, "max_retries": 5 }
         ]
       },
+      // ERP_BINDING "services": [{ "binding": "ERP_CATALOG", "service": "ticketya-erp-api-pr-xxx", "entrypoint": "ErpCatalog" }],
       "triggers": { "crons": ["*/10 * * * *"] }
     }
   }

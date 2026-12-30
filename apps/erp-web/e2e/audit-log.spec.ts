@@ -34,6 +34,25 @@ test("opens from the settings and shows each change", async ({ page, tenant }) =
   await expect(dialog).toHaveCount(0);
 });
 
+test("names the branch and the state of a sale", async ({ page, tenant }) => {
+  await tenant.write("POST", "/api/v1/company", COMPANY);
+  const { branch } = await tenant.write<{ branch: { id: string } }>("POST", "/api/v1/branches", {
+    name: "Norte",
+    establishmentCode: "0001",
+  });
+  await tenant.write("POST", "/api/v1/sales-documents", {
+    branchId: branch.id,
+    type: "boleta",
+    lines: [{ description: "Servicio", quantity: "1", unitPrice: "5" }],
+    payment: { condition: "cash", payments: [{ method: "cash" }] },
+  });
+  await page.goto(`${PATH}?entity=sales_document`);
+  // The first thing that happened to it: SUNAT may have answered since.
+  await expect(rows(page).last()).toContainText("Sucursal: Norte");
+  await expect(rows(page).last()).toContainText("Estado: Por enviar a SUNAT");
+  await expect(rows(page).last()).toContainText("Forma de pago: Al contado");
+});
+
 test("says what was deleted", async ({ page, tenant }) => {
   await tenant.write("POST", "/api/v1/company", COMPANY);
   const { rate } = await tenant.write<{ rate: { id: string } }>("POST", "/api/v1/igv-rates", {

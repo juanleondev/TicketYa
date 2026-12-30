@@ -146,10 +146,14 @@ export class FakeProvider implements EInvoicingProvider {
     }
   }
 
+  canLookUp({ series }: Pick<DocumentRef, "series">): boolean {
+    return series.startsWith("F");
+  }
+
   async getStatus(ref: DocumentRef): Promise<StatusOutcome> {
     const told = this.lookups.shift();
     if (told) return told;
-    if (!ref.series.startsWith("F")) return { kind: "unknown", issues: [NO_LOOKUP] };
+    if (!this.canLookUp(ref)) return { kind: "unknown", issues: [NO_LOOKUP] };
     const fileName = fileNameOf(ref);
     const known = await this.update<Stored>(fileName, (before) =>
       before?.state === "processing" ? { ...before, state: "accepted" } : undefined,

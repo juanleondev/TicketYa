@@ -4,6 +4,7 @@ import {
   Building2Icon,
   ChevronRightIcon,
   DollarSignIcon,
+  FileKeyIcon,
   HistoryIcon,
   type LucideIcon,
   StoreIcon,
@@ -39,6 +40,13 @@ const ITEMS: readonly Item[] = [
     label: "Tipo de cambio",
     description: "Compra y venta del dólar de cada día.",
     icon: DollarSignIcon,
+  },
+  {
+    href: "/settings/sunat",
+    label: "Conexión con SUNAT",
+    description: "Certificado digital y usuario SOL para enviar comprobantes.",
+    icon: FileKeyIcon,
+    ownerOnly: true,
   },
   {
     href: "/settings/users",

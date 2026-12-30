@@ -5,9 +5,11 @@ import type { CompanyResponse } from "@ticketya/erp-api/schemas/company";
 import { actingAs, branchScope, type Session } from "@ticketya/erp-api/session";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { ErrorState } from "@/components/common";
+import { EntryLink, EntryScreen, OtherAccountButton } from "@/components/entry-screen";
 import { Providers } from "@/components/providers";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { type Api, apiErrorStatus, createApi, parseResponse } from "@/lib/api";
+import { type Api, apiErrorMessage, apiErrorStatus, createApi, parseResponse } from "@/lib/api";
 import {
   ALL_BRANCHES,
   type Branch,
@@ -18,6 +20,7 @@ import {
   readSavedBranch,
   saveBranch,
 } from "@/lib/branches";
+import { forgetSignIn, justSignedIn, SIGN_IN_URL, TICKETYA_URL } from "@/lib/sign-in";
 
 export interface Workspace {
   /** Client of the API for this session. It refuses to work for another one. */
@@ -77,7 +80,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     refetchOnWindowFocus: "always",
   });
   // Once loaded, a refresh that fails keeps what is on the screen.
-  if (!session) return error ? <LoadError error={error} onRetry={refetch} /> : <Loading />;
+  if (!session) return error ? <Refused error={error} onRetry={refetch} /> : <Loading />;
   // `key`: with another user or business, start again with an empty cache instead of mixing both.
   return (
     <Providers key={actingAs(session)}>
@@ -95,6 +98,7 @@ function SessionWorkspace({
 }: Pick<Workspace, "session" | "signedOut"> & { children: ReactNode }) {
   // The user and the tenant never change here, see `key`. The latest has their current roles.
   const [session] = useState(latest);
+  useEffect(forgetSignIn, []);
   const [api] = useState(() => createApi(session));
   const company = useQuery({ queryKey: companyQueryKey, queryFn: () => fetchCompany(api) });
   const branches = useQuery({
@@ -146,6 +150,39 @@ function SessionWorkspace({
     selectBranch: setChosen,
   };
   return <WorkspaceContext value={workspace}>{children}</WorkspaceContext>;
+}
+
+/** Nobody is in: not signed in, or signed in without access to the ERP. */
+function Refused({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const status = apiErrorStatus(error);
+  if (status === 401) return <GoToSignIn />;
+  if (status !== 403) return <LoadError error={error} onRetry={onRetry} />;
+  return (
+    <EntryScreen title="Todavía no tienes acceso" message={apiErrorMessage(error)}>
+      <Button size="lg" className="h-11 w-full" onClick={onRetry}>
+        Reintentar
+      </Button>
+      <EntryLink href={TICKETYA_URL} variant="outline">
+        Ir a TicketYa
+      </EntryLink>
+      <OtherAccountButton />
+    </EntryScreen>
+  );
+}
+
+function GoToSignIn() {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    // Going again would never end.
+    if (justSignedIn()) setFailed(true);
+    else window.location.replace(SIGN_IN_URL);
+  }, []);
+  if (!failed) return <Loading />;
+  return (
+    <EntryScreen title="No pudimos abrir tu sesión" message="Revisa que tu navegador acepte cookies y vuelve a entrar.">
+      <EntryLink href={SIGN_IN_URL}>Volver a entrar</EntryLink>
+    </EntryScreen>
+  );
 }
 
 function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {

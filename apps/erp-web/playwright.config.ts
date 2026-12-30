@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
 
@@ -14,6 +15,7 @@ const TICKETYA_PORT = 8797;
 const TICKETYA_DIR = "../api";
 const TICKETYA_STATE = ".wrangler/e2e-erp-web";
 const SERVICE_SECRET = "e2e";
+const SECRETS_KEY = randomBytes(32).toString("base64");
 
 const env = {
   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_ERP_DB: databaseUrl,
@@ -56,12 +58,23 @@ export default defineConfig({
     {
       name: "api",
       cwd: API_DIR,
-      command: `pnpm exec wrangler dev --port ${API_PORT} --inspector-port 9230 --var ERP_DEV_SESSIONS:on --var ERP_SERVICE_SECRET:${SERVICE_SECRET} --persist-to ${PERSIST_DIR}`,
+      command: `pnpm exec wrangler dev --port ${API_PORT} --inspector-port 9230 --var ERP_DEV_SESSIONS:on --var ERP_SERVICE_SECRET:${SERVICE_SECRET} --var ERP_SECRETS_KEY:${SECRETS_KEY} --persist-to ${PERSIST_DIR}`,
       url: `http://127.0.0.1:${API_PORT}/api/health`,
       env,
       // Never a server that is already running: it would use another database.
       reuseExistingServer: false,
       timeout: 120_000,
+    },
+    {
+      // For the specs that sign in for real. Its address is in the configuration of both APIs. Built,
+      // because its `next dev` sometimes gets stuck reloading the login page and every spec fails.
+      name: "ticketya-web",
+      cwd: "../web",
+      command: "pnpm exec opennextjs-cloudflare build && pnpm exec opennextjs-cloudflare preview --port 3000",
+      url: "http://localhost:3000/icon.svg",
+      env,
+      reuseExistingServer: false,
+      timeout: 300_000,
     },
     {
       name: "web",
