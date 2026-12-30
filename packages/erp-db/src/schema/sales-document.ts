@@ -15,37 +15,14 @@ import {
 } from "drizzle-orm/pg-core";
 import { branch } from "./branch";
 import { amount, exchangeRateValue, id, instant, quantity, timestamps, unitPrice } from "./columns";
+import { despatchGuideLine } from "./despatch-guide";
 import { documentSeries } from "./document-series";
+import { SALES_DOCUMENT_STATUSES, UNRESOLVED_STATUSES } from "./document-status";
 import { party } from "./party";
 import { product } from "./product";
 import { tenantId } from "./tenant";
 
-/** What happens to a document at SUNAT: "States of a document" in docs/erp/einvoicing.md. */
-export const SALES_DOCUMENT_STATUSES = [
-  "pending",
-  "sending",
-  "processing",
-  "unknown",
-  "needs_fix",
-  "conflict",
-  "accepted",
-  "rejected",
-  "expired",
-  "cancelled",
-  "superseded",
-  "voided",
-] as const;
-export type SalesDocumentStatus = (typeof SALES_DOCUMENT_STATUSES)[number];
-
-/** Those that still need something from the sending or from a person. */
-export const UNRESOLVED_STATUSES = [
-  "pending",
-  "sending",
-  "processing",
-  "unknown",
-  "needs_fix",
-  "conflict",
-] as const satisfies readonly SalesDocumentStatus[];
+export * from "./document-status";
 
 /** A credit note is numbered apart from what it credits: each has its own series. */
 export const CREDIT_NOTE_TYPES = ["factura_credit_note", "boleta_credit_note"] as const;
@@ -109,7 +86,7 @@ export const salesDocument = pgTable(
     paymentCondition: text("payment_condition", { enum: ["cash", "credit"] })
       .notNull()
       .default("cash"),
-    /** False when the goods left with something else, such as a despatch guide. In a credit note, whether they come back. */
+    /** False when all the goods left with something else, such as a despatch guide. In a credit note, whether they come back. */
     movesStock: boolean("moves_stock").notNull(),
     status: text("status", { enum: SALES_DOCUMENT_STATUSES }).notNull().default("pending"),
     /** When the sending looks at it next, or until when a worker holds it. Null once there is nothing left to do. */
@@ -204,6 +181,8 @@ export const salesDocumentLine = pgTable(
     position: integer("position").notNull(),
     /** In a credit note, the line it credits. */
     affectedLineId: uuid("affected_line_id"),
+    /** The line of a despatch guide that it invoices: its goods left the stock with the guide. */
+    guideLineId: uuid("guide_line_id"),
     /** Null for free text, which moves no stock and somebody should review. */
     productId: uuid("product_id"),
     code: text("code"),
@@ -227,6 +206,7 @@ export const salesDocumentLine = pgTable(
     unique("sales_document_line_tenant_id_key").on(t.tenantId, t.id),
     uniqueIndex("sales_document_line_position_idx").on(t.tenantId, t.documentId, t.position),
     index("sales_document_line_product_idx").on(t.tenantId, t.productId),
+    index("sales_document_line_guide_idx").on(t.tenantId, t.guideLineId).where(sql`${t.guideLineId} is not null`),
     foreignKey({
       name: "sales_document_line_document_fk",
       columns: [t.tenantId, t.documentId],
@@ -236,6 +216,11 @@ export const salesDocumentLine = pgTable(
       name: "sales_document_line_affected_fk",
       columns: [t.tenantId, t.affectedLineId],
       foreignColumns: [t.tenantId, t.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "sales_document_line_guide_fk",
+      columns: [t.tenantId, t.guideLineId],
+      foreignColumns: [despatchGuideLine.tenantId, despatchGuideLine.id],
     }).onDelete("restrict"),
     foreignKey({
       name: "sales_document_line_product_fk",

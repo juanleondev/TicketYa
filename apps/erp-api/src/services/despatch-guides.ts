@@ -22,6 +22,7 @@ import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
 import { holdActiveBranch } from "./branches";
 import { whatIsLeft } from "./credit-notes";
 import { takeNumber } from "./document-series";
+import { canBeInvoiced, invoicedOf, STANDING_STATUSES, stands } from "./guide-invoicing";
 import { holdProducts } from "./products";
 import { defaultWarehouse, holdCustomer, issuerCopies, type SalesDocumentRow } from "./sales-documents";
 import { moveStock } from "./stock";
@@ -38,13 +39,12 @@ export interface SavedGuide {
   lines: DespatchGuideLineRow[];
   salesDocument: RelatedDocument;
   transfer: RelatedTransfer;
+  /** By line, what its facturas and boletas have. */
+  invoiced: Map<string, Decimal>;
 }
 
 /** Longest code SUNAT accepts in a line. */
 const MAX_CODE_LENGTH = 30;
-/** Neither refused nor given up: what they say still counts. */
-const STANDING_STATUSES = [...schema.UNRESOLVED_STATUSES, "accepted"] as const;
-const stands = (status: DespatchGuideRow["status"]) => STANDING_STATUSES.some((standing) => standing === status);
 
 /**
  * Issues a sender's guide: stock, number, guide and lines, all or nothing. Like a sales document it is
@@ -232,6 +232,7 @@ async function saveGuide(
     lines,
     salesDocument: document && related(document),
     transfer: transfer && { id: transfer.id, number: transfer.number },
+    invoiced: new Map(),
   };
   assertSunatTakesIt(saved);
   await w.audit({
@@ -400,8 +401,10 @@ async function assertInDocument(
     if (productId) to.set(productId, (to.get(productId) ?? decimal("0")).plus(quantity));
   };
   for (const { line, quantity } of sold) {
-    add(notSent, line.productId, decimal(line.quantity));
-    add(notCredited, line.productId, quantity);
+    // What it invoices of a guide left with that guide.
+    const mine = !line.guideLineId;
+    add(notSent, line.productId, decimal(mine ? line.quantity : "0"));
+    add(notCredited, line.productId, mine ? quantity : decimal("0"));
   }
   for (const { productId, quantity } of sent) add(notSent, productId, decimal(quantity).times("-1"));
   const name = `${document.series}-${document.number}`;
@@ -439,7 +442,11 @@ function assertSunatTakesIt(saved: SavedGuide) {
 }
 
 /** What the sending needs, only from what was saved: never from the products, customers or company of today. */
-export function toGuideRequest({ guide, lines, salesDocument: document }: SavedGuide): GuideRequestInput {
+export function toGuideRequest({
+  guide,
+  lines,
+  salesDocument: document,
+}: Pick<SavedGuide, "guide" | "lines" | "salesDocument">): GuideRequestInput {
   const { transport, transportDate } = guide;
   return {
     issuer: {
@@ -519,7 +526,7 @@ function toSummary(
   };
 }
 
-function toResponse({ guide, lines, salesDocument: document, transfer }: SavedGuide): DespatchGuide {
+function toResponse({ guide, lines, salesDocument: document, transfer, invoiced }: SavedGuide): DespatchGuide {
   return {
     ...toSummary(guide, document, transfer),
     issuer: {
@@ -540,7 +547,10 @@ function toResponse({ guide, lines, salesDocument: document, transfer }: SavedGu
     },
     note: guide.note,
     movesStock: guide.movesStock,
-    lines: lines.map(({ id: _i, tenantId: _t, guideId: _g, createdAt: _c, updatedAt: _u, ...line }) => line),
+    lines: lines.map(({ id, tenantId: _t, guideId: _g, createdAt: _c, updatedAt: _u, ...line }) => ({
+      ...line,
+      toInvoice: canBeInvoiced(guide) ? toQuantity(decimal(line.quantity).minus(invoiced.get(id) ?? "0")) : null,
+    })),
   };
 }
 
@@ -574,7 +584,9 @@ export async function readDespatchGuide(
     .from(despatchGuideLine)
     .where(and(eq(despatchGuideLine.tenantId, tenantId), eq(despatchGuideLine.guideId, id)))
     .orderBy(asc(despatchGuideLine.position));
-  return { ...found, lines, salesDocument: found.document && related(found.document) };
+  const ids = canBeInvoiced(found.guide) ? lines.map((line) => line.id) : [];
+  const invoiced = await invoicedOf(db, tenantId, ids);
+  return { ...found, lines, salesDocument: found.document && related(found.document), invoiced };
 }
 
 export const getDespatchGuide = async (db: Database, tenantId: string, branches: BranchAccess, id: string) =>

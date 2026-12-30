@@ -116,7 +116,7 @@ test("a lost answer does not register it twice, and one refused can be corrected
   // And now for everything: the form stays, because this one was not saved.
   await collect(id, document.id, "10");
   await again.send.click();
-  await expect(again.form.getByRole("alert")).toContainText("F001-1 ya está pagado.");
+  await expect(again.form.getByRole("alert")).toContainText("F001-1 ya no debe nada.");
   // Not by its role: what is behind the form is hidden from it.
   await expect(page.locator('section[aria-label="Soles"] tr').last()).toContainText(/100\.00.*0\.00/);
   await expect(again.form).toBeVisible();
@@ -194,4 +194,28 @@ test("the list of payments is empty, and roles that only look or see nothing", a
     await page.goto(path);
     await expect(page.getByText("No tienes acceso a las cobranzas")).toBeVisible();
   }
+});
+
+test("a payment that a credit note already made money to give back cannot be voided", async ({ page, tenant }) => {
+  const { accept, addCustomer, sell, collect } = await openShopWithCredit(tenant);
+  const { id } = await addCustomer(CUSTOMER);
+  const document = await sell(id, "100");
+  await accept(document);
+  const { collection } = await collect(id, document.id, "100");
+  await page.goto(`/collections/payments/${collection.id}`);
+  await page.getByRole("button", { name: "Anular cobro" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Motivo").fill("Era de otro cliente");
+  await tenant.write("POST", `/api/v1/sales-documents/${document.id}/credit-notes`, {
+    ...{ reasonCode: "06", reason: "Devolvió todo", returnsGoods: true },
+  });
+  type Payment = { document: { payment: { toReturn: string } } };
+  const toReturn = async () =>
+    (await tenant.read<Payment>(`/api/v1/sales-documents/${document.id}`)).document.payment.toReturn;
+  await expect.poll(toReturn, { timeout: 20_000 }).toBe("100.00");
+  await dialog.getByRole("button", { name: "Anular cobro" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("parte de ese dinero ya está por devolver al cliente");
+  await expect(dialog.getByLabel("Motivo")).toHaveValue("Era de otro cliente");
+  await page.goto(`/sales/${document.id}`);
+  await expect(page.getByRole("main")).toContainText(/Por devolver al cliente\s*S\/\s*100\.00/);
 });

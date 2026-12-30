@@ -21,6 +21,27 @@ const cancel = (client: APIRequestContext, id: string, reason = "Se repite maña
 const linesOf = async (client: APIRequestContext, id: string, query = "") =>
   (await (await client.get(`${PATH}/${id}/lines?${query}`)).json()).lines;
 
+test("does not replace what someone else counted without having seen it", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, nail, pipe } = stock;
+  const { id } = await started(stock);
+  const line = (quantity: string | null, replaces?: string | null) => ({ productId: nail.id, quantity, replaces });
+  const quantities = async () =>
+    (await linesOf(owner, id, "state=counted")).map((row: { countedQuantity: string }) => row.countedQuantity);
+  expect((await save(owner, id, [line("12", null)])).status()).toBe(200);
+  const seen = '"Clavo" ya se contó: 12. Revísalo y guarda de nuevo para reemplazarlo.';
+  // Nothing of it is saved.
+  const both = [{ productId: pipe.id, quantity: "1", replaces: null }, line("5", null)];
+  expect(await errorOf(await save(owner, id, both))).toEqual([412, seen]);
+  expect(await errorOf(await save(owner, id, [line("5", "11")]))).toEqual([412, seen]);
+  expect(await quantities()).toEqual(["12.0000"]);
+  expect((await save(owner, id, [line("5", "12")])).status()).toBe(200);
+  expect((await save(owner, id, [line(null, "5.0000")])).status()).toBe(200);
+  expect(await quantities()).toEqual([]);
+  expect((await save(owner, id, [line("7", "5")])).status()).toBe(412);
+  expect((await save(owner, id, [line("7", null)])).status()).toBe(200);
+});
+
 test("counts, shows the differences and applies them", async ({ newClient }) => {
   const stock = await createStock(newClient);
   const { owner, main, from, nail, pipe } = stock;
@@ -266,6 +287,89 @@ test("a transfer on the road while its goods are counted", async ({ newClient })
   expect([await stock.balance(nail.id, from.id), await stock.balance(nail.id, to.id)]).toEqual(["90.0000", "8.0000"]);
 });
 
+test("goods that one count did not see and the next one did", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, from, to, nail } = stock;
+  const send = async () => {
+    const lines = [{ productId: nail.id, quantity: "10" }];
+    const response = await post(owner, "stock-transfers", { fromWarehouseId: from.id, toWarehouseId: to.id, lines });
+    return (await response.json()).transfer as { id: string; lines: { id: string }[] };
+  };
+  const count = async (quantity: string) => {
+    const { id, number } = await started(stock, { warehouseId: to.id });
+    expect((await save(owner, id, [{ productId: nail.id, quantity }])).status()).toBe(200);
+    return { id, number };
+  };
+  const receive = ({ id, lines }: Awaited<ReturnType<typeof send>>, answer: object) =>
+    owner.post(`/api/v1/stock-transfers/${id}/receive`, {
+      data: { lines: lines.map((line) => ({ id: line.id, receivedQuantity: "10" })), ...answer },
+    });
+  const cancel = (id: string) => owner.post(`/api/v1/stock-counts/${id}/cancel`, { data: { reason: "Otro día" } });
+  const seenIn = (...counts: { number: number }[]) => ({
+    seenIn: counts.map(({ number }) => ({ productId: nail.id, countNumber: number })),
+  });
+  /** Asks first, as the screen does. */
+  const answer = async (transfer: Awaited<ReturnType<typeof send>>, ...counts: { number: number }[]) => {
+    const { countsSeen } = await (await receive(transfer, {})).json();
+    return receive(transfer, { ...seenIn(...counts), countsSeen });
+  };
+
+  // Counted before it arrived, and again with it on the shelf.
+  const first = await send();
+  const empty = await count("0");
+  expect((await apply(owner, empty.id)).status()).toBe(200);
+  const full = await count("10");
+  // Which one saw it, not only that one did.
+  const refused = await receive(first, { countedProductIds: [nail.id] });
+  expect(refused.status()).toBe(409);
+  const { error, countedProducts, countsSeen } = await refused.json();
+  expect(error).toContain(`en los conteos ${empty.number} y ${full.number} por esas fechas`);
+  // Without saying which question it answers, it may be about others.
+  expect((await receive(first, seenIn(full))).status()).toBe(409);
+  expect(countedProducts.map((row: { countNumber: number }) => row.countNumber)).toEqual([empty.number, full.number]);
+  expect((await receive(first, { ...seenIn(full), countsSeen })).status()).toBe(200);
+  expect(await stock.balance(nail.id, to.id)).toBe("10.0000");
+  expect((await cancel(full.id)).status()).toBe(200);
+  expect(await stock.balance(nail.id, to.id)).toBe("10.0000");
+
+  // Both saw the second transfer. The difference of the first count was that transfer.
+  const second = await send();
+  const one = await count("20");
+  expect((await apply(owner, one.id)).status()).toBe(200);
+  const again = await count("20");
+  expect((await answer(second, one, again)).status()).toBe(200);
+  expect(await stock.balance(nail.id, to.id)).toBe("20.0000");
+  expect((await apply(owner, again.id)).status()).toBe(200);
+  expect(await stock.balance(nail.id, to.id)).toBe("20.0000");
+
+  // Neither saw the third.
+  const third = await send();
+  const before = await count("20");
+  expect((await apply(owner, before.id)).status()).toBe(200);
+  const after = await count("20");
+  expect((await answer(third)).status()).toBe(200);
+  expect((await apply(owner, after.id)).status()).toBe(200);
+  expect(await stock.balance(nail.id, to.id)).toBe("30.0000");
+});
+
+test("a purchase between two counts of its day", async ({ newClient }) => {
+  const { owner, here, nail, purchase, buy, stockOf } = await setUp(newClient);
+  const stock = { owner, from: { id: here } } as Stock;
+  const count = async (quantity: string) => {
+    const { id, number } = await started(stock);
+    expect((await save(owner, id, [{ productId: nail.id, quantity }])).status()).toBe(200);
+    return { id, number };
+  };
+  const empty = await count("0");
+  expect((await apply(owner, empty.id)).status()).toBe(200);
+  const full = await count("10");
+  const { countsSeen } = await (await post(owner, "purchases", purchase())).json();
+  await buy({ seenIn: [{ productId: nail.id, countNumber: full.number }], countsSeen });
+  expect(await stockOf(nail.id)).toBe("10.0000");
+  expect((await apply(owner, full.id)).status()).toBe(200);
+  expect(await stockOf(nail.id)).toBe("10.0000");
+});
+
 test("a transfer that arrives in the middle of a count", async ({ newClient }) => {
   const stock = await createStock(newClient);
   const { owner, from, to, nail, pipe } = stock;
@@ -395,7 +499,7 @@ test("by family, and what is found out of place", async ({ newClient }) => {
   const other = await started(stock);
   expect(await errorOf(await save(owner, other.id, [found[0] ?? {}]))).toEqual([
     409,
-    "Uno de estos productos ya está en otro conteo abierto de este almacén.",
+    `"Codo" ya está en el conteo ${count.number}, que sigue abierto.`,
   ]);
   expect((await save(owner, other.id, [{ productId: nail.id, quantity: "100" }])).status()).toBe(200);
   // Cleared, it is free again.

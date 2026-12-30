@@ -3,6 +3,7 @@ import { CREDIT_NOTE_REASONS } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { formatDate } from "./dates";
 import { DOCUMENT_STATUSES } from "./document-status";
+import { DOC_TYPES } from "./parties";
 import { IGV_TYPES } from "./products";
 import { describeRoles } from "./users";
 
@@ -27,6 +28,8 @@ export const ENTITIES: Record<string, string> = {
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
+  carrier: "Transportista",
+  driver: "Chofer",
   receivable: "Cuenta por cobrar",
   register_sale: "Venta de caja",
   sales_document: "Comprobante de venta",
@@ -36,6 +39,7 @@ export const ENTITIES: Record<string, string> = {
   supplier_credit_note: "Nota de crédito de proveedor",
   unit: "Unidad",
   user_access: "Acceso de usuario",
+  vehicle: "Vehículo",
 };
 
 const VERBS: Record<string, string> = {
@@ -57,7 +61,9 @@ const VERBS: Record<string, string> = {
   "stock_transfer.sent": "Envió",
   retried: "Reintentó el envío",
   resumed: "Reanudó",
+  credited: "Acreditó",
   settled: "Descontó el stock",
+  delivered: "Imprimió",
   invoiced: "Emitió el comprobante",
   item_linked: "Concilió un ítem",
   held: "No pudo emitir el comprobante",
@@ -73,6 +79,14 @@ const FIELDS: Record<string, string> = {
   ubigeo: "Ubigeo",
   allowNegativeStock: "Vender sin stock",
   phone: "Teléfono",
+  mtcNumber: "Registro del MTC",
+  idType: "Tipo de documento",
+  idNumber: "Número de documento",
+  firstNames: "Nombres",
+  lastNames: "Apellidos",
+  licence: "Licencia",
+  plate: "Placa",
+  description: "Descripción",
   establishmentCode: "Código de establecimiento",
   storeId: "Tienda de TicketYa",
   active: "En uso",
@@ -197,11 +211,14 @@ const FIELDS: Record<string, string> = {
   document: "Comprobante",
   amount: "Importe",
   paid: "Pagado",
+  credited: "Acreditado",
+  toReturn: "Por devolver al cliente",
   dueDate: "Vence",
   affected: "Comprobante que modifica",
   reasonCode: "Tipo de nota de crédito",
   customer: "Cliente",
   method: "Medio de pago",
+  paper: "Papel",
   documents: "Comprobantes",
   solUser: "Usuario SOL",
   clientId: "ID de las credenciales",
@@ -227,11 +244,16 @@ const FIELDS: Record<string, string> = {
   destinationUbigeo: "Ubigeo de llegada",
   destinationEstablishmentCode: "Código de la sucursal de llegada",
   transfer: "Traslado",
+  guides: "Guías que factura",
 };
 
 /** Spanish names of the values of a field. */
 const VALUES: Record<string, Record<string, string>> = {
   igvType: IGV_TYPES,
+  docType: DOC_TYPES,
+  customerDocType: DOC_TYPES,
+  recipientDocType: DOC_TYPES,
+  idType: DOC_TYPES,
   type: {
     factura: "Factura",
     boleta: "Boleta",

@@ -1,7 +1,7 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, between, eq, inArray, isNull, lt, type SQL, sql } from "drizzle-orm";
+import { and, asc, between, eq, gt, inArray, isNull, lt, type SQL, sql } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
 import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
@@ -16,7 +16,8 @@ import {
 import { CURRENCIES } from "../schemas/sales-documents";
 import { isOwed, settled } from "./receivables";
 
-const { collection, party, receivable, receivableInstalment, receivablePayment, salesDocument } = schema;
+const { collection, party, receivable, receivableCredit, receivableInstalment, receivablePayment, salesDocument } =
+  schema;
 type Account = StatementResponse["accounts"][number];
 type Entry = Account["entries"][number];
 
@@ -90,18 +91,45 @@ function movementsOf(tx: Transaction, tenantId: string, customerId: string, ofBr
         isNull(collection.voidedAt),
       ),
     );
-  return unionAll(sales, collected).as("movement");
+  const credited = tx
+    .select({
+      kind: sql<Entry["kind"]>`'credit'`.as("kind"),
+      rank: sql<number>`3`.as("rank"),
+      id: sql<string>`${receivableCredit.documentId}`.as("id"),
+      date: sql<string>`(${receivableCredit.createdAt} at time zone 'America/Lima')::date`.as("date"),
+      currency: sql<Account["currency"]>`${receivable.currency}`.as("currency"),
+      amount: sql<string>`-${receivableCredit.reduces}`.as("amount"),
+      dueDate: sql<string | null>`null::date`.as("due_date"),
+      instalments: sql<number | null>`null::int`.as("instalments"),
+      method: sql<Entry["method"]>`null::text`.as("method"),
+      reference: sql<string | null>`null::text`.as("reference"),
+    })
+    .from(receivableCredit)
+    .innerJoin(
+      receivable,
+      and(eq(receivable.tenantId, receivableCredit.tenantId), eq(receivable.id, receivableCredit.receivableId)),
+    )
+    .where(
+      and(
+        eq(receivableCredit.tenantId, tenantId),
+        eq(receivable.customerId, customerId),
+        ofBranch(receivable.branchId),
+        // Zero when all was paid, as in a cash sale.
+        gt(receivableCredit.reduces, "0"),
+      ),
+    );
+  return unionAll(sales, collected, credited).as("movement");
 }
 type BranchColumn = typeof receivable.branchId | typeof collection.branchId;
 type Where = SQL | undefined;
 
-/** The documents of some sales and collections, by the id of each one. */
+/** The documents of some sales, credit notes and collections, by the id of each one. */
 async function documentsOf(tx: Transaction, tenantId: string, entries: Pick<Entry, "kind" | "id">[]) {
   const { id, type, series, number } = salesDocument;
-  const idsOf = (sale: boolean) => [
-    ...new Set(entries.filter(({ kind }) => (kind === "sale") === sale).map((entry) => entry.id)),
+  const idsOf = (collections: boolean) => [
+    ...new Set(entries.filter(({ kind }) => (kind === "collection") === collections).map((entry) => entry.id)),
   ];
-  const [sales, collections] = [idsOf(true), idsOf(false)];
+  const [collections, sales] = [idsOf(true), idsOf(false)];
   const sold = sales.length
     ? await tx
         .select({ of: id, type, series, number })
@@ -169,14 +197,14 @@ export async function getStatement(
         const amount = toAmount(row.amount);
         return { ...row, amount, balance: toAmount(balance), documents: documents.get(row.id) ?? [] };
       });
-      const totalOf = (sale: boolean) =>
-        sum(own.filter(({ kind }) => (kind === "sale") === sale).map(({ amount }) => amount));
+      const totalOf = (of: Entry["kind"]) => sum(own.filter(({ kind }) => kind === of).map(({ amount }) => amount));
       return [
         {
           currency,
           opening,
-          charged: toAmount(totalOf(true)),
-          collected: toAmount(totalOf(false).times("-1")),
+          charged: toAmount(totalOf("sale")),
+          collected: toAmount(totalOf("collection").times("-1")),
+          credited: toAmount(totalOf("credit").times("-1")),
           closing: toAmount(balance),
           entries,
         },

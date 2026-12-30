@@ -17,17 +17,21 @@ export const statementQuerySchema = z.object({
 });
 export type StatementQuery = z.infer<typeof statementQuerySchema>;
 
-/** Voided collections are left out: they were a mistake, and `/collections` has them. */
-export const STATEMENT_KINDS = ["sale", "collection"] as const;
+/**
+ * `credit`: a credit note that SUNAT accepted, or a sale that was undone. Only what it took off the debt: what
+ * was already paid is money to give back, and no debt. Voided collections are left out: they were a
+ * mistake, and `/collections` has them.
+ */
+export const STATEMENT_KINDS = ["sale", "collection", "credit"] as const;
 const documentSchema = z.object({ type: z.enum(ALL_DOCUMENT_TYPES), series: z.string(), number: z.number() });
 
 export const statementEntrySchema = z.object({
   kind: z.enum(STATEMENT_KINDS),
-  /** Of the document or the collection. */
+  /** Of the document or the collection. An undone sale has the same in its two entries. */
   id: z.uuid(),
-  /** When it was sold, or the money came in. */
+  /** When it was sold, the money came in, or SUNAT accepted the credit note. */
   date: limaDateSchema,
-  /** The sale, or what the collection paid. */
+  /** The sale, the credit note, or what the collection paid. */
   documents: z.array(documentSchema),
   /** Only of a sale. */
   dueDate: limaDateSchema.nullable(),
@@ -56,7 +60,9 @@ export const statementResponseSchema = z.object({
       charged: z.string(),
       /** Collected in the period. */
       collected: z.string(),
-      /** `opening + charged - collected`. */
+      /** Taken off by credit notes and undone sales. */
+      credited: z.string(),
+      /** `opening + charged - collected - credited`. */
       closing: z.string(),
       entries: z.array(statementEntrySchema),
     }),
