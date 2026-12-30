@@ -230,8 +230,10 @@ What this asks of the code:
 
 > "Provider" below means whoever is on the other side: today, SUNAT itself. Sending facturas and boletas is built
 > (`apps/erp-api/src/einvoicing/sending.ts` has the rules) and tested with the fake adapter, not against SUNAT.
+> The guide's XML and its checks are built too (`guide.ts`, `sunat/guide-ubl.ts`), and checked only against the UBL 2.1
+> schema: no test environment was found for guides, so SUNAT has not seen one.
 > What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`).
-> Voids, credit notes, guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
+> Voids, credit notes, the sending of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs. Development and tests use a
@@ -426,12 +428,18 @@ date and time, and a reference to our document id.
 | **Void**            | Document reference, its issue date, reason text.                                                                                                                                                                                                                                                                                                                                                                                          |
 | **Sender's guide**  | Recipient. Reason (Catalog 20: 01 sale, 04 between branches). Start date. Gross weight and unit (KGM or TNE), number of packages. Origin and arrival: 6-digit ubigeo, address, establishment code when it is ours. Transport: public (carrier's RUC and name, date handed over) or private (plate, driver's ID, name, licence); category M1 or L vehicle flag. Lines: code, description, unit, quantity. Related documents.               |
 
+For reason 04 the recipient is the company itself, and both establishment codes are mandatory ([annex 12][an123]).
+SUNAT refuses a sale to the company itself and a carrier that is the sender ([codes 2554, 2555 and 2560][api-codes]): we check
+those before sending. We build reasons 01, 04 and 13.
+
 Sources: guide fields, [annex of RS 000108-2026][an108] (in force since 2026-06-01) and [RS 000123-2022][rs123].
 Document fields, [Nubefact][nube-man], [Billme][billme-doc] and [FACTO][facto-doc] manuals, as a cross-check of what three APIs ask for.
 
 **[unconfirmed]**, to check against SUNAT:
 
-- For reason 04, that the recipient is the company itself. Nubefact calls the establishment codes conditional.
+- That with a carrier SUNAT wants only the date it gets the goods (`cac:LoadingTransportEvent`), as the [annex][an108]
+  says since 2026-06-01, and not the start date as well, which the system being replaced also sends.
+- Whether a guide for "otros" (13) may have the company itself as its recipient. We let it through.
 - Whether a rejected guide may reuse its number. The [programmer's manual][man] says yes, but it may describe the
   platform before 2022. Until tested, use a new number.
 
@@ -482,6 +490,7 @@ tolerance accepts the derived values with real price combinations.
 [rs114]: https://www.sunat.gob.pe/legislacion/superin/2019/114-2019.pdf
 [rs199]: https://www.sunat.gob.pe/legislacion/superin/2015/199-2015.pdf
 [rs123]: https://www.sunat.gob.pe/legislacion/superin/2022/123-2022.pdf
+[an123]: https://www.normaslegalesonline.pe/imagenes//13/07/2022/1657738876418_R-123-2022-SUNAT-5.pdf
 [an108]: https://www.sunat.gob.pe/legislacion/superin/2026/anexo-000108-2026.pdf
 [an240]: https://www.sunat.gob.pe/legislacion/superin/2024/anexo1-000240-2024.pdf
 [rcp1]: https://www.sunat.gob.pe/legislacion/comprob/regla/capituloI.pdf
