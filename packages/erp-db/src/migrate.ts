@@ -22,7 +22,8 @@ export function readJournal(dir = MIGRATIONS_DIR): JournalEntry[] {
 
 /**
  * Drizzle only runs migrations newer than the last one applied, so a migration merged with an
- * older date would be skipped without a word. This finds those, and files edited after they ran.
+ * older date would be skipped without a word. This finds those, files edited after they ran, and
+ * applied migrations missing from the journal: a regenerated copy would run their data changes twice.
  */
 export function findProblems(journal: JournalEntry[], applied: Map<number, string>, dir = MIGRATIONS_DIR): string[] {
   const problems: string[] = [];
@@ -42,6 +43,14 @@ export function findProblems(journal: JournalEntry[], applied: Map<number, strin
       problems.push(`${entry.tag} changed after it was applied: restore it and add a new migration`);
     }
   });
+  // Newer ones are fine: an older release is being deployed again.
+  const known = new Set(journal.map((entry) => entry.when));
+  const newest = Math.max(0, ...known);
+  for (const when of applied.keys()) {
+    if (when < newest && !known.has(when)) {
+      problems.push(`the migration applied with date ${when} is missing from the journal: restore it`);
+    }
+  }
   return problems;
 }
 
