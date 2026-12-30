@@ -15,8 +15,8 @@
   // Users, sessions and businesses: `ErpService` in apps/api/src/entrypoints/erp.ts. Both Workers
   // need the same ERP_SERVICE_SECRET (see the README); `pnpm dev` passes a local one.
   "services": [{ "binding": "TICKETYA", "service": "ticketya-api", "entrypoint": "ErpService" }],
-  // Loads the exchange rate at 7:00, 9:00 and 12:00 in Lima: SUNAT is sometimes late. Few runs on
-  // purpose, because each one wakes Neon. Environments inherit it.
+  // Loads the exchange rate at 7:00, 9:00 and 12:00 in Lima: SUNAT is sometimes late. The
+  // last one also checks the stock (src/index.ts). Few runs on purpose, because each one wakes Neon. Environments inherit it.
   "triggers": { "crons": ["0 12,14,17 * * *"] },
   // Top-level config is used by `wrangler dev`, which connects straight to the local Postgres of
   // packages/erp-db/compose.yaml. To use another one, set
