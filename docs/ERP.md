@@ -18,19 +18,19 @@ database and deployments. TicketYa itself is described in [STACK.md](STACK.md).
 | The ERP database is **Postgres on Neon**        | See [Why Postgres](#why-postgres-on-neon-and-not-d1). TicketYa stays on D1.            |
 | **Several branches** per company from the start | Every operation stores its branch. Tests of anything kept per branch use at least two. |
 | SIEPERU's **current data is migrated later**    | It does not hold up the build. Development and tests use sample data only.             |
-| Documents go **straight to SUNAT**, no provider | We sign and send, behind one interface. See [erp/einvoicing.md](erp/einvoicing.md).     |
+| Documents go **straight to SUNAT**, no provider | We sign and send, behind one interface. See [erp/einvoicing.md](erp/einvoicing.md).    |
 | **No data may be lost**; soft delete everywhere | See [No data loss](#5-no-data-loss).                                                   |
 
 **Assumptions, not confirmed yet.** The code is built on them, so each says what
 changes if the owner decides otherwise.
 
-| Assumption                                                | If it changes                                                                                                                  |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| **Same repository** as TicketYa, separate apps            | The import boundary (section 3) lets the `erp-*` folders move out together with `packages/contracts`.                          |
-| **One sign-in** for both products                         | Only the session exchange (section 6) goes away; the ERP keeps its own roles and branch access.                                |
-| **Neon Free** at first                                    | Moving to a paid plan is a billing change, not a code change.                                                                  |
-| **Same sale price in every branch**                       | The price is read in one place in the ERP. A price per branch needs a new version of the catalog message.                      |
-| **Sale prices include IGV**, as the register charges them | The register would have to add the tax before it can sell.                                                                     |
+| Assumption                                                | If it changes                                                                                             |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Same repository** as TicketYa, separate apps            | The import boundary (section 3) lets the `erp-*` folders move out together with `packages/contracts`.     |
+| **One sign-in** for both products                         | Only the session exchange (section 6) goes away; the ERP keeps its own roles and branch access.           |
+| **Neon Free** at first                                    | Moving to a paid plan is a billing change, not a code change.                                             |
+| **Same sale price in every branch**                       | The price is read in one place in the ERP. A price per branch needs a new version of the catalog message. |
+| **Sale prices include IGV**, as the register charges them | The register would have to add the tax before it can sell.                                                |
 
 Multi-tenancy is also assumed: `tenant_id` everywhere, one tenant at launch. A
 tenant without the ERP sees TicketYa exactly as today.

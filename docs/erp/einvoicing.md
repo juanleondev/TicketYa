@@ -30,14 +30,14 @@ the system being replaced does. In SUNAT's terms, the "SEE del contribuyente": o
 the UBL 2.1 XML, signs it with the company's certificate and calls SUNAT's web services. There is no fee per
 document or per month.
 
-| What                                      | Where                                                                                                                                                                     | Source                                               |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Facturas, boletas, credit and debit notes | `sendBill`: one signed XML in a ZIP; answers with the CDR at once                                                                                                         | [official] [Programmer's manual][man]                |
-| Voids (RA) and daily summaries (RC)       | `sendSummary`: answers with a ticket. `getStatus(ticket)`: 0 processed, 98 in process, 99 with errors                                                                     | [official] [Programmer's manual][man]                |
-| "Did this number arrive?"                 | `getStatusCdr` by RUC, type, series and number                                                                                                                            | [official] [Programmer's manual][man]                |
-| Sender's guides                           | A separate REST API: OAuth token with the `client_id` and `client_secret` created once in the SOL menu, plus the SOL user                                                 | [official] [Guide services manual][man-gre]          |
-| Login                                     | WS-Security: RUC followed by a **secondary** SOL user, and its password                                                                                                   | [official] [Programmer's manual][man]                |
-| Tests                                     | `e-beta.sunat.gob.pe`, user RUC + `MODDATOS`, no registered certificate needed. It checks the XML. **Nothing found about a test environment for guides** [unconfirmed]     | [official] [Programmer's manual][man]                |
+| What                                      | Where                                                                                                                                                                  | Source                                      |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| Facturas, boletas, credit and debit notes | `sendBill`: one signed XML in a ZIP; answers with the CDR at once                                                                                                      | [official] [Programmer's manual][man]       |
+| Voids (RA) and daily summaries (RC)       | `sendSummary`: answers with a ticket. `getStatus(ticket)`: 0 processed, 98 in process, 99 with errors                                                                  | [official] [Programmer's manual][man]       |
+| "Did this number arrive?"                 | `getStatusCdr` by RUC, type, series and number                                                                                                                         | [official] [Programmer's manual][man]       |
+| Sender's guides                           | A separate REST API: OAuth token with the `client_id` and `client_secret` created once in the SOL menu, plus the SOL user                                              | [official] [Guide services manual][man-gre] |
+| Login                                     | WS-Security: RUC followed by a **secondary** SOL user, and its password                                                                                                | [official] [Programmer's manual][man]       |
+| Tests                                     | `e-beta.sunat.gob.pe`, user RUC + `MODDATOS`, no registered certificate needed. It checks the XML. **Nothing found about a test environment for guides** [unconfirmed] | [official] [Programmer's manual][man]       |
 
 ### Certificate
 
@@ -62,15 +62,15 @@ document or per month.
 
 This is **our reading**. D3 proves it against the beta service.
 
-| SUNAT answers                                                 | Our outcome                                                                                    |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| CDR with code 0, or 4000 and above                            | `accepted`, with its observations (R5)                                                         |
-| CDR with code 2000-3999                                       | `rejected`, the number is used up (R3). In a daily summary, `not_reported` for its boletas     |
-| Fault 0100-1999 about the document                            | `not_reported` (R4), except the "already registered" codes: look the number up                 |
-| Fault about the user, password, permissions or certificate    | `account_blocked`                                                                              |
-| Fault that says the service is unavailable                    | `not_reported`, retryable                                                                      |
-| Ticket in process (98)                                        | `processing`                                                                                   |
-| Timeout, cut connection, HTTP 5xx or an unreadable answer     | `unknown`: ask `getStatusCdr` before any resend                                                |
+| SUNAT answers                                              | Our outcome                                                                                |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| CDR with code 0, or 4000 and above                         | `accepted`, with its observations (R5)                                                     |
+| CDR with code 2000-3999                                    | `rejected`, the number is used up (R3). In a daily summary, `not_reported` for its boletas |
+| Fault 0100-1999 about the document                         | `not_reported` (R4), except the "already registered" codes: look the number up             |
+| Fault about the user, password, permissions or certificate | `account_blocked`                                                                          |
+| Fault that says the service is unavailable                 | `not_reported`, retryable                                                                  |
+| Ticket in process (98)                                     | `processing`                                                                               |
+| Timeout, cut connection, HTTP 5xx or an unreadable answer  | `unknown`: ask `getStatusCdr` before any resend                                            |
 
 - **Boletas go one by one** (`boletaChannel: "individual"`), so their deadline is 5 days (R2). The daily summary is
   only for voiding them, or as a last resort on days 6 and 7.
