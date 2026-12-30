@@ -195,4 +195,5 @@ test("one that never left can be sent by hand, also after the sending was paused
   await page.reload();
   await expect(progress(page)).toContainText("Todavía no se envía.");
   await expect(goOn(page)).toBeEnabled();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
