@@ -105,7 +105,10 @@ export function FormDialog({
             <DialogTitle>{title}</DialogTitle>
             {description ? <DialogDescription>{description}</DialogDescription> : null}
           </DialogHeader>
-          {children}
+          {/* Nothing typed while it saves, since it would be lost. */}
+          <fieldset disabled={pending} className="contents">
+            {children}
+          </fieldset>
           <FormError error={error} />
           <DialogFooter>
             <Button type="button" variant="outline" size="lg" onClick={onClose} disabled={pending}>
