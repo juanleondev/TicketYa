@@ -257,29 +257,33 @@ pnpm --filter @ticketya/erp-api after-restore typed
 ```
 
 It reads the damaged database (`ERP_DAMAGED_DATABASE_URL`). If that is not possible, download the XML of each document that the copy lacks from SUNAT's
-portal, or ask the customer for it, and add `--files <folder>`. **Only put there documents that SUNAT accepted and that are not void, and none of a
-register sale**: a file does not say it, and that sale would get a second document. Look in TicketYa for a sale of the same time and total.
+portal, unzip them in one folder and add `--files <folder>`. **Only put there documents that SUNAT accepted and that are not void, and none of a
+register sale**: a file does not say it, and that sale would get a second document. Look in TicketYa for a sale of the same time and total. A
+customer may have the file too. One that was changed is refused, but nobody can ask SUNAT for a boleta, so prefer the portal.
 
 Each one is issued again with its number, date, lines and customer, so its goods leave and its debt is back, and it keeps the file that was signed. When the
 ERP opens it asks SUNAT for the facturas and sends the same file of the rest, as in the next section. The ones that are here are left out, so it can be run
-again. Without `--apply` it does everything and undoes it, so its list is what would happen. It ends with an error if any is `NOT LOADED`, and says why:
+again. Without `--apply` it does everything and undoes it, so its list is what would happen. It ends with an error if any is not `loaded`:
 
-- **A product that the copy lacks** becomes free text and moves no stock. If it had no IGV, or if the IGV of a product was changed after the copy, the
-  document would have another IGV: it is not loaded until someone creates or corrects the product.
-- **A credit note** needs its document accepted here. If that one is also being recovered, run the command again after opening. From a file, its goods
-  come back if its reason allows it. Add `--kept FC01-3` for each one whose goods did not.
-- **A series that is missing**: follow "Series created after the copy", and run it again.
+- `NOT LOADED: create` or `correct the product`: with the product as it is here, the document would have another IGV. A product that had IGV and is
+  missing does not stop it: the line becomes free text and moves no stock.
+- `NOT LOADED: Register the exchange rate`: the copy lacks the one of that day.
+- `NOT LOADED: … is not accepted here yet`, in a credit note, or `SUNAT todavía no aceptó la guía …`, in a document that invoices one: open the ERP, wait for SUNAT and run it again. From a file,
+  the goods of a credit note come back if its reason allows it. Add `--kept 20123456789-07-FC01-3` for each one whose goods did not.
+- `NOT LOADED: The series … is missing`: follow "Series created after the copy", and run it again.
+- `NOT LOADED: SUNAT never got it`, or did not take it: only the damaged database knew of it. Issue it again by hand, for example what was waiting while the
+  sending was paused. It gets a new number, so give the new one to the customer.
+- `CHECK`, in one of a register sale: TicketYa had not been told of it. It is saved, as in the previous section. Look at both in SUNAT's portal.
 
-What the XML does not say:
+What does not come back with them:
 
 - How it was paid. One paid at once has the method "Otro". A boleta counts as paid: if it was on credit, its debt has to be written down apart.
 - Payments received after the copy. Record them again.
-- Who issued it: it is left empty.
+- Who issued it, SUNAT's receipt (CDR) of the boletas, and the links that customers had. Make a new link if somebody asks.
 
-A document that invoices a guide which is here moves no stock, because the guide did. The guide still looks as not invoiced: do not invoice it again.
-
-**Guides and voids have no command.** SUNAT's portal keeps the guides typed after the copy: correct the stock with an adjustment, and never
-issue them again. A document that was voided after the copy is still valid here: void it again with "Anular", within its 7 days.
+**Guides and voids have no command.** SUNAT's portal keeps the guides typed after the copy: never issue them again. If the goods of one left with it, correct
+the stock with an adjustment, **except when the list says that they leave with their document**. A document that was voided after the copy and
+is still valid here has to be voided again with "Anular", within its 7 days.
 
 #### Say what may have been sent
 

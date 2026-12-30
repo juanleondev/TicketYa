@@ -16,6 +16,7 @@ import {
 import { issueCreditNote } from "../../src/services/credit-notes";
 import { branchOfSeries } from "../../src/services/document-series";
 import { createParty } from "../../src/services/parties";
+import { paddedCode } from "../../src/services/products";
 import { markAsSent } from "../../src/services/recovered-documents";
 import { asSystem, type Hold } from "../../src/services/register-sales";
 import { issueSalesDocument } from "../../src/services/sales-documents";
@@ -25,6 +26,7 @@ import { readDocument, type TypedDocument } from "./read-document";
 const {
   company,
   despatchGuide,
+  despatchGuideLine,
   party,
   product,
   recoveredDocument,
@@ -39,36 +41,54 @@ export type TypedFile = {
   name: string;
   xml: string;
   hash?: string;
+  tenantId?: string;
   returnsGoods?: boolean;
-  /** The register sale of the document, or of the one that a credit note credits. */
-  sale?: { saleNoteId: string; links: number } | undefined;
+  /** The register sale of the document, or of the one that a credit note credits. `byHand`: a note that a person issued. */
+  sale?: { saleNoteId: string; links: number; byHand: boolean } | undefined;
 };
-export type Loaded = { name: string; total: string; result: "loaded" | "NOT LOADED"; note: string };
+export type Loaded = { name: string; total: string; result: "loaded" | "CHECK" | "NOT LOADED"; note: string };
+type Outcome = Pick<Loaded, "result" | "note">;
 
-export const readFolder = (folder: string): TypedFile[] =>
-  readdirSync(folder)
+export function readFolder(folder: string): TypedFile[] {
+  const names = readdirSync(folder).sort();
+  const zip = names.find((name) => /\.zip$/i.test(name));
+  if (zip) throw new Error(`Unzip ${zip} first: only XML files are read.`);
+  return names
     .filter((name) => /\.xml$/i.test(name))
-    .sort()
     .map((name) => ({ name, xml: decodeXml(readFileSync(join(folder, name))) }));
+}
 
-/** What the damaged database sent of each document that SUNAT accepted or may have. */
-export async function filesIn(db: Database): Promise<TypedFile[]> {
+const SENT = ["accepted", "sending", "processing", "unknown", "pending"];
+/** They ended without being replaced, so their goods and their debt need someone. */
+const LEFT: Record<string, string> = {
+  rejected: "SUNAT rejected it: issue another one",
+  needs_fix: "SUNAT did not take it: issue it again, with a new number",
+  conflict: "SUNAT has something else under its number: look at it in its portal",
+};
+const TYPE_CODES = { factura: "01", boleta: "03", factura_credit_note: "07", boleta_credit_note: "07" };
+
+/** What the damaged database has and the new one does not: the files to load, and what cannot be loaded. */
+export async function filesIn(damaged: Database, restored: Database): Promise<{ files: TypedFile[]; left: Loaded[] }> {
   const { registerSaleDocument, registerSaleLink: link, sunatFile } = schema;
-  const rows = await db
-    .selectDistinctOn([sunatFile.documentId], {
-      name: sunatFile.fileName,
-      xml: sunatFile.xml,
-      hash: sunatFile.hash,
-      status: salesDocument.status,
-      movesStock: salesDocument.movesStock,
+  const numbers = { tenantId: salesDocument.tenantId, series: salesDocument.series, number: salesDocument.number };
+  const keyOf = (row: { tenantId: string; series: string; number: number }) =>
+    `${row.tenantId} ${row.series}-${row.number}`;
+  const here = new Set((await restored.select(numbers).from(salesDocument)).map(keyOf));
+  const missing = (await damaged.select({ ...numbers, id: salesDocument.id }).from(salesDocument))
+    .filter((row) => !here.has(keyOf(row)))
+    .map(({ id }) => id);
+  const rows = await damaged
+    .selectDistinctOn([salesDocument.id], {
+      document: salesDocument,
+      file: { xml: sunatFile.xml, hash: sunatFile.hash },
       saleNoteId: registerSale.saleNoteId,
       links: sql<number>`(select count(*)::int from ${link} where ${link.tenantId} = ${registerSale.tenantId}
         and ${link.saleNoteId} = ${registerSale.saleNoteId})`,
     })
-    .from(sunatFile)
-    .innerJoin(
-      salesDocument,
-      and(eq(salesDocument.tenantId, sunatFile.tenantId), eq(salesDocument.id, sunatFile.documentId)),
+    .from(salesDocument)
+    .leftJoin(
+      sunatFile,
+      and(eq(sunatFile.tenantId, salesDocument.tenantId), eq(sunatFile.documentId, salesDocument.id)),
     )
     .leftJoin(
       registerSaleDocument,
@@ -84,22 +104,33 @@ export async function filesIn(db: Database): Promise<TypedFile[]> {
         eq(registerSale.id, registerSaleDocument.registerSaleId),
       ),
     )
-    .orderBy(sunatFile.documentId, desc(sunatFile.id));
-  return rows
-    .filter(({ status }) => ["accepted", "sending", "processing", "unknown", "pending"].includes(status))
-    .map(({ status: _status, movesStock, saleNoteId, links, ...file }) => ({
-      ...file,
-      returnsGoods: movesStock,
-      sale: saleNoteId ? { saleNoteId, links } : undefined,
-    }));
+    .where(sql`${salesDocument.id} = any(${sql.param(missing)}::uuid[])`)
+    .orderBy(salesDocument.id, desc(sunatFile.id));
+  const files: TypedFile[] = [];
+  const left: Loaded[] = [];
+  for (const { document, file, saleNoteId, links } of rows) {
+    const { tenantId, type, series, number, status, movesStock, total } = document;
+    const name = `${document.issuerRuc}-${TYPE_CODES[type]}-${series}-${number}`;
+    const byHand = document.affectedId !== null && document.issuedBy !== null;
+    if (file && SENT.includes(status)) {
+      const sale = saleNoteId ? { saleNoteId, links, byHand } : undefined;
+      files.push({ ...file, name, tenantId, returnsGoods: movesStock, sale });
+      continue;
+    }
+    // Its sale, or the void of its sale, gets another one by itself.
+    if (saleNoteId && !byHand && status !== "conflict") continue;
+    const note = status === "pending" ? "SUNAT never got it: issue it again, with a new number" : LEFT[status];
+    if (note) left.push({ name, total, result: "NOT LOADED", note });
+  }
+  return { files, left };
 }
 
 /** Undoes what a run without `--apply` did to find out what would happen. */
 class DryRun extends Error {
-  readonly note: string;
-  constructor(note: string) {
+  readonly outcome: Outcome;
+  constructor(outcome: Outcome) {
     super("Dry run");
-    this.note = note;
+    this.outcome = outcome;
   }
 }
 
@@ -114,49 +145,53 @@ export async function loadTyped(
   { apply, kept }: { apply: boolean; kept: string[] },
 ): Promise<Loaded[]> {
   const done: Loaded[] = [];
-  const read: { document: TypedDocument; file: TypedFile }[] = [];
+  const read = new Map<string, { document: TypedDocument; file: TypedFile }>();
   for (const file of files) {
     try {
-      read.push({ document: readDocument(file.xml, file.hash), file });
+      const document = readDocument(file.xml, file.hash);
+      // The first one: those of the damaged database say more.
+      if (!read.has(document.fileName)) read.set(document.fileName, { document, file });
     } catch (error) {
       done.push({ name: file.name, total: "", result: "NOT LOADED", note: (error as Error).message });
     }
   }
+  const wrong = kept.find((name) => read.get(name)?.document.type !== "credit_note");
+  if (wrong) throw new Error(`--kept ${wrong}: there is no credit note with that name, like 20123456789-07-FC01-3.`);
   // A credit note goes after what it credits.
-  const order = ({ document }: (typeof read)[number]) =>
+  const order = ({ document }: { document: TypedDocument }) =>
     (document.type === "credit_note" ? 1e15 : 0) + document.issuedAt.getTime();
-  const seen = new Set<string>();
-  for (const { document, file } of read.sort((a, b) => order(a) - order(b))) {
-    const name = `${document.series}-${document.number}`;
-    if (seen.has(document.fileName)) continue;
-    seen.add(document.fileName);
-    const report = (result: Loaded["result"], note: string) => done.push({ name, total: document.total, result, note });
+  for (const { document, file } of [...read.values()].sort((a, b) => order(a) - order(b))) {
+    const report = (outcome: Outcome) => done.push({ name: document.fileName, total: document.total, ...outcome });
     try {
-      const owners = await db
-        .select({ tenantId: company.tenantId })
-        .from(company)
-        .where(and(eq(company.ruc, document.issuerRuc), isNull(company.deletedAt)));
-      const [owner] = owners;
-      if (!owner || owners.length > 1) {
-        report("NOT LOADED", owner ? "Several businesses have its RUC" : "No business has its RUC");
-        continue;
-      }
-      const note = await asSystem(db, owner.tenantId, async (hold) => {
-        const said = await load(hold, document, file, !kept.includes(name));
-        if (!apply && said !== null) throw new DryRun(said);
+      const outcome = await asSystem(db, await ownerOf(db, document, file), async (hold) => {
+        const said = await load(hold, document, file, !kept.includes(document.fileName));
+        if (!apply && said) throw new DryRun(said);
         return said;
       });
-      if (note !== null) report("loaded", note);
+      if (outcome) report(outcome);
     } catch (error) {
-      if (error instanceof DryRun) report("loaded", error.note);
-      else report("NOT LOADED", refusalOf(error) ?? describeError(error));
+      if (error instanceof DryRun) report(error.outcome);
+      else report({ result: "NOT LOADED", note: refusalOf(error) ?? describeError(error) });
     }
   }
   return done;
 }
 
+async function ownerOf(db: Database, { issuerRuc }: TypedDocument, { tenantId }: TypedFile): Promise<string> {
+  const own = tenantId ? eq(company.tenantId, tenantId) : eq(company.ruc, issuerRuc);
+  const owners = await db
+    .select({ tenantId: company.tenantId, ruc: company.ruc })
+    .from(company)
+    .where(and(own, isNull(company.deletedAt)));
+  const [owner] = owners;
+  if (!owner) fail(409, "Its business is not in the copy: create it first");
+  if (owners.length > 1) fail(409, "Several businesses have its RUC: only the damaged database says whose it is");
+  if (owner.ruc !== issuerRuc) fail(409, "Its business has another RUC here");
+  return owner.tenantId;
+}
+
 /** What there is to know about it. Null when there is nothing to do. */
-async function load(hold: Hold, document: TypedDocument, file: TypedFile, cameBack: boolean): Promise<string | null> {
+async function load(hold: Hold, document: TypedDocument, file: TypedFile, cameBack: boolean): Promise<Outcome | null> {
   const { tx, tenantId } = hold;
   const { series, number } = document;
   const here = and(
@@ -177,7 +212,11 @@ async function load(hold: Hold, document: TypedDocument, file: TypedFile, cameBa
     );
   // Its register sale gets it, and a void one its credit note.
   if (recovered && document.type !== "credit_note") return null;
-  if (!recovered && file.sale) return leaveToSale(hold, document, file.sale);
+  if (!recovered && file.sale) {
+    const credited = document.credits && (await findCredited(hold, document.credits.document));
+    // A note that a person issued does not come with its sale.
+    if (!file.sale.byHand || credited?.status !== "accepted") return leaveToSale(hold, document, file.sale);
+  }
 
   const notes: string[] = [];
   const issued =
@@ -212,60 +251,69 @@ async function load(hold: Hold, document: TypedDocument, file: TypedFile, cameBa
     before: { status: "pending" },
     after: { status: "unknown", document: `${series}-${number}` },
   });
-  return notes.join(". ");
+  return { result: "loaded", note: notes.join(". ") };
 }
 
 /** TicketYa had not been told of it, so `after-restore documents` did not see it. A second one would be issued. */
 async function leaveToSale(
   { tx, tenantId }: Hold,
   { type, series, number, issuedAt, total }: TypedDocument,
-  { saleNoteId, links }: NonNullable<TypedFile["sale"]>,
-): Promise<string> {
+  { saleNoteId, links, byHand }: NonNullable<TypedFile["sale"]>,
+): Promise<Outcome> {
   const isNote = type === "credit_note";
-  if (!isNote) {
-    const [sale] = await tx
-      .select({ documentId: registerSale.documentId, status: registerSale.status })
-      .from(registerSale)
-      .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.saleNoteId, saleNoteId)));
-    if (sale?.documentId)
-      fail(409, "In the copy its register sale has another document: look at both in SUNAT's portal");
-    if (sale?.status === "voided") fail(409, "In the copy its register sale is void: look at it in SUNAT's portal");
-  }
+  const [sale] = await tx
+    .select({ documentId: registerSale.documentId, status: registerSale.status })
+    .from(registerSale)
+    .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.saleNoteId, saleNoteId)));
   await tx.insert(recoveredDocument).values({
     ...{ tenantId, saleNoteId, series, number, issuedAt, links, total: toAmount(total) },
     type: isNote ? (series.startsWith("F") ? "factura_credit_note" : "boleta_credit_note") : type,
   });
-  return "Of a register sale, which gets it again";
+  const check = (note: string): Outcome => ({ result: "CHECK", note });
+  if (byHand) return check("Its sale comes first: open the ERP, wait for SUNAT and run this again");
+  if (!isNote && sale?.status === "voided")
+    return check("In the copy its register sale is void, without this document");
+  if (!isNote && sale?.documentId) return check("In the copy its register sale has another document");
+  return { result: "loaded", note: "Of a register sale, which gets it again" };
 }
+
+const findCredited = async ({ tx, tenantId }: Hold, name: string) => {
+  const [series = "", number = ""] = name.split("-");
+  const own = and(eq(salesDocument.series, series), eq(salesDocument.number, Number(number)));
+  const [credited] = await tx
+    .select()
+    .from(salesDocument)
+    .where(and(eq(salesDocument.tenantId, tenantId), own));
+  return credited;
+};
 
 type Sale = TypedDocument & { type: "factura" | "boleta" };
 
 async function issueSale(hold: Hold, document: Sale, notes: string[]) {
-  const { tx, tenantId } = hold;
-  const { type, series, number, issuedAt, currency, customer, instalments, guides } = document;
+  const { type, series, number, issuedAt, currency, customer, instalments } = document;
   const branchId = await branchOfSeries(hold, series);
   if (!branchId) fail(409, `The series ${series} is missing: create it first`);
+  const sent = await guideLinesOf(hold, document.guides, notes);
   const lines = [];
   for (const { code, description, unit, quantity, unitPrice, igvType } of document.lines) {
-    const found = code ? await findProduct(hold, code) : undefined;
-    if (!found) {
-      if (igvType !== "taxed") fail(409, `Create the product ${code ?? ""} "${description}" first: it has no IGV`);
-      notes.push(code ? `Product ${code} is missing: free text, no stock` : `"${description}" is free text`);
-    }
-    lines.push({ description, quantity, unitPrice, ...(found ? { productId: found } : { unit }) });
-  }
-  // Their goods left with them, if they are here.
-  let withGuide = false;
-  for (const guide of guides) {
-    const [series = "", number = ""] = guide.split("-");
-    const own = and(
-      eq(despatchGuide.tenantId, tenantId),
-      eq(despatchGuide.series, series),
-      eq(despatchGuide.number, Number(number)),
+    const line = { description, quantity, unitPrice };
+    // Its goods left with the guide.
+    const guided = sent.find(
+      (one) => one.code === code && one.description === description && one.left.gte(decimal(quantity)),
     );
-    if ((await tx.$count(despatchGuide, own)) === 0) continue;
-    withGuide = true;
-    notes.push(`Guide ${guide} is here: no stock moved, and do not invoice it again`);
+    const found = guided ? guided.productId : code && (await findProduct(hold, code));
+    const known = found ? await igvOf(hold, found) : "taxed";
+    if (known !== igvType) {
+      const what = `"${description}" (${code ?? "without code"}) was sold as ${igvType}`;
+      fail(409, found ? `${what} and here it is ${known}: correct the product` : `${what}: create the product first`);
+    }
+    if (guided) {
+      guided.left = guided.left.minus(decimal(quantity));
+      lines.push({ ...line, guide: { id: guided.guideId, position: guided.position } });
+      continue;
+    }
+    if (!found) notes.push(code ? `Product ${code} is missing: free text, no stock` : `"${description}" is free text`);
+    lines.push({ ...line, ...(found ? { productId: found } : { unit }) });
   }
   if (instalments.length === 0) {
     notes.push(
@@ -282,27 +330,54 @@ async function issueSale(hold: Hold, document: Sale, notes: string[]) {
   });
   if (!input.success) fail(409, `The ERP cannot issue it: ${paths(input.error)}`);
   const issued = await issueSalesDocument(hold as Write, input.data, {
-    ...{ soldAt: issuedAt, movesStock: !withGuide },
+    soldAt: issuedAt,
     given: { series, number, issuedAt },
   });
+  if (issued.notice) fail(409, `Register the exchange rate of ${issued.document.issueDate} first`);
+  const { name } = issued.document.customer ?? {};
+  if (customer && name !== customer.name) notes.push(`Here its customer is called "${name}"`);
   return issued.document;
+}
+
+/** The lines of the guides that are here. The ones that are not have to be told, because nothing brings them back. */
+async function guideLinesOf({ tx, tenantId }: Hold, names: string[], notes: string[]) {
+  const all = [];
+  for (const name of names) {
+    const [series = "", number = ""] = name.split("-");
+    const lines = await tx
+      .select({ line: despatchGuideLine })
+      .from(despatchGuideLine)
+      .innerJoin(
+        despatchGuide,
+        and(eq(despatchGuide.tenantId, despatchGuideLine.tenantId), eq(despatchGuide.id, despatchGuideLine.guideId)),
+      )
+      .where(
+        and(
+          eq(despatchGuide.tenantId, tenantId),
+          eq(despatchGuide.series, series),
+          eq(despatchGuide.number, Number(number)),
+        ),
+      )
+      .orderBy(despatchGuideLine.position);
+    if (lines.length === 0) notes.push(`Guide ${name} is not here: its goods leave with this document`);
+    all.push(...lines.map(({ line }) => ({ ...line, left: decimal(line.quantity) })));
+  }
+  return all;
+}
+
+async function igvOf({ tx, tenantId }: Hold, id: string) {
+  const [row] = await tx
+    .select({ igvType: product.igvType })
+    .from(product)
+    .where(and(eq(product.tenantId, tenantId), eq(product.id, id)));
+  return row?.igvType ?? "taxed";
 }
 
 async function issueNote(hold: Hold, document: TypedDocument, returnsGoods: boolean, notes: string[]) {
   const { tx, tenantId } = hold;
   const { series, number, issuedAt, credits } = document;
   if (!credits) fail(409, "It does not say what it credits");
-  const [affectedSeries = "", affectedNumber = ""] = credits.document.split("-");
-  const [affected] = await tx
-    .select()
-    .from(salesDocument)
-    .where(
-      and(
-        eq(salesDocument.tenantId, tenantId),
-        eq(salesDocument.series, affectedSeries),
-        eq(salesDocument.number, Number(affectedNumber)),
-      ),
-    );
+  const affected = await findCredited(hold, credits.document);
   if (affected?.status !== "accepted") {
     fail(409, `${credits.document} is not accepted here yet: open the ERP, wait for SUNAT and run this again`);
   }
@@ -320,7 +395,10 @@ async function issueNote(hold: Hold, document: TypedDocument, returnsGoods: bool
       .orderBy(salesDocumentLine.position);
     const free = new Set(sold);
     lines = document.lines.map((line) => {
-      const same = [...free].filter(({ code, description }) => code === line.code && description === line.description);
+      // One that came back as free text lost its code.
+      const same = [...free].filter(
+        ({ code, description }) => (code === line.code || code === null) && description === line.description,
+      );
       const mine = same.find(({ unitPrice }) => decimal(unitPrice).eq(line.unitPrice)) ?? same[0];
       if (!mine) fail(409, `"${line.description}" is not in ${credits.document}`);
       free.delete(mine);
@@ -340,16 +418,18 @@ async function issueNote(hold: Hold, document: TypedDocument, returnsGoods: bool
 const paths = ({ issues }: { issues: { path: PropertyKey[] }[] }) =>
   issues.map(({ path }) => path.join(".")).join(", ");
 
-/** Documents print the SKU, or else the code. */
+/** Documents print the SKU, or else the internal code with its zeros. */
 async function findProduct({ tx, tenantId }: Hold, code: string): Promise<string | undefined> {
-  const byCode = /^\d{1,9}$/.test(code) ? eq(product.code, Number(code)) : undefined;
+  const byCode = paddedCode(Number(code)) === code ? eq(product.code, Number(code)) : undefined;
   const rows = await tx
-    .select({ id: product.id, sku: product.sku, deletedAt: product.deletedAt })
+    .select({ id: product.id, sku: product.sku, active: product.active, deletedAt: product.deletedAt })
     .from(product)
-    .where(and(eq(product.tenantId, tenantId), or(eq(product.sku, code), byCode)));
-  const live = rows.filter(({ deletedAt }) => !deletedAt);
-  const best = (live.length > 0 ? live : rows).sort((a, b) => Number(b.sku === code) - Number(a.sku === code));
-  return best[0]?.id;
+    .where(and(eq(product.tenantId, tenantId), or(eq(product.sku, code), byCode)))
+    .orderBy(product.id);
+  // An old product may keep the SKU that its replacement uses now.
+  const rank = ({ sku, active, deletedAt }: (typeof rows)[number]) =>
+    (deletedAt ? 0 : 4) + (active ? 2 : 0) + (sku === code ? 1 : 0);
+  return rows.sort((a, b) => rank(b) - rank(a))[0]?.id;
 }
 
 async function findOrAddCustomer(hold: Hold, customer: NonNullable<TypedDocument["customer"]>): Promise<string> {

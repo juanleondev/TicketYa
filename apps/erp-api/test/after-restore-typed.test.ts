@@ -4,19 +4,22 @@ import { join } from "node:path";
 import { type Database, schema } from "@ticketya/erp-db";
 import { createTestDatabase } from "@ticketya/erp-db/testing";
 import { toLimaDateString } from "@ticketya/shared";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, isNotNull } from "drizzle-orm";
 import type { Pool } from "pg";
 import { expect, it } from "vitest";
 import { numbersIn, raiseSeries } from "../scripts/after-restore/numbers";
 import { readDocument } from "../scripts/after-restore/read-document";
-import { filesIn, loadTyped } from "../scripts/after-restore/typed";
+import { filesIn, loadTyped, type TypedFile } from "../scripts/after-restore/typed";
 import { FakeProvider } from "../src/einvoicing/fake";
+import { FakeGuideProvider } from "../src/einvoicing/fake-guide";
 import { issueRequestSchema } from "../src/einvoicing/request";
 import { readCertificate } from "../src/einvoicing/sunat/certificate";
 import { sign } from "../src/einvoicing/sunat/sign";
 import { buildDocument } from "../src/einvoicing/sunat/ubl";
 import { createBranch } from "../src/services/branches";
 import { issueCreditNote } from "../src/services/credit-notes";
+import { issueDespatchGuide } from "../src/services/despatch-guides";
+import { saveRate } from "../src/services/exchange-rates";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
@@ -43,8 +46,7 @@ class SigningProvider extends FakeProvider {
 }
 
 /** As the queue does, until there is nothing to try again. SUNAT is the same for the lost database and for the new one. */
-function sender(tenantId: string) {
-  const provider = new SigningProvider();
+function sender(tenantId: string, provider = new SigningProvider()) {
   let now = Date.now() + 60_000;
   return async (on: Database, documentId: string) => {
     for (let n = 0; n < 6; n++) {
@@ -61,15 +63,26 @@ async function endPool(db: Database) {
   closing.pop();
 }
 
+type Base = {
+  lost: Database;
+  tenantId: string;
+  branchId: string;
+  as: <T>(run: Parameters<typeof writeAs<T>>[2]) => Promise<T>;
+  drill: string;
+  customer: (docNumber: string, name: string) => Promise<string>;
+};
+
 /** A business whose copy has one accepted boleta. Then it goes on working, and its database is lost. */
-async function setUp() {
+async function setUp<T = undefined>(before?: (base: Base) => Promise<T>) {
   const database = await createTestDatabase();
   closing.push(database.drop);
   let lost = open(database.url);
   const { tenantId } = await createTenant(lost);
   const as = <T>(run: Parameters<typeof writeAs<T>>[2]) => writeAs(lost, tenantId, run);
   await as(addInitialIgvRate);
-  const { id: branchId } = await as((w) => createBranch(w, { name: "Centro", establishmentCode: "0000" }));
+  const { id: branchId } = await as((w) =>
+    createBranch(w, { name: "Centro", establishmentCode: "0000", address: "Av. 1", ubigeo: "150101" }),
+  );
   const unit = await as((w) => units.create(w, { name: "Unidad", sunatCode: "NIU" }));
   const add = async (name: string, more: object = {}) =>
     (await as((w) => createProduct(w, ["owner"], { name, unitId: unit.id, ...more }))).id;
@@ -87,7 +100,8 @@ async function setUp() {
         }),
       )
     ).id;
-  const send = sender(tenantId);
+  const sunat = new SigningProvider();
+  const send = sender(tenantId, sunat);
   type Input = Parameters<typeof issueSalesDocument>[1];
   const issue = async (input: Partial<Input> & Pick<Input, "type" | "lines">) => {
     const cash = { condition: "cash" as const, payments: [{ method: "card" as const }] };
@@ -98,10 +112,18 @@ async function setUp() {
     return document;
   };
   const first = await issue({ type: "boleta", lines: [{ productId: drill, quantity: "3", unitPrice: "100" }] });
+  const extra = await before?.({ lost, tenantId, branchId, as, drill, customer });
   // Copying needs nobody connected to it.
   await endPool(lost);
   const url = await copyOf(database.url);
   lost = open(database.url);
+  const restored = open(url);
+  /** As the command does, in this process. */
+  const load = async (more: TypedFile[] = [], kept: string[] = []) => {
+    await raiseSeries(restored, await numbersIn(lost), { skip: 0, apply: true });
+    const { files, left } = await filesIn(lost, restored);
+    return [...left, ...(await loadTyped(restored, [...files, ...more], { apply: true, kept }))];
+  };
   /** The numbers first, as the guide says. */
   const typed = async (...args: string[]) => {
     const damaged = { ERP_DAMAGED_DATABASE_URL: database.url };
@@ -109,7 +131,24 @@ async function setUp() {
     await commandWith(damaged, url, "numbers", "--sales", empty, "--apply");
     return commandWith(damaged, url, "typed", ...args);
   };
-  return { url, restored: open(url), lost: () => lost, as, add, drill, book, customer, send, issue, first, typed };
+  return {
+    extra,
+    sunat,
+    tenantId,
+    load,
+    url,
+    restored,
+    lost: () => lost,
+    as,
+    add,
+    drill,
+    book,
+    customer,
+    send,
+    issue,
+    first,
+    typed,
+  };
 }
 const folder = () => mkdtempSync(join(tmpdir(), "typed-"));
 const empty = join(folder(), "sales.json");
@@ -207,7 +246,7 @@ it("from files, says what it cannot load and what it does not know", async () =>
   expect(code).toBe(2);
   expect(output).toContain("2 of 4 documents loaded.");
   expect(output).toContain("It lacks the digest of its signature");
-  expect(output).toContain('Create the product ATL "Atlas" first: it has no IGV');
+  expect(output).toContain('"Atlas" (ATL) was sold as exempt: create the product first');
   expect(output).toContain("Product SIE-9 is missing: free text, no stock");
   expect((await find(restored, "B001")).map(({ number, total, igv }) => [number, total, igv])).toEqual([
     [1, "300.00", "45.76"],
@@ -227,7 +266,7 @@ it("refuses a document whose IGV would be another", async () => {
   await restored.update(schema.product).set({ igvType: "exempt" }).where(eq(schema.product.id, drill));
   const { code, output } = await typed("--apply");
   expect(code).toBe(2);
-  expect(output).toContain("It would be S/ 118.00 with S/ 0.00 of IGV, and it was 118.00 with 18.00.");
+  expect(output).toContain('"Taladro" (TAL-1) was sold as taxed and here it is exempt: correct the product');
   expect(await documentsOf(restored)).toHaveLength(1);
   const [file] = await lost().select().from(sunatFile).orderBy(asc(sunatFile.id));
   expect(readDocument(file?.xml ?? "")).toMatchObject({ type: "boleta", series: "B001", number: 1, customer: null });
@@ -256,11 +295,15 @@ it("the document of a register sale that TicketYa did not know of waits for its 
 
   await raiseSeries(restored, await numbersIn(lost), { skip: 1000, apply: true });
   const again = "Of a register sale, which gets it again";
-  const run = async (apply: boolean) => loadTyped(restored, await filesIn(lost), { apply, kept: [] });
+  const run = async (apply: boolean) => {
+    const { files, left } = await filesIn(lost, restored);
+    expect(left).toEqual([]);
+    return loadTyped(restored, files, { apply, kept: [] });
+  };
   for (const apply of [false, true]) {
     expect(await run(apply)).toMatchObject([
-      { name: "B001-1", result: "loaded", note: again },
-      { name: "BC01-1", result: "loaded", note: again },
+      { name: "20999999991-03-B001-1", result: "loaded", note: again },
+      { name: "20999999991-07-BC01-1", result: "loaded", note: again },
     ]);
   }
   expect(await documentsOf(restored)).toEqual([]);
@@ -273,4 +316,111 @@ it("the document of a register sale that TicketYa did not know of waits for its 
   const [balance] = await restored.select().from(stockBalance).where(eq(stockBalance.productId, drill));
   expect(balance?.quantity).toBe("0.0000");
   expect(await run(true)).toEqual([]);
+});
+
+it("takes out of the stock only what did not leave with a guide", async () => {
+  const guideProvider = new FakeGuideProvider();
+  const { restored, extra, add, issue, load, drill } = await setUp(
+    async ({ lost, tenantId, branchId, as, drill, customer }) => {
+      const customerId = await customer("20999999027", "Cliente S.A.");
+      const { guide } = await as((w) =>
+        issueDespatchGuide(w, ["owner"], {
+          ...{ branchId, recipientId: customerId, reason: { kind: "sale", movesStock: true } },
+          transportDate: day(0),
+          transport: { kind: "private_light" },
+          ...{ grossWeight: { value: "10", unit: "KGM" }, packages: 1 },
+          destination: { address: "Jr. Obra 5", ubigeo: "150102" },
+          lines: [{ productId: drill, quantity: "4" }],
+        }),
+      );
+      for (let now = Date.now(), n = 0; n < 6; n++) {
+        const job = { tenantId, guideId: guide.id };
+        const at = await dispatchJob(lost, env, job, { guideProvider, now: () => new Date(now) });
+        if (!at) break;
+        now = Math.max(now, at.getTime());
+      }
+      return { customerId, guideId: guide.id };
+    },
+  );
+  const { customerId = "", guideId = "" } = extra ?? {};
+  await issue({
+    type: "factura",
+    customerId,
+    lines: [
+      { guide: { id: guideId, position: 1 }, quantity: "4", unitPrice: "100" },
+      { productId: drill, quantity: "1", unitPrice: "90" },
+    ],
+  });
+  // An SKU that looks like the internal code of another product.
+  const pipe = await add("Tubo", { sku: "1" });
+  await issue({ type: "boleta", lines: [{ productId: pipe, quantity: "1", unitPrice: "5" }] });
+  expect(await load()).toMatchObject([
+    { result: "loaded", note: "Paid at once, method unknown" },
+    { result: "loaded", note: expect.stringContaining("Product 1 is missing") },
+  ]);
+  const ofGuide = await restored.select().from(salesDocumentLine).where(isNotNull(salesDocumentLine.guideLineId));
+  expect(ofGuide).toMatchObject([{ productId: drill, quantity: "4.0000" }]);
+  // 3 of the boleta in the copy, 4 of the guide and 1 of the factura.
+  const [balance] = await restored.select().from(stockBalance).where(eq(stockBalance.productId, drill));
+  expect(balance?.quantity).toBe("-8.0000");
+});
+
+it("does not hide what it cannot bring back", async () => {
+  const { tenantId, restored, lost, add, customer, issue, load, send, as, first, sunat } = await setUp(({ as }) =>
+    as((w) => saveRate(w, day(-1), { buy: "3.7", sell: "3.75" })),
+  );
+  await as((w) => saveRate(w, day(0), { buy: "3.7", sell: "3.79" }));
+  const customerId = await customer("20999999027", "Cliente S.A.");
+  await issue({
+    ...{ type: "factura" as const, customerId, currency: "USD" as const },
+    lines: [{ description: "Bomba", quantity: "1", unitPrice: "1000" }],
+  });
+  const saw = await add("Sierra", { sku: "SIE-9" });
+  const sold = await issue({ type: "boleta", lines: [{ productId: saw, quantity: "2", unitPrice: "50" }] });
+  const back = { reasonCode: "07" as const, reason: "Devolvió uno", returnsGoods: true };
+  const note = await as((w) => issueCreditNote(w, sold.id, { ...back, lines: [{ position: 1, quantity: "1" }] }));
+  await send(lost(), note.document.id);
+  // Never signed, and refused.
+  const waiting = await as((w) => issueCreditNote(w, first.id, { ...back, reasonCode: "06" }));
+  sunat.next("rejected");
+  const refused = await issue({ type: "boleta", lines: [{ description: "Clavos", quantity: "1", unitPrice: "9" }] });
+
+  const results = (rows: Awaited<ReturnType<typeof load>>) =>
+    Object.fromEntries(rows.map(({ name, result, note }) => [name.slice(12), `${result}: ${note}`]));
+  const nameOf = ({ series, number }: { series: string; number: number }) => `${series}-${number}`;
+  expect(results(await load())).toEqual({
+    [`07-${nameOf(waiting.document)}`]: "NOT LOADED: SUNAT never got it: issue it again, with a new number",
+    [`03-${nameOf(refused)}`]: "NOT LOADED: SUNAT rejected it: issue another one",
+    "01-F001-1": `NOT LOADED: Register the exchange rate of ${day(0)} first`,
+    [`03-${nameOf(sold)}`]: expect.stringContaining("Product SIE-9 is missing"),
+    [`07-${nameOf(note.document)}`]: expect.stringContaining("is not accepted here yet"),
+  });
+  // What each one asked for.
+  await writeAs(restored, tenantId, (w) => saveRate(w, day(0), { buy: "3.7", sell: "3.79" }));
+  for (const { id, status } of await find(restored, "B001")) if (status === "unknown") await send(restored, id);
+  const again = results(await load());
+  expect(again["01-F001-1"]).toContain("loaded");
+  expect(again[`07-${nameOf(note.document)}`]).toBe("loaded: Its goods come back");
+  expect((await find(restored, "F001"))[0]?.exchangeRate).toBe((await find(lost(), "F001"))[0]?.exchangeRate);
+});
+
+it("refuses a file that somebody changed, and trusts the damaged database over the folder", async () => {
+  const { lost, customer, issue, load, as, send, first } = await setUp();
+  const customerId = await customer("20999999027", "Cliente S.A.");
+  const lines = [{ description: "Bomba", quantity: "1", unitPrice: "1000" }];
+  await issue({ type: "factura", customerId, lines, payment: { condition: "credit", days: 30 } });
+  const [file] = await lost().select().from(sunatFile).where(eq(sunatFile.fileName, "20999999991-01-F001-1"));
+  const xml = file?.xml ?? "";
+  expect(readDocument(xml).instalments).toHaveLength(1);
+  // As some portals and editors leave it.
+  expect(readDocument(`${xml.replace("?>", "?>\r\n")}\n`).hash).toBe(file?.hash);
+  expect(() => readDocument(xml.replace("Cuota001", "Contado"))).toThrow("It is not as it was signed");
+
+  const kept = { reasonCode: "07" as const, reason: "No volvió", returnsGoods: false };
+  const note = await as((w) => issueCreditNote(w, first.id, { ...kept, lines: [{ position: 1, quantity: "1" }] }));
+  await send(lost(), note.document.id);
+  const [credit] = await lost().select().from(sunatFile).where(eq(sunatFile.documentId, note.document.id));
+  await expect(load([], ["fc01-3"])).rejects.toThrow("--kept fc01-3: there is no credit note with that name");
+  const folder = [{ name: "nota.xml", xml: credit?.xml ?? "" }];
+  expect(await load(folder)).toMatchObject([{ result: "loaded" }, { note: "Its goods do not come back" }]);
 });

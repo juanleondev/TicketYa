@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { sum, toAmount } from "@ticketya/erp-db/decimal";
 import { elements, textOf } from "../../src/einvoicing/sunat/read-xml";
 import { ID_CODES } from "../../src/einvoicing/sunat/ubl";
@@ -39,9 +40,10 @@ export interface TypedDocument {
 const IGV_CODES: Record<string, IgvType> = { "10": "taxed", "20": "exempt", "30": "unaffected" };
 const TYPES: Record<string, "factura" | "boleta"> = { "01": "factura", "03": "boleta" };
 
-/** Throws with the name of what it lacks: a file that is not one of them, or that says something the ERP cannot issue. */
+/** Without `knownHash`, checks that nobody changed the file. Throws with the name of what it lacks: a file that is not one of them, or that says something the ERP cannot issue. */
 export function readDocument(file: string, knownHash?: string): TypedDocument {
   const hash = need(knownHash ?? textOf(file, "DigestValue"), "the digest of its signature");
+  if (!knownHash && digestOf(file) !== hash) throw new Error("It is not as it was signed: get it from SUNAT's portal");
   // What signed it may bring elements with the same names.
   const xml = file.replace(/<(?:\w+:)?UBLExtensions[\s>][\s\S]*?<\/(?:\w+:)?UBLExtensions>/, "");
   const isNote = /<(?:\w+:)?CreditNote[\s>]/.test(xml);
@@ -107,6 +109,17 @@ export function readDocument(file: string, knownHash?: string): TypedDocument {
     fileName: `${issuerRuc}-${isNote ? "07" : type === "factura" ? "01" : "03"}-${series}-${Number(number)}`,
   };
 }
+
+/** What `sign` hashed: the document with its signature taken out. */
+const digestOf = (file: string) =>
+  createHash("sha1")
+    .update(
+      file
+        .replace(/^[^<]*<\?xml[^>]*\?>\s*/, "")
+        .replace(/<ds:Signature[\s>][\s\S]*?<\/ds:Signature>/, "")
+        .trimEnd(),
+    )
+    .digest("base64");
 
 function customerOf(party: string): TypedDocument["customer"] {
   const code = attribute(party, "ID", "schemeID");

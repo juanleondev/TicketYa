@@ -23,7 +23,7 @@ const USAGE = `Usage: pnpm --filter @ticketya/erp-api after-restore <step> [--ap
     --sales <file>            the answer of TicketYa to documents.sql
   typed      facturas, boletas and credit notes typed in the ERP after the copy, from their XML
     --files <folder>          XML files, from SUNAT's portal or a customer. Also reads ERP_DAMAGED_DATABASE_URL
-    --kept <FC01-3>           a credit note whose goods did not come back; can be repeated
+    --kept <RUC-07-FC01-3>    a credit note of the folder whose goods did not come back; can be repeated
   sent       what was waiting for SUNAT in the copy may have reached it
   --apply    write the changes
 Reads ERP_RESTORE_DATABASE_URL (the new database, owner role). \`numbers\` and \`typed\` also read
@@ -139,13 +139,16 @@ async function typed(args: string[]) {
   });
   const damaged = damagedUrl();
   if (!values.files && !damaged) throw new Error(USAGE);
-  const files = [
-    ...(values.files ? readFolder(values.files) : []),
-    ...(damaged ? await withDb("ERP_DAMAGED_DATABASE_URL", filesIn) : []),
-  ];
-  const done = await withDb("ERP_RESTORE_DATABASE_URL", (db) => loadTyped(db, files, values));
+  // Before anything else: a wrong folder must not wait for the databases.
+  const folder = values.files ? readFolder(values.files) : [];
+  const done = await withDb("ERP_RESTORE_DATABASE_URL", async (db) => {
+    const { files, left } = damaged
+      ? await withDb("ERP_DAMAGED_DATABASE_URL", (lost) => filesIn(lost, db))
+      : { files: [], left: [] };
+    return [...left, ...(await loadTyped(db, [...files, ...folder], values))];
+  });
   console.table(done.map(({ name, total, result, note }) => ({ document: name, total, result, note })));
-  const left = done.filter(({ result }) => result === "NOT LOADED").length;
+  const left = done.filter(({ result }) => result !== "loaded").length;
   console.log(
     `${done.length - left} of ${done.length} documents ${values.apply ? "loaded." : `would load. ${NOT_APPLIED}`}`,
   );
