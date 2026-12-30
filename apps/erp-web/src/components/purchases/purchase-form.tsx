@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { CountedProducts } from "@ticketya/erp-api/schemas/fields";
 import type { Product } from "@ticketya/erp-api/schemas/products";
 import { type Purchase, supplierNumberSchema, supplierSeriesSchema } from "@ticketya/erp-api/schemas/purchases";
 import { toLimaDateString } from "@ticketya/shared";
@@ -15,7 +16,7 @@ import { Field, FormError, SaveButton, Section } from "@/components/form/fields"
 import { moveWithKeys } from "@/components/form/form-keys";
 import { useLeaveGuard } from "@/components/form/leave-guard";
 import { SearchInput } from "@/components/form/search-input";
-import { asksAboutCounts, CountedDialog } from "@/components/inventory/counted-dialog";
+import { CountedProductsDialog, countedProductsOf } from "@/components/inventory/counted-products";
 import { placesQuery } from "@/components/inventory/places";
 import { PartyDialog } from "@/components/parties/party-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
@@ -160,7 +161,7 @@ function PurchaseForm({
     pendingAt: number | null;
   } | null>(null);
   /** The counts of stock that the API asked about, with what was sent. */
-  const [asking, setAsking] = useState<{ request: Request; question: string } | null>(null);
+  const [asking, setAsking] = useState<{ request: Request; counted: CountedProducts } | null>(null);
 
   // A draft stays in its branch, whatever one is chosen above.
   const branchId = draft?.branchId ?? branch?.id;
@@ -290,7 +291,8 @@ function PurchaseForm({
         router.replace(`/purchases/${purchase.id}`);
       },
       onError: (error) => {
-        if (asksAboutCounts(error)) return setAsking({ request, question: apiErrorMessage(error) });
+        const counted = countedProductsOf(error);
+        if (counted) return setAsking({ request, counted });
         // Without an answer the question stays open: sending the same again never registers it twice.
         if ((apiErrorStatus(error) ?? 500) < 500) setAsking(null);
       },
@@ -561,13 +563,14 @@ function PurchaseForm({
         />
       ) : null}
       {asking ? (
-        <CountedDialog
-          question={asking.question}
-          products={values.lines.map(({ product }) => product)}
+        <CountedProductsDialog
+          counted={asking.counted}
+          question="¿Ya había llegado cuando lo contaron?"
           pending={save.isPending}
-          error={asksAboutCounts(save.error) ? null : save.error}
+          error={countedProductsOf(save.error) ? null : save.error}
+          submitLabel="Registrar"
+          onAnswer={(answer) => send({ ...asking.request, ...answer })}
           onClose={() => setAsking(null)}
-          onAnswer={(countedProductIds) => send({ ...asking.request, countedProductIds })}
         />
       ) : null}
       {dialog?.kind === "product" ? (
