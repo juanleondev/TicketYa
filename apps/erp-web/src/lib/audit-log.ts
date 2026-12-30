@@ -216,6 +216,7 @@ const FIELDS: Record<string, string> = {
   customer: "Cliente",
   method: "Medio de pago",
   paper: "Papel",
+  refundedDate: "Fecha de devolución",
   documents: "Comprobantes",
   solUser: "Usuario SOL",
   clientId: "ID de las credenciales",

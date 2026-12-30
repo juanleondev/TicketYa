@@ -56,7 +56,7 @@ test("gives back what a credit note left, in parts, and voids it", async ({ newC
     ...{ sale: documentName(sale), creditNote: documentName(note) },
   };
   const money = { toReturn: "100.00", returned: "0.00", pending: "100.00" };
-  expect(found).toEqual({ ...about, date: daysAgo(0), ...money });
+  expect(found).toEqual({ ...about, date: daysAgo(0), soldDate: daysAgo(0), ...money });
 
   const first = await refund(about.creditId, "30.5", { method: "transfer", reference: " BCP  1 " });
   expect(first).toEqual({
@@ -96,7 +96,7 @@ test("gives back what a credit note left, in parts, and voids it", async ({ newC
   expect(entries).toMatchObject([
     { action: "customer_refund.voided", after: { customer: "Constructora Prueba S.A.", voidReason: "Mal digitado" } },
     { action: "customer_refund.registered", after: { amount: "69.50" } },
-    { action: "customer_refund.registered", after: { document: "F001-1", amount: "30.50" } },
+    { action: "customer_refund.registered", after: { document: "F001-1", currency: "PEN", amount: "30.50" } },
   ]);
 });
 
@@ -130,7 +130,7 @@ test("refuses what makes no sense", async ({ newClient }) => {
   ]);
   expect(await refused({ ...good, refundedDate: daysAgo(1) })).toEqual([
     409,
-    "La devolución no puede ser anterior a la nota de crédito o a la venta.",
+    "La devolución no puede ser anterior a la venta.",
   ]);
   const wrong = [
     ...["0", "-1", "1.001", "x"].map((amount) => ({ amount })),

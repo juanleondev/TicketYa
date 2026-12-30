@@ -31,8 +31,10 @@ const creditSchema = z.object({
 });
 
 export const pendingRefundSchema = creditSchema.extend({
-  /** Of the credit note, or of the sale. No refund can be dated before. */
+  /** Of the credit note, or of the sale if it was undone. */
   date: limaDateSchema,
+  /** No refund can be dated before. */
+  soldDate: limaDateSchema,
   /** Money of the customer: all of it, what was given back, and the rest. */
   toReturn: z.string(),
   returned: z.string(),

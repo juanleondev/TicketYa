@@ -59,6 +59,9 @@ const ofCredit = and(
   eq(receivableCredit.id, customerRefund.creditId),
 );
 
+/** Not the day of the credit note: the money may go back before the note is issued, or issued again. */
+const soldDate = sql<string>`(${salesDocument.soldAt} at time zone 'America/Lima')::date`;
+
 /** What was already given back of a credit. */
 const returned = sql<string>`coalesce((select sum(${customerRefund.amount}) from ${customerRefund}
   where ${customerRefund.tenantId} = ${receivableCredit.tenantId} and ${customerRefund.creditId} = ${receivableCredit.id}
@@ -83,7 +86,7 @@ export async function listPendingRefunds(
     .innerJoin(receivable, ofReceivable)
     .where(where);
   const rows = await db
-    .select({ ...CREDIT, date: source.issueDate, toReturn: receivableCredit.toReturn, returned })
+    .select({ ...CREDIT, date: source.issueDate, soldDate, toReturn: receivableCredit.toReturn, returned })
     .from(receivableCredit)
     .innerJoin(receivable, ofReceivable)
     .innerJoin(branch, ofBranch)
@@ -120,14 +123,14 @@ export async function recordRefund(w: Write, input: RecordRefundRequest): Promis
   if (!credit) fail(404, CREDIT_NOT_FOUND);
   // After the lock: a query sees only what was saved when it starts.
   const [found] = await tx
-    .select({ branchId: receivable.branchId, currency: receivable.currency, date: source.issueDate, returned })
+    .select({ branchId: receivable.branchId, currency: receivable.currency, soldDate, returned })
     .from(receivableCredit)
     .innerJoin(receivable, ofReceivable)
-    .innerJoin(source, ofSource)
+    .innerJoin(salesDocument, ofSale)
     .where(mine);
   if (!found) throw new Error("A credit has no document");
   branches.assertCanWrite(found.branchId, CREDIT_NOT_FOUND);
-  if (refundedDate < found.date) fail(409, "La devolución no puede ser anterior a la nota de crédito o a la venta.");
+  if (refundedDate < found.soldDate) fail(409, "La devolución no puede ser anterior a la venta.");
   const pending = decimal(credit.toReturn).minus(decimal(found.returned));
   if (pending.lte("0")) fail(409, "Este dinero ya se devolvió.");
   if (decimal(amount).gt(pending)) {
@@ -166,7 +169,8 @@ export async function voidRefund(w: Write, id: string, { reason }: VoidRequest):
 }
 
 /** For the audit log, which people read and search. */
-const namesOf = ({ customer, sale }: Refund) => ({
+const namesOf = ({ customer, sale, currency }: Refund) => ({
+  currency,
   customer: customer?.name ?? null,
   document: `${sale.series}-${sale.number}`,
 });
