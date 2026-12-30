@@ -8,14 +8,16 @@ import type { StatusOutcome } from "../src/einvoicing/provider";
 import { readCertificate } from "../src/einvoicing/sunat/certificate";
 import { systemBranches } from "../src/lib/branch-access";
 import type { PaymentRequest } from "../src/schemas/sales-documents";
+import type { CloseDocumentRequest } from "../src/schemas/sunat-sending";
 import { createBranch } from "../src/services/branches";
+import { closeDocument } from "../src/services/close-document";
 import { issueCreditNote } from "../src/services/credit-notes";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { issueSalesDocument, readSalesDocument } from "../src/services/sales-documents";
 import { saveSunatAccount } from "../src/services/sunat-account";
 import {
-  dispatchDocument,
+  dispatchJob,
   fakeStore,
   findOverdue,
   getDocumentSending,
@@ -57,7 +59,7 @@ async function setUp() {
     return (await as((w) => issueSalesDocument(w, input))).document.id;
   };
   const dispatch = (documentId: string, more = {}) =>
-    dispatchDocument(db, env, { tenantId, documentId }, { provider: sunat, now: () => new Date(clock), ...more });
+    dispatchJob(db, env, { tenantId, documentId }, { provider: sunat, now: () => new Date(clock), ...more });
   const sendingOf = (id: string) => getDocumentSending(db, tenantId, systemBranches(), id);
   /** Goes to when it asked to be called again, like the queue does. */
   const follow = async (id: string, runs = 1) => {
@@ -296,7 +298,7 @@ describe("one worker at a time", () => {
         // The first one takes the document; the second one saves the answer.
         ++calls === 2 ? Promise.reject(new Error("Connection terminated")) : transaction(...args),
     });
-    const at = await dispatchDocument(
+    const at = await dispatchJob(
       flaky,
       env,
       { tenantId, documentId: id },
@@ -339,8 +341,8 @@ describe("a blocked account", () => {
     expect((await other.follow(await other.issue())).status).toBe("accepted");
 
     const jobs = await as(resumeSending);
-    expect(jobs.map(({ documentId }) => documentId).sort()).toEqual([first, second].sort());
-    for (const { documentId } of jobs) await dispatch(documentId);
+    expect(jobs.map((job) => "documentId" in job && job.documentId).sort()).toEqual([first, second].sort());
+    for (const job of jobs) if ("documentId" in job) await dispatch(job.documentId);
     expect(await getSending(db, tenantId)).toEqual({ pause: null, unresolved: {} });
     await expect(as(resumeSending)).rejects.toMatchObject({ status: 409 });
   });
@@ -416,7 +418,7 @@ describe("a business that cannot send", () => {
     const documentId = await issue();
     const production = { ...env, ERP_ENV: "production" };
     const later = () => new Date(Date.now() + MINUTE);
-    expect(await dispatchDocument(db, production, { tenantId, documentId }, { now: later })).toBeNull();
+    expect(await dispatchJob(db, production, { tenantId, documentId }, { now: later })).toBeNull();
     const { status, attempts, nextTryAt } = await sendingOf(documentId);
     expect([status, attempts]).toEqual(["pending", []]);
     const overdue = await findOverdue(db, new Date(Date.parse(nextTryAt ?? "") + 3 * MINUTE), 100_000);
@@ -430,7 +432,7 @@ describe("what is left behind", () => {
     const documentId = await issue();
     const sendNextAt = new Date(Date.now() - MINUTE);
     await db.update(salesDocument).set({ status: "sending", sendNextAt }).where(eq(salesDocument.id, documentId));
-    await dispatchDocument(db, { ...env, ERP_ENV: "production" }, { tenantId, documentId });
+    await dispatchJob(db, { ...env, ERP_ENV: "production" }, { tenantId, documentId });
     expect((await sendingOf(documentId)).status).toBe("unknown");
     expect(await as(wakeDocuments)).toEqual([{ tenantId, documentId }]);
   });
@@ -451,7 +453,7 @@ describe("what is left behind", () => {
       },
     });
     const now = new Date(Date.now() + MINUTE);
-    expect(await dispatchDocument(racing, production, { tenantId, documentId: id }, { now: () => now })).toEqual(now);
+    expect(await dispatchJob(racing, production, { tenantId, documentId: id }, { now: () => now })).toEqual(now);
   });
 
   it("a message of a document that does not exist is dropped", async () => {
@@ -495,6 +497,130 @@ describe("a person tries again", () => {
     await follow(id);
     await expect(as((w) => retryDocument(w, id))).rejects.toMatchObject({ status: 409 });
     await expect(as((w) => retryDocument(w, randomUUID()))).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("the owner closes one by hand", () => {
+  const DAY = 24 * 60;
+  async function setUpToClose() {
+    const tenant = await setUp();
+    const { as, now } = tenant;
+    const close = (id: string, how: CloseDocumentRequest["as"], checkedInSunat = false) =>
+      as((w) =>
+        closeDocument(w, id, { as: how, reason: "El cliente desistió", checkedInSunat, goods: "returned" }, now()),
+      );
+    const refused = (id: string, how: CloseDocumentRequest["as"], message: string, checkedInSunat = false) =>
+      expect(close(id, how, checkedInSunat)).rejects.toMatchObject({
+        status: 409,
+        message: expect.stringContaining(message),
+      });
+    return { ...tenant, close, refused };
+  }
+
+  it("cancelled before anyone sent it: it never goes out, and the history says why", async () => {
+    const { tenantId, issue, close, follow, sendingOf, refused } = await setUpToClose();
+    const id = await issue();
+    await close(id, "cancelled");
+    expect(await follow(id)).toEqual({ at: null, status: "cancelled", calls: [] });
+    expect((await sendingOf(id)).nextTryAt).toBeNull();
+    const [entry] = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_document.closed")));
+    expect(entry).toMatchObject({
+      userId: expect.any(String),
+      before: { status: "pending" },
+      after: { document: "F001-1", status: "cancelled", reason: "El cliente desistió", checkedInSunat: false },
+    });
+    await refused(id, "cancelled", "ya no se puede cerrar");
+  });
+
+  it.each([
+    ["factura", 3],
+    ["boleta", 5],
+  ] as const)("a %s expires only after its %i days", async (type, days) => {
+    const { sunat, issue, follow, pass, close, refused, sendingOf } = await setUpToClose();
+    sunat.next("invalid");
+    const id = await issue(type);
+    expect((await follow(id)).status).toBe("needs_fix");
+    // Its clock starts a minute ahead.
+    pass(days * DAY - 1);
+    await refused(id, "expired", "todavía se puede enviar");
+    pass(DAY + 1);
+    await close(id, "expired");
+    expect((await sendingOf(id)).status).toBe("expired");
+  });
+
+  it("one that SUNAT may have waits for its last day, and for someone to look it up", async () => {
+    const { sunat, issue, follow, pass, close, refused, sendingOf } = await setUpToClose();
+    sunat.next("timeout_before_arriving");
+    const id = await issue("boleta");
+    expect((await follow(id)).status).toBe("unknown");
+    await refused(id, "cancelled", "SUNAT puede tener este comprobante", true);
+    await refused(id, "superseded", "todavía espera a SUNAT", true);
+    pass(6 * DAY);
+    await refused(id, "cancelled", "portal de SUNAT");
+    await refused(id, "expired", "portal de SUNAT");
+    await close(id, "expired", true);
+    expect((await sendingOf(id)).status).toBe("expired");
+  });
+
+  it("one that SUNAT said it does not have can be cancelled at once", async () => {
+    const { sunat, issue, follow, close, refused, sendingOf } = await setUpToClose();
+    sunat.next("timeout_before_arriving", "unavailable");
+    const id = await issue();
+    // The lookup five minutes later does not find it.
+    expect((await follow(id, 3)).calls).toContain("lookup:not_found");
+    await refused(id, "accepted", "en conflicto");
+    await close(id, "cancelled");
+    expect((await sendingOf(id)).status).toBe("cancelled");
+  });
+
+  it("not while a worker waits for SUNAT", async () => {
+    const { sunat, issue, dispatch, refused, sendingOf } = await setUpToClose();
+    const id = await issue();
+    const send = sunat.issue.bind(sunat);
+    sunat.issue = async (payload) => {
+      await refused(id, "cancelled", "Intenta en unos minutos");
+      return send(payload);
+    };
+    await dispatch(id);
+    expect((await sendingOf(id)).status).toBe("accepted");
+    await refused(id, "cancelled", "ya no se puede cerrar");
+  });
+
+  it("one that SUNAT said it has is a conflict, even if nobody could look it up yet", async () => {
+    const { sunat, issue, follow, pass, close, refused, sendingOf } = await setUpToClose();
+    sunat.next("conflict");
+    sunat.nextStatus({ kind: "unknown", issues: [] });
+    const id = await issue();
+    expect((await follow(id)).status).toBe("unknown");
+    pass(6 * DAY);
+    await refused(id, "cancelled", "SUNAT ya tiene un comprobante", true);
+    await close(id, "superseded", true);
+    expect((await sendingOf(id)).status).toBe("superseded");
+  });
+
+  it("one that SUNAT has as voided is never accepted", async () => {
+    const { sunat, issue, follow, refused } = await setUpToClose();
+    sunat.next("conflict");
+    sunat.nextStatus({ kind: "voided" });
+    const id = await issue();
+    expect((await follow(id)).status).toBe("conflict");
+    await refused(id, "accepted", "rechazado o anulado", true);
+  });
+
+  it("a conflict is replaced, or confirmed as ours", async () => {
+    const { sunat, issue, follow, close, refused, sendingOf } = await setUpToClose();
+    sunat.next("conflict", "conflict");
+    const [replaced, ours] = [await issue(), await issue()];
+    for (const id of [replaced, ours]) expect((await follow(id)).status).toBe("conflict");
+    await refused(replaced, "cancelled", "SUNAT ya tiene un comprobante");
+    await refused(replaced, "superseded", "portal de SUNAT");
+    await close(replaced, "superseded", true);
+    await refused(ours, "accepted", "portal de SUNAT");
+    await close(ours, "accepted", true);
+    expect([(await sendingOf(replaced)).status, (await sendingOf(ours)).status]).toEqual(["superseded", "accepted"]);
   });
 });
 

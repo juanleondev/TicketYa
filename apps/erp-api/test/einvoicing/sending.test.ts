@@ -194,6 +194,7 @@ it("the CDR of a document is the one that settled it", () => {
   const calls = [past("send", "rejected"), past("send", "already_registered"), past("lookup", "accepted")];
   expect(decidingAnswer("accepted", calls)).toBe(2);
   expect(decidingAnswer("rejected", calls)).toBe(0);
+  expect(decidingAnswer("cancelled", calls)).toBe(0);
   // What SUNAT accepted is another document with its number.
   expect(decidingAnswer("conflict", calls)).toBe(-1);
   expect(decidingAnswer("accepted", calls.slice(0, 2))).toBe(-1);

@@ -4,6 +4,7 @@ import { describeAction, describeChanges } from "./audit-log";
 test("names actions, and shows unknown ones as they come", () => {
   expect(describeAction("company.updated", "company")).toBe("Cambió · Empresa");
   expect(describeAction("collection.voided", "collection")).toBe("Anuló · Cobro");
+  expect(describeAction("sales_void.created", "sales_void")).toBe("Pidió · Anulación de comprobante");
   expect(describeAction("stock.adjusted", "stock")).toBe("adjusted · stock");
 });
 

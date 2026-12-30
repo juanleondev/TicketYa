@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { check, foreignKey, index, jsonb, pgTable, text, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { bytea, id, instant, timestamps } from "./columns";
 import { salesDocument } from "./sales-document";
+import { salesVoid } from "./sales-void";
 import { sunatAccount } from "./sunat-account";
 import { tenantId } from "./tenant";
 
@@ -11,7 +12,9 @@ export const sunatFile = pgTable(
   {
     id: id(),
     tenantId: tenantId(),
-    documentId: uuid("document_id").notNull(),
+    /** What it is about: one of the two. */
+    documentId: uuid("document_id"),
+    voidId: uuid("void_id"),
     /** Whose certificate signed it. Null: the fake, which has none. */
     accountId: uuid("account_id"),
     /** As SUNAT names it, without extension. */
@@ -24,11 +27,18 @@ export const sunatFile = pgTable(
   (t) => [
     unique("sunat_file_tenant_id_key").on(t.tenantId, t.id),
     index("sunat_file_document_idx").on(t.tenantId, t.documentId, t.id),
+    index("sunat_file_void_idx").on(t.tenantId, t.voidId, t.id).where(sql`${t.voidId} is not null`),
     foreignKey({
       name: "sunat_file_document_fk",
       columns: [t.tenantId, t.documentId],
       foreignColumns: [salesDocument.tenantId, salesDocument.id],
     }).onDelete("restrict"),
+    foreignKey({
+      name: "sunat_file_void_fk",
+      columns: [t.tenantId, t.voidId],
+      foreignColumns: [salesVoid.tenantId, salesVoid.id],
+    }).onDelete("restrict"),
+    check("sunat_file_owner_check", sql`num_nonnulls(${t.documentId}, ${t.voidId}) = 1`),
     foreignKey({
       name: "sunat_file_account_fk",
       columns: [t.tenantId, t.accountId],
@@ -43,7 +53,9 @@ export const sunatAttempt = pgTable(
   {
     id: id(),
     tenantId: tenantId(),
-    documentId: uuid("document_id").notNull(),
+    /** What it is about: one of the two. */
+    documentId: uuid("document_id"),
+    voidId: uuid("void_id"),
     kind: text("kind", { enum: ["send", "lookup"] }).notNull(),
     /** What was sent. Null when the file could not even be made, and nothing left. */
     fileId: uuid("file_id"),
@@ -52,11 +64,18 @@ export const sunatAttempt = pgTable(
   (t) => [
     unique("sunat_attempt_tenant_id_key").on(t.tenantId, t.id),
     index("sunat_attempt_document_idx").on(t.tenantId, t.documentId, t.id),
+    index("sunat_attempt_void_idx").on(t.tenantId, t.voidId, t.id).where(sql`${t.voidId} is not null`),
     foreignKey({
       name: "sunat_attempt_document_fk",
       columns: [t.tenantId, t.documentId],
       foreignColumns: [salesDocument.tenantId, salesDocument.id],
     }).onDelete("restrict"),
+    foreignKey({
+      name: "sunat_attempt_void_fk",
+      columns: [t.tenantId, t.voidId],
+      foreignColumns: [salesVoid.tenantId, salesVoid.id],
+    }).onDelete("restrict"),
+    check("sunat_attempt_owner_check", sql`num_nonnulls(${t.documentId}, ${t.voidId}) = 1`),
     foreignKey({
       name: "sunat_attempt_file_fk",
       columns: [t.tenantId, t.fileId],

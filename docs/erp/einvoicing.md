@@ -257,7 +257,10 @@ What this asks of the code:
 > What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`), and saved once for each
 > reason in `sunat_alert` (`services/sunat-alerts.ts`), after each answer and in every scheduled run. Nobody is told outside
 > the ERP yet: that is what a provider of emails would read.
-> Voids, the queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
+> Voids of facturas and boletas are built (`voiding.ts`) and tested with the fake adapter only. Closing a document by hand
+> is built too (`services/close-document.ts`): it gives back the goods and the debt, and then the sale can be issued again.
+> Still a design: alerts of voids, closing a void by hand, the queue of guides, the document that replaces another without
+> moving stock again (below), and checking a closed one again during the 7 days after.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs,
@@ -285,21 +288,21 @@ A number belongs to one document forever. When a daily summary is rejected, its 
 
 ### States of a document
 
-| State                                                      | Means                                            | Goes to                                                                                                                |
-| ---------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `pending`                                                  | Has its number, waiting to be sent or resent     | `sending`, `cancelled`, `expired`, or what `getStatus` answers before a resend                                         |
-| `sending`                                                  | One worker is sending it                         | `accepted`, `processing`, `unknown`, `rejected`, `needs_fix`, `pending`, `conflict`                                    |
-| `processing`                                               | The provider has it, SUNAT has not answered      | `accepted`, `rejected`, `unknown`, `needs_fix`, `pending`, `conflict`, `voided`; by a person, `expired` or `cancelled` |
-| `unknown`                                                  | We do not know if it arrived                     | The same, and `processing`                                                                                             |
-| `needs_fix`                                                | Not reported because of its data                 | `pending` once a person corrects it, same number; `cancelled`, `expired`                                               |
-| `conflict`                                                 | SUNAT has **another** document under this number | `accepted` or `voided`, if a person confirms it is ours; `superseded`                                                  |
-| `accepted`                                                 | **SUNAT** accepted it                            | `voided`                                                                                                               |
-| `rejected`, `expired`, `cancelled`, `superseded`, `voided` | Final. The number is never used again            | None, except `expired` or `cancelled` found accepted later                                                             |
+| State                                                      | Means                                            | Goes to                                                                                                                      |
+| ---------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `pending`                                                  | Has its number, waiting to be sent or resent     | `sending`, `cancelled`, `expired`, or what `getStatus` answers before a resend                                               |
+| `sending`                                                  | One worker is sending it                         | `accepted`, `processing`, `unknown`, `rejected`, `needs_fix`, `pending`, `conflict`                                          |
+| `processing`                                               | The provider has it, SUNAT has not answered      | `accepted`, `rejected`, `unknown`, `needs_fix`, `pending`, `conflict`, `voided`; by a person, `expired` or `cancelled`       |
+| `unknown`                                                  | We do not know if it arrived                     | The same, and `processing`                                                                                                   |
+| `needs_fix`                                                | Not reported because of its data                 | `pending` once a person corrects it, same number; `cancelled`, `expired`, `superseded`                                       |
+| `conflict`                                                 | SUNAT has **another** document under this number | `accepted` or `voided`, if a person confirms it is ours; `superseded`                                                        |
+| `accepted`                                                 | **SUNAT** accepted it                            | `voided`                                                                                                                     |
+| `rejected`, `expired`, `cancelled`, `superseded`, `voided` | Final. The number is never used again            | None, except `expired` or `cancelled` found accepted later, and `rejected` closed by a person as `cancelled` or `superseded` |
 
 - `not_reported` leads to `pending` if retryable, to `needs_fix` if not. `account_blocked` leads to `pending` with the
   tenant paused. A lease that runs out leads to `unknown`.
-- **`expired` and `cancelled` need proof that nobody will send it later**: `getStatus` must have just answered
-  `not_found` **twice, 5 minutes apart**, or the document was never sent. If the provider holds it and may still deliver it, keep it as `processing`
+- **`expired` and `cancelled` need proof that nobody will send it later**: `getStatus` must have answered
+  `not_found` at least 5 minutes after the last send that may have arrived, or no send may have arrived. If the provider holds it and may still deliver it, keep it as `processing`
   and alert. `expired` also needs its sending deadline to have passed (R1, R2, R17). When the provider cannot give that
   proof, a **person** may close the document after looking the number up in SUNAT's portal, with who, when and why saved.
   Not in SUNAT today does not mean never: do it only after the deadline or once the provider has withdrawn it, and keep
@@ -308,7 +311,7 @@ A number belongs to one document forever. When a daily summary is rejected, its 
   already reversed or taken over by its replacement.
 - `cancelled`: the sale was cancelled **and the customer never got the document**, or the goods left with a contingency guide, before SUNAT had the document. A
   cancelled boleta **may** also be reported as "anulado" (R10); the accountant says if it should.
-- `superseded`: a person looked at a `conflict` and decided to issue the sale under a new number.
+- `superseded`: a person decided to issue the sale under a new number, after a `conflict`, a rejection or wrong data.
 - Replacing a `rejected`, `expired` or `superseded` document creates a **new document linked to the old one**, one at
   most. It must **not move stock again**, because the goods left once, and it **takes over the debt and payments** of the
   old one instead of creating new ones. The same applies when the sale stands but its document was voided or fully credited,
@@ -322,9 +325,12 @@ A number belongs to one document forever. When a daily summary is rejected, its 
 and only then becomes `voided`.
 
 - A void refused for its own data goes to `needs_fix`: correct it and send it again while the 7 days last.
-- `refused` (SUNAT says the document cannot be voided) and `late` (the 7 days are over and it is in `pending` or
-  `needs_fix`, or `getVoidStatus` says `not_found`) alert: what is
-  left is a credit note. A void still in progress never becomes `late`
+- Notices are numbered from 50001 each day, one count for facturas and one for boletas. A number that SUNAT already has is
+  changed for the next one: a second notice of the same document does no harm, and its answer is about the document.
+- A notice may be delivered twice. If the second one is refused, for example for the 7 days, while the first may still be
+  processed, the void is tried once more before it ends as `refused`.
+- `refused` (SUNAT says the document cannot be voided) and `late` (the 7 days are over and no notice may have reached
+  SUNAT; one in `needs_fix` is only looked at when a person tries it again) alert: what is left is a credit note. A void still in progress never becomes `late`
   by itself: a person closes it as `done` or `late` after looking in SUNAT's portal.
 - **One at a time**: while a void is unresolved, no credit note or second void for that document, and while a credit note is
   unresolved or accepted, no void. Before issuing a credit note, check **under a lock** that it plus

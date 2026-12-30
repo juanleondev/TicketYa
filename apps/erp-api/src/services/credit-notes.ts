@@ -1,16 +1,18 @@
-import { newId, schema } from "@ticketya/erp-db";
+import { type Database, newId, schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { lockBranchRow } from "../lib/branch-access";
+import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { totalsOf } from "../lib/document-amounts";
 import { fail } from "../lib/errors";
 import { splitIgv, withoutIgv } from "../lib/igv";
+import { inSnapshot } from "../lib/transaction";
 import type { SystemWrite, Write } from "../lib/write";
 import { isServiceUnit } from "../schemas/product-catalogs";
 import {
   CREDIT_NOTE_REASONS,
+  type CreditableResponse,
   type CreditNoteReason,
   type IssueCreditNoteRequest,
   type SalesDocumentResponse,
@@ -29,13 +31,103 @@ import {
 } from "./sales-documents";
 import { moveStock, reverseStock } from "./stock";
 
-const { company, receivable, receivableCredit, salesDocument, salesDocumentLine, stockMovement, UNRESOLVED_STATUSES } =
-  schema;
+const {
+  company,
+  FAILED_VOID_STATUSES,
+  receivable,
+  receivableCredit,
+  salesDocument,
+  salesDocumentLine,
+  salesVoid,
+  stockBalance,
+  stockMovement,
+  UNRESOLVED_STATUSES,
+} = schema;
 
 /** What is left to credit of a line. */
 type Left = { line: SalesDocumentLineRow; quantity: Decimal; value: Decimal; igv: Decimal; total: Decimal };
 /** What a note credits of a line. */
 type Credit = { left: Left; quantity: string; total: string };
+
+/** The type of a document that can have credit notes. */
+function creditableType(affected: SalesDocumentRow) {
+  if (affected.type !== "factura" && affected.type !== "boleta") {
+    fail(409, "Una nota de crédito no se puede acreditar.");
+  }
+  if (affected.status !== "accepted") {
+    fail(409, "Solo puedes emitir una nota de crédito de un comprobante que SUNAT aceptó.");
+  }
+  return affected.type;
+}
+
+/** What a new credit note could take of a document, and the stock that it would change. */
+export const getCreditable = (
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  id: string,
+): Promise<CreditableResponse> =>
+  inSnapshot(db, async (tx) => {
+    const [affected] = await tx
+      .select()
+      .from(salesDocument)
+      .where(
+        and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, id), branches.where(salesDocument.branchId)),
+      );
+    if (!affected) fail(404, "Comprobante no encontrado.");
+    creditableType(affected);
+    if (await hasOpenVoid(tx, tenantId, id)) fail(409, "Este comprobante tiene una anulación en curso.");
+    const w = { tx, tenantId };
+    const { left, untouched } = await whatIsLeft(w, affected);
+    const unresolved = await tx
+      .select({ total: salesDocument.total })
+      .from(salesDocument)
+      .where(
+        and(
+          eq(salesDocument.tenantId, tenantId),
+          eq(salesDocument.affectedId, id),
+          inArray(salesDocument.status, [...UNRESOLVED_STATUSES]),
+        ),
+      );
+    const goods = left.flatMap(({ line }) =>
+      line.productId && !isServiceUnit(line.unitSunatCode) ? [{ ...line, productId: line.productId }] : [],
+    );
+    const sold = goods.length > 0 ? await soldGoods(w, id) : [];
+    // The same as when SUNAT accepts the note: see `applyCreditNote`.
+    const fallback = sold.length < goods.length ? await defaultWarehouse(w, affected.branchId) : "";
+    const balances =
+      goods.length > 0
+        ? await tx
+            .select()
+            .from(stockBalance)
+            .where(
+              and(
+                eq(stockBalance.tenantId, tenantId),
+                inArray(
+                  stockBalance.productId,
+                  goods.map(({ productId }) => productId),
+                ),
+              ),
+            )
+        : [];
+    const stockOf = (position: number) => {
+      const productId = goods.find((line) => line.position === position)?.productId;
+      if (!productId) return null;
+      const warehouseId = sold.find(({ sourceLine }) => sourceLine === String(position))?.warehouseId ?? fallback;
+      const balance = balances.find((row) => row.productId === productId && row.warehouseId === warehouseId);
+      return { warehouseId, quantity: balance?.quantity ?? "0.0000" };
+    };
+    return {
+      untouched,
+      pending: toAmount(sum(unresolved.map(({ total }) => total))),
+      lines: left.map(({ line: { position }, quantity, total }) => ({
+        position,
+        quantity: toQuantity(quantity),
+        total: toAmount(total),
+        stock: stockOf(position),
+      })),
+    };
+  });
 
 /**
  * Issues a credit note of a factura or a boleta that SUNAT accepted. Like them it is born `pending` and
@@ -50,21 +142,17 @@ export async function issueCreditNote(
 ): Promise<SalesDocumentResponse> {
   const { tx, tenantId, userId } = w;
   const affected = await lockBranchRow(w, salesDocument, affectedId, "Comprobante no encontrado.");
-  if (affected.type !== "factura" && affected.type !== "boleta") {
-    fail(409, "Una nota de crédito no se puede acreditar.");
-  }
-  if (affected.status !== "accepted") {
-    fail(409, "Solo puedes emitir una nota de crédito de un comprobante que SUNAT aceptó.");
-  }
-  if (affected.type === "boleta" && CREDIT_NOTE_REASONS[input.reasonCode].credits === "amount") {
+  const affectedType = creditableType(affected);
+  if (affectedType === "boleta" && CREDIT_NOTE_REASONS[input.reasonCode].credits === "amount") {
     fail(409, "En una boleta solo puedes acreditar devoluciones y anulaciones.");
   }
+  if (await hasOpenVoid(tx, tenantId, affectedId)) fail(409, "Este comprobante tiene una anulación en curso.");
   const { left, untouched } = await whatIsLeft(w, affected);
   const credits = creditsOf(input, left, untouched);
 
   // Goods sold by a branch may come back after it was closed.
   const place = await holdActiveBranch(w, affected.branchId, { includeInactive: true });
-  const type = `${affected.type}_credit_note` as const;
+  const type = `${affectedType}_credit_note` as const;
   const { ruc, seriesId, series, number } = await takeNumber(w, affected.branchId, type, { includeInactive: true });
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
   if (!issuer) throw new Error("The company is missing");
@@ -122,7 +210,7 @@ export async function issueCreditNote(
     .returning();
   lines.sort((a, b) => a.position - b.position);
 
-  const none = { receivable: null, instalments: [], payments: [], creditRows: [], guides: [] };
+  const none = { lastVoid: null, receivable: null, instalments: [], payments: [], creditRows: [], guides: [] };
   const saved = { document, lines, affected, ...none };
   assertSunatTakesIt(saved);
   // Neither is of a note: it is not paid, and nothing was sold.
@@ -161,17 +249,7 @@ export async function applyCreditNote(w: SystemWrite, note: SalesDocumentRow): P
   await creditReceivable(w, note, affectedId);
   if (goods.length === 0) return;
 
-  const sold = await tx
-    .select()
-    .from(stockMovement)
-    .where(
-      and(
-        eq(stockMovement.tenantId, tenantId),
-        eq(stockMovement.sourceType, "sales_document"),
-        eq(stockMovement.sourceId, affectedId),
-        isNull(stockMovement.reversesId),
-      ),
-    );
+  const sold = await soldGoods(w, affectedId);
   // Those that left with something else, such as a guide, come back to where the branch sells from.
   const fallback = sold.length < goods.length ? await defaultWarehouse(w, note.branchId) : "";
   await moveStock(
@@ -195,9 +273,9 @@ export async function applyCreditNote(w: SystemWrite, note: SalesDocumentRow): P
 }
 
 /**
- * Undoes a sale that does not stand and whose document has no validity (SUNAT never took it, or it was voided):
- * its goods come back, nothing more is owed, and what was paid is money to give back. If the sale stands, its
- * document is replaced instead, and the goods and the debt stay as they are. Call it with the document locked,
+ * Undoes a sale whose document has no validity (SUNAT never took it, or it was voided):
+ * its goods come back, nothing more is owed, and what was paid is money to give back. A
+ * sale that stands goes through it too: it is issued again as a new one. Call it with the document locked,
  * in the transaction that changes its status, and before locking products, customers or stock. The second time,
  * or with a credit note, it does nothing. `backAt`: when the goods were back, now by default. `neverMoved`: they never
  * left the shelf. Both are for who counted them meanwhile: see "Counts" in the README.
@@ -234,11 +312,37 @@ export async function undoSale(
     tx,
     tenantId,
     moved.map(({ productId }) => productId),
-    { includeInactive: true },
+    // `reverseStock` asks for the same: raising it after the customer could deadlock.
+    { includeInactive: true, lock: neverMoved ? "no key update" : "share" },
   );
   await creditReceivable(w, sale, sale.id);
   await reverseStock(w, { ...source, occurredAt: backAt }, undefined, { neverMoved });
 }
+
+/** Whether it is voided or may still be: SUNAT could undo the same sale twice. Lock the document first. */
+export const hasOpenVoid = async (tx: Write["tx"], tenantId: string, documentId: string): Promise<boolean> =>
+  (await tx.$count(
+    salesVoid,
+    and(
+      eq(salesVoid.tenantId, tenantId),
+      eq(salesVoid.documentId, documentId),
+      notInArray(salesVoid.status, [...FAILED_VOID_STATUSES]),
+    ),
+  )) > 0;
+
+/** What moved when it was sold. `sourceLine` is the position of its line. */
+const soldGoods = ({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, saleId: string) =>
+  tx
+    .select()
+    .from(stockMovement)
+    .where(
+      and(
+        eq(stockMovement.tenantId, tenantId),
+        eq(stockMovement.sourceType, "sales_document"),
+        eq(stockMovement.sourceId, saleId),
+        isNull(stockMovement.reversesId),
+      ),
+    );
 
 /** The lines of a note that have stock, each with the line of the sale that it credits. */
 async function goodsOf({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, noteId: string) {
@@ -255,7 +359,7 @@ async function goodsOf({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, noteId:
 }
 
 /** Each line without what its notes credited, also those that SUNAT has not answered yet. */
-export async function whatIsLeft({ tx, tenantId }: Write, affected: SalesDocumentRow) {
+export async function whatIsLeft({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, affected: SalesDocumentRow) {
   const lines = await tx
     .select()
     .from(salesDocumentLine)

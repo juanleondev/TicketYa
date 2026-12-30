@@ -12,6 +12,8 @@ const NO_SOFT_DELETE: Record<string, string> = {
   stock_count_line: "part of its count, and cleared by setting its quantity to null",
   stock_transfer: "it is cancelled, never deleted: it moved stock",
   stock_transfer_line: "part of its transfer, which is never deleted",
+  sales_void: "never deleted: it ends as done, refused or late, and its attempts are a ledger",
+  sunat_notice_count: "a count, that only grows",
   sunat_fake: "what the fake SUNAT of development, tests and previews remembers",
   sunat_pause: "it ends when someone resumes the sending, and the row stays",
 };

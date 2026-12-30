@@ -7,7 +7,7 @@ import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { issueSalesDocument } from "../src/services/sales-documents";
 import { recordAlerts } from "../src/services/sunat-alerts";
-import { dispatchDocument } from "../src/services/sunat-sending";
+import { dispatchJob } from "../src/services/sunat-sending";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
 const { salesDocument, sunatAlert } = schema;
@@ -34,7 +34,7 @@ async function setUp() {
   const sunat = new FakeProvider();
   const send = (documentId: string, scenario: FakeScenario) => {
     sunat.next(scenario);
-    return dispatchDocument(db, env, { tenantId, documentId }, { provider: sunat });
+    return dispatchJob(db, env, { tenantId, documentId }, { provider: sunat });
   };
   const alerts = async (documentId: string) =>
     (

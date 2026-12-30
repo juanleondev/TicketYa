@@ -128,6 +128,7 @@ test.describe("issue", () => {
         }),
       ],
       credits: null,
+      void: null,
       payment: {
         condition: "cash",
         paid: "118.00",
@@ -596,7 +597,7 @@ test.describe("read", () => {
     await expect.poll(async () => (await list(owner, "status=accepted")).total, { timeout: 20_000 }).toBe(3);
     const all = await list(owner);
     expect(all.total).toBe(3);
-    const { lines: _lines, issuer: _issuer, guides: _guides, payment, ...summary } = third;
+    const { lines: _lines, issuer: _issuer, void: _void, guides: _guides, payment, ...summary } = third;
     const { instalments: _instalments, payments: _payments, toReturn: _toReturn, ...debt } = payment;
     expect(all.documents[0]).toEqual({ ...summary, status: "accepted", payment: debt });
     const today = inDays(0);

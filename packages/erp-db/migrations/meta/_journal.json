@@ -250,6 +250,20 @@
     {
       "idx": 35,
       "version": "7",
+      "when": 1798633467347,
+      "tag": "20261230122427_customer_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798633471341,
+      "tag": "20261230122431_sales_voids",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
       "when": 1798634330838,
       "tag": "20261230123850_register_sale_links",
       "breakpoints": true
