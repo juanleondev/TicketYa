@@ -10,17 +10,6 @@ E6 (voiding a sale).
 > - [ ] Before production, from the owner and as secrets: certificate, secondary SOL user, guide API credentials.
 > - [ ] The accountant answers the questions in section 6.
 
-### Not proven
-
-Check these first against SUNAT's beta service. Our tests validate the XML and its signature with
-independent tools, which does not mean that SUNAT accepts them.
-
-- That it accepts the XML and the signature (RSA-SHA1, as in its manual) of each type of document.
-- A boleta without a customer: type `0` and number `-`; in the notice that voids it, type `-` too.
-- Notices for documents in dollars, and notices numbered from 50001.
-- The minimum of 3 characters for the customer's name.
-- How it answers a file it already has, for facturas and for boletas.
-
 How sure each statement is:
 
 | Mark              | Meaning                                                                      |
@@ -33,6 +22,17 @@ How sure each statement is:
 Sources were read through a tool that extracts text from the page or PDF, using copies
 retrieved on 27-29 December 2026 unless noted. The accountant should check the articles in
 section 2 against the originals before launch.
+
+## Not proven
+
+Check these first against SUNAT's beta service. Our tests validate the XML and its signature with
+independent tools, which does not mean that SUNAT accepts them.
+
+- That it accepts the XML and the signature (RSA-SHA1, as in its manual) of each type of document.
+- A boleta without a customer: type `0` and number `-`; in the notice that voids it, type `-` too.
+- Notices for documents in dollars, and notices numbered from 50001.
+- The minimum of 3 characters for the customer's name.
+- How it answers a file it already has, for facturas and for boletas.
 
 ## 1. How documents reach SUNAT
 
