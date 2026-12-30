@@ -1,5 +1,6 @@
 import type { OkResponse } from "@ticketya/shared";
 import { Hono } from "hono";
+import { inSnapshot } from "../lib/transaction";
 import { validate } from "../lib/validator";
 import { type Write, write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
@@ -39,8 +40,9 @@ export const purchaseRoutes = new Hono<AppEnv>()
     return c.json(body);
   })
   .get("/:id", canRead, idParam, async (c) => {
+    const { id } = c.req.valid("param");
     const body: PurchaseResponse = {
-      purchase: await getPurchase(c.get("db"), c.get("tenantId"), c.get("branches"), c.req.valid("param").id),
+      purchase: await inSnapshot(c.get("db"), (tx) => getPurchase(tx, c.get("tenantId"), c.get("branches"), id)),
     };
     return c.json(body);
   })
