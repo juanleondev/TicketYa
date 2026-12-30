@@ -10,7 +10,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { parseAmount } from "@/lib/amounts";
-import { type Errors, GOODS_UNITS, type GuideLine, MAX_LINES, type UnitCode } from "@/lib/guide-form";
+import {
+  type Errors,
+  GOODS_UNITS,
+  type GuideLine,
+  MAX_LINES,
+  type SoldLine,
+  soldLine,
+  type UnitCode,
+} from "@/lib/guide-form";
 import { formatQuantity, isNegative, subtract } from "@/lib/stock";
 
 /** The goods of a guide: products, found by name or with a reader, or free text. */
@@ -18,7 +26,7 @@ export function GuideLines({
   lines,
   errors,
   warehouseId,
-  ofDocument = false,
+  sold,
   onChange,
   onBusy,
 }: {
@@ -26,8 +34,8 @@ export function GuideLines({
   errors: Errors;
   /** Where they leave from. Null when they do not leave now, or it is not known. */
   warehouseId: string | null;
-  /** Those of a factura or a boleta: no other product fits. */
-  ofDocument?: boolean;
+  /** What a factura or a boleta has left to send: no other product fits. */
+  sold?: readonly SoldLine[];
   onChange: (change: (lines: GuideLine[]) => GuideLine[]) => void;
   /** Whether a code is still being looked for: what is issued then would be without it. */
   onBusy: (busy: boolean) => void;
@@ -67,6 +75,12 @@ export function GuideLines({
     });
     if (!scanned) setFocusOn({ key, field: "quantity" });
   }
+  const removed = sold?.filter(({ productId }) => !lines.some((line) => line.sold?.productId === productId)) ?? [];
+  function putBack(product: SoldLine) {
+    const line = soldLine(product);
+    onChange((current) => [...current, line]);
+    setFocusOn({ key: line.key, field: "quantity" });
+  }
   function addFree() {
     const key = crypto.randomUUID();
     onChange((current) => [...current, { key, found: null, description: "", unit: "NIU", quantity: "" }]);
@@ -99,6 +113,11 @@ export function GuideLines({
                       {line.sold.code ? `${line.sold.code} · ` : ""}
                       Por enviar: {formatQuantity(line.sold.quantity)} {line.sold.unitName}
                     </p>
+                    {line.sold.certain === line.sold.quantity ? null : (
+                      <p className="text-sm text-warning tabular-nums">
+                        Una parte se devolvió. Si no había salido, solo quedan {formatQuantity(line.sold.certain)}.
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div className="grid min-w-48 flex-1 gap-2 sm:grid-cols-[minmax(0,1fr)_12rem]">
@@ -163,7 +182,7 @@ export function GuideLines({
         </ul>
       ) : null}
       {full ? <p className="text-sm text-warning">Una guía tiene como máximo {MAX_LINES} líneas.</p> : null}
-      {ofDocument ? (
+      {sold ? (
         errors.lines ? (
           <p role="alert" className="text-destructive text-sm">
             {errors.lines}
@@ -186,12 +205,27 @@ export function GuideLines({
           />
         </Field>
       )}
+      {removed.length > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          {removed.map((product) => (
+            <Button
+              key={product.productId}
+              variant="outline"
+              size="lg"
+              className="h-11 lg:h-9"
+              onClick={() => putBack(product)}
+            >
+              <PlusIcon /> {product.description}
+            </Button>
+          ))}
+        </div>
+      ) : null}
       <Button
         ref={free}
         variant="outline"
         size="lg"
         className="h-11 w-fit lg:h-9"
-        aria-invalid={ofDocument && errors.lines ? true : undefined}
+        aria-invalid={sold && errors.lines ? true : undefined}
         disabled={full}
         onClick={addFree}
       >

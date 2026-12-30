@@ -107,6 +107,16 @@ export const emptyGuide = (today: string): GuideDraft => ({
   carriage: emptyCarriage(today),
 });
 
+/** Empty when it is not known for sure how much is left: they must say it. */
+export const soldLine = (sold: SoldLine): GuideLine => ({
+  key: sold.productId,
+  found: null,
+  sold,
+  description: "",
+  unit: "NIU",
+  quantity: Number(sold.certain) > 0 ? (parseAmount(sold.certain, "quantity") ?? "") : "",
+});
+
 /** The one of what a factura or a boleta has left to send. */
 export const guideOf = (
   { id }: Pick<SalesDocument, "id">,
@@ -117,19 +127,19 @@ export const guideOf = (
   ...emptyGuide(today),
   salesDocumentId: id,
   recipient,
-  lines: lines.map((sold) => ({
-    key: sold.productId,
-    found: null,
-    sold,
-    description: "",
-    unit: "NIU",
-    quantity: parseAmount(sold.quantity, "quantity") ?? sold.quantity,
-  })),
+  lines: lines.map(soldLine),
 });
 
-/** Whether it sold goods that are not in the catalog: nobody knows how much of them was sent. */
-export const hasFreeGoods = ({ lines }: Pick<SalesDocument, "lines">) =>
-  lines.some(({ productId, unitSunatCode }) => !productId && !isServiceUnit(unitSunatCode));
+/** With what is left now, which may be less than when they were added. */
+export const withLeft = (lines: readonly GuideLine[], left: readonly SoldLine[]): GuideLine[] =>
+  lines.map((line) => {
+    if (!line.sold) return line;
+    const { productId } = line.sold;
+    return {
+      ...line,
+      sold: left.find((other) => other.productId === productId) ?? { ...line.sold, quantity: "0", certain: "0" },
+    };
+  });
 
 /** By the name of its field. */
 export type Errors = Record<string, string>;
@@ -281,10 +291,11 @@ export function checkGuide(
           ? { kind: "sale", movesStock: false }
           : { kind: "other", description: reasonText, movesStock: draft.leaves === "yes" },
       destination: { address, ubigeo },
+      // What was sold keeps the name that the document gives it.
       lines: lines.map(({ found, sold, description, unit, quantity }) => ({
-        ...(found || sold
-          ? { productId: found?.product.id ?? sold?.productId }
-          : { description: description.trim(), unit }),
+        ...(sold && { productId: sold.productId, description: sold.description }),
+        ...(found && { productId: found.product.id }),
+        ...(!sold && !found && { description: description.trim(), unit }),
         quantity: parseAmount(quantity, "quantity") ?? quantity,
       })),
     },

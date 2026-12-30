@@ -7,12 +7,14 @@ import type {
   TransferGuideRequest,
 } from "@ticketya/erp-api/schemas/despatch-guides";
 import { CircleCheckIcon } from "lucide-react";
+import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { FormDialog, FormError } from "@/components/form/fields";
 import { refreshStock } from "@/components/inventory/refresh-stock";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { apiErrorStatus, InputError } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
+import { GUIDES_PATH } from "@/lib/despatch-guides";
 import { describeTransport, type Errors } from "@/lib/guide-form";
 import { formatAddress } from "@/lib/parties";
 import { formatQuantity } from "@/lib/stock";
@@ -40,7 +42,10 @@ export function useIssuing<T extends TransferGuideRequest, Answer>(
     },
     onSuccess: onIssued,
     onError: (failure) => {
-      if ((apiErrorStatus(failure) ?? 500) >= 500) setUnsure(true);
+      const status = apiErrorStatus(failure) ?? 500;
+      if (status >= 500) setUnsure(true);
+      // Somebody else may have sent a part.
+      if (status === 409) void client.invalidateQueries({ queryKey: ["to-send"] });
     },
     // Also after an error: it may be issued, with only the answer lost.
     onSettled: () => refreshStock(client),
@@ -167,7 +172,15 @@ export function IssuedGuide({
           ))}
         </ul>
       ) : null}
-      <div className="mt-6 flex flex-wrap gap-2">{children}</div>
+      <div className="mt-6 flex flex-wrap gap-2">
+        {children}
+        <Link
+          href={`${GUIDES_PATH}/${guide.id}`}
+          className={buttonVariants({ variant: "outline", size: "lg", className: "h-11" })}
+        >
+          Ver la guía
+        </Link>
+      </div>
     </section>
   );
 }

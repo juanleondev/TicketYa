@@ -130,7 +130,8 @@ already took its goods out of the stock; for another reason it is asked, never g
 
 `/sales/:id/guide` is the same form for a factura or a boleta, with what `to-send` of the API says is left, and
 `/inventory/transfers/:id/guide` only asks how the goods travel. `useIssuing` and `IssueGuide` are the end of all of them:
-one key per form, the summary, and what to do after a lost answer.
+one key per form, the summary, and what to do after a lost answer. A line of a sale keeps what is left to send (`sold`), which
+is read again when the API refuses the guide.
 
 ## Tests
 

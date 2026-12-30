@@ -13,7 +13,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiErrorMessage, apiErrorStatus, parseResponse } from "@/lib/api";
 import { canIssueGuides } from "@/lib/despatch-guides";
 import { documentNumber } from "@/lib/document-status";
-import { hasFreeGoods } from "@/lib/guide-form";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
 import { IssuedGuide } from "./issuing";
 import { GuideForm } from "./new-guide";
@@ -29,13 +28,13 @@ export function DocumentGuide({ id }: { id: string }) {
     queryKey: ["to-send", id.toLowerCase()],
     queryFn: async () => {
       const param = { id };
-      const [{ lines }, { document }] = await Promise.all([
+      const [{ lines, otherGoods }, { document }] = await Promise.all([
         parseResponse(api["sales-documents"][":id"]["to-send"].$get({ param })),
         parseResponse(api["sales-documents"][":id"].$get({ param })),
       ]);
       const { customer } = document;
       const party = customer && (await parseResponse(api.parties[":id"].$get({ param: { id: customer.id } }))).party;
-      return { lines, document, customer: party };
+      return { lines, otherGoods, document, customer: party };
     },
     enabled: allowed && isId && !issued,
     // Always as it is now, and never again while they type.
@@ -84,10 +83,13 @@ export function DocumentGuide({ id }: { id: string }) {
       if (places.isError) return <ErrorState error={places.error} onRetry={places.refetch} />;
       return <Skeleton className="h-96 w-full" role="status" aria-label="Cargando" />;
     }
-    const { lines, customer } = query.data;
-    if (lines.length === 0 && !hasFreeGoods(query.data.document)) {
+    const { lines, otherGoods, customer } = query.data;
+    if (lines.length === 0 && otherGoods.length === 0) {
       return (
-        <EmptyState title="No queda nada por enviar" description="Sus productos ya tienen guía, o se devolvieron." />
+        <EmptyState
+          title="No queda nada por enviar"
+          description="Lo que vendiste ya tiene guía, se devolvió o es un servicio."
+        />
       );
     }
     const from = places.data.branches.find((row) => row.id === query.data.document.branchId);
@@ -98,10 +100,12 @@ export function DocumentGuide({ id }: { id: string }) {
         // From where it was sold, wherever they are now.
         branch={from ?? null}
         readOnly={
-          readOnly ??
-          (branch?.id === from?.id ? null : `Vuelve a la sucursal ${from?.name ?? "de la venta"} para emitirla.`)
+          from?.active === false
+            ? `La sucursal ${from.name} está cerrada: no emite guías.`
+            : (readOnly ??
+              (branch?.id === from?.id ? null : `Vuelve a la sucursal ${from?.name ?? "de la venta"} para emitirla.`))
         }
-        sale={{ document: query.data.document, lines, customer }}
+        sale={{ document: query.data.document, lines, otherGoods, customer }}
         onIssued={setIssued}
       />
     );

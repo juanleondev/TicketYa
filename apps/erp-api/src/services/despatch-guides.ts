@@ -6,6 +6,7 @@ import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { type GuideRequestInput, guideRequestSchema } from "../einvoicing/guide";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type BranchAccess, lockBranchRow, systemBranches } from "../lib/branch-access";
+import { matchesDocument } from "../lib/document-search";
 import { fail } from "../lib/errors";
 import { inSnapshot, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
@@ -21,7 +22,7 @@ import type {
 } from "../schemas/despatch-guides";
 import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
 import { holdActiveBranch } from "./branches";
-import { whatIsLeft } from "./credit-notes";
+import { hasOpenVoid, whatIsLeft } from "./credit-notes";
 import { takeNumber } from "./document-series";
 import { canBeInvoiced, invoicedOf, STANDING_STATUSES, stands } from "./guide-invoicing";
 import { holdProducts } from "./products";
@@ -358,7 +359,7 @@ export async function lastGuideOf(db: Pick<Database, "select">, tenantId: string
 /** Locks the factura or boleta of the goods, so that several guides together never take more than it has. */
 async function holdSalesDocument(w: Write, id: string, input: IssueDespatchGuideRequest) {
   const document = await lockBranchRow(w, salesDocument, id, "Comprobante no encontrado.");
-  const name = assertMayHaveGuide(document);
+  const name = await assertMayHaveGuide(w, document);
   if (document.branchId !== input.branchId) fail(409, `El comprobante ${name} es de otra sucursal.`);
   if (document.customerId && document.customerId !== input.recipientId) {
     fail(409, `El destinatario debe ser el cliente del comprobante ${name}.`);
@@ -367,12 +368,16 @@ async function holdSalesDocument(w: Write, id: string, input: IssueDespatchGuide
 }
 
 /** Gives its name. */
-function assertMayHaveGuide(document: SalesDocumentRow): string {
+async function assertMayHaveGuide(
+  { tx, tenantId }: Pick<Write, "tx" | "tenantId">,
+  document: SalesDocumentRow,
+): Promise<string> {
   if (document.type !== "factura" && document.type !== "boleta") {
     fail(409, "Una guía solo puede llevar los productos de una factura o una boleta.");
   }
   const name = `${document.series}-${document.number}`;
   if (!stands(document.status)) fail(409, `El comprobante ${name} no es válido: no puede tener una guía.`);
+  if (await hasOpenVoid(tx, tenantId, document.id)) fail(409, `El comprobante ${name} tiene una anulación en curso.`);
   return name;
 }
 
@@ -391,17 +396,26 @@ export const getToSend = (
         and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, id), branches.where(salesDocument.branchId)),
       );
     if (!document) fail(404, "Comprobante no encontrado.");
-    assertMayHaveGuide(document);
-    const { sold, leftOf } = await whatIsUnsent({ tx, tenantId }, document);
+    const w = { tx, tenantId };
+    await assertMayHaveGuide(w, document);
+    const { sold, leftOf, certainOf } = await whatIsUnsent(w, document);
     // A product may be in several lines.
     const lines = new Map<string, ToSendResponse["lines"][number]>();
-    for (const { line } of sold) {
+    const otherGoods: string[] = [];
+    for (const { line, quantity } of sold) {
       const { productId, code, description, unitName, unitSunatCode } = line;
-      if (!productId || lines.has(productId) || isServiceUnit(unitSunatCode)) continue;
+      if (isServiceUnit(unitSunatCode)) continue;
+      if (!productId) {
+        if (!line.guideLineId && quantity.gt("0")) otherGoods.push(description);
+        continue;
+      }
+      if (lines.has(productId)) continue;
       const left = leftOf(productId);
-      if (left?.gt("0")) lines.set(productId, { productId, code, description, unitName, quantity: toQuantity(left) });
+      if (!left?.gt("0")) continue;
+      const certain = toQuantity(certainOf(productId));
+      lines.set(productId, { productId, code, description, unitName, quantity: toQuantity(left), certain });
     }
-    return { lines: [...lines.values()] };
+    return { lines: [...lines.values()], otherGoods };
   });
 
 /**
@@ -428,6 +442,7 @@ async function whatIsUnsent(w: Pick<Write, "tx" | "tenantId">, document: SalesDo
     );
   const notSent = new Map<string, Decimal>();
   const notCredited = new Map<string, Decimal>();
+  const neither = new Map<string, Decimal>();
   const add = (to: Map<string, Decimal>, productId: string | null, quantity: Decimal) => {
     if (productId) to.set(productId, (to.get(productId) ?? decimal("0")).plus(quantity));
   };
@@ -436,16 +451,24 @@ async function whatIsUnsent(w: Pick<Write, "tx" | "tenantId">, document: SalesDo
     const mine = !line.guideLineId;
     add(notSent, line.productId, decimal(mine ? line.quantity : "0"));
     add(notCredited, line.productId, mine ? quantity : decimal("0"));
+    add(neither, line.productId, mine ? quantity : decimal("0"));
   }
   const take = (from: Map<string, Decimal>, productId: string | null, quantity: string) =>
     add(from, productId, decimal(quantity).times("-1"));
-  for (const { productId, quantity } of sent) take(notSent, productId, quantity);
+  for (const { productId, quantity } of sent) {
+    for (const left of [notSent, neither]) take(left, productId, quantity);
+  }
   return {
     sold,
     /** Undefined if the document does not have it. */
     leftOf: (productId: string) => {
       const [unsent, uncredited] = [notSent.get(productId), notCredited.get(productId)];
       return unsent && uncredited && (unsent.lt(uncredited) ? unsent : uncredited);
+    },
+    /** As if nothing of what was credited had been sent. */
+    certainOf: (productId: string) => {
+      const left = neither.get(productId);
+      return left?.gt("0") ? left : decimal("0");
     },
     take: (productId: string, quantity: string) => {
       for (const left of [notSent, notCredited]) take(left, productId, quantity);
@@ -663,14 +686,23 @@ export async function listDespatchGuides(
     number ? eq(despatchGuide.number, Number(number)) : undefined,
     query.from ? gte(despatchGuide.issueDate, query.from) : undefined,
     query.to ? lte(despatchGuide.issueDate, query.to) : undefined,
+    matchesDocument(query.q, "T", {
+      series: despatchGuide.series,
+      number: despatchGuide.number,
+      name: despatchGuide.recipientName,
+      docNumber: despatchGuide.recipientDocNumber,
+      searchText: party.searchText,
+    }),
   );
+  const ofRecipient = and(eq(party.tenantId, despatchGuide.tenantId), eq(party.id, despatchGuide.recipientId));
   const [[count], rows] = await Promise.all([
-    db.select({ total: sql<number>`count(*)::int` }).from(despatchGuide).where(where),
+    db.select({ total: sql<number>`count(*)::int` }).from(despatchGuide).leftJoin(party, ofRecipient).where(where),
     db
       .select({ guide: despatchGuide, document: salesDocument, transfer: transferFields })
       .from(despatchGuide)
       .leftJoin(salesDocument, withDocument)
       .leftJoin(stockTransfer, withTransfer)
+      .leftJoin(party, ofRecipient)
       .where(where)
       .orderBy(desc(despatchGuide.issuedAt), desc(despatchGuide.id))
       .limit(pageSize)

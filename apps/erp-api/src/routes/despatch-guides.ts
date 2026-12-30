@@ -9,6 +9,7 @@ import {
   despatchGuideListQuerySchema,
   type IssueDespatchGuideResponse,
   issueDespatchGuideRequestSchema,
+  searchDespatchGuidesRequestSchema,
 } from "../schemas/despatch-guides";
 import { idParamSchema } from "../schemas/fields";
 import { getDespatchGuide, issueDespatchGuide, listDespatchGuides } from "../services/despatch-guides";
@@ -22,6 +23,15 @@ export const despatchGuideRoutes = new Hono<AppEnv>()
       c.get("tenantId"),
       c.get("branches"),
       c.req.valid("query"),
+    );
+    return c.json(body);
+  })
+  .post("/search", validate("json", searchDespatchGuidesRequestSchema), async (c) => {
+    const body: DespatchGuidesResponse = await listDespatchGuides(
+      c.get("db"),
+      c.get("tenantId"),
+      c.get("branches"),
+      c.req.valid("json"),
     );
     return c.json(body);
   })

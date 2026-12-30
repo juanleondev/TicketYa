@@ -5,9 +5,9 @@ import { branchScope } from "@ticketya/erp-api/session";
 import { toLimaDateString } from "@ticketya/shared";
 import { HandCoinsIcon, Loader2Icon } from "lucide-react";
 import { useState } from "react";
-import { AmountInput } from "@/components/form/amount-input";
 import { Field, FormDialog } from "@/components/form/fields";
 import { newKey, useSave } from "@/components/form/save-dialog";
+import { SpreadAmounts } from "@/components/form/spread-amounts";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -28,7 +28,7 @@ import { formatDate } from "@/lib/dates";
 import { fetchAllRows } from "@/lib/list";
 import { canIssue } from "@/lib/sales-document";
 import { useDebtPlace } from "./collections-notice";
-import { errorProps, MoneyFields, onlyOnce } from "./money-fields";
+import { MoneyFields, onlyOnce } from "./money-fields";
 
 interface Customer {
   id: string;
@@ -177,42 +177,20 @@ function PaymentDialog({
           })
         }
       />
-      <fieldset className="grid gap-2">
-        <legend className="mb-1 font-medium text-sm">Comprobantes que paga</legend>
-        <p className="text-muted-foreground text-xs">Empezamos por el que vence primero. Puedes cambiarlo.</p>
-        <ul className="grid divide-y rounded-lg border">
-          {documents.map((document) => {
-            const { id, payment } = document;
-            const error = errors[id];
-            return (
-              <li key={id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
-                <label htmlFor={id} className="text-sm">
-                  <span className="block font-medium">{documentName(document)}</span>
-                  <span className="block text-muted-foreground text-xs tabular-nums">
-                    {`Vence el ${formatDate(payment.nextDueDate ?? "")} · Debe ${formatMoney(payment.balance, currency)}`}
-                  </span>
-                </label>
-                <AmountInput
-                  {...errorProps(id, error)}
-                  className="h-11 w-32 lg:h-9"
-                  currency={currency}
-                  value={typed.amounts[id] ?? ""}
-                  readOnly={save.pending}
-                  onChange={(amount) => {
-                    const amounts = { ...typed.amounts, [id]: amount };
-                    change({ amounts, received: totalOf(amounts, currency) });
-                  }}
-                />
-                {error ? (
-                  <p id={`${id}-error`} role="alert" className="w-full text-right text-destructive text-xs">
-                    {error}
-                  </p>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      </fieldset>
+      <SpreadAmounts
+        legend="Comprobantes que paga"
+        order="Empezamos por el que vence primero."
+        rows={documents.map((document) => ({
+          id: document.id,
+          name: documentName(document),
+          detail: `Vence el ${formatDate(document.payment.nextDueDate ?? "")} · Debe ${formatMoney(document.payment.balance, currency)}`,
+        }))}
+        currency={currency}
+        amounts={typed.amounts}
+        errors={errors}
+        readOnly={save.pending}
+        onChange={(amounts) => change({ amounts, received: totalOf(amounts, currency) })}
+      />
     </FormDialog>
   );
 }

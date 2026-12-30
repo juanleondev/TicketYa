@@ -124,7 +124,12 @@ function TransferData({ transfer }: { transfer: Transfer }) {
         </Fact>
         {transfer.guide ? (
           <Fact label="Guía">
-            <span className="tabular-nums">{documentNumber(transfer.guide)}</span>
+            <Link
+              href={`/despatch-guides/${transfer.guide.id}`}
+              className="text-primary tabular-nums underline-offset-4 hover:underline"
+            >
+              {documentNumber(transfer.guide)}
+            </Link>
             <span className="block text-muted-foreground">{DOCUMENT_STATUSES[transfer.guide.status]}</span>
           </Fact>
         ) : null}

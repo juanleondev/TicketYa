@@ -28,11 +28,11 @@ import {
   emptyGuide,
   type GuideDraft,
   guideOf,
-  hasFreeGoods,
   originOf,
   placesOf,
   REASONS,
   type SoldLine,
+  withLeft,
   YES_NO,
 } from "@/lib/guide-form";
 import { formatAddress, formatDocument } from "@/lib/parties";
@@ -62,9 +62,6 @@ export function NewGuide() {
           <Button size="lg" className="h-11" onClick={() => setIssued(null)}>
             Emitir otra
           </Button>
-          <Link href={GUIDES_PATH} className={buttonVariants({ variant: "outline", size: "lg", className: "h-11" })}>
-            Ir a Guías
-          </Link>
         </IssuedGuide>
       );
     }
@@ -107,7 +104,7 @@ export function GuideForm({
   readOnly: string | null;
   branch: { id: string; name: string } | null;
   /** The factura or boleta whose goods travel, and what is left to send of it. */
-  sale?: { document: SalesDocument; lines: SoldLine[]; customer: Party | null };
+  sale?: { document: SalesDocument; lines: SoldLine[]; otherGoods: string[]; customer: Party | null };
   onIssued: (answer: IssueDespatchGuideResponse) => void;
 }) {
   const { api, session } = useWorkspace();
@@ -131,13 +128,17 @@ export function GuideForm({
   });
   const known = placesOf(recipient.data);
   const destination = destinationOf(draft, known);
+  const lines = sale ? withLeft(draft.lines, sale.lines) : draft.lines;
   const check = () =>
-    checkGuide(draft, {
-      places: known,
-      transport: savedTransport(transport),
-      today,
-      roles: session.roles,
-    });
+    checkGuide(
+      { ...draft, lines },
+      {
+        places: known,
+        transport: savedTransport(transport),
+        today,
+        roles: session.roles,
+      },
+    );
   const errors = attempts > 0 ? check().errors : {};
 
   const issuing = useIssuing(
@@ -322,14 +323,14 @@ export function GuideForm({
         <Section
           title="Productos"
           description={
-            sale && hasFreeGoods(sale.document)
-              ? "También vendiste productos que no están en tu catálogo. Si viajan, agrégalos como línea libre."
+            sale && sale.otherGoods.length > 0
+              ? `También se vendió, fuera de tu catálogo: ${sale.otherGoods.join(", ")}. Si viaja, agrégalo como línea libre.`
               : undefined
           }
         >
           <GuideLines
-            ofDocument={sale !== undefined}
-            lines={draft.lines}
+            sold={sale?.lines}
+            lines={lines}
             errors={errors}
             warehouseId={draft.reason === "other" && draft.leaves === "yes" ? (warehouse?.id ?? null) : null}
             onBusy={setSearching}

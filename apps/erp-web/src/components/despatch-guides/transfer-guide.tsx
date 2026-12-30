@@ -101,14 +101,15 @@ function TransferGuideForm({
       (await parseResponse(api["stock-transfers"][":id"].guide.$post({ param: { id }, json }, headers))).guide,
     onIssued,
   );
-  const guard = useLeaveGuard(changed && !issuing.isSuccess);
+  // An attempt whose answer was lost may be the guide it has now: trying again shows it.
+  const nothingToIssue = !lacksGuide(transfer) && !issuing.unsure && !issuing.isPending && !issuing.isSuccess;
+  const guard = useLeaveGuard(changed && !issuing.isSuccess && !nothingToIssue);
   // The first one that is wrong, once it is marked.
   useEffect(() => {
     if (attempts > 0) form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
   }, [attempts]);
 
-  // An attempt whose answer was lost may be the guide it has now: trying again shows it.
-  if (!lacksGuide(transfer) && !issuing.unsure && !issuing.isPending && !issuing.isSuccess) {
+  if (nothingToIssue) {
     const { guide } = transfer;
     return guide && transfer.status === "sent" ? (
       <EmptyState
