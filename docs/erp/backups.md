@@ -258,8 +258,8 @@ pnpm --filter @ticketya/erp-api after-restore typed
 
 It reads the damaged database (`ERP_DAMAGED_DATABASE_URL`). If that is not possible, download the XML of each document that the copy lacks from SUNAT's
 portal, unzip them in one folder and add `--files <folder>`. **Only put there documents that SUNAT accepted and that are not void, and none of a
-register sale**: a file does not say it, and that sale would get a second document. Look in TicketYa for a sale of the same time and total. A
-customer may have the file too. One that was changed is refused, but nobody can ask SUNAT for a boleta, so prefer the portal.
+register sale**: a file does not say it, and that sale would get a second document. Look in TicketYa for a sale of the same time and total.
+**Never take the file of a boleta from a customer**: the command only sees that a file agrees with itself, and SUNAT confirms facturas but not boletas.
 
 Each one is issued again with its number, date, lines and customer, so its goods leave and its debt is back, and it keeps the file that was signed. When the
 ERP opens it asks SUNAT for the facturas and sends the same file of the rest, as in the next section. The ones that are here are left out, so it can be run
@@ -273,11 +273,12 @@ again. Without `--apply` it does everything and undoes it, so its list is what w
 - `NOT LOADED: The series … is missing`: follow "Series created after the copy", and run it again.
 - `NOT LOADED: SUNAT never got it`, or did not take it: only the damaged database knew of it. Issue it again by hand, for example what was waiting while the
   sending was paused. It gets a new number, so give the new one to the customer.
-- `CHECK`, in one of a register sale: TicketYa had not been told of it. It is saved, as in the previous section. Look at both in SUNAT's portal.
+- `CHECK`: it needs a person, and the list says why. Those of a register sale that TicketYa had not been told of are saved, as in the previous section.
 
 What does not come back with them:
 
-- How it was paid. One paid at once has the method "Otro". A boleta counts as paid: if it was on credit, its debt has to be written down apart.
+- How it was paid: one paid at once has the method "Otro". From a file, a boleta always counts as paid. If it was on credit, its debt has to be written
+  down apart.
 - Payments received after the copy. Record them again.
 - Who issued it, SUNAT's receipt (CDR) of the boletas, and the links that customers had. Make a new link if somebody asks.
 

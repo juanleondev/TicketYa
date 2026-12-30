@@ -16,6 +16,7 @@ import { issueRequestSchema } from "../src/einvoicing/request";
 import { readCertificate } from "../src/einvoicing/sunat/certificate";
 import { sign } from "../src/einvoicing/sunat/sign";
 import { buildDocument } from "../src/einvoicing/sunat/ubl";
+import { systemBranches } from "../src/lib/branch-access";
 import { createBranch } from "../src/services/branches";
 import { issueCreditNote } from "../src/services/credit-notes";
 import { issueDespatchGuide } from "../src/services/despatch-guides";
@@ -23,12 +24,12 @@ import { saveRate } from "../src/services/exchange-rates";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
-import { createProduct } from "../src/services/products";
+import { createProduct, updateProduct } from "../src/services/products";
 import { issueRequestedDocuments } from "../src/services/register-sale-documents";
 import { followDocuments } from "../src/services/register-sale-follow";
 import { receiveSaleMessage } from "../src/services/register-sales";
 import { issueSalesDocument } from "../src/services/sales-documents";
-import { dispatchJob } from "../src/services/sunat-sending";
+import { dispatchJob, getSentFile } from "../src/services/sunat-sending";
 import { newPfx } from "./einvoicing/certificates";
 import { createTenant, env, writeAs } from "./helpers";
 import { setUpSales } from "./register-sale-data";
@@ -320,7 +321,7 @@ it("the document of a register sale that TicketYa did not know of waits for its 
 
 it("takes out of the stock only what did not leave with a guide", async () => {
   const guideProvider = new FakeGuideProvider();
-  const { restored, extra, add, issue, load, drill } = await setUp(
+  const { restored, lost, extra, add, issue, load, drill } = await setUp(
     async ({ lost, tenantId, branchId, as, drill, customer }) => {
       const customerId = await customer("20999999027", "Cliente S.A.");
       const { guide } = await as((w) =>
@@ -347,17 +348,31 @@ it("takes out of the stock only what did not leave with a guide", async () => {
     type: "factura",
     customerId,
     lines: [
-      { guide: { id: guideId, position: 1 }, quantity: "4", unitPrice: "100" },
       { productId: drill, quantity: "1", unitPrice: "90" },
+      { guide: { id: guideId, position: 1 }, quantity: "4", unitPrice: "100", description: "Taladro" },
     ],
   });
   // An SKU that looks like the internal code of another product.
   const pipe = await add("Tubo", { sku: "1" });
   await issue({ type: "boleta", lines: [{ productId: pipe, quantity: "1", unitPrice: "5" }] });
-  expect(await load()).toMatchObject([
-    { result: "loaded", note: "Paid at once, method unknown" },
+  const expected = [
+    { result: "loaded", note: expect.stringMatching(/^Paid at once, method unknown/) },
     { result: "loaded", note: expect.stringContaining("Product 1 is missing") },
-  ]);
+  ];
+  // The same without the damaged database.
+  const signed = await lost().select({ name: sunatFile.fileName, xml: sunatFile.xml }).from(sunatFile);
+  const files = signed.filter(({ name }) => !name.includes("-09-"));
+  await raiseSeries(restored, await numbersIn(lost()), { skip: 0, apply: true });
+  expect(await loadTyped(restored, files, { apply: false, kept: [] })).toMatchObject(expected);
+  const undo = new Error("undo");
+  const counted = restored.transaction(async (tx) => {
+    await loadTyped(tx as unknown as Database, files, { apply: true, kept: [] });
+    const [row] = await tx.select().from(stockBalance).where(eq(stockBalance.productId, drill));
+    expect(row?.quantity).toBe("-8.0000");
+    throw undo;
+  });
+  await expect(counted).rejects.toBe(undo);
+  expect(await load()).toMatchObject(expected);
   const ofGuide = await restored.select().from(salesDocumentLine).where(isNotNull(salesDocumentLine.guideLineId));
   expect(ofGuide).toMatchObject([{ productId: drill, quantity: "4.0000" }]);
   // 3 of the boleta in the copy, 4 of the guide and 1 of the factura.
@@ -423,4 +438,67 @@ it("refuses a file that somebody changed, and trusts the damaged database over t
   await expect(load([], ["fc01-3"])).rejects.toThrow("--kept fc01-3: there is no credit note with that name");
   const folder = [{ name: "nota.xml", xml: credit?.xml ?? "" }];
   expect(await load(folder)).toMatchObject([{ result: "loaded" }, { note: "Its goods do not come back" }]);
+});
+
+it("uses what the damaged database knows of each line, its payment and its files", async () => {
+  const { restored, lost, tenantId, add, customer, issue, load, send, as, drill } = await setUp(({ as, drill }) =>
+    as((w) => updateProduct(w, ["owner"], drill, { sku: "7751234567890" })),
+  );
+  const customerId = await customer("20999999027", "Cliente S.A.");
+  const sold = await issue({
+    ...{ type: "boleta" as const, customerId, payment: { condition: "credit" as const, days: 30 } },
+    lines: [
+      { productId: drill, quantity: "2", unitPrice: "50" },
+      { productId: drill, quantity: "3", unitPrice: "33.333" },
+    ],
+  });
+  const lines = [{ position: 2, quantity: "1" }];
+  const back = { reasonCode: "07" as const, reason: "Devolvió uno", returnsGoods: true, lines };
+  const note = await as((w) => issueCreditNote(w, sold.id, back));
+  await send(lost(), note.document.id);
+  // Its internal code is given again in the copy, to another product.
+  const saw = await add("Sierra");
+  await issue({ type: "boleta", lines: [{ productId: saw, quantity: "1", unitPrice: "5" }] });
+  await writeAs(restored, tenantId, async (w) => {
+    const [unit] = await units.list(restored, tenantId);
+    return createProduct(w, ["owner"], { name: "Martillo", unitId: unit?.id ?? "" });
+  });
+  // Signed again with another certificate: SUNAT has the first one.
+  const [first] = await lost().select().from(sunatFile).where(eq(sunatFile.documentId, sold.id));
+  if (!first) throw new Error("No file");
+  const { id: _id, createdAt: _createdAt, ...copy } = first;
+  await lost()
+    .insert(sunatFile)
+    .values({ ...copy, hash: "another", xml: "<another/>" });
+
+  expect((await load()).map((row) => `${row.result}: ${row.note}`)).toEqual([
+    "loaded: ",
+    expect.stringMatching(/^loaded: Product \d{6} is missing: free text, no stock/),
+    expect.stringMatching(/^NOT LOADED: .* is not accepted here yet/),
+  ]);
+  const [debt] = (await find(restored, "B001")).filter(({ number }) => number === sold.number);
+  const debts = await restored
+    .select()
+    .from(receivable)
+    .where(eq(receivable.documentId, debt?.id ?? ""));
+  expect(debts).toMatchObject([{ amount: "200.00", paid: "0.00", dueDate: day(30) }]);
+  await send(restored, debt?.id ?? "");
+  // Of the second line, whose price it does not say.
+  expect(await load()).toMatchObject([{ result: "loaded", note: "Its goods come back" }]);
+  const totals = async (db: Database) => (await find(db, "BC01")).map(({ total }) => total);
+  expect(await totals(restored)).toEqual(await totals(lost()));
+  const sent = await getSentFile(restored, tenantId, systemBranches(), debt?.id ?? "");
+  expect(new TextDecoder().decode(sent.data)).toBe(first.xml);
+});
+
+it("leaves out a file of the folder that the damaged database has as rejected", async () => {
+  const { restored, lost, issue, sunat } = await setUp();
+  sunat.next("rejected");
+  await issue({ type: "boleta", lines: [{ description: "Clavos", quantity: "1", unitPrice: "9" }] });
+  const rows = await lost().select({ name: sunatFile.fileName, xml: sunatFile.xml }).from(sunatFile);
+  const { files, over } = await filesIn(lost(), restored);
+  expect(files).toEqual([]);
+  const folder = rows.filter(({ name }) => over.includes(name));
+  expect(await loadTyped(restored, folder, { apply: true, kept: [], over })).toMatchObject([{ result: "CHECK" }]);
+  expect(await documentsOf(restored)).toHaveLength(1);
 });

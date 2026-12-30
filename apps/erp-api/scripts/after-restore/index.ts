@@ -142,10 +142,10 @@ async function typed(args: string[]) {
   // Before anything else: a wrong folder must not wait for the databases.
   const folder = values.files ? readFolder(values.files) : [];
   const done = await withDb("ERP_RESTORE_DATABASE_URL", async (db) => {
-    const { files, left } = damaged
+    const { files, left, over } = damaged
       ? await withDb("ERP_DAMAGED_DATABASE_URL", (lost) => filesIn(lost, db))
-      : { files: [], left: [] };
-    return [...left, ...(await loadTyped(db, [...files, ...folder], values))];
+      : { files: [], left: [], over: [] };
+    return [...left, ...(await loadTyped(db, [...files, ...folder], { ...values, over }))];
   });
   console.table(done.map(({ name, total, result, note }) => ({ document: name, total, result, note })));
   const left = done.filter(({ result }) => result !== "loaded").length;
