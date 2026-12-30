@@ -1,3 +1,5 @@
+import { toLimaExcelSerial } from "@ticketya/shared";
+
 /** Whether it is a day of the calendar, written `YYYY-MM-DD`, between 1900 and 2100. */
 export function isIsoDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -24,3 +26,7 @@ export function parseDate(text: string): string | null {
 export function formatDate(value: string): string {
   return isIsoDate(value) ? value.split("-").reverse().join("/") : value;
 }
+
+/** For Excel, as a date that can be sorted and filtered. */
+export const excelDate = (day: string) =>
+  ({ type: "date", value: toLimaExcelSerial(`${day}T00:00:00-05:00`) }) as const;
