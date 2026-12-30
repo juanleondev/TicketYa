@@ -7,24 +7,15 @@ import { FormDialog, Section } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { apiErrorMessage, apiErrorStatus, InputError, parseResponse } from "@/lib/api";
+import { readBase64, readDataUrl } from "@/lib/files";
 
 const BAD_FILE = "El archivo no es una imagen PNG o JPG válida.";
-
-/** `data:image/png;base64,…` */
-function readDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new InputError("No se pudo leer el archivo."));
-    reader.readAsDataURL(blob);
-  });
-}
 
 async function toLogo(file: File): Promise<LogoRequest> {
   const contentType = file.type;
   if (contentType !== "image/png" && contentType !== "image/jpeg") throw new InputError(BAD_FILE);
   if (file.size > LOGO_MAX_BYTES) throw new InputError("La imagen pesa más de 256 KB. Elige una más liviana.");
-  return { contentType, data: (await readDataUrl(file)).split(",")[1] ?? "" };
+  return { contentType, data: await readBase64(file) };
 }
 
 function errorMessage(error: unknown): string {
