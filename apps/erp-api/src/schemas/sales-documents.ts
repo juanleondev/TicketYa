@@ -337,6 +337,25 @@ export const issueCreditNoteRequestSchema = z
   });
 export type IssueCreditNoteRequest = z.infer<typeof issueCreditNoteRequestSchema>;
 
+/** What a new credit note of a document can take, without what the others took, and what it would change. */
+export const creditableResponseSchema = z.object({
+  /** Without other notes, so it can still be credited whole. */
+  untouched: z.boolean(),
+  /** Of the notes that SUNAT has not answered yet: the debt does not count them. */
+  pending: z.string(),
+  lines: z.array(
+    z.object({
+      position: z.number().int(),
+      quantity: z.string(),
+      /** With IGV. */
+      total: z.string(),
+      /** Where the goods would come back, and what it has now. Null without stock: a service or free text. */
+      stock: z.object({ warehouseId: z.uuid(), quantity: z.string() }).nullable(),
+    }),
+  ),
+});
+export type CreditableResponse = z.infer<typeof creditableResponseSchema>;
+
 export const salesDocumentResponseSchema = z.object({ document: salesDocumentSchema });
 export type SalesDocumentResponse = z.infer<typeof salesDocumentResponseSchema>;
 

@@ -61,6 +61,7 @@ export const unlistedItemRoutes = new Hono<AppEnv>()
       c.req.param("id"),
       c.req.valid("json").productId,
     );
+    c.executionCtx.waitUntil(deliverSales(c.env, c.get("db"), c.get("tenantId")));
     const body: ReconcileItemResponse = { item };
     return c.json(body);
   });
