@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
-import { ComingSoon } from "@/components/common";
+import { PageHeader } from "@/components/common";
+import { PartyList } from "@/components/parties/party-list";
 
 export const metadata: Metadata = { title: "Proveedores" };
 
 export default function SuppliersPage() {
-  return <ComingSoon title="Proveedores" description="A quiénes les compras." />;
+  return (
+    <>
+      <PageHeader title="Proveedores" description="Las empresas a las que les compras." />
+      <PartyList kind="supplier" />
+    </>
+  );
 }

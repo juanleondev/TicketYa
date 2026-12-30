@@ -192,8 +192,8 @@ pnpm --filter @ticketya/erp-api test:e2e              # endpoints, against `wran
 pnpm --filter @ticketya/erp-api test:e2e company      # one area
 ```
 
-The e2e suite starts the Worker on ports 8788 and 8798 (production configuration) and the TicketYa
-API on 8797; all must be free. Most specs use development sessions; for real ones, take `test` from
+The e2e suite starts the Worker on ports 8788 and 8798 (production configuration) the TicketYa
+API on 8797 and a Worker made for the tests (`e2e/sunat`) on 8796; all must be free. Most specs use development sessions; for real ones, take `test` from
 `e2e/ticketya.ts`, which creates accounts and businesses in TicketYa. Rows cannot be deleted, so every test uses its own tenant (`newTenantId()`).
 
 ## Scheduled work
