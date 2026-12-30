@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { fail } from "../lib/errors";
-import { createSessionResolver } from "../lib/session";
+import { resolveSession } from "../lib/session";
 import type { AppEnv } from "../types";
 
 /**
@@ -10,7 +10,7 @@ import type { AppEnv } from "../types";
  */
 export const healthRoutes = new Hono<AppEnv>().get("/", async (c) => {
   if (c.req.query("db") !== "1") return c.json({ status: "ok" as const });
-  if (!(await createSessionResolver(c.env)(c.req.raw))) fail(401, "Inicia sesión para continuar.");
+  if (!(await resolveSession(c))) fail(401, "Inicia sesión para continuar.");
   try {
     await c.get("db").execute(sql`select 1`);
   } catch (error) {

@@ -1,7 +1,11 @@
+import { ROLES, type Role } from "@ticketya/erp-db/roles";
+import type { Context } from "hono";
 import { z } from "zod";
-import type { Bindings } from "../types";
-
-export const ROLES = ["owner", "sales", "warehouse", "accountant"] as const;
+import { findUserRoles } from "../services/users";
+import type { AppEnv, Bindings } from "../types";
+import { sessionCookie } from "./cookies";
+import { fail } from "./errors";
+import { ticketya } from "./ticketya";
 
 export const sessionSchema = z.object({
   /** Organization id in TicketYa. */
@@ -11,11 +15,8 @@ export const sessionSchema = z.object({
   roles: z.array(z.enum(ROLES)).min(1),
 });
 
-export type Role = (typeof ROLES)[number];
+export type { Role };
 export type Session = z.infer<typeof sessionSchema>;
-
-/** Who sent the request, or null without a valid session. */
-export type SessionResolver = (request: Request) => Promise<Session | null>;
 
 /** Header of a development session: URI-encoded JSON of a `Session`. */
 export const DEV_SESSION_HEADER = "x-erp-dev-session";
@@ -30,18 +31,28 @@ export function devSessionsEnabled(env: Bindings): boolean {
   return env.ERP_ENV === "development" && env.ERP_DEV_SESSIONS === "on";
 }
 
-const resolveDevSession: SessionResolver = async (request) => {
-  const header = request.headers.get(DEV_SESSION_HEADER);
-  if (!header) return null;
+function readDevSession(header: string): Session | null {
   try {
     return sessionSchema.parse(JSON.parse(decodeURIComponent(header)));
   } catch {
     return null;
   }
-};
+}
 
-/** The one place that decides how a request is authenticated. Task A6 adds the real sign-in here. */
-export function createSessionResolver(env: Bindings): SessionResolver {
-  if (devSessionsEnabled(env)) return resolveDevSession;
-  return async () => null;
+/**
+ * The one place that decides how a request is authenticated. Null without a valid session. Nothing
+ * is cached: signing out, leaving the business or losing a role counts from the next request.
+ */
+export async function resolveSession(c: Context<AppEnv>): Promise<Session | null> {
+  const devSession = devSessionsEnabled(c.env) ? c.req.header(DEV_SESSION_HEADER) : undefined;
+  if (devSession !== undefined) return readDevSession(devSession);
+
+  const token = sessionCookie.get(c);
+  if (!token) return null;
+  const identity = await ticketya(c.env).getIdentity(token);
+  if (!identity) return null;
+  const { tenantId, user, isOwner } = identity;
+  const roles: Role[] = isOwner ? ["owner"] : await findUserRoles(c.get("db"), tenantId, user.id);
+  if (roles.length === 0) fail(403, "Todavía no tienes acceso al ERP. Pídeselo al dueño del negocio.");
+  return { tenantId, user, roles };
 }

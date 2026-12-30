@@ -51,6 +51,9 @@ importers:
       '@hono/zod-validator':
         specifier: ^0.9.1
         version: 0.9.1(hono@4.13.23)(zod@4.6.7)
+      '@ticketya/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@ticketya/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -91,6 +94,9 @@ importers:
       '@hono/zod-validator':
         specifier: ^0.9.1
         version: 0.9.1(hono@4.13.23)(zod@4.6.7)
+      '@ticketya/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@ticketya/erp-db':
         specifier: workspace:*
         version: link:../../packages/erp-db

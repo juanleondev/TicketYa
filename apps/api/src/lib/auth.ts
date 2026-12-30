@@ -33,6 +33,15 @@ export function createAuth(env: Bindings) {
     database: drizzleAdapter(db, { provider: "sqlite", schema }),
     emailAndPassword: { enabled: true },
     plugins: [organization()],
+    // `__Host-` instead of Better Auth's `__Secure-`: another Worker under the same workers.dev
+    // subdomain could plant a `__Secure-` cookie, and the ERP sign-in trusts this session.
+    ...(env.APP_URL.startsWith("https://") && {
+      advanced: {
+        useSecureCookies: false,
+        cookiePrefix: "__Host-better-auth",
+        defaultCookieAttributes: { secure: true },
+      },
+    }),
     databaseHooks: {
       session: {
         create: {

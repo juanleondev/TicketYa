@@ -1,4 +1,4 @@
-import { type Database, schema } from "@ticketya/erp-db";
+import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { and, eq, isNull } from "drizzle-orm";
 import { fail, isUniqueViolation } from "../lib/errors";
 import { lockRow } from "../lib/transaction";
@@ -40,10 +40,16 @@ export async function createCompany({ tx, tenantId, audit }: Write, input: Creat
   return toResponse(row);
 }
 
-export async function updateCompany({ tx, tenantId, audit }: Write, input: UpdateCompanyRequest) {
+/** Locks the company of the tenant until the transaction ends. */
+export async function lockCompany(tx: Transaction, tenantId: string): Promise<Company> {
   const { id } = await findCompany(tx, tenantId);
-  // `before` comes from the locked row: what was read above may be out of date.
-  const before = await lockRow(tx, company, tenantId, id, NOT_FOUND);
+  // What was read above may be out of date.
+  return lockRow(tx, company, tenantId, id, NOT_FOUND);
+}
+
+export async function updateCompany({ tx, tenantId, audit }: Write, input: UpdateCompanyRequest) {
+  const before = await lockCompany(tx, tenantId);
+  const { id } = before;
   const [after] = await tx.update(company).set(input).where(eq(company.id, id)).returning();
   if (!after) throw new Error("The company was not updated");
   await audit({ action: "company.updated", entity: "company", entityId: id, before, after });

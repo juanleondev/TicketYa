@@ -1,0 +1,176 @@
+import { COMPANY } from "./helpers";
+import { authorize, ERP_APP, expect, location, openErp, setErp, signIn, test, ticketyaSql } from "./ticketya";
+
+const ME = "/api/v1/me";
+
+test("the owner signs in to the ERP with their TicketYa account", async ({ newBusiness }) => {
+  const { tenantId, owner } = await newBusiness();
+  expect((await owner.erp.get(ME)).status()).toBe(401);
+  await signIn(owner);
+  const me = await owner.erp.get(ME);
+  expect(me.status()).toBe(200);
+  expect(await me.json()).toEqual({ tenantId, user: { id: owner.id, name: "Rosa Peña" }, roles: ["owner"] });
+});
+
+test("without a TicketYa session, it asks to sign in there first", async ({ newBusiness }) => {
+  const { owner } = await newBusiness();
+  await owner.pos.post("/api/auth/sign-out", { data: {} });
+  const login = location(await authorize(owner));
+  expect(login.pathname).toBe("/login");
+  expect(login.searchParams.get("next")).toMatch(/^\/api\/v1\/erp\/authorize\?state=[\w-]{43}$/);
+});
+
+test("a business without the ERP gets 403, also after having it", async ({ newBusiness }, info) => {
+  const { tenantId, owner } = await newBusiness({ erp: false });
+  const refused = await authorize(owner);
+  expect(refused.status()).toBe(403);
+  expect(await refused.json()).toEqual({ error: "Tu negocio no tiene el ERP activado." });
+
+  await setErp(info.config, tenantId, true);
+  await signIn(owner);
+  await setErp(info.config, tenantId, false);
+  expect((await owner.erp.get(ME)).status()).toBe(401);
+  expect((await authorize(owner)).status()).toBe(403);
+});
+
+test("someone without a role in the ERP gets 403, also an admin of TicketYa", async ({ newBusiness, newMember }) => {
+  const business = await newBusiness();
+  await openErp(business);
+  for (const role of ["admin", "member"] as const) {
+    const person = await newMember(business, role);
+    await signIn(person);
+    const response = await person.erp.get("/api/v1/company");
+    expect(response.status()).toBe(403);
+    expect(await response.json()).toEqual({ error: "Todavía no tienes acceso al ERP. Pídeselo al dueño del negocio." });
+  }
+});
+
+test("a business never sees another one", async ({ newBusiness }) => {
+  const [a, b] = [await newBusiness(), await newBusiness()];
+  await openErp(a);
+  await signIn(b.owner);
+  expect((await b.owner.erp.get("/api/v1/company")).status()).toBe(404);
+  expect((await b.owner.erp.patch("/api/v1/company", { data: { legalName: "Otra" } })).status()).toBe(404);
+  expect((await (await a.owner.erp.get("/api/v1/company")).json()).company.legalName).toBe(COMPANY.legalName);
+});
+
+test("signing out of TicketYa ends the access to the ERP", async ({ newBusiness }) => {
+  const { owner } = await newBusiness();
+  await signIn(owner);
+  expect((await owner.pos.post("/api/auth/sign-out", { data: {} })).status()).toBe(200);
+  expect((await owner.erp.get(ME)).status()).toBe(401);
+});
+
+test("signing out of the ERP ends the TicketYa session too", async ({ newBusiness }) => {
+  const { owner } = await newBusiness();
+  await signIn(owner);
+  const { cookies } = await owner.erp.storageState();
+  const token = cookies.find(({ name }) => name === "ticketya_erp")?.value;
+  for (let i = 0; i < 2; i++) {
+    const response = await owner.erp.post("/api/auth/sign-out");
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+  }
+  expect((await owner.pos.get("/api/v1/admin/me")).status()).toBe(401);
+  // A copy of the token does not work either.
+  expect((await owner.erp.get(ME, { headers: { Cookie: `ticketya_erp=${token}` } })).status()).toBe(401);
+});
+
+test("leaving the business ends the access", async ({ newBusiness, newMember }, info) => {
+  const business = await newBusiness();
+  await openErp(business);
+  const person = await newMember(business);
+  await business.owner.erp.put(`/api/v1/users/${person.id}/roles`, { data: { roles: ["sales"] } });
+  await signIn(person);
+  expect((await person.erp.get(ME)).status()).toBe(200);
+  await ticketyaSql(info.config, `UPDATE member SET user_id = '${business.owner.id}' WHERE user_id = '${person.id}'`);
+  expect((await person.erp.get(ME)).status()).toBe(401);
+  expect((await authorize(person)).status()).toBe(403);
+});
+
+test.describe("callback", () => {
+  test("a code works once, also when repeated at the same time", async ({ newBusiness }) => {
+    const { owner } = await newBusiness();
+    const { pathname, search } = location(await authorize(owner));
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, () => owner.erp.get(pathname + search, { maxRedirects: 0 })),
+    );
+    expect(responses.map((response) => response.status()).sort()).toEqual([302, 400, 400, 400, 400]);
+    expect((await owner.erp.get(ME)).status()).toBe(200);
+  });
+
+  test("refuses the code of another browser", async ({ newBusiness }) => {
+    const [attacker, victim] = [(await newBusiness()).owner, (await newBusiness()).owner];
+    const { pathname, search } = location(await authorize(attacker));
+    // With no sign-in under way, and with one of their own.
+    expect((await victim.erp.get(pathname + search, { maxRedirects: 0 })).status()).toBe(400);
+    await authorize(victim);
+    expect((await victim.erp.get(pathname + search, { maxRedirects: 0 })).status()).toBe(400);
+    expect((await victim.erp.get(ME)).status()).toBe(401);
+  });
+
+  test("refuses an expired, unknown or missing code", async ({ newBusiness }, info) => {
+    const { owner } = await newBusiness();
+    const callback = location(await authorize(owner));
+    await ticketyaSql(info.config, `UPDATE erp_session SET code_expires_at = 1 WHERE user_id = '${owner.id}'`);
+    const expired = await owner.erp.get(callback.pathname + callback.search, { maxRedirects: 0 });
+    expect(expired.status()).toBe(400);
+    expect(await expired.json()).toEqual({ error: "Este ingreso ya venció. Vuelve a entrar al ERP." });
+    const state = callback.searchParams.get("state");
+    for (const query of [`code=unknown&state=${state}`, `state=${state}`, "code=x", ""]) {
+      expect((await owner.erp.get(`/api/auth/callback?${query}`, { maxRedirects: 0 })).status()).toBe(400);
+    }
+    expect((await owner.erp.get(ME)).status()).toBe(401);
+  });
+
+  test("two tabs can sign in at once", async ({ newBusiness }) => {
+    const { owner } = await newBusiness();
+    const tabs = [location(await authorize(owner)), location(await authorize(owner))];
+    for (const { pathname, search } of tabs) {
+      expect((await owner.erp.get(pathname + search, { maxRedirects: 0 })).status()).toBe(302);
+    }
+    expect((await owner.erp.get(ME)).status()).toBe(200);
+  });
+});
+
+test("writes are refused from any other page", async ({ newBusiness }) => {
+  const { owner } = await newBusiness();
+  await signIn(owner);
+  for (const origin of ["https://ticketya-web-pr-1.jjleoncamilo.workers.dev", "http://localhost:3000", "null", ""]) {
+    const headers = { Origin: origin };
+    expect((await owner.erp.post("/api/v1/company", { headers, data: COMPANY })).status()).toBe(403);
+    expect((await owner.erp.post("/api/auth/sign-out", { headers })).status()).toBe(403);
+  }
+  expect((await owner.erp.get("/api/v1/company")).status()).toBe(404);
+  expect((await owner.erp.post("/api/v1/company", { headers: { Origin: ERP_APP }, data: COMPANY })).status()).toBe(201);
+});
+
+test("the production configuration signs in with __Host- cookies", async ({ newBusiness, playwright }, info) => {
+  const { tenantId, owner } = await newBusiness();
+  // Playwright does not send Secure cookies over HTTP, so they go by hand.
+  const production = await playwright.request.newContext({ baseURL: info.config.metadata.productionUrl });
+  const cookieOf = (header = "") => header.split(";")[0] ?? "";
+  const login = await production.get("/api/auth/login", { maxRedirects: 0 });
+  const target = location(login);
+  expect(target.origin).toBe("https://ticketya-web.jjleoncamilo.workers.dev");
+  const stateCookie = cookieOf(login.headers()["set-cookie"]);
+  expect(stateCookie).toMatch(/^__Host-ticketya_erp_state=/);
+
+  const callback = location(await owner.pos.get(target.pathname + target.search, { maxRedirects: 0 }));
+  const done = await production.get(callback.pathname + callback.search, {
+    headers: { Cookie: stateCookie },
+    maxRedirects: 0,
+  });
+  const cookie = cookieOf(done.headers()["set-cookie"]);
+  expect(cookie).toMatch(/^__Host-ticketya_erp=/);
+  const me = await production.get(ME, { headers: { Cookie: cookie } });
+  expect(await me.json()).toMatchObject({ tenantId, roles: ["owner"] });
+  await production.dispose();
+});
+
+test("nothing of the service between both APIs is a route", async ({ newBusiness }) => {
+  const { owner } = await newBusiness();
+  for (const path of ["ErpService", "v1/erp", "v1/erp/redeem", "v1/erp/identity", "v1/erp/members"]) {
+    expect((await owner.pos.get(`/api/${path}`)).status()).toBe(404);
+  }
+});

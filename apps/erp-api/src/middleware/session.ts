@@ -1,11 +1,11 @@
 import { createMiddleware } from "hono/factory";
 import { fail } from "../lib/errors";
-import { createSessionResolver, type Role } from "../lib/session";
+import { type Role, resolveSession } from "../lib/session";
 import type { AppEnv } from "../types";
 
-/** Every `/api/v1` route: sets `session` and `tenantId`, or answers 401. */
+/** Every `/api/v1` route: sets `session` and `tenantId`, or answers 401, or 403 without a role in the ERP. */
 export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
-  const session = await createSessionResolver(c.env)(c.req.raw);
+  const session = await resolveSession(c);
   if (!session) fail(401, "Inicia sesión para continuar.");
   c.set("session", session);
   c.set("tenantId", session.tenantId);

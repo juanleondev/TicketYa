@@ -189,7 +189,7 @@ Rules:
 | Down                  | What still works                                                                                                 | What waits, and what recovers it                                                            |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | Internet at the store | Selling from the register's copy, printing the sale note                                                         | Sale notes wait in the register's outbox. Documents are issued after reconnecting.          |
-| TicketYa API          | The register sells as if it were offline. The ERP works for users already checked, for at most a minute          | New ERP sign-ins and session checks fail closed                                             |
+| TicketYa API          | The register sells as if it were offline                                                                         | The ERP answers 503: it cannot check any session                                            |
 | ERP API               | Selling, searching the copy, everything in TicketYa                                                              | Live stock says "sin confirmar". Sales wait in the outbox and the queue.                    |
 | Neon                  | The same as with the ERP down                                                                                    | ERP screens show an error; nothing is half written. Sales are sent again later.             |
 | PSE or SUNAT          | Everything except despatch guides: goods wait for SUNAT's acceptance. Documents get their number and stock moves | The document stays "pendiente" and is retried. Users are alerted before the legal deadline. |
@@ -242,38 +242,58 @@ whole of it. Sharing one is possible, but not safe (checked in Chrome, 2026-12-2
 | ----------------------------------------------------- | ----------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **A.** One cookie for the parent domain               | Works       | Works         | **No.** Every Worker of the account would receive production sessions, including the previews of unreviewed pull requests, and staging and production would overwrite each other's cookie.                                |
 | **B.** ERP under a path of TicketYa's host (`/erp`)   | Works       | Works         | Simple sign-in, but every ERP request goes through TicketYa's web Worker, both share one origin (a script injection in one reaches the other) and TicketYa's service worker, and they stop being independent deployments. |
-| **C.** One-time code, exchanged between servers       | Works       | Works         | **Proposed.** Each host keeps its own cookie. Nothing changes with a custom domain except the configured URLs. It costs one table and three endpoints.                                                                    |
+| **C.** One-time code, exchanged between servers       | Works       | Works         | **Chosen.** Each host keeps its own cookie. Nothing changes with a custom domain except the configured URLs. It costs one table and three endpoints.                                                                      |
 | **D.** Sign in again in the ERP with the same account | Works       | Works         | Not one sign-in. Useful only as a fallback.                                                                                                                                                                               |
 
-Proposed flow (C), to build in task A6:
+How it works (C), built in task A6:
 
-1. `erp-web` has no session. `erp-api` sets a short-lived cookie with a random `state` and
-   redirects to TicketYa's `/api/v1/erp/authorize?state=…`.
-2. TicketYa asks to sign in if needed, checks that the user belongs to a tenant with the
-   ERP, stores the SHA-256 of a random code (one use, 60 seconds, tied to the user, the
-   tenant and the TicketYa session) and redirects to the ERP's callback.
-   **The callback URL comes from configuration, never from the request.**
+1. `erp-web` has no session and sends the browser to `erp-api`'s `/api/auth/login`, which sets a
+   short-lived cookie with a random `state` and redirects to TicketYa's
+   `/api/v1/erp/authorize?state=…`.
+2. TicketYa sends the browser to `/login?next=…` if needed, checks that the user belongs to the
+   active business and that the business has the ERP (403 otherwise), stores the SHA-256 of a
+   random code (one use, 60 seconds, tied to the user, the tenant and the TicketYa session) and
+   redirects to the ERP's `/api/auth/callback`.
+   **The callback URL comes from configuration (`ERP_APP_URL`), never from the request.**
 3. The callback checks `state` against the cookie. `erp-api` redeems the code through the
    service binding, and TicketYa returns a new ERP session token, storing only its hash.
-4. `erp-web` keeps the token in a host-only cookie: `HttpOnly`, `Secure`, `SameSite=Lax`.
-   This cookie and the `state` one **must have the `__Host-` prefix**, and writes must check
-   `Origin`. Otherwise another Worker of the account, such as a preview, could plant its own
-   cookies for the whole of `jjleoncamilo.workers.dev`, and `SameSite` does not separate hosts
-   of one site.
+4. The token goes in a host-only cookie: `HttpOnly`, `Secure`, `SameSite=Lax`. This cookie and the
+   `state` one have the `__Host-` prefix, and writes check `Origin`. Otherwise another Worker of
+   the account, such as a preview, could plant its own cookies for the whole of
+   `jjleoncamilo.workers.dev`, and `SameSite` does not separate hosts of one site.
 5. On each request `erp-api` asks TicketYa, through the binding, who the token belongs to.
-   The answer may be cached for 60 seconds at most. ERP roles and branches are the ERP's.
-   Signing out of either product ends both sessions: if the ERP only dropped its cookie, the
-   next person on that computer would be signed back in at step 1. Losing the membership
-   also ends the ERP session.
+   **Nothing is cached**: it costs one D1 query, and signing out, leaving the business or losing a
+   role counts from the next request. If it ever becomes slow, `resolveSession` is the one place to
+   cache the answer, for 60 seconds at most.
+6. Signing out of either product ends both sessions: if the ERP only dropped its cookie, the next
+   person on that computer would be signed back in at step 1. The ERP session has no life of its
+   own: it works while the TicketYa session it came from does.
 
-Notes for A6:
+**Who may enter.** Three things are checked:
 
-- TicketYa's own session cookie needs the `__Host-` prefix too. Today it is `__Secure-`,
-  which another Worker of the account can plant, and step 2 trusts it.
-- `localhost:3000` and `localhost:3001` share cookies, because cookies ignore the port:
-  the ERP cookie needs its own name.
-- `apps/api` and `apps/erp-api` bind to each other. A binding needs its target to exist, so
-  the first deploy of an environment, and of each preview, has to create one of them first.
+- The business has the ERP: `tenant_settings.erp_enabled_at` in D1. Off by default, and only set by
+  hand (see the [README](../README.md#enable-the-erp-for-a-business)), because no screen of TicketYa
+  belongs to us rather than to a business.
+- The user belongs to the business in TicketYa.
+- The user has a role in the ERP: `user_access` in Postgres. The owner of the business in TicketYa
+  is always an owner in the ERP, so nobody can be locked out. Everyone else, admins of TicketYa
+  included, has no access until an owner gives it.
+
+**Credentials between the APIs.** What the ERP asks is a method of the `ErpService` entrypoint of
+`apps/api`, declared in `@ticketya/contracts`. It is not a route, so the Internet cannot reach it.
+Any Worker of the account could declare the same binding, so every call also carries
+`ERP_SERVICE_SECRET`, a Worker secret with the same value on both sides. Without it, TicketYa
+refuses every call.
+
+Notes:
+
+- TicketYa's own session cookie has the `__Host-` prefix too, because step 2 trusts it. With
+  `__Secure-`, which it had before A6, another Worker of the account could plant it.
+- `localhost:3000` and `localhost:3001` share cookies, because cookies ignore the port, so the ERP
+  cookies have their own names. Local development is HTTP and uses no prefix.
+- `apps/erp-api` binds to `apps/api`, and a binding needs its target to exist: deploy `apps/api`
+  first. When `apps/api` also binds to `apps/erp-api`, the first deploy of an environment, and of
+  each preview, will have to create one of them without its binding.
 
 ## 7. Technical conventions
 

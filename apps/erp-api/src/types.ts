@@ -1,3 +1,4 @@
+import type { ErpService } from "@ticketya/contracts";
 import type { Database } from "@ticketya/erp-db";
 import type { Session } from "./lib/session";
 
@@ -9,6 +10,14 @@ export interface Bindings {
   /** Postgres on Neon through Hyperdrive, with query caching disabled. */
   ERP_DB: { connectionString: string };
   ERP_ENV: string;
+  /** `ErpService` of the TicketYa API. Use it through `lib/ticketya.ts`. */
+  TICKETYA: ErpService;
+  /** Secret shared with the TicketYa API. */
+  ERP_SERVICE_SECRET?: string;
+  /** Origin of the ERP web app: the only one that may write. */
+  ERP_APP_URL: string;
+  /** Origin of the TicketYa web app, where users sign in. */
+  TICKETYA_APP_URL: string;
   /** `on` accepts development sessions. Only given on the command line, see `lib/session.ts`. */
   ERP_DEV_SESSIONS?: string;
 }
