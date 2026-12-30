@@ -15,17 +15,17 @@ import { getRegisterSale, SALE_NOT_FOUND } from "./register-sale-reads";
 import { defaultWarehouse } from "./sales-documents";
 import { moveStock, reverseStock } from "./stock";
 
-const { branch, product, registerSale, registerSaleItem, ticketyaMessage } = schema;
-type Sale = typeof registerSale.$inferSelect;
+const { branch, product, registerSale, registerSaleItem, salesDocument, ticketyaMessage } = schema;
+export type Sale = typeof registerSale.$inferSelect;
 type Item = typeof registerSaleItem.$inferSelect;
 /** The `w` of a write, also of one made by the system. */
-type Hold = Omit<Write, "userId"> & { userId: string | null };
+export type Hold = Omit<Write, "userId"> & { userId: string | null };
 
 export type SaleMessage = Message<"sale_note.issued" | "sale_note.voided">;
 export const isSaleMessage = (message: Message): message is SaleMessage =>
   message.type === "sale_note.issued" || message.type === "sale_note.voided";
 
-function asSystem<T>(db: Database, tenantId: string, run: (hold: Hold) => Promise<T>): Promise<T> {
+export function asSystem<T>(db: Database, tenantId: string, run: (hold: Hold) => Promise<T>): Promise<T> {
   return inTransaction(db, (tx) => {
     const audit = (entry: AuditEntry) => recordAudit(tx, { tenantId, userId: null }, entry);
     return run({ tx, tenantId, userId: null, branches: systemBranches(), audit });
@@ -86,7 +86,11 @@ async function addOrLock({ tx, tenantId }: Hold, values: Omit<typeof registerSal
   return { sale, isNew: false };
 }
 
-async function change({ tx, tenantId }: Hold, sale: Sale, values: Partial<typeof registerSale.$inferInsert>) {
+export async function changeSale(
+  { tx, tenantId }: Hold,
+  sale: Sale,
+  values: Partial<typeof registerSale.$inferInsert>,
+) {
   const [after] = await tx
     .update(registerSale)
     .set(values)
@@ -116,7 +120,7 @@ async function addSale(hold: Hold, data: SaleIssuedV1): Promise<void> {
     // Its void came first: the goods left and came back, so no stock moves.
     await addItems(hold, sale, data);
     const branchId = sale.branchId ?? (await findBranch(hold, sale.storeId));
-    const after = await change(hold, sale, { ...arrived, branchId, status: "voided" });
+    const after = await changeSale(hold, sale, { ...arrived, branchId, status: "voided" });
     await hold.audit({ ...entry, action: "register_sale.received", before: sale, after });
     return;
   }
@@ -172,7 +176,7 @@ async function findBranch({ tx, tenantId }: Hold, storeId: string): Promise<stri
 }
 
 /** The clock of a register can be ahead. */
-const notInTheFuture = (date: Date) => new Date(Math.min(date.getTime(), Date.now()));
+export const notInTheFuture = (date: Date) => new Date(Math.min(date.getTime(), Date.now()));
 
 /** Takes the goods of a locked sale from its branch. Without one, the sale stays as it was: waiting. */
 async function takeStock(hold: Hold, sale: Sale, items: Item[]): Promise<Sale> {
@@ -190,7 +194,18 @@ async function takeStock(hold: Hold, sale: Sale, items: Item[]): Promise<Sale> {
   });
   const occurredAt = notInTheFuture(sale.soldAt ?? new Date());
   await moveStock(hold, { type: "sale_note", id: sale.saleNoteId, occurredAt }, lines, { alreadyHappened: true });
-  return change(hold, sale, { status: "to_invoice", waitingReason: null, branchId });
+  return changeSale(hold, sale, { status: "to_invoice", waitingReason: null, branchId });
+}
+
+/** Whether a document has no value any more, and never will: there is nothing left to void at SUNAT. */
+async function isOver({ tx, tenantId }: Hold, documentId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ status: salesDocument.status })
+    .from(salesDocument)
+    .where(and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, documentId)))
+    .for("share");
+  // Not `superseded`: the one that took its place is valid.
+  return row !== undefined && ["rejected", "expired", "cancelled", "voided"].includes(row.status);
 }
 
 async function voidSale(hold: Hold, data: SaleVoidedV1): Promise<void> {
@@ -211,12 +226,25 @@ async function voidSale(hold: Hold, data: SaleVoidedV1): Promise<void> {
     return;
   }
   // Two people can void the same sale at once: the first one counts.
-  if (sale.status === "awaiting_sale" || sale.status === "voided") return;
+  if (sale.voidedAt) return;
+  // With a valid document the void has to go through SUNAT first. Until then the goods are still out.
+  if (sale.documentId && !(await isOver(hold, sale.documentId))) {
+    const after = await changeSale(hold, sale, { ...voided, status: "void_pending" });
+    await hold.audit({ ...entry, action: "register_sale.void_requested", before: sale, after });
+    return;
+  }
   // Moves nothing when the sale was still waiting: its goods never left the stock.
   const occurredAt = notInTheFuture(voided.voidedAt);
   await reverseStock(hold, { type: "sale_note", id: sale.saleNoteId, occurredAt });
   const branchId = sale.branchId ?? (await findBranch(hold, sale.storeId));
-  const after = await change(hold, sale, { ...voided, branchId, status: "voided", waitingReason: null });
+  const after = await changeSale(hold, sale, {
+    ...voided,
+    branchId,
+    status: "voided",
+    waitingReason: null,
+    documentProblem: null,
+    documentProblemDetail: null,
+  });
   await hold.audit({ ...entry, before: sale, after });
 }
 
@@ -266,7 +294,7 @@ export async function settleWaitingSales(db: Database, tenantId?: string): Promi
   if (failed > 0) throw new Error(`${failed} register sales could not take their stock`);
 }
 
-async function lockSale({ tx, tenantId }: Hold, id: string): Promise<Sale | undefined> {
+export async function lockSale({ tx, tenantId }: Hold, id: string): Promise<Sale | undefined> {
   const [sale] = await tx
     .select()
     .from(registerSale)

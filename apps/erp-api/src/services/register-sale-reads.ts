@@ -12,19 +12,33 @@ import type {
   RegisterSalesResponse,
 } from "../schemas/register-sales";
 
-const { registerSale, registerSaleItem, ticketyaMessage } = schema;
+const { registerSale, registerSaleItem, salesDocument, ticketyaMessage } = schema;
 type Reader = Pick<Database, "select">;
 type Row = typeof registerSale.$inferSelect;
 
 export const SALE_NOT_FOUND = "Venta no encontrada.";
 
-const hasProblem = sql`(${registerSale.status} <> 'voided' and exists (select 1 from ${registerSaleItem}
+const hasProblem = sql`(${registerSale.voidedAt} is null and exists (select 1 from ${registerSaleItem}
   where ${registerSaleItem.tenantId} = ${registerSale.tenantId}
     and ${registerSaleItem.registerSaleId} = ${registerSale.id} and ${registerSaleItem.problem} is not null))`;
 /** Nested, because Drizzle drops the table of the columns it finds directly in a selected `sql`. */
 const needsReview = sql<boolean>`${hasProblem}`;
 
-function toSummary(row: Row, review: boolean): RegisterSaleSummary {
+const awaitsDocument = sql`(${registerSale.status} = 'to_invoice' and ${registerSale.requestedDocument} is not null)`;
+
+const ofSale = and(eq(salesDocument.tenantId, registerSale.tenantId), eq(salesDocument.id, registerSale.documentId));
+const documentFields = {
+  id: salesDocument.id,
+  type: salesDocument.type,
+  series: salesDocument.series,
+  number: salesDocument.number,
+  status: salesDocument.status,
+};
+
+type Document = NonNullable<RegisterSaleSummary["document"]>;
+type AnyDocument = Pick<typeof salesDocument.$inferSelect, "id" | "type" | "series" | "number" | "status">;
+
+function toSummary(row: Row, document: AnyDocument | null, review: boolean): RegisterSaleSummary {
   const { id, saleNoteId, series, number, storeId, storeName, branchId, status, waitingReason, total } = row;
   return {
     ...{ id, saleNoteId, series, number, branchId, status, waitingReason, total },
@@ -32,6 +46,9 @@ function toSummary(row: Row, review: boolean): RegisterSaleSummary {
     soldAt: row.soldAt?.toISOString() ?? null,
     receivedAt: row.createdAt.toISOString(),
     requestedDocument: row.requestedDocument,
+    // Never a credit note: `issueFor` issues what the customer asked for.
+    document: document && { ...document, type: document.type as Document["type"] },
+    documentProblem: row.documentProblem && { code: row.documentProblem, message: row.documentProblemDetail ?? "" },
     needsReview: review,
     void: row.voidedAt && { at: row.voidedAt.toISOString(), reason: row.voidReason ?? "", by: row.voidedBy },
   };
@@ -45,8 +62,8 @@ export async function listRegisterSales(
   { page, pageSize, ...query }: RegisterSaleListQuery,
 ): Promise<RegisterSalesResponse> {
   const [series, number] = query.number?.split("-") ?? [];
-  const review: SQL | undefined =
-    query.needsReview && (query.needsReview === "true" ? needsReview : sql`not ${needsReview}`);
+  const is = (value: "true" | "false" | undefined, condition: SQL) =>
+    value && (value === "true" ? condition : sql`not ${condition}`);
   const where = and(
     eq(registerSale.tenantId, tenantId),
     branches.where(registerSale.branchId, query.branchId),
@@ -55,20 +72,22 @@ export async function listRegisterSales(
     number ? eq(registerSale.number, Number(number)) : undefined,
     query.from ? gte(registerSale.soldAt, limaDayRange(query.from, query.from).start) : undefined,
     query.to ? lt(registerSale.soldAt, limaDayRange(query.to, query.to).end) : undefined,
-    review,
+    is(query.needsReview, hasProblem),
+    is(query.awaitingDocument, awaitsDocument),
   );
   const [total, rows] = await Promise.all([
     db.$count(registerSale, where),
     db
-      .select({ sale: registerSale, review: needsReview })
+      .select({ sale: registerSale, document: documentFields, review: needsReview })
       .from(registerSale)
+      .leftJoin(salesDocument, ofSale)
       .where(where)
       // First those whose void came alone: they have no date.
       .orderBy(sql`${registerSale.soldAt} desc nulls first`, sql`${registerSale.id} desc`)
       .limit(pageSize)
       .offset((page - 1) * pageSize),
   ]);
-  return { page, pageSize, total, sales: rows.map(({ sale, review }) => toSummary(sale, review)) };
+  return { page, pageSize, total, sales: rows.map(({ sale, document, review }) => toSummary(sale, document, review)) };
 }
 
 export async function getRegisterSale(
@@ -78,8 +97,9 @@ export async function getRegisterSale(
   id: string,
 ): Promise<RegisterSale> {
   const [row] = await db
-    .select({ sale: registerSale, review: needsReview })
+    .select({ sale: registerSale, document: documentFields, review: needsReview })
     .from(registerSale)
+    .leftJoin(salesDocument, ofSale)
     .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.id, id), branches.where(registerSale.branchId)));
   if (!row) fail(404, SALE_NOT_FOUND);
   const { sale } = row;
@@ -90,7 +110,7 @@ export async function getRegisterSale(
     .orderBy(asc(registerSaleItem.position));
   const message = await findMessage(db, tenantId, sale.saleNoteId);
   return {
-    ...toSummary(sale, row.review),
+    ...toSummary(sale, row.document, row.review),
     discount: sale.discount,
     pricesIncludeIgv: sale.pricesIncludeIgv,
     register: message?.register.name ?? null,
