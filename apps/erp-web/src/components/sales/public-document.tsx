@@ -160,7 +160,8 @@ function Files({
         </Button>
       </div>
       <p className="text-muted-foreground text-sm">
-        Para guardarlo, elige «Guardar como PDF» en la ventana de impresión. El XML es el archivo para tu contador.
+        Para guardarlo, elige «Guardar como PDF» en la ventana de impresión. El XML es el archivo para tu contador. Si
+        no se abre ninguna ventana, abre este enlace en Chrome o en Safari.
       </p>
       {xml.error ? (
         <p role="alert" className="text-destructive text-sm">

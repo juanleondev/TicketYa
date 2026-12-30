@@ -21,7 +21,9 @@ test("the link is made, copied and opened without an account, until it is turned
   await tenant.write("POST", "/api/v1/company", COMPANY);
   const id = await issueFor(tenant, "accepted");
   await page.addInitScript(() => {
-    navigator.clipboard.writeText = async (text) => document.body.setAttribute("data-copied", text);
+    navigator.clipboard.writeText = async (text) => {
+      document.body.setAttribute("data-copied", text);
+    };
   });
   await page.goto(`/sales/${id}`);
   await section(page).getByRole("button", { name: "Crear enlace" }).click({ timeout: 20_000 });
@@ -80,7 +82,7 @@ test("a pending one says so, and one that SUNAT rejected is not shown", async ({
   await expect(section(page)).toHaveCount(0);
 
   await page.goto("/d/B001-1");
-  await expect(page.getByText("Este enlace está incompleto.")).toBeVisible();
+  await expect(page.getByText("Este enlace no está completo.")).toBeVisible();
 });
 
 test("the warehouse does not see the link", async ({ page, tenant }) => {

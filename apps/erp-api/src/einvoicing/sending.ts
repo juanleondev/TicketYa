@@ -3,7 +3,7 @@
  * worker that follows them is `services/sunat-sending.ts`. They are explained in "Sending, errors and
  * timeouts" of docs/erp/einvoicing.md.
  */
-import type { Registered, SendOutcome, StatusOutcome } from "./provider";
+import type { Registered, SendOutcome, StatusOutcome, VoidOutcome } from "./provider";
 
 /** Days after the issue date to send each type and its credit notes: R1 and R2 in docs/erp/einvoicing.md. */
 export const DAYS_TO_SEND = { factura: 3, boleta: 5, factura_credit_note: 3, boleta_credit_note: 5 };
@@ -21,11 +21,13 @@ type SettledStatus = "accepted" | "rejected" | "voided" | "conflict" | "needs_fi
 export type PastAttempt = {
   kind: "send" | "lookup";
   at: Date;
-  outcome: (SendOutcome | StatusOutcome)["kind"] | null;
+  outcome: (SendOutcome | StatusOutcome | VoidOutcome)["kind"] | null;
   /** Of `not_reported`. */
   retryable?: boolean;
   /** Of `already_registered`. */
   invalid?: boolean;
+  /** Of `already_registered`, in a void. */
+  what?: "document" | "notice";
   /** Of `rejected`: refused for the company or its certificate, not for the document. */
   accountProblem?: boolean;
   /** With which to ask about it later, for what SUNAT does not answer at once. */
@@ -69,7 +71,7 @@ const lastSend = (past: PastAttempt[]) => past.findLast(({ kind }) => kind === "
 const mayBeOurs = (past: PastAttempt[]) => past.some(mayArrive);
 
 /** Whether one that may have arrived has not been ruled out by asking SUNAT once it had the time to arrive. */
-function mayStillBeThere(past: PastAttempt[]): boolean {
+export function mayStillBeThere(past: PastAttempt[]): boolean {
   let sentAt: Date | null = null;
   for (const attempt of past) {
     if (mayArrive(attempt)) sentAt = attempt.at;
@@ -115,7 +117,14 @@ export function winningSend(past: PastAttempt[]): number {
  * of something else: a refused resend, or whoever else has the number.
  */
 export function decidingAnswer(status: string, past: PastAttempt[]): number {
-  const wanted = { accepted: "accepted", voided: "accepted", rejected: "rejected", superseded: "rejected" }[status];
+  const wanted = {
+    accepted: "accepted",
+    voided: "accepted",
+    rejected: "rejected",
+    // Closed by hand after it.
+    superseded: "rejected",
+    cancelled: "rejected",
+  }[status];
   return wanted ? past.findLastIndex(({ outcome }) => outcome === wanted) : -1;
 }
 

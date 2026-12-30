@@ -250,8 +250,36 @@
     {
       "idx": 35,
       "version": "7",
-      "when": 1798635097211,
-      "tag": "20261230125137_document_links",
+      "when": 1798633467347,
+      "tag": "20261230122427_customer_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798633471341,
+      "tag": "20261230122431_sales_voids",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798634330838,
+      "tag": "20261230123850_register_sale_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798635895250,
+      "tag": "20261230130455_supplier_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798637038380,
+      "tag": "20261230132358_document_links",
       "breakpoints": true
     }
   ]

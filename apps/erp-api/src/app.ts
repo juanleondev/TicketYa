@@ -22,6 +22,7 @@ import { productRoutes } from "./routes/products";
 import { publicDocumentRoutes } from "./routes/public-documents";
 import { purchaseRoutes } from "./routes/purchases";
 import { receivableRoutes } from "./routes/receivables";
+import { refundRoutes } from "./routes/refunds";
 import { registerSaleRoutes } from "./routes/register-sales";
 import { salesDocumentRoutes } from "./routes/sales-documents";
 import { stockRoutes } from "./routes/stock";
@@ -33,6 +34,7 @@ import { sunatAccountRoutes } from "./routes/sunat-account";
 import { sunatAttentionRoutes } from "./routes/sunat-attention";
 import { sunatGuideAccountRoutes } from "./routes/sunat-guide-account";
 import { sunatSendingRoutes } from "./routes/sunat-sending";
+import { supplierPaymentRoutes } from "./routes/supplier-payments";
 import { carrierRoutes, driverRoutes, vehicleRoutes } from "./routes/transport";
 import { userRoutes } from "./routes/users";
 import { warehouseRoutes } from "./routes/warehouses";
@@ -41,7 +43,8 @@ import type { AppEnv } from "./types";
 // One line per area under `/v1`, in alphabetical order. All of them need a session.
 const app = new Hono<AppEnv>()
   .basePath("/api")
-  .use(logger())
+  // Without the token of a link, which opens the document of a customer.
+  .use(logger((line) => console.log(line.replace(/(\/public-documents\/)[^/\s]+/, "$1***"))))
   .use(withDb)
   .use(requireSameOrigin)
   .route("/auth", authRoutes)
@@ -66,8 +69,10 @@ const app = new Hono<AppEnv>()
   .route("/v1/product-groups", productGroupRoutes)
   .route("/v1/products", productRoutes)
   .route("/v1/purchases", purchaseRoutes)
+  .route("/v1/supplier-payments", supplierPaymentRoutes)
   .route("/v1/receivables", receivableRoutes)
   .route("/v1/register-sales", registerSaleRoutes)
+  .route("/v1/refunds", refundRoutes)
   .route("/v1/sales-documents", salesDocumentRoutes)
   .route("/v1/stock", stockRoutes)
   .route("/v1/stock-adjustments", stockAdjustmentRoutes)

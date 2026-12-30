@@ -13,7 +13,8 @@ const toResponse = ({ token, createdAt }: Pick<typeof documentLink.$inferSelect,
   at: createdAt.toISOString(),
 });
 
-const newToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+/** What its tokens are signed for, see `lib/secrets.ts`. */
+export const LINK_TOKEN = "document_link";
 
 /** The one that works now, or null. */
 export async function findLink(
@@ -45,11 +46,11 @@ export async function findLink(
 }
 
 /** From here on the customer may have it, so it counts as given: it has the same rules, and is never voided. */
-export async function createLink(w: Write, documentId: string): Promise<DocumentLink> {
+export async function createLink(w: Write, documentId: string, token: string): Promise<DocumentLink> {
   await addDelivery(w, documentId, { method: "link" });
   const [row] = await w.tx
     .insert(documentLink)
-    .values({ tenantId: w.tenantId, documentId, token: newToken() })
+    .values({ tenantId: w.tenantId, documentId, token })
     .returning()
     .catch(conflicts({ document_link_current_idx: "Este comprobante ya tiene un enlace. Actualiza la página." }));
   if (!row) throw new Error("The link was not inserted");

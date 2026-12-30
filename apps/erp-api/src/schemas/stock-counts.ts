@@ -44,6 +44,8 @@ export const importCountRequestSchema = z.strictObject({
         /** The internal code, with its zeros or without, the commercial one, the barcode or the previous one. */
         code: cleanText(100),
         quantity: quantitySchema,
+        /** What the count had of it, as shown to who imports. If it has something else, the row is a problem. */
+        replaces: quantitySchema.optional(),
       }),
     )
     .min(1)
@@ -121,15 +123,25 @@ export const savedCountLinesResponseSchema = z.object({ lines: z.array(countLine
 export type SavedCountLinesResponse = z.infer<typeof savedCountLinesResponseSchema>;
 
 export const importCountResponseSchema = z.object({
-  /** How many products were saved: all the rows, or none if there is any problem. */
+  /** How many products were saved: none if there is any problem. Not those the count already had with that quantity. */
   saved: z.number().int(),
   problems: z.array(
     z.object({
       /** Position in the request, from 0. */
       row: z.number().int(),
       code: z.string(),
-      /** `ambiguous`: it is the code of several products. `repeated`: another row before it is of the same product. */
-      problem: z.enum(["unknown", "ambiguous", "repeated", "service", "in_another_count"]),
+      /** `ambiguous`: it is the code of several products. `repeated`: another row before it is of the same product. `already_counted`: with another quantity. `count_again`: something came in after that time, or a later count saw it. */
+      problem: z.enum([
+        "unknown",
+        "ambiguous",
+        "repeated",
+        "service",
+        "in_another_count",
+        "already_counted",
+        "count_again",
+      ]),
+      /** What the count has of it, if it is `already_counted`. */
+      counted: z.string().optional(),
     }),
   ),
 });

@@ -1,20 +1,23 @@
 import { Hono } from "hono";
 import { download } from "../lib/download";
 import { fail } from "../lib/errors";
+import { networkOf } from "../lib/network";
+import { isOurToken } from "../lib/secrets";
 import type { PublicDocumentResponse } from "../schemas/document-links";
+import { LINK_TOKEN } from "../services/document-links";
 import { getPublicDocument, getPublicLogo, getPublicXml } from "../services/public-documents";
 import type { AppEnv } from "../types";
 
 /**
- * What a customer opens with the link of a document, without a session and only to read. Anyone can call it, so whatever
- * is not a token never reaches Postgres, and each address has a limit.
+ * What a customer opens with the link of a document, without a session and only to read. Anyone can call it, so what
+ * we did not sign never reaches Postgres, which would keep Neon awake, and each address has a limit.
  */
 export const publicDocumentRoutes = new Hono<AppEnv>()
   .use("/:token/*", async (c, next) => {
-    const { success } = await c.env.ERP_PUBLIC_LIMIT.limit({ key: c.req.header("CF-Connecting-IP") ?? "unknown" });
+    const { success } = await c.env.ERP_PUBLIC_LIMIT.limit({ key: networkOf(c.req.header("CF-Connecting-IP")) });
     if (!success) fail(429, "Demasiados intentos. Espera un minuto y vuelve a intentarlo.");
-    if (!/^[\w-]{43}$/.test(c.req.param("token"))) {
-      fail(404, "Este enlace está incompleto. Ábrelo tal como te lo enviaron.");
+    if (!(await isOurToken(c.env, LINK_TOKEN, c.req.param("token")))) {
+      fail(404, "Este enlace no está completo. Ábrelo tal como te lo enviaron.");
     }
     await next();
     c.header("X-Robots-Tag", "noindex, nofollow");

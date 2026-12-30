@@ -2,11 +2,14 @@ import { expect, test } from "vitest";
 import {
   canSeeDebts,
   checkCollection,
+  checkRefund,
   describeEntry,
+  documentName,
   type Entry,
   explainEntry,
   owedOf,
   type PaymentTyped,
+  type RefundTyped,
   spreadPayment,
   statementSheets,
   type UnpaidDocument,
@@ -150,4 +153,31 @@ test("sends a payment only when everything adds up", () => {
   expect(errors({ received: "119" })).toEqual(["received"]);
   expect(errors({ amounts: { 1: "100.11", 2: "19.89" } })).toEqual(["1"]);
   expect(errors({ amounts: { ...good.amounts, 3: "nueve" } })).toEqual(["3"]);
+});
+
+test("sends a refund only of what is left, and not before the sale", () => {
+  const good: RefundTyped = { amount: "30.5", date: "2026-03-05", method: "transfer", reference: " BCP 1 " };
+  const credit = { creditId: "c", currency: "PEN", pending: "69.50", soldDate: "2026-03-01" } as const;
+  const check = (change: Partial<RefundTyped> = {}) => checkRefund({ ...good, ...change }, credit, "2026-03-05");
+  const request = { creditId: "c", amount: "30.50", method: "transfer", refundedDate: "2026-03-05" };
+  expect(check()).toEqual({ errors: {}, request: { ...request, reference: "BCP 1" } });
+  // The number of an operation typed before choosing cash.
+  expect(check({ method: "cash" }).request).toEqual({ ...request, method: "cash" });
+  expect(check({ amount: "69.50", date: "2026-03-01" }).errors).toEqual({});
+
+  const errors = (change: Partial<RefundTyped>) => {
+    const checked = check(change);
+    expect(checked.request).toBeNull();
+    return Object.keys(checked.errors);
+  };
+  for (const amount of ["", "0", "x", "69.51"]) expect(errors({ amount }), amount).toEqual(["amount"]);
+  for (const date of ["", "2026-03-06", "2026-02-28"]) expect(errors({ date }), date).toEqual(["date"]);
+  expect(errors({ method: "" })).toEqual(["method"]);
+});
+
+test("names each document", () => {
+  const name = (type: Parameters<typeof documentName>[0]["type"]) => documentName({ type, series: "X001", number: 2 });
+  expect(name("factura")).toBe("Factura X001-2");
+  expect(name("boleta")).toBe("Boleta X001-2");
+  expect(name("boleta_credit_note")).toBe("Nota de crédito X001-2");
 });

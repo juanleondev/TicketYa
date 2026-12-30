@@ -1,13 +1,10 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { Collection } from "@ticketya/erp-api/schemas/collections";
 import { formatLimaDateTime } from "@ticketya/shared";
 import Link from "next/link";
 import { useState } from "react";
 import { BackLink, EmptyState, ErrorState, Item, ItemSection, Notice, PageHeader } from "@/components/common";
-import { FormDialog, TextField } from "@/components/form/fields";
-import { useSave } from "@/components/form/save-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -16,8 +13,7 @@ import { formatMoney } from "@/lib/amounts";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { COLLECTION_METHODS, canSeeDebts, documentName, PAYMENTS_PATH, statementPath } from "@/lib/collections";
 import { formatDate } from "@/lib/dates";
-import { text } from "@/lib/forms";
-import { useSaveKey } from "@/lib/save-key";
+import { VoidDialog } from "./void-dialog";
 
 export function PaymentDetail({ id }: { id: string }) {
   const { session } = useWorkspace();
@@ -114,40 +110,15 @@ function Detail({ id }: { id: string }) {
           </Table>
         </section>
       </div>
-      {voiding ? <VoidDialog collection={data} onClose={() => setVoiding(false)} /> : null}
+      {voiding ? (
+        <VoidDialog
+          title={`¿Anular el cobro de ${formatMoney(total, currency)}?`}
+          description={`${customer.name} volverá a deber este monto. El cobro queda en la lista como anulado y no se puede reactivar.`}
+          submitLabel="Anular cobro"
+          send={(json, options) => parseResponse(api.collections[":id"].void.$post({ param: { id }, json }, options))}
+          onClose={() => setVoiding(false)}
+        />
+      ) : null}
     </>
-  );
-}
-
-function VoidDialog({
-  collection: { id, total, currency, customer },
-  onClose,
-}: {
-  collection: Collection;
-  onClose: () => void;
-}) {
-  const { api } = useWorkspace();
-  const saveKey = useSaveKey();
-  const save = useSave((data) => {
-    const json = { reason: text(data, "reason") };
-    return parseResponse(api.collections[":id"].void.$post({ param: { id }, json }, saveKey(json)));
-  }, onClose);
-  return (
-    <FormDialog
-      title={`¿Anular el cobro de ${formatMoney(total, currency)}?`}
-      description={`${customer.name} volverá a deber este monto. El cobro queda en la lista como anulado y no se puede reactivar.`}
-      submitLabel="Anular cobro"
-      destructive
-      {...save}
-    >
-      <TextField
-        name="reason"
-        label="Motivo"
-        required
-        maxLength={300}
-        pattern="\s*\S.*\S.*\S\s*"
-        title="Escribe al menos 3 letras."
-      />
-    </FormDialog>
   );
 }

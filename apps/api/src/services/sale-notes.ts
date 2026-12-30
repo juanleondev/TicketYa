@@ -12,9 +12,11 @@ import {
   type SyncPushResponse,
 } from "@ticketya/shared";
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { alias } from "drizzle-orm/sqlite-core";
 import { chunk } from "../lib/chunk";
 import { fail, isUniqueViolation } from "../lib/errors";
+import { heldResolutions, holdSaleNote } from "./held-sale-notes";
 import { storeLabel } from "./stores";
 
 const {
@@ -39,14 +41,87 @@ export const REJECTION = {
   unknownSeller: "El vendedor no pertenece a este negocio.",
   unknownProduct: "La nota incluye productos que no pertenecen al catálogo de este negocio.",
   unknownPaymentMethod: "Método de pago desconocido.",
-  duplicateNumber: "La serie y el número ya fueron usados por otra nota.",
   duplicateId: "El identificador de la nota ya existe.",
 } as const;
+
+/** Stores a checked note with its `sale_note.issued` event, and `also` in the same transaction. */
+export async function insertSaleNote(
+  db: Database,
+  tenantId: string,
+  note: SaleNoteInput,
+  methodNameById: ReadonlyMap<string, string>,
+  also: BatchItem<"sqlite">[] = [],
+): Promise<void> {
+  const totals = computeSaleNoteTotals(note.items, note.discount);
+  await db.batch([
+    db.insert(saleNote).values({
+      id: note.id,
+      tenantId,
+      storeId: note.storeId,
+      registerId: note.registerId,
+      series: note.series,
+      number: note.number,
+      sellerId: note.sellerId,
+      customerDocType: note.customer?.docType ?? null,
+      customerDocNumber: note.customer?.docNumber ?? null,
+      customerName: note.customer?.name ?? null,
+      requestedDocument: note.requestedDocument ?? null,
+      subtotal: totals.subtotal,
+      itemsDiscount: totals.itemsDiscount,
+      discount: totals.noteDiscount,
+      total: totals.total,
+      tendered: note.tendered ?? null,
+      note: note.note ?? null,
+      issuedAt: new Date(note.issuedAt),
+    }),
+    ...note.items.map((item, position) =>
+      db.insert(saleNoteItem).values({
+        id: item.id,
+        tenantId,
+        saleNoteId: note.id,
+        position,
+        productId: item.productId,
+        description: item.description,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        discount: item.discount,
+        total: lineTotal(item),
+        isUnlisted: item.productId === null,
+      }),
+    ),
+    ...note.payments.map((payment) =>
+      db.insert(saleNotePayment).values({
+        id: payment.id,
+        tenantId,
+        saleNoteId: note.id,
+        paymentMethodId: payment.paymentMethodId,
+        paymentMethodName: methodNameById.get(payment.paymentMethodId) ?? "",
+        amount: payment.amount,
+        reference: payment.reference ?? null,
+        voucherId: payment.voucherId ?? null,
+      }),
+    ),
+    db
+      .update(register)
+      .set({ lastNumber: sql`max(${register.lastNumber}, ${note.number})` })
+      // A held sale is recorded with a number of another series, which says nothing of this counter.
+      .where(and(eq(register.tenantId, tenantId), eq(register.id, note.registerId), eq(register.series, note.series))),
+    db.insert(domainEvent).values({
+      id: newId(),
+      tenantId,
+      type: "sale_note.issued",
+      aggregateId: note.id,
+      payload: { id: note.id, series: note.series, number: note.number, total: totals.total },
+    }),
+    ...also,
+  ]);
+}
 
 /**
  * Stores sale notes pushed from registers. Idempotent: notes that already
  * exist are reported as accepted so devices can safely retry. With `device`,
- * notes of another register or store are rejected.
+ * notes of another register or store are rejected. One whose number another note already has is
+ * held for a person to decide (see `held-sale-notes.ts`).
  */
 export async function pushSaleNotes(
   db: Database,
@@ -54,12 +129,13 @@ export async function pushSaleNotes(
   notes: SaleNoteInput[],
   device?: { registerId: string; storeId: string },
 ): Promise<SyncPushResponse> {
+  const held: NonNullable<SyncPushResponse["held"]> = [];
   const result: SyncPushResponse = { accepted: [], rejected: [] };
   if (notes.length === 0) return result;
 
   const registerIds = [...new Set(notes.map((n) => n.registerId))];
   const sellerIds = [...new Set(notes.map((n) => n.sellerId))];
-  const [existing, registers, methods, sellers] = await Promise.all([
+  const [existing, resolutions, registers, methods, sellers] = await Promise.all([
     db
       .select({ id: saleNote.id })
       .from(saleNote)
@@ -72,6 +148,11 @@ export async function pushSaleNotes(
           ),
         ),
       ),
+    heldResolutions(
+      db,
+      tenantId,
+      notes.map((n) => n.id),
+    ),
     db
       .select({ id: register.id, storeId: register.storeId, series: register.series })
       .from(register)
@@ -108,6 +189,11 @@ export async function pushSaleNotes(
     }
 
     const reject = (reason: string) => result.rejected.push({ id: note.id, reason });
+    const resolution = resolutions.get(note.id);
+    if (resolution !== undefined) {
+      held.push({ id: note.id, discarded: resolution === "discarded" });
+      continue;
+    }
     if (device && (note.registerId !== device.registerId || note.storeId !== device.storeId)) {
       reject(REJECTION.wrongRegister);
       continue;
@@ -130,68 +216,8 @@ export async function pushSaleNotes(
       continue;
     }
 
-    const totals = computeSaleNoteTotals(note.items, note.discount);
     try {
-      await db.batch([
-        db.insert(saleNote).values({
-          id: note.id,
-          tenantId,
-          storeId: note.storeId,
-          registerId: note.registerId,
-          series: note.series,
-          number: note.number,
-          sellerId: note.sellerId,
-          customerDocType: note.customer?.docType ?? null,
-          customerDocNumber: note.customer?.docNumber ?? null,
-          customerName: note.customer?.name ?? null,
-          requestedDocument: note.requestedDocument ?? null,
-          subtotal: totals.subtotal,
-          itemsDiscount: totals.itemsDiscount,
-          discount: totals.noteDiscount,
-          total: totals.total,
-          tendered: note.tendered ?? null,
-          note: note.note ?? null,
-          issuedAt: new Date(note.issuedAt),
-        }),
-        ...note.items.map((item, position) =>
-          db.insert(saleNoteItem).values({
-            id: item.id,
-            tenantId,
-            saleNoteId: note.id,
-            position,
-            productId: item.productId,
-            description: item.description,
-            quantity: item.quantity,
-            unitPrice: item.unitPrice,
-            discount: item.discount,
-            total: lineTotal(item),
-            isUnlisted: item.productId === null,
-          }),
-        ),
-        ...note.payments.map((payment) =>
-          db.insert(saleNotePayment).values({
-            id: payment.id,
-            tenantId,
-            saleNoteId: note.id,
-            paymentMethodId: payment.paymentMethodId,
-            paymentMethodName: methodNameById.get(payment.paymentMethodId) ?? "",
-            amount: payment.amount,
-            reference: payment.reference ?? null,
-            voucherId: payment.voucherId ?? null,
-          }),
-        ),
-        db
-          .update(register)
-          .set({ lastNumber: sql`max(${register.lastNumber}, ${note.number})` })
-          .where(and(eq(register.tenantId, tenantId), eq(register.id, note.registerId))),
-        db.insert(domainEvent).values({
-          id: newId(),
-          tenantId,
-          type: "sale_note.issued",
-          aggregateId: note.id,
-          payload: { id: note.id, series: note.series, number: note.number, total: totals.total },
-        }),
-      ]);
+      await insertSaleNote(db, tenantId, note, methodNameById);
       result.accepted.push(note.id);
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
@@ -202,11 +228,13 @@ export async function pushSaleNotes(
         columns: { id: true },
       });
       if (stored) result.accepted.push(note.id);
-      else if (isUniqueViolation(error, "sale_note.series")) reject(REJECTION.duplicateNumber);
-      else reject(REJECTION.duplicateId);
+      else if (isUniqueViolation(error, "sale_note.series") && (await holdSaleNote(db, tenantId, note))) {
+        held.push({ id: note.id, discarded: false });
+      } else reject(REJECTION.duplicateId);
     }
   }
 
+  if (held.length > 0) result.held = held;
   return result;
 }
 

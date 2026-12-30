@@ -6,6 +6,7 @@ import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import { type Delivery, isDeliverable } from "../schemas/document-deliveries";
+import { hasOpenVoid } from "./credit-notes";
 
 const { documentDelivery, salesDocument } = schema;
 const NOT_FOUND = "Comprobante no encontrado.";
@@ -46,16 +47,19 @@ export async function addDelivery(
   if (!canBeGiven(document)) {
     fail(409, "Este comprobante ya no se puede entregar. Actualiza la página para ver qué pasó.");
   }
+  if (await hasOpenVoid(tx, tenantId, documentId)) {
+    fail(409, "Este comprobante tiene una anulación en curso, así que no se puede entregar.");
+  }
   const [row] = await tx
     .insert(documentDelivery)
     .values({ tenantId, documentId, method, deliveredBy: userId })
     .returning();
   if (!row) throw new Error("The delivery was not inserted");
   await audit({
-    action: "sales_document.delivered",
+    action: method === "link" ? "sales_document.link_made" : "sales_document.delivered",
     entity: "sales_document",
     entityId: documentId,
-    after: method === "link" ? { link: true } : { paper: method },
+    after: method === "link" ? undefined : { paper: method },
   });
   return toResponse(row);
 }

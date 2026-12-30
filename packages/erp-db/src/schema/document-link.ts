@@ -14,7 +14,7 @@ export const documentLink = pgTable(
     id: id(),
     tenantId: tenantId(),
     documentId: uuid("document_id").notNull(),
-    /** 32 random bytes in base64url. */
+    /** Random, and signed so that a made-up one is refused without a query: `newToken` of the API. */
     token: text("token").notNull(),
     ...timestamps,
     ...softDelete,

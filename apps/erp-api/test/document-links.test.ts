@@ -1,11 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { FakeProvider } from "../src/einvoicing/fake";
+import { newToken } from "../src/lib/secrets";
 import { createBranch } from "../src/services/branches";
-import { createLink } from "../src/services/document-links";
+import { createLink, LINK_TOKEN } from "../src/services/document-links";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { getPublicDocument, getPublicXml } from "../src/services/public-documents";
 import { issueSalesDocument } from "../src/services/sales-documents";
-import { dispatchDocument } from "../src/services/sunat-sending";
+import { dispatchJob } from "../src/services/sunat-sending";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
 const db = useDb();
@@ -28,10 +29,11 @@ async function setUp() {
     const lines = [{ description: `Corte [sunat:${scenario}]`, quantity: "1", unitPrice: "118" }];
     const input = { branchId, type: "boleta" as const, customerId: null, currency: "PEN" as const, lines, payment };
     const { id } = (await as((w) => issueSalesDocument(w, input))).document;
-    const { token } = await as((w) => createLink(w, id));
+    const token = await newToken(env, LINK_TOKEN);
+    await as((w) => createLink(w, id, token));
     return {
       token,
-      send: () => dispatchDocument(db, env, { tenantId, documentId: id }, { provider: new FakeProvider() }),
+      send: () => dispatchJob(db, env, { tenantId, documentId: id }, { provider: new FakeProvider() }),
     };
   };
   return { issue };

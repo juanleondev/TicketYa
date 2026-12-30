@@ -5,20 +5,12 @@ import { PlusIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { FormDialog, TextField } from "@/components/form/fields";
-import {
-  type Confirmation,
-  ConfirmDialog,
-  type KeyOptions,
-  NOT_BLANK,
-  newKey,
-  useSave,
-} from "@/components/form/save-dialog";
+import { type Attempt, type Confirmation, ConfirmDialog, NOT_BLANK, useSaveRow } from "@/components/form/save-dialog";
 import { SearchFilter } from "@/components/list/list-filters";
 import { Row, RowButton } from "@/components/list/rows";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { apiErrorStatus, InputError } from "@/lib/api";
 import { text } from "@/lib/forms";
 import { canEditProducts } from "@/lib/products";
 import { plainText } from "@/lib/text";
@@ -128,13 +120,6 @@ export function CatalogPage({
   );
 }
 
-export interface Attempt {
-  /** The same key every time: with another one, correcting a name whose answer was lost would add a second row. */
-  options: KeyOptions;
-  /** An earlier attempt may have been saved without us knowing: send it even if it looks unchanged. */
-  unsure: boolean;
-}
-
 /** Adds a row, or edits the one named `defaultName`. */
 export function NameDialog({
   title,
@@ -154,21 +139,7 @@ export function NameDialog({
   /** More fields, given whether it is saving. */
   children?: (pending: boolean) => ReactNode;
 }) {
-  const [attempt, setAttempt] = useState<Attempt>(() => ({ options: newKey(), unsure: false }));
-  const state = useSave(async (data) => {
-    try {
-      return await save(text(data, "name"), attempt, data);
-    } catch (error) {
-      const status = apiErrorStatus(error) ?? 500;
-      if (status === 422) {
-        throw new InputError("Ya se registró con lo que escribiste antes. Cierra esta ventana y edítalo en la lista.", {
-          cause: error,
-        });
-      }
-      if (status >= 500) setAttempt((before) => ({ ...before, unsure: true }));
-      throw error;
-    }
-  }, onClose);
+  const state = useSaveRow((data, attempt) => save(text(data, "name"), attempt, data), onClose);
   return (
     <FormDialog title={title} submitLabel={submitLabel} {...state}>
       <TextField name="name" label="Nombre" defaultValue={defaultName} required {...NOT_BLANK} maxLength={maxLength} />

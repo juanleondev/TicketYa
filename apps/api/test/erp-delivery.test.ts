@@ -8,6 +8,7 @@ import { ERP_PROVIDER } from "../src/connectors";
 import worker from "../src/index";
 import { confirmDelivery, deliverSales, readDelivery } from "../src/services/erp-delivery";
 import { pushSaleNotes, voidSaleNote } from "../src/services/sale-notes";
+import { reconcileItem } from "../src/services/unlisted-items";
 import { createFakeQueue } from "./fakes";
 import { activateDevice, countReads, createOnboardedOwner, deviceFetch } from "./helpers";
 import { seedRegister, seedTenant } from "./seed";
@@ -389,6 +390,51 @@ describe("delivery", () => {
     ).run();
     await deliver();
     expect(sent.slice(2).map((message) => message.id)).toEqual([after.id]);
+  });
+});
+
+describe("links of free-text items", () => {
+  it("sends each link as it was made, after its sale, with the product of the ERP", async () => {
+    const { tenantId, ids, sell, deliver, sent } = await setup();
+    const [erpConnector, erpProduct, own, other] = [newId(), newId(), newId(), newId()];
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO connector (id, tenant_id, name, type, config, status, created_at, updated_at) VALUES (?, ?, 'ERP', 'rest_api', ?, 'active', 0, 0)",
+      ).bind(erpConnector, tenantId, JSON.stringify({ provider: ERP_PROVIDER, revision: 0 })),
+      env.DB.prepare(
+        "INSERT INTO product (id, tenant_id, connector_id, external_id, name, price, search_text, version, created_at, updated_at) VALUES (?, ?, ?, ?, 'Taladro', 25990, 'taladro', 1, 0, 0)",
+      ).bind(own, tenantId, erpConnector, erpProduct),
+      env.DB.prepare(
+        "INSERT INTO product (id, tenant_id, connector_id, external_id, name, price, search_text, version, created_at, updated_at) SELECT ?, tenant_id, id, 'A1', 'Cable', 100, 'cable', 1, 0, 0 FROM connector WHERE tenant_id = ? AND type = 'sqlserver_agent'",
+      ).bind(other, tenantId),
+    ]);
+    const note = await sell();
+    const itemId = note.items[0]?.id ?? "";
+    const link = (productId: string | null) => reconcileItem(db, tenantId, ids.sellerId, itemId, productId);
+    // In the same millisecond, or almost.
+    await link(own);
+    await link(other);
+    await link(null);
+    await deliver();
+    const links = sent.flatMap((message) => (message.type === "sale_note.item_linked" ? [message.data] : []));
+    expect(sent).toHaveLength(4);
+    links.sort((a, b) => (a.linkedAt < b.linkedAt ? -1 : 1));
+    expect(links).toMatchObject([
+      { saleNoteId: note.id, itemId, source: "erp", productId: erpProduct },
+      { saleNoteId: note.id, itemId, source: "other", productId: null },
+      { saleNoteId: note.id, itemId, source: "none", productId: null },
+    ]);
+    expect(new Set(links.map(({ linkedAt }) => linkedAt)).size).toBe(3);
+  });
+
+  it("follows its sale: waits with it, and is not sent if the sale never was", async () => {
+    const { tenantId, ids, enable, sell, deliver, sent, events } = await setup(null);
+    const old = await sell();
+    await enable(-1000);
+    await reconcileItem(db, tenantId, ids.sellerId, old.items[0]?.id ?? "", null);
+    await deliver();
+    expect((await events(old))[1]).toMatchObject({ type: "sale_note.item_linked", delivery_hold: "skipped" });
+    expect(sent).toEqual([]);
   });
 });
 

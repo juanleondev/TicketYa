@@ -5,6 +5,7 @@ import type { SalesDocument } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { CheckIcon, CopyIcon, LinkIcon } from "lucide-react";
 import { useRef, useState } from "react";
+import { ErrorState } from "@/components/common";
 import { FormError, Section } from "@/components/form/fields";
 import { type Confirmation, ConfirmDialog } from "@/components/form/save-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
@@ -41,8 +42,17 @@ export function DocumentLink({ document }: { document: SalesDocument }) {
   });
   // The same as to print it: the page of the customer has the same paper.
   const mayGive = isPrintable(document.status, sending.data?.lastDay) && Boolean(sending.data?.hash);
+  if (mayRead && link.isError && link.data === undefined) {
+    return (
+      <Section title="Enlace para el cliente">
+        <ErrorState error={link.error} onRetry={link.refetch} />
+      </Section>
+    );
+  }
   if (!mayRead || link.data === undefined || (!link.data && !mayGive && !create.error)) return null;
 
+  // Only once it is known: until then it is not said that a good link does not work.
+  const stopped = sending.data && !isPrintable(document.status, sending.data.lastDay);
   const turnOff = () =>
     setConfirmation({
       title: "Desactivar el enlace",
@@ -50,7 +60,10 @@ export function DocumentLink({ document }: { document: SalesDocument }) {
         "Quien lo tenga ya no podrá abrir el comprobante. Si después creas otro enlace, será distinto y tendrás que enviarlo de nuevo.",
       label: "Desactivar",
       destructive: true,
-      run: () => parseResponse(api["sales-documents"][":id"].link.$delete({ param: { id } })),
+      run: async (options) => {
+        await parseResponse(api["sales-documents"][":id"].link.$delete({ param: { id } }, options));
+        create.reset();
+      },
     });
   return (
     <Section title="Enlace para el cliente">
@@ -61,7 +74,7 @@ export function DocumentLink({ document }: { document: SalesDocument }) {
               Con este enlace el cliente descarga el PDF y el XML sin tener una cuenta. Activo desde el{" "}
               {formatLimaDateTime(link.data.at)}.
             </p>
-            {mayGive ? null : <p>Ahora quien lo abra verá que el comprobante no está disponible.</p>}
+            {stopped ? <p>Ahora quien lo abra verá que el comprobante no está disponible.</p> : null}
             <Address key={link.data.token} url={`${window.location.origin}/d/${link.data.token}`} />
             <Button variant="ghost" className="h-11 justify-self-start text-destructive lg:h-8" onClick={turnOff}>
               Desactivar enlace
@@ -71,7 +84,7 @@ export function DocumentLink({ document }: { document: SalesDocument }) {
           <>
             <p className="text-muted-foreground">
               El cliente podrá descargar el PDF y el XML sin tener una cuenta. Al crearlo, el comprobante cuenta como
-              entregado: ya no se podrá anular, solo corregir con una nota de crédito.
+              entregado: ya no se podrá anular{document.credits ? "" : ", solo corregir con una nota de crédito"}.
             </p>
             <Button
               variant="outline"

@@ -107,6 +107,43 @@ export const saleNote = sqliteTable(
   ],
 );
 
+/**
+ * Sale that a register sent with a number another sale already has: the register was activated in a
+ * second device while the first one had sales to send. It is not a sale note, so it counts nowhere
+ * and does not go to the ERP, until a person records or discards it. Rows are never deleted.
+ */
+export const heldSaleNote = sqliteTable(
+  "held_sale_note",
+  {
+    /** Id of the sale, which its `sale_note` keeps once recorded. */
+    id: id(),
+    tenantId: tenantId().references(() => organization.id),
+    storeId: text("store_id")
+      .notNull()
+      .references(() => store.id),
+    registerId: text("register_id")
+      .notNull()
+      .references(() => register.id),
+    /** As printed on the ticket. */
+    series: text("series").notNull(),
+    number: integer("number").notNull(),
+    sellerId: text("seller_id")
+      .notNull()
+      .references(() => user.id),
+    total: cents("total"),
+    issuedAt: integer("issued_at", { mode: "timestamp_ms" }).notNull(),
+    /** Everything the register sent (`SaleNoteInput`). */
+    data: text("data", { mode: "json" }).notNull(),
+    /** Null until a person decides. A discarded one can still be recorded. */
+    resolution: text("resolution", { enum: ["recorded", "discarded"] }),
+    resolvedAt: integer("resolved_at", { mode: "timestamp_ms" }),
+    resolvedBy: text("resolved_by").references(() => user.id),
+    discardReason: text("discard_reason"),
+    ...timestamps,
+  },
+  (t) => [index("held_sale_note_resolution_idx").on(t.tenantId, t.resolution, t.issuedAt)],
+);
+
 export const saleNoteItem = sqliteTable(
   "sale_note_item",
   {

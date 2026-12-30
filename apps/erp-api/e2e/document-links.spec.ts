@@ -6,9 +6,8 @@ const PUBLIC = "/api/public-documents";
 const OFF = [404, "Este enlace no existe o ya no funciona. Pide otro al negocio que te lo envió."];
 const NOT_FOUND = [404, "Comprobante no encontrado."];
 /** The limit is for each address, and the tests run at the same time from one. */
-const from = () => ({
-  headers: { "CF-Connecting-IP": `2001:db8::${randomUUID().slice(0, 4)}:${randomUUID().slice(0, 4)}` },
-});
+const group = () => randomUUID().slice(0, 4);
+const from = (end = "1") => ({ headers: { "CF-Connecting-IP": `2001:db8:${group()}:${group()}::${end}` } });
 
 async function setUp(newClient: Parameters<typeof createTwoBranches>[0]) {
   const tenant = await createTwoBranches(newClient);
@@ -177,8 +176,9 @@ test("turned off, it stops working for good, and the next one is another", async
   expect((await request.get(`${PUBLIC}/${second.token}`, from())).status()).toBe(200);
   expect(await errorOf(await request.get(`${PUBLIC}/${first.token}`, from()))).toEqual(OFF);
   const log = await (await owner.get(`/api/v1/audit-log?entity=sales_document&entityId=${id}`)).json();
-  const actions = log.entries.map(({ action }: { action: string }) => action);
-  expect(actions.filter((action: string) => action === "sales_document.link_turned_off")).toHaveLength(1);
+  const actions: string[] = log.entries.map(({ action }: { action: string }) => action);
+  expect(actions.filter((action) => action === "sales_document.link_turned_off")).toHaveLength(1);
+  expect(actions.filter((action) => action === "sales_document.link_made")).toHaveLength(2);
   // Whoever reads the log must not be able to open the document with it.
   expect(JSON.stringify(log)).not.toContain(second.token);
 });
@@ -223,16 +223,24 @@ test("who may make it, see it and turn it off", async ({ newClient, newBranchCli
 });
 
 test("what is not a token, and too many tries from one address", async ({ request }) => {
-  const incomplete = [404, "Este enlace está incompleto. Ábrelo tal como te lo enviaron."];
-  for (const token of ["B001-1", randomUUID(), "a".repeat(42), "a".repeat(44), `${"a".repeat(42)}%27`]) {
+  const incomplete = [404, "Este enlace no está completo. Ábrelo tal como te lo enviaron."];
+  for (const token of [
+    "B001-1",
+    randomUUID(),
+    "a".repeat(42),
+    "a".repeat(44),
+    "a".repeat(43),
+    `${"a".repeat(42)}%27`,
+  ]) {
     expect(await errorOf(await request.get(`${PUBLIC}/${token}`, from()))).toEqual(incomplete);
   }
-  const one = from();
-  const get = (address = one) => request.get(`${PUBLIC}/${"a".repeat(43)}`, address);
-  expect(await errorOf(await get())).toEqual(OFF);
+  // Another address of the same connection counts as the same one.
+  const network = `2001:db8:${group()}:${group()}`;
+  const get = (end: number) =>
+    request.get(`${PUBLIC}/${"a".repeat(43)}`, { headers: { "CF-Connecting-IP": `${network}::${end.toString(16)}` } });
   // The minutes of the limit are those of the clock, so the tries may fall in two.
-  let last = await get();
-  for (let tries = 0; tries < 125 && last.status() !== 429; tries++) last = await get();
+  let last = await get(1);
+  for (let tries = 2; tries < 130 && last.status() !== 429; tries++) last = await get(tries);
   expect(await errorOf(last)).toEqual([429, "Demasiados intentos. Espera un minuto y vuelve a intentarlo."]);
-  expect((await get(from())).status()).toBe(404);
+  expect((await request.get(`${PUBLIC}/${"a".repeat(43)}`, from())).status()).toBe(404);
 });

@@ -11,6 +11,7 @@ import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { Section } from "@/components/form/fields";
 import { placesQuery } from "@/components/inventory/places";
 import { useWorkspace } from "@/components/shell/workspace";
+import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/amounts";
@@ -22,6 +23,8 @@ import { DOC_TYPES } from "@/lib/parties";
 import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
+import { cn } from "@/lib/utils";
+import { CreditNotes, canCredit, isCreditable, isSale, useAnswered } from "./credit-notes";
 import { FirstDelivery } from "./deliveries";
 import { DocumentLink } from "./document-link";
 import { DocumentSending } from "./document-sending";
@@ -71,10 +74,12 @@ export function DocumentDetail({ id }: { id: string }) {
 }
 
 function Detail({ document }: { document: SalesDocument }) {
-  const { api } = useWorkspace();
+  const { api, session } = useWorkspace();
   const users = useUserNames();
   const places = useQuery(placesQuery(api));
   const { customer, currency, credits, payment } = document;
+  // Until then a credit note has moved no stock.
+  useAnswered(credits && isMoving(document.status) ? 1 : 0);
   const money = (amount: string) => formatMoney(amount, currency);
   return (
     <>
@@ -84,6 +89,14 @@ function Detail({ document }: { document: SalesDocument }) {
         actions={
           <>
             <StatusBadge status={document.status} />
+            {isCreditable(document) && canCredit(session.roles) ? (
+              <Link
+                href={`/sales/${document.id}/credit-note`}
+                className={cn(buttonVariants({ variant: "outline", size: "lg", className: "h-11 lg:h-9" }))}
+              >
+                Nota de crédito
+              </Link>
+            ) : null}
             <PrintDocument document={document} />
           </>
         }
@@ -93,8 +106,9 @@ function Detail({ document }: { document: SalesDocument }) {
           <Section title="Productos" description="Los precios incluyen IGV.">
             <Lines document={document} money={money} />
           </Section>
+          {isSale(document) ? <CreditNotes document={document} /> : null}
           <DocumentSending document={document} />
-          <StockMoves document={document} />
+          <StockMoves sourceId={document.id} branchId={document.branchId} empty="Este comprobante no movió stock." />
         </div>
         <div className="grid gap-4">
           <Section title="Resumen">
@@ -202,7 +216,7 @@ function Detail({ document }: { document: SalesDocument }) {
   );
 }
 
-const Row = ({ label, children }: { label: string; children: ReactNode }) => (
+export const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="flex items-baseline justify-between gap-4">
     <dt className="shrink-0 text-muted-foreground">{label}</dt>
     <dd className="min-w-0 break-words text-right">{children}</dd>
@@ -258,24 +272,23 @@ function Lines({ document, money }: { document: SalesDocument; money: (amount: s
   );
 }
 
-function StockMoves({ document }: { document: SalesDocument }) {
+/** The movements of a document or a register sale. */
+export function StockMoves({ sourceId, branchId, empty }: { sourceId: string; branchId: string; empty: string }) {
   const { api } = useWorkspace();
   const places = useQuery(placesQuery(api));
   const moves = useQuery({
-    queryKey: ["document-movements", document.id],
+    queryKey: ["document-movements", sourceId],
     queryFn: () =>
       fetchAllRows(
         async (page) => {
-          const { movements, total } = await parseResponse(
-            api.stock.movements.$get({ query: { ...page, sourceId: document.id } }),
-          );
+          const { movements, total } = await parseResponse(api.stock.movements.$get({ query: { ...page, sourceId } }));
           return { rows: movements, total };
         },
         ({ id }) => id,
         {},
       ),
   });
-  const named = places.data ? namePlaces(places.data.branches, places.data.warehouses, document.branchId) : [];
+  const named = places.data ? namePlaces(places.data.branches, places.data.warehouses, branchId) : [];
   return (
     <Section title="Movimientos de stock">
       {moves.isError ? (
@@ -283,7 +296,7 @@ function StockMoves({ document }: { document: SalesDocument }) {
       ) : !moves.data ? (
         LOADING
       ) : moves.data.length === 0 ? (
-        <p className="text-muted-foreground text-sm">Este comprobante no movió stock.</p>
+        <p className="text-muted-foreground text-sm">{empty}</p>
       ) : (
         <Table>
           <TableHeader>

@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./ubigeo": "./src/ubigeo.ts",
-    "./xlsx": "./src/xlsx.ts"
+    "./xlsx": "./src/xlsx.ts",
+    "./xlsx-read": "./src/xlsx-read.ts"
   },
   "scripts": {
     "typecheck": "tsc",

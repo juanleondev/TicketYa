@@ -87,7 +87,7 @@ function History({ document, sending, mayRetry }: { document: SalesDocument; sen
         </p>
       ) : null}
       {attempts.length === 0 ? (
-        <p className="text-muted-foreground">Todavía no se envía.</p>
+        <p className="text-muted-foreground">{isUnsettled(status) ? "Todavía no se envía." : "No se envió a SUNAT."}</p>
       ) : (
         <ol aria-label="Historial de envíos" className="grid gap-3">
           {attempts.map((attempt) => {

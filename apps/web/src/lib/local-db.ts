@@ -22,8 +22,12 @@ export interface SaleNotePrintInfo {
   change: number | null;
 }
 
-/** Where a record created on the device stands with the server. */
-export type LocalSyncStatus = "pending" | "synced" | "rejected";
+/**
+ * Where a record created on the device stands with the server. `held`: the server has the sale apart, because
+ * its number is repeated. `discarded`: an administrator decided that it was not another sale. Both stay in the
+ * outbox, so that each sync asks again: either can still be recorded.
+ */
+export type LocalSyncStatus = "pending" | "synced" | "rejected" | "held" | "discarded";
 
 export interface LocalSaleNote extends SaleNoteInput {
   syncStatus: LocalSyncStatus;
@@ -46,7 +50,7 @@ export interface LocalVoucher {
 
 /** Cash put into or taken out of the drawer on this device; synced through the outbox like notes. */
 export interface LocalCashMovement extends CashMovementInput {
-  syncStatus: LocalSyncStatus;
+  syncStatus: Exclude<LocalSyncStatus, "held" | "discarded">;
   rejectReason?: string;
   /** ISO time the server accepted the movement. */
   syncedAt?: string;
