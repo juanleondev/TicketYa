@@ -6,11 +6,15 @@ import {
   catalogLookupRequestSchema,
   createMessage,
   type ErpCatalog as ErpCatalogContract,
+  type PrintDocumentAnswer,
+  type PrintDocumentRequest,
+  printDocumentRequestSchema,
 } from "@ticketya/contracts";
 import type { Database } from "@ticketya/erp-db";
 import { openDb } from "../lib/db";
 import { checkServiceSecret } from "../lib/service-secret";
 import { listCatalogChanges, lookupCatalog } from "../services/catalog-feed";
+import { printRegisterDocument } from "../services/register-sale-print";
 import type { Bindings } from "../types";
 
 /**
@@ -21,21 +25,27 @@ export class ErpCatalog extends WorkerEntrypoint<Bindings> implements ErpCatalog
   async changes(secret: string, input: CatalogChangesRequest) {
     await checkServiceSecret(this.env.ERP_SERVICE_SECRET, secret);
     const request = catalogChangesRequestSchema.parse(input);
-    const data = await this.#read((db) => listCatalogChanges(db, request));
+    const data = await this.#open((db) => listCatalogChanges(db, request));
     return createMessage({ ...envelope(request), type: "catalog.changes", version: 1, data });
   }
 
   async lookup(secret: string, input: CatalogLookupRequest) {
     await checkServiceSecret(this.env.ERP_SERVICE_SECRET, secret);
     const request = catalogLookupRequestSchema.parse(input);
-    const data = await this.#read((db) => lookupCatalog(db, request));
+    const data = await this.#open((db) => lookupCatalog(db, request));
     return createMessage({ ...envelope(request), type: "catalog.lookup", version: 1, data });
   }
 
-  async #read<T>(read: (db: Database) => Promise<T>): Promise<T> {
+  async printDocument(secret: string, input: PrintDocumentRequest): Promise<PrintDocumentAnswer> {
+    await checkServiceSecret(this.env.ERP_SERVICE_SECRET, secret);
+    const request = printDocumentRequestSchema.parse(input);
+    return this.#open((db) => printRegisterDocument(db, request));
+  }
+
+  async #open<T>(run: (db: Database) => Promise<T>): Promise<T> {
     const { db, close } = openDb(this.env);
     try {
-      return await read(db);
+      return await run(db);
     } finally {
       this.ctx.waitUntil(close());
     }

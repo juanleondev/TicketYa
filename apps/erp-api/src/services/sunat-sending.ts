@@ -624,6 +624,21 @@ export async function getVoidSending(
 const daysAfter = (day: string, days: number) =>
   new Date(Date.parse(day) + days * 86_400_000).toISOString().slice(0, 10);
 
+async function hashOf(db: Reader, tenantId: string, fileId: string | null): Promise<string | null> {
+  if (!fileId) return null;
+  const [file] = await db
+    .select({ hash: sunatFile.hash })
+    .from(sunatFile)
+    .where(and(eq(sunatFile.tenantId, tenantId), eq(sunatFile.id, fileId)));
+  return file?.hash ?? null;
+}
+
+/** Digest of the signature of a document, which its paper must have. Null until it is signed, to be sent. */
+export async function getSignature(db: Reader, tenantId: string, branches: BranchAccess, documentId: string) {
+  const { fileId } = await readSending(db, tenantId, branches, documentId);
+  return hashOf(db, tenantId, fileId);
+}
+
 async function describeSending(
   db: Database,
   tenantId: string,
@@ -631,18 +646,13 @@ async function describeSending(
   attempts: Awaited<ReturnType<typeof attemptsOf>>,
   fileId: string | null,
 ): Promise<Omit<DocumentSending, "lastDay" | "files">> {
-  const [file] = fileId
-    ? await db
-        .select({ hash: sunatFile.hash })
-        .from(sunatFile)
-        .where(and(eq(sunatFile.tenantId, tenantId), eq(sunatFile.id, fileId)))
-    : [];
+  const hash = await hashOf(db, tenantId, fileId);
   const paused = await isPaused(db, tenantId);
   return {
     status: row.status,
     nextTryAt: paused ? null : (row.sendNextAt?.toISOString() ?? null),
     paused,
-    hash: file?.hash ?? null,
+    hash,
     attempts: attempts.map(({ id, kind, at, outcome, detail, answeredAt, receiptName }) => {
       const { issues, observations } = (detail ?? {}) as Detail;
       return {

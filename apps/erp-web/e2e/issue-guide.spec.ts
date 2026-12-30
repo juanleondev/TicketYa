@@ -124,6 +124,10 @@ test("sends goods out for another reason in a vehicle of the company, and they l
     ],
   });
 
+  await expect(issued(page).getByRole("link", { name: "Ver la guía" })).toHaveAttribute(
+    "href",
+    `/despatch-guides/${id}`,
+  );
   await page.getByRole("button", { name: "Emitir otra" }).click();
   await expect(page.getByRole("combobox", { name: "Buscar cliente" })).toBeVisible();
   await expect(page.getByLabel("Peso total en kilos")).toHaveValue("");

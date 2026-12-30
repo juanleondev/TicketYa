@@ -25,6 +25,7 @@ const purchase = (change: Partial<PurchaseValues> = {}): PurchaseValues => ({
   series: "f001",
   number: "00012",
   issueDate: "2026-12-01",
+  payment: "cash",
   lines: [line()],
   ...change,
 });
@@ -64,6 +65,21 @@ describe("what is sent", () => {
     expect(check(purchase({ exchangeRate: "3,752" })).request?.exchangeRate).toBeNull();
     expect(check(purchase({ exchangeRate: "3,752", currency: "USD" })).request?.exchangeRate).toBe("3.752");
     expect(check(purchase({ exchangeRate: "37", currency: "USD" })).errors).toHaveProperty("exchangeRate");
+  });
+
+  it("says how a cash purchase was paid, only when it is registered", () => {
+    const paymentOf = (change: Partial<PurchaseValues>, draft = false) =>
+      check(purchase(change), draft).request?.payment;
+    expect(paymentOf({})).toEqual({ method: "cash", reference: null });
+    expect(paymentOf({ payment: "card", reference: " Visa 1 " })).toEqual({ method: "card", reference: "Visa 1" });
+    // Typed before changing the method, and hidden now.
+    expect(paymentOf({ reference: "Visa 1" })).toEqual({ method: "cash", reference: null });
+    expect(paymentOf({ payment: "unpaid" })).toBeNull();
+    expect(paymentOf({ paymentTermDays: "30" })).toBeNull();
+    expect(paymentOf({}, true)).toBeNull();
+    expect(check(purchase({ payment: "" })).errors).toEqual({ payment: "Elige cómo la pagaste." });
+    expect(check(purchase({ payment: "", paymentTermDays: "30" })).errors).toEqual({});
+    expect(check(purchase({ payment: "" }), true).errors).toEqual({});
   });
 
   it("says what is wrong in each field", () => {

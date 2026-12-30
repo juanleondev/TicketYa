@@ -444,8 +444,11 @@ function IssuedGuide({
         <Button size="lg" className="h-11" onClick={onAnother}>
           Emitir otra
         </Button>
-        <Link href={GUIDES_PATH} className={buttonVariants({ variant: "outline", size: "lg", className: "h-11" })}>
-          Ir a Guías
+        <Link
+          href={`${GUIDES_PATH}/${guide.id}`}
+          className={buttonVariants({ variant: "outline", size: "lg", className: "h-11" })}
+        >
+          Ver la guía
         </Link>
       </div>
     </section>

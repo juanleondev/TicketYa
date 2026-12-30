@@ -7,6 +7,7 @@ import {
   savePurchaseRequestSchema,
 } from "@ticketya/erp-api/schemas/purchases";
 import { decimal, toAmount } from "@ticketya/erp-db/decimal";
+import type { PaymentMethodKind } from "@ticketya/shared";
 import { type AmountKind, parseAmount } from "./amounts";
 import { formatCost } from "./products";
 
@@ -32,6 +33,9 @@ export interface PurchaseValues {
   issueDate: string;
   receivedDate: string;
   paymentTermDays: string;
+  /** How a cash purchase was paid, or that it was not yet. A draft does not keep it. */
+  payment: PaymentMethodKind | "unpaid" | "";
+  reference: string;
   currency: Purchase["currency"];
   exchangeRate: string;
   discount: string;
@@ -47,6 +51,8 @@ export const EMPTY_PURCHASE: PurchaseValues = {
   issueDate: "",
   receivedDate: "",
   paymentTermDays: "0",
+  payment: "",
+  reference: "",
   currency: "PEN",
   exchangeRate: "",
   discount: "",
@@ -74,6 +80,8 @@ export function valuesOfDraft(draft: Purchase, products: ReadonlyMap<string, Lin
     issueDate: draft.issueDate ?? "",
     receivedDate: draft.receivedDate ?? "",
     paymentTermDays: String(draft.paymentTermDays),
+    payment: "",
+    reference: "",
     currency: draft.currency,
     exchangeRate: plain(draft.exchangeRate),
     discount: Number(draft.discount) > 0 ? draft.discount : "",
@@ -158,12 +166,17 @@ const MESSAGES: Record<string, string> = {
   issueDate: "Escribe la fecha como dd/mm/aaaa.",
   receivedDate: "Escribe la fecha como dd/mm/aaaa.",
   paymentTermDays: "Escribe los días, de 0 a 365.",
+  payment: "Elige cómo la pagaste.",
   exchangeRate: "Escríbelo en soles por dólar, así: 3.752.",
   discount: "Escríbelo así: 1250.50.",
   igv: "Escríbelo así: 1250.50.",
   quantity: "Escribe la cantidad.",
   unitCost: "Escribe el costo.",
 };
+
+/** Only a cash purchase says how it was paid. */
+export const isCash = ({ paymentTermDays }: Pick<PurchaseValues, "paymentTermDays">) =>
+  /^0+$/.test(paymentTermDays.trim());
 
 const orNull = (text: string) => text.trim() || null;
 
@@ -180,6 +193,7 @@ export function checkPurchase(
 ): { request: SavePurchaseRequest | null; errors: PurchaseErrors } {
   const { lines, currency } = values;
   const errors: PurchaseErrors = {};
+  const method = !draft && isCash(values) && values.payment !== "unpaid" ? values.payment : "";
   const parsed = savePurchaseRequestSchema.safeParse({
     draft,
     warehouseId,
@@ -190,6 +204,8 @@ export function checkPurchase(
     issueDate: orNull(values.issueDate),
     receivedDate: orNull(values.receivedDate),
     paymentTermDays: /^\d+$/.test(values.paymentTermDays.trim()) ? Number(values.paymentTermDays) : null,
+    // Hidden for cash, though it was typed for another method.
+    payment: method ? { method, reference: method === "cash" ? null : orNull(values.reference) } : null,
     currency,
     // A comma is a decimal point: a rate goes from 1 to 20.
     exchangeRate: currency === "USD" ? orNull(values.exchangeRate.replace(",", ".")) : null,
@@ -219,6 +235,7 @@ export function checkPurchase(
     if (!values.series.trim() && values.documentType !== "other") missing("series");
     if (!values.number.trim()) missing("number");
     if (!values.issueDate) missing("issueDate");
+    if (isCash(values) && !values.payment) missing("payment");
     if (lines.length === 0) missing("lines", "Agrega un producto.");
     for (const { key, unitCost } of lines) if (!unitCost) missing(`${key}.unitCost`, MESSAGES.unitCost);
     for (const field of ["issueDate", "receivedDate"] as const) {

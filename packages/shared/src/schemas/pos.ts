@@ -123,6 +123,13 @@ export type PosLiveSearchQuery = z.infer<typeof posLiveSearchQuerySchema>;
 export const posLiveProductsRequestSchema = z.object({ productIds: z.array(z.string().min(1)).min(1).max(6) });
 export type PosLiveProductsRequest = z.infer<typeof posLiveProductsRequestSchema>;
 
+/** `POST /pos/sale-notes/:id/document/print`: the boleta or factura of a sale of this register. */
+export const posPrintDocumentRequestSchema = z.strictObject({
+  /** Who gives it to the customer. */
+  sellerId: z.string().min(1),
+});
+export type PosPrintDocumentRequest = z.infer<typeof posPrintDocumentRequestSchema>;
+
 /** Always registered in the server, so a sale note can reference its `id` right away. */
 export const liveProductSchema = productSchema.omit({ version: true, deleted: true, active: true }).extend({
   /** Informative only, of the register's own branch when the source has several. Null when it is not known. */

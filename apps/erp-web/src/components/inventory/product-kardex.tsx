@@ -122,6 +122,7 @@ const SCREENS: Partial<Record<string, string>> = {
   adjustment: ADJUSTMENTS_PATH,
   stock_count: COUNTS_PATH,
   sales_document: "/sales",
+  despatch_guide: "/despatch-guides",
 };
 
 /** Links the document once it has a screen. */
