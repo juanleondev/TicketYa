@@ -150,14 +150,18 @@ function AdjustmentForm({ branch, draft }: { branch: Branch; draft: AdjustmentDr
     queryKey: ["warehouses", branch.id],
     queryFn: async () => (await parseResponse(api.warehouses.$get({ query: { branchId: branch.id } }))).warehouses,
   });
-  if (!warehouses.data) {
-    if (warehouses.isError) return <ErrorState error={warehouses.error} onRetry={warehouses.refetch} />;
+  const { places, setPlaces } = draft;
+  const first = warehouses.data?.find(({ isDefault }) => isDefault) ?? warehouses.data?.[0];
+  const missing = first && !places[branch.id] ? first.id : null;
+  // Kept from the start: if another becomes the default one, or this one is closed, the user must notice.
+  useEffect(() => {
+    if (missing) setPlaces((current) => ({ ...current, [branch.id]: missing }));
+  }, [missing, branch.id, setPlaces]);
+  if (!warehouses.data || missing) {
+    if (warehouses.isError && !warehouses.data)
+      return <ErrorState error={warehouses.error} onRetry={warehouses.refetch} />;
     return <Skeleton className="h-64 w-full" role="status" aria-label="Cargando" />;
   }
-  const { places, setPlaces } = draft;
-  // Kept from the start: if another becomes the default one, or this one is closed, the user must notice.
-  const first = warehouses.data.find(({ isDefault }) => isDefault) ?? warehouses.data[0];
-  if (first && !places[branch.id]) setPlaces({ ...places, [branch.id]: first.id });
   return <AdjustmentFields branch={branch} draft={draft} warehouses={warehouses.data} />;
 }
 
