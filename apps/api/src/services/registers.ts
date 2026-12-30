@@ -1,9 +1,10 @@
 import { type Database, schema } from "@ticketya/db";
-import { type AdminRegister, type CreateRegisterRequest, newId } from "@ticketya/shared";
+import { type AdminRegister, type CreateRegisterRequest, newId, type RequestedDocument } from "@ticketya/shared";
 import { and, asc, eq, exists, isNull, sql } from "drizzle-orm";
 import { fail, isUniqueViolation } from "../lib/errors";
 import { sha256Hex } from "../lib/hash";
 import { randomToken } from "../lib/tokens";
+import { requireErp } from "./erp-deliveries";
 
 const { auditLog, register, store } = schema;
 
@@ -18,6 +19,7 @@ function selectRegisters(db: Database) {
       lastNumber: register.lastNumber,
       active: register.active,
       deviceTokenHash: register.deviceTokenHash,
+      defaultDocument: register.defaultDocument,
       createdAt: register.createdAt,
     })
     .from(register)
@@ -77,6 +79,7 @@ export async function createRegister(
             lastNumber: sql<number>`0`.as("last_number"),
             deviceTokenHash: sql<null>`null`.as("device_token_hash"),
             active: sql<boolean>`1`.as("active"),
+            defaultDocument: sql<null>`null`.as("default_document"),
             createdAt: sql<Date>`${now.getTime()}`.as("created_at"),
             updatedAt: sql<Date>`${now.getTime()}`.as("updated_at"),
           })
@@ -140,6 +143,36 @@ export async function setRegisterActive(
     fail(409, `La tienda "${after.storeName}" está desactivada. Reactívala antes de reactivar esta caja.`);
   }
   return after;
+}
+
+/** What a sale starts with at this register. The seller can always choose something else. */
+export async function setRegisterDefaultDocument(
+  db: Database,
+  tenantId: string,
+  userId: string,
+  id: string,
+  defaultDocument: RequestedDocument | null,
+): Promise<AdminRegister> {
+  await requireErp(db, tenantId);
+  const current = await getRegister(db, tenantId, id);
+  if (current.defaultDocument === defaultDocument) return current;
+  await db.batch([
+    db
+      .update(register)
+      .set({ defaultDocument, updatedAt: new Date() })
+      .where(and(eq(register.tenantId, tenantId), eq(register.id, id))),
+    db.insert(auditLog).values({
+      id: newId(),
+      tenantId,
+      userId,
+      registerId: id,
+      action: "set_default_document",
+      entity: "register",
+      entityId: id,
+      data: { from: current.defaultDocument, to: defaultDocument },
+    }),
+  ]);
+  return getRegister(db, tenantId, id);
 }
 
 /** Issues a new device token (returned once) and replaces any previous one. */

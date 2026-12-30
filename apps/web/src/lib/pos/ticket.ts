@@ -10,6 +10,7 @@ import {
 } from "@ticketya/shared";
 import type { SaleNotePrintInfo } from "../local-db";
 import { customerDocLabel } from "./customer";
+import { documentLabel } from "./document";
 import { formatQuantity } from "./money";
 
 /** Everything the printed ticket shows, already formatted (Spanish, soles, Lima time). */
@@ -38,6 +39,8 @@ export interface TicketData {
   tendered: string | null;
   change: string | null;
   footer: string | null;
+  /** Document the customer asked for, e.g. `Boleta`. The ticket is not that document. */
+  requestedDocument: string | null;
 }
 
 export interface TicketContext {
@@ -89,5 +92,6 @@ export function buildTicketData(
     tendered: note.tendered != null ? formatPEN(note.tendered) : null,
     change: change !== null && note.tendered != null ? formatPEN(change) : null,
     footer: settings.ticketFooter,
+    requestedDocument: note.requestedDocument ? documentLabel(note.requestedDocument) : null,
   };
 }

@@ -3,6 +3,7 @@ import { describeAction, describeChanges } from "./audit-log";
 
 test("names actions, and shows unknown ones as they come", () => {
   expect(describeAction("company.updated", "company")).toBe("Cambió · Empresa");
+  expect(describeAction("collection.voided", "collection")).toBe("Anuló · Cobro");
   expect(describeAction("stock.adjusted", "stock")).toBe("adjusted · stock");
 });
 
@@ -83,5 +84,14 @@ test("names the branch and the states of a sale, and shows the ones it does not 
     "Boleta",
     "Por enviar a SUNAT",
     "Al crédito",
+  ]);
+});
+
+test("shows a collection with its documents", () => {
+  const after = { customerId: "1", customer: "Ferretería", method: "retention", documents: "F001-2: 3.00" };
+  expect(changes(null, after, "collection.registered").map(({ field, after }) => [field, after])).toEqual([
+    ["Cliente", "Ferretería"],
+    ["Medio de pago", "Retención"],
+    ["Comprobantes", "F001-2: 3.00"],
   ]);
 });
