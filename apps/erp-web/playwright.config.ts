@@ -8,7 +8,7 @@ const PORT = 3001;
 const API_PORT = 8788;
 const API_DIR = "../erp-api";
 /** TicketYa's API, where the stores are. */
-const TICKETYA_PORT = 8799;
+const TICKETYA_PORT = 8795;
 const TICKETYA_DIR = "../api";
 const TICKETYA_STATE = ".wrangler/e2e-erp-web";
 const SERVICE_SECRET = "e2e";

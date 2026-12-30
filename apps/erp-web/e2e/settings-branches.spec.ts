@@ -110,6 +110,34 @@ test("a branch can be edited while TicketYa does not answer, and keeps its store
   expect(await tenant.read(path)).toMatchObject({ branch: { phone: "01 555 0100", storeId: center } });
 });
 
+test("stores that arrive with the dialog open do not unlink the branch", async ({ page, tenant }, info) => {
+  const [center] = await addTicketyaStores(info.config, tenant, ["Centro"]);
+  await openWithCompany(page, tenant);
+  const { branches } = (await tenant.read("/api/v1/branches")) as { branches: { id: string }[] };
+  const path = `/api/v1/branches/${branches[0]?.id}`;
+  await tenant.write("PATCH", path, { storeId: center });
+  let answer = () => {};
+  const opened = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/v1/stores", async (route) => {
+    await opened;
+    await route.continue();
+  });
+  await page.reload();
+
+  const dialog = page.getByRole("dialog");
+  const store = dialog.getByLabel("Tienda de TicketYa");
+  await section(page, FIRST).getByRole("button", { name: "Editar", exact: true }).click();
+  await expect(store).toBeDisabled();
+  answer();
+  await expect(store.locator("option:checked")).toHaveText("Centro");
+  await dialog.getByLabel("Teléfono").fill("01 555 0100");
+  await dialog.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(section(page, FIRST)).toContainText("Tel. 01 555 0100");
+  expect(await tenant.read(path)).toMatchObject({ branch: { phone: "01 555 0100", storeId: center } });
+});
+
 test("closes a branch and opens it again, but never the last one", async ({ page, tenant }) => {
   await openWithCompany(page, tenant);
   const dialog = page.getByRole("dialog");

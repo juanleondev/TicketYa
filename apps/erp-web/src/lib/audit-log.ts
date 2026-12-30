@@ -36,6 +36,7 @@ const FIELDS: Record<string, string> = {
   ubigeo: "Ubigeo",
   phone: "Teléfono",
   establishmentCode: "Código de establecimiento",
+  storeId: "Tienda de TicketYa",
   active: "En uso",
   isDefault: "Principal",
   type: "Tipo",
