@@ -144,6 +144,35 @@ test("only what SUNAT accepted", async ({ newClient }) => {
   expect(await errorOf(await ask(owner, id))).toEqual([409, "Solo puedes anular un comprobante que SUNAT aceptó."]);
 });
 
+test("what was printed for the customer is credited, and what is being voided is not printed", async ({
+  newClient,
+}) => {
+  const { owner, accepted } = await setUp(newClient);
+  const print = (id: string) => send(owner, `sales-documents/${id}/deliveries`, { method: "a4" });
+  const given = await accepted();
+  await created(print(given));
+  expect(await errorOf(await ask(owner, given))).toEqual([
+    409,
+    "Este comprobante ya se imprimió para el cliente, así que no se puede anular. Emite una nota de crédito.",
+  ]);
+  await created(send(owner, `sales-documents/${given}/credit-notes`, NOTE));
+
+  const kept = await accepted();
+  await created(ask(owner, kept, { ...VOID, reason: "Error [sunat:refused]" }));
+  expect(await errorOf(await print(kept))).toEqual([
+    409,
+    "Este comprobante tiene una anulación en curso, así que no se puede entregar.",
+  ]);
+  // SUNAT refused it, so the document is as good as before.
+  await untilVoid(owner, kept, "refused");
+  await created(print(kept));
+
+  // At once, only one of the two.
+  const both = await accepted();
+  const statuses = (await Promise.all([print(both), ask(owner, both)])).map((response) => response.status());
+  expect(statuses.sort()).toEqual([201, 409]);
+});
+
 test("only the owner, in their branches and their business", async ({ request, newClient, newBranchClient }) => {
   const { tenantId, main, north, owner, accepted } = await setUp(newClient);
   const id = await accepted();

@@ -497,6 +497,8 @@ queue as the documents, with the rules of `src/einvoicing/voiding.ts`.
   transaction that marks the void as `done`: the goods come back, nothing is owed, and what was paid is money to give
   back. `goodsLeft` says whether the goods left the shelf, for who counted them meanwhile. If SUNAT refuses it, or the days run out, nothing changes and a credit note can be issued.
 - **One at a time**: no void while a credit note is accepted or on its way, and no credit note while a void is.
+- **Never one that was given**: with a row in `document_delivery` it cannot be voided, and it cannot be printed for the
+  customer while its void is open. No row proves nothing, so the owner confirms it too (`notDelivered`).
 - SUNAT answers with a ticket, and the queue asks for it a minute later. `POST /:id/void/sending/retry` asks now.
 - Order of the locks: the void, then its document. `requestVoid` only inserts, so it locks the document alone.
 
