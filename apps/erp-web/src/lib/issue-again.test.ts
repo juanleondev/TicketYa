@@ -38,6 +38,8 @@ test("has what the closed one had, at the prices that were agreed, ready to be c
   expect(draft).toMatchObject({ type: "factura", customer: { id: "p" }, currency: "PEN" });
   const { request, totals } = checkDraft(draft, { igvPercentage: "18.00", today: "2026-12-30" });
   expect(totals?.total).toBe("25.00");
+  // It is hidden, and would come back with a second payment.
+  expect(draft.payment.payments).toMatchObject([{ method: "cash", amount: "" }]);
   expect(request?.lines).toEqual([
     { productId: "nail", quantity: "2", unitPrice: "10.50" },
     { description: "Corte", unit: "ZZ", quantity: "1", unitPrice: "4.00" },

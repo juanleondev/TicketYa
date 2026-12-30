@@ -33,12 +33,13 @@ import { type Filled, useIssuing } from "./use-issuing";
 /** Issues a factura or a boleta for a sale that did not go through a register. */
 export function IssueDocument() {
   const issuing = useIssuing();
-  const { allBranches, branches, selectBranch } = useWorkspace();
-  // Nothing is issued in all the branches at once. Here and not before leaving the list, which would stay.
+  const { branches, selectBranch } = useWorkspace();
+  // In the branch of the closed one, where its goods came back. Here and not in the list, whose address would change.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, on arriving: later the user chooses.
   useEffect(() => {
-    const own = branches.find(({ id }) => id === issuing.origin?.branchId);
-    if (allBranches && own) selectBranch(own);
+    const own = branches.find(({ id }) => id === issuing.openIn);
+    if (own) selectBranch(own);
+    issuing.opened();
   }, []);
   return (
     <>
@@ -166,7 +167,7 @@ function DraftForm({
     <div ref={form} className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_18rem]">
       {/* Disabled while it is sent, also after leaving and coming back. */}
       <fieldset disabled={sending !== null} className="grid min-w-0 gap-4">
-        {origin ? <Origin origin={origin} branch={branch} /> : null}
+        {origin ? <Origin origin={origin} branch={branch} currency={draft.currency} /> : null}
         <Section title="Comprobante">
           <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
             <Choice
@@ -261,10 +262,12 @@ function DraftForm({
 
 /** It was not typed here: what to look at before issuing it. */
 function Origin({
-  origin: { name, branchId, missing },
+  origin: { name, branchId, missing, paid },
   branch,
+  currency,
 }: {
   origin: Filled["origin"];
+  currency: Currency;
   branch: { id: string; name: string };
 }) {
   const { branches } = useWorkspace();
@@ -280,6 +283,13 @@ function Origin({
             {branch.name}.
           </p>
         )}
+        {paid ? (
+          <p>
+            El cliente ya pagó {formatMoney(paid, currency)} por {name}, y figura en{" "}
+            <Link href="/collections/pending-refunds">Por devolver</Link>. No se lo devuelvas si con eso paga este
+            comprobante.
+          </p>
+        ) : null}
         {missing.length > 0 ? (
           <>
             <p>Esto ya no está activo y no se agregó:</p>

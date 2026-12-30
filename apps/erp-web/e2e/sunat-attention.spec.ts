@@ -244,6 +244,8 @@ test("the owner closes a rejected one, and is told to issue the sale again", asy
   await page.getByRole("link", { name: "Emitidos y aceptados por día" }).click();
   await expect(page).toHaveURL("/sales/attention/days");
   await page.goBack();
+  await expect(reminder).toContainText("B001-1");
+  await page.reload();
   await reminder.getByRole("button", { name: /^Quitar B001-1/ }).click();
   await expect(reminder).toHaveCount(0);
   await expect(banner(page)).toHaveCount(0);
@@ -309,6 +311,7 @@ test("the sale is issued again with what the closed one had, and nothing is sent
   await page.getByLabel("Descripción").fill("Otra venta");
   await page.getByRole("link", { name: "Ventas" }).first().click();
   await banner(page).getByRole("link", { name: "Revisar" }).click();
+  await expect(page.getByRole("button", { name: "Cerrar F001-1" })).toBeVisible();
   await page.getByLabel("Sucursal").selectOption("Todas las sucursales");
   await page.getByRole("button", { name: "Cerrar F001-1" }).click();
   const dialog = page.getByRole("dialog");
@@ -324,6 +327,7 @@ test("the sale is issued again with what the closed one had, and nothing is sent
   await expect(page.getByLabel("Sucursal")).toHaveValue(branchId);
   const origin = page.getByRole("alert").filter({ hasText: "Tiene los datos de F001-1" });
   await expect(origin).toContainText("1 × Martillo viejo");
+  await expect(origin).toContainText("El cliente ya pagó S/ 60.00 por F001-1");
   await expect(page.getByText("Constructora Prueba S.A.")).toBeVisible();
   const lines = page.getByRole("list", { name: "Líneas" }).getByRole("listitem");
   await expect(lines).toHaveCount(2);
@@ -335,6 +339,10 @@ test("the sale is issued again with what the closed one had, and nothing is sent
   expect(await count()).toBe(1);
 
   await page.getByLabel("Descripción").fill("Corte");
+  // Coming back to it from the list goes on with it.
+  await page.goBack();
+  await page.getByRole("button", { name: /^Emitir otro por F001-1/ }).click();
+  await expect(page.getByLabel("Descripción")).toHaveValue("Corte");
   await page.getByRole("button", { name: "Revisar y emitir" }).click();
   await expect(page.getByRole("dialog")).toContainText("Transferencia");
   await page.getByRole("dialog").getByRole("button", { name: "Emitir factura" }).click();
@@ -345,6 +353,59 @@ test("the sale is issued again with what the closed one had, and nothing is sent
   await page.goBack();
   await expect(page.getByText("Todo está en orden")).toBeVisible();
   await expect(page.getByText("pueden necesitar otro comprobante")).toHaveCount(0);
+});
+
+test("another sale written over the closed one does not take its place, and an unconfirmed one is settled first", async ({
+  page,
+  tenant,
+}) => {
+  const { issue } = await setUp(tenant);
+  await issue("rejected");
+  await waitFor(tenant, 1);
+  await page.goto(PATH);
+  await page.getByRole("button", { name: "Cerrar B001-1" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/La venta sigue/).check();
+  await dialog.getByLabel("No, nunca salieron").check();
+  await dialog.getByLabel("Motivo").fill("La dirección estaba mal escrita");
+  await dialog.getByRole("button", { name: "Cerrar comprobante" }).click();
+  const again = page.getByRole("button", { name: "Emitir otro por B001-1" });
+  const count = async () => (await tenant.read<{ total: number }>("/api/v1/sales-documents")).total;
+  const send = async () => {
+    await page.getByRole("button", { name: "Revisar y emitir" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Emitir boleta" }).click();
+  };
+
+  await again.click();
+  await page.getByRole("button", { name: "Quitar línea 1" }).click();
+  await expect(page.getByText("Tiene los datos de")).toHaveCount(0);
+  await page.getByText("Boleta", { exact: true }).click();
+  await page.getByRole("button", { name: "Línea libre" }).click();
+  await page.getByLabel("Descripción").fill("Otra venta");
+  await page.getByLabel("Precio").fill("10");
+  await send();
+  await expect(page.getByRole("heading", { name: "B001-2 emitida" })).toBeVisible();
+  await page.goBack();
+  await expect(again).toBeVisible();
+
+  // It is issued, and its answer is lost.
+  await again.click();
+  await page.getByLabel("Descripción").fill("Taladro");
+  await page.route("**/api/v1/sales-documents", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await send();
+  await expect(page.getByRole("heading", { name: /No sabemos si la boleta/ })).toBeVisible();
+  await page.unroute("**/api/v1/sales-documents");
+  await page.goBack();
+  await again.click();
+  await page.getByRole("button", { name: "Reintentar" }).click();
+  await expect(page.getByRole("heading", { name: "B001-3 emitida" })).toBeVisible();
+  expect(await count()).toBe(3);
+  await page.goBack();
+  await expect(page.getByText("Todo está en orden")).toBeVisible();
+  await expect(again).toHaveCount(0);
 });
 
 test("a cancelled sale: when the goods came back, and what the API refuses", async ({ page, tenant }) => {

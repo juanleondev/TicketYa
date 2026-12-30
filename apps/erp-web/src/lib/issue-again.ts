@@ -31,7 +31,10 @@ function paymentOf({ payment, issueDate }: Closed): PaymentDraft {
       ? [{ key: crypto.randomUUID(), method, amount, reference: reference ?? "" }]
       : [],
   );
-  return payments.length > 0 ? { ...EMPTY_PAYMENT, payments } : EMPTY_PAYMENT;
+  const [only] = payments;
+  if (!only) return EMPTY_PAYMENT;
+  // Alone it pays everything, and its amount is not seen.
+  return { ...EMPTY_PAYMENT, payments: payments.length === 1 ? [{ ...only, amount: "" }] : payments };
 }
 
 /**
