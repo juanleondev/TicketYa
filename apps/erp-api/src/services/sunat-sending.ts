@@ -5,17 +5,17 @@ import { createProvider } from "../einvoicing/create";
 import type { FakeStore } from "../einvoicing/fake";
 import { type EInvoicingProvider, InvalidRequestError, type Issue, type Payload } from "../einvoicing/provider";
 import {
-  DAYS_TO_SEND,
   decidingAnswer,
   IN_FLIGHT_MS,
+  lastDayOf,
   nextTry,
   type PastAttempt,
   WAITING_STATUSES,
   type WaitingStatus,
   winningSend,
 } from "../einvoicing/sending";
-import { recordAudit } from "../lib/audit";
-import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
+import { type AuditEntry, recordAudit } from "../lib/audit";
+import { type BranchAccess, lockBranchRow, systemBranches } from "../lib/branch-access";
 import { describeError, fail } from "../lib/errors";
 import type { SendJob } from "../lib/send-queue";
 import { inTransaction } from "../lib/transaction";
@@ -319,6 +319,8 @@ function settle<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
       sendNextAt: retryAt ?? (isWaiting(status) ? now : null),
       sendTries: retryAt ? row.sendTries + 1 : 0,
     });
+    const audit = (entry: AuditEntry) => recordAudit(tx, { tenantId, userId: null }, entry);
+    await kind.settled?.({ tx, tenantId, userId: null, branches: systemBranches(), audit }, on, status);
     if (status !== "accepted") await recordAlerts(tx, now, { tenantId, documentId: on.facts.documentId });
     return { retryAt };
   });
@@ -584,7 +586,7 @@ export async function getDocumentSending(
   return {
     status: row.status,
     nextTryAt: paused ? null : (row.sendNextAt?.toISOString() ?? null),
-    lastDay: new Date(Date.parse(row.issueDate) + DAYS_TO_SEND[row.type] * 86_400_000).toISOString().slice(0, 10),
+    lastDay: lastDayOf(row),
     paused,
     hash: file?.hash ?? null,
     files: { xml: file !== undefined, cdr: answerId !== null },

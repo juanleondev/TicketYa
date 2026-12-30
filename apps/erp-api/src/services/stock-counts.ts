@@ -1,6 +1,6 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toQuantity } from "@ticketya/erp-db/decimal";
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, ne, or, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { BranchAccess } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
@@ -297,7 +297,8 @@ async function assertNotOutdated({ tx, tenantId }: Write, id: string, productIds
         eq(newer.tenantId, stockCountLine.tenantId),
         eq(newer.productId, stockCountLine.productId),
         eq(newer.warehouseId, stockCountLine.warehouseId),
-        gt(newer.countedAt, stockCountLine.countedAt),
+        // At the same time too: nobody could say which of them saw what arrived in between.
+        gte(newer.countedAt, stockCountLine.countedAt),
         isNotNull(newer.expectedQuantity),
       ),
     )

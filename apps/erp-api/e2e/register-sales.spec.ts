@@ -40,11 +40,15 @@ async function setUp(config: FullConfig, business: Business) {
   );
 
   let number = 0;
-  const sell = async (quantity: number) => {
+  /** With `lines` of free text, besides the drill. */
+  const sell = async (quantity: number, lines = 1, more: object = {}) => {
     number += 1;
     const item = { id: randomUUID(), description: "Taladro percutor", quantity, unitPrice: 25_990, discount: 990 };
-    const extra = { id: randomUUID(), productId: null, description: "Broca", quantity: 1, unitPrice: 500, discount: 0 };
-    const amount = quantity * 25_990 - 990 + 500;
+    const extras = Array.from({ length: lines }, () => {
+      const description = lines === 1 ? "Broca" : "ñ".repeat(300);
+      return { id: randomUUID(), productId: null, description, quantity: 1, unitPrice: 500, discount: 0 };
+    });
+    const amount = quantity * 25_990 - 990 + 500 * lines;
     const cash = pos.paymentMethods.find((method: { kind: string }) => method.kind === "cash");
     const note = {
       id: randomUUID(),
@@ -53,9 +57,10 @@ async function setUp(config: FullConfig, business: Business) {
       series: pos.register.series,
       number,
       sellerId: owner.id,
-      items: [{ ...item, productId: copy }, extra],
+      items: [{ ...item, productId: copy }, ...extras],
       payments: [{ id: randomUUID(), paymentMethodId: cash.id, amount }],
       issuedAt: new Date().toISOString(),
+      ...more,
     };
     const response = await owner.pos.post("/api/v1/pos/sale-notes", { headers, data: { saleNotes: [note] } });
     expect(await response.json()).toEqual({ accepted: [note.id], rejected: [] });
@@ -79,7 +84,26 @@ async function setUp(config: FullConfig, business: Business) {
   const actions = async () =>
     (await read("/api/v1/audit-log?entity=register_sale")).entries.map(({ action }: { action: string }) => action);
   const { series } = pos.register;
-  return { series, sql, sell, voidSale, movements, sources, unconfirmed, actions, link: () => link(pos.store.id) };
+  const sales = async (query = "") => (await read(`/api/v1/register-sales${query}`)).sales;
+  const issue = (id: string, data: object = {}) =>
+    owner.erp.post(`/api/v1/register-sales/${id}/document`, { data, headers: { "Idempotency-Key": randomUUID() } });
+  const retry = (id: string) => owner.erp.post(`/api/v1/register-sales/${id}/retry`);
+  return {
+    read,
+    sales,
+    retry,
+    issue,
+    post,
+    series,
+    sql,
+    sell,
+    voidSale,
+    movements,
+    sources,
+    unconfirmed,
+    actions,
+    link: () => link(pos.store.id),
+  };
 }
 
 const soon = { timeout: 30_000 };
@@ -112,13 +136,102 @@ test("a sale takes its stock once and its void gives it back, and TicketYa stops
 test("a sale of a store without a branch is kept, and takes its stock after linking it", async ({ newBusiness }, {
   config,
 }) => {
-  const { sell, movements, unconfirmed, actions, link } = await setUp(config, await newBusiness());
-  await sell(3);
+  const { read, sales, retry, sell, movements, unconfirmed, actions, link } = await setUp(config, await newBusiness());
+  const id = await sell(3);
   await expect.poll(unconfirmed, soon).toBe(0);
   expect(await actions()).toEqual(["register_sale.received"]);
   expect(await movements()).toEqual([]);
+  const [waiting] = await sales("?status=waiting");
+  expect(waiting).toMatchObject({ saleNoteId: id, waitingReason: "no_branch", branchId: null, total: "774.80" });
+  const refused = await retry(waiting.id);
+  expect(refused.status()).toBe(409);
+  expect((await refused.json()).error).toContain("no está enlazada a ninguna sucursal");
 
   await link();
   await expect.poll(movements, soon).toEqual(["sale -3.0000 = -3.0000"]);
   expect(await actions()).toEqual(["register_sale.settled", "register_sale.received"]);
+  const { sale } = await read(`/api/v1/register-sales/${waiting.id}`);
+  expect(sale).toMatchObject({
+    ...{ status: "to_invoice", waitingReason: null, needsReview: true, seller: "Rosa Peña" },
+    items: [
+      { description: "Taladro percutor", problem: null },
+      { description: "Broca", problem: "free_text" },
+    ],
+    payments: [{ kind: "cash", amount: "774.80" }],
+  });
+  expect((await retry(waiting.id)).status()).toBe(409);
+});
+
+test("a sale too big for the queue arrives whole", async ({ newBusiness }, { config }) => {
+  const { read, sales, sell, movements, unconfirmed, link } = await setUp(config, await newBusiness());
+  await link();
+  // More than 128 KB.
+  const id = await sell(1, 299);
+  await expect.poll(movements, soon).toEqual(["sale -1.0000 = -1.0000"]);
+  await expect.poll(unconfirmed, soon).toBe(0);
+  const [saved] = await sales();
+  expect(saved).toMatchObject({ saleNoteId: id, total: "1745.00" });
+  expect((await read(`/api/v1/register-sales/${saved.id}`)).sale.items).toHaveLength(300);
+});
+
+test("nobody else reads the register sales, and invalid filters are refused", async ({ newBusiness, newPerson }, {
+  config,
+}) => {
+  const business = await newBusiness();
+  const { sales, sell, unconfirmed, retry } = await setUp(config, business);
+  await sell(1);
+  await expect.poll(unconfirmed, soon).toBe(0);
+  const [waiting] = await sales();
+  for (const query of ["status=lost", "number=nv-x", "from=2026-12-02&to=2026-12-01", "branchId=x", "pageSize=1000"]) {
+    expect((await business.owner.erp.get(`/api/v1/register-sales?${query}`)).status(), query).toBe(400);
+  }
+  expect((await retry(randomUUID())).status()).toBe(404);
+  const stranger = await newPerson("Luis Soto");
+  expect((await stranger.erp.get(`/api/v1/register-sales/${waiting.id}`)).status()).toBe(401);
+  const other = await newBusiness();
+  await openErp(other);
+  expect((await other.owner.erp.get(`/api/v1/register-sales/${waiting.id}`)).status()).toBe(404);
+  expect((await (await other.owner.erp.get("/api/v1/register-sales")).json()).total).toBe(0);
+});
+
+test("the boleta or factura asked for at the register is issued once, and a wrong RUC waits for someone", async ({
+  newBusiness,
+}, { config }) => {
+  const erp = await setUp(config, await newBusiness());
+  const { read, sales, sell, issue, retry, post, movements, unconfirmed, voidSale, link } = erp;
+  await link();
+  const named = await sell(1, 1, { requestedDocument: "boleta" });
+  const customer = { docType: "ruc", docNumber: "20999999999", name: "Cliente S.A.C." };
+  const wrong = await sell(1, 1, { requestedDocument: "factura", customer });
+  const find = async (saleNoteId: string) =>
+    (await sales()).find((sale: { saleNoteId: string }) => sale.saleNoteId === saleNoteId);
+  await expect.poll(async () => (await find(named))?.status, soon).toBe("invoiced");
+  await expect.poll(async () => (await find(wrong))?.documentProblem?.code, soon).toBe("customer");
+  await expect.poll(unconfirmed, soon).toBe(0);
+  expect(await movements()).toHaveLength(2);
+
+  const issued = await find(named);
+  const { document } = await read(`/api/v1/sales-documents/${issued.document.id}`);
+  expect(document).toMatchObject({ type: "boleta", number: 1, total: "255.00", payment: { balance: "0.00" } });
+
+  const waiting = await find(wrong);
+  expect(waiting.documentProblem.message).toBe("El RUC del cliente no es válido.");
+  expect((await sales("?awaitingDocument=true")).map(({ id }: { id: string }) => id)).toEqual([waiting.id]);
+  expect((await issue(waiting.id)).status()).toBe(409);
+  expect((await issue(waiting.id, { type: "nota" })).status()).toBe(400);
+  const data = { docType: "ruc", docNumber: "20999999027", name: "Cliente S.A.C.", isCustomer: true };
+  const { party } = await post("/api/v1/parties", data);
+  const fixed = await issue(waiting.id, { customerId: party.id });
+  expect(fixed.status(), await fixed.text()).toBe(201);
+  expect((await fixed.json()).sale).toMatchObject({
+    ...{ status: "invoiced", documentProblem: null, document: { type: "factura", number: 1 } },
+  });
+  expect((await issue(waiting.id)).status()).toBe(409);
+  expect((await retry(waiting.id)).status()).toBe(409);
+  expect(await movements()).toHaveLength(2);
+
+  // Its document is valid until SUNAT voids it, so the goods are still out.
+  await voidSale(named);
+  await expect.poll(async () => (await find(named))?.status, soon).toBe("void_pending");
+  expect(await movements()).toHaveLength(2);
 });

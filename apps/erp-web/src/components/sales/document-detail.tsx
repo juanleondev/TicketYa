@@ -22,7 +22,9 @@ import { DOC_TYPES } from "@/lib/parties";
 import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
+import { FirstDelivery } from "./deliveries";
 import { DocumentSending } from "./document-sending";
+import { PrintDocument } from "./print-document";
 import { StatusBadge } from "./status-badge";
 import { nameOfUser, useUserNames } from "./user-names";
 
@@ -78,7 +80,12 @@ function Detail({ document }: { document: SalesDocument }) {
       <PageHeader
         title={`${ALL_DOCUMENT_TYPES[document.type]} ${documentNumber(document)}`}
         description={`Emitida el ${formatLimaDateTime(document.issuedAt)}`}
-        actions={<StatusBadge status={document.status} />}
+        actions={
+          <>
+            <StatusBadge status={document.status} />
+            <PrintDocument document={document} />
+          </>
+        }
       />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="grid min-w-0 gap-4">
@@ -113,6 +120,9 @@ function Detail({ document }: { document: SalesDocument }) {
                 {places.data?.branches.find(({ id }) => id === document.branchId)?.name ?? "—"}
               </Row>
               <Row label="Vendedor">{nameOfUser(users, document.issuedBy)}</Row>
+              <Row label="Entregado">
+                <FirstDelivery id={document.id} />
+              </Row>
               {Date.parse(document.issuedAt) - Date.parse(document.soldAt) >= 60_000 ? (
                 <Row label="Vendido">{formatLimaDateTime(document.soldAt)}</Row>
               ) : null}
@@ -152,7 +162,13 @@ function Detail({ document }: { document: SalesDocument }) {
               <dl className="grid gap-1.5 text-sm tabular-nums">
                 <Row label={CONDITIONS[payment.condition]}>{paymentStatus(document)}</Row>
                 <Row label="Pagado">{money(payment.paid)}</Row>
+                {Number(payment.credited) > 0 ? (
+                  <Row label="Descontado de la deuda">{money(payment.credited)}</Row>
+                ) : null}
                 {Number(payment.balance) > 0 ? <Row label="Saldo">{money(payment.balance)}</Row> : null}
+                {Number(payment.toReturn) > 0 ? (
+                  <Row label="Por devolver al cliente">{money(payment.toReturn)}</Row>
+                ) : null}
               </dl>
               {payment.instalments.length > 0 ? (
                 <Dated

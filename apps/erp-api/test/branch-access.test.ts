@@ -30,7 +30,9 @@ const SHARED_BY_THE_COMPANY: Record<string, string> = {
   "audit-log": "owners only",
   branches: "their names are needed to name the other end of a transfer; only the owner changes them",
   brands: "product catalog",
+  carriers: "saved to fill in guides, in any branch",
   company: "one per business",
+  drivers: "saved to fill in guides, in any branch",
   "exchange-rates": "one per day",
   "igv-rates": "one per business",
   me: "the session",
@@ -44,6 +46,7 @@ const SHARED_BY_THE_COMPANY: Record<string, string> = {
   stores: "owners only",
   units: "product catalog",
   users: "everyone reads the names, to say who did something; the rest is for owners only",
+  vehicles: "saved to fill in guides, in any branch",
   warehouses: "their names are needed to say where there is stock; only the owner changes them",
 };
 

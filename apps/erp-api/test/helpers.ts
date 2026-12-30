@@ -26,6 +26,7 @@ export const env: Bindings = {
     catalogChanged: async () => {},
     listStores: async () => [],
     confirmMessages: async () => {},
+    readMessage: async () => null,
   },
 };
 
