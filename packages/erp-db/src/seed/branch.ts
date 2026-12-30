@@ -1,32 +1,41 @@
+import { eq } from "drizzle-orm";
 import type { Database } from "../index";
 import { branch, igvRate, warehouse } from "../schema";
 
+const id = (suffix: string) => `01900000-0000-7000-8000-0000000001${suffix}`;
+
 /** One business with two branches and one with a single branch. */
+const TENANTS = [
+  {
+    tenantId: "demo-ferreteria",
+    rateId: id("21"),
+    branches: [
+      { id: id("01"), warehouseId: id("11"), name: "Sucursal principal", establishmentCode: "0000" },
+      { id: id("02"), warehouseId: id("12"), name: "Sucursal Norte", establishmentCode: "0001" },
+    ],
+  },
+  {
+    tenantId: "demo-libreria",
+    rateId: id("22"),
+    branches: [{ id: id("03"), warehouseId: id("13"), name: "Sucursal principal", establishmentCode: "0000" }],
+  },
+];
+
+/** Leaves alone a business that already has branches: they may have been added by hand. */
 export async function seedBranches(db: Database) {
-  const id = (suffix: string) => `01900000-0000-7000-8000-0000000001${suffix}`;
-  const ferreteria = { tenantId: "demo-ferreteria" };
-  const libreria = { tenantId: "demo-libreria" };
-  await db
-    .insert(branch)
-    .values([
-      { ...ferreteria, id: id("01"), name: "Sucursal principal", establishmentCode: "0000" },
-      { ...ferreteria, id: id("02"), name: "Sucursal Norte", establishmentCode: "0001" },
-      { ...libreria, id: id("03"), name: "Sucursal principal", establishmentCode: "0000" },
-    ])
-    .onConflictDoNothing();
-  await db
-    .insert(warehouse)
-    .values([
-      { ...ferreteria, id: id("11"), branchId: id("01"), name: "Almacén principal", isDefault: true },
-      { ...ferreteria, id: id("12"), branchId: id("02"), name: "Almacén principal", isDefault: true },
-      { ...libreria, id: id("13"), branchId: id("03"), name: "Almacén principal", isDefault: true },
-    ])
-    .onConflictDoNothing();
-  await db
-    .insert(igvRate)
-    .values([
-      { ...ferreteria, id: id("21"), validFrom: "2011-03-01", percentage: "18" },
-      { ...libreria, id: id("22"), validFrom: "2011-03-01", percentage: "18" },
-    ])
-    .onConflictDoNothing();
+  await db.transaction(async (tx) => {
+    for (const { tenantId, rateId, branches } of TENANTS) {
+      if (await tx.$count(branch, eq(branch.tenantId, tenantId))) continue;
+      for (const { warehouseId, ...row } of branches) {
+        await tx.insert(branch).values({ ...row, tenantId });
+        await tx
+          .insert(warehouse)
+          .values({ id: warehouseId, tenantId, branchId: row.id, name: "Almacén principal", isDefault: true });
+      }
+      await tx
+        .insert(igvRate)
+        .values({ id: rateId, tenantId, validFrom: "2011-03-01", percentage: "18" })
+        .onConflictDoNothing();
+    }
+  });
 }

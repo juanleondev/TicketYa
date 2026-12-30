@@ -35,5 +35,10 @@ export const logoRequestSchema = z
     /** The file in base64. */
     data: z.base64().max(Math.ceil(LOGO_MAX_BYTES / 3) * 4),
   })
-  .refine(({ contentType, data }) => data.startsWith(LOGO_SIGNATURES[contentType]), { path: ["data"] });
+  .refine(
+    ({ contentType, data }) =>
+      data.startsWith(LOGO_SIGNATURES[contentType]) &&
+      (data.length / 4) * 3 - (/=*$/.exec(data)?.[0].length ?? 0) <= LOGO_MAX_BYTES,
+    { path: ["data"] },
+  );
 export type LogoRequest = z.infer<typeof logoRequestSchema>;

@@ -4,9 +4,9 @@ import { conflicts, fail } from "../lib/errors";
 import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import type { BranchResponse, CreateBranchRequest, UpdateBranchRequest } from "../schemas/branches";
-import { addWarehouse } from "./warehouses";
+import { addWarehouse, assertWarehouseCanClose, WAREHOUSE_NOT_FOUND } from "./warehouses";
 
-const { branch, company } = schema;
+const { branch, company, warehouse } = schema;
 type Branch = typeof branch.$inferSelect;
 
 export const BRANCH_NOT_FOUND = "Sucursal no encontrada.";
@@ -21,8 +21,8 @@ const onConflict = conflicts({
 export type BranchBlocker = (tx: Transaction, tenantId: string, branchId: string) => Promise<string | null>;
 
 /**
- * What keeps a branch open. The areas that own the data add theirs here: stock and pending
- * documents. They run with the branch locked, so whatever creates such data must call
+ * What keeps a branch open, such as pending documents. The area that owns the data adds its check
+ * here, or to `warehouseBlockers` for what is kept per warehouse. They run with the branch locked, so whatever creates such data must call
  * `holdActiveBranch` first; otherwise it could slip in between the check and the change.
  */
 export const branchBlockers: BranchBlocker[] = [];
@@ -63,6 +63,19 @@ export async function holdActiveBranch(tx: Transaction, tenantId: string, id: st
   return row;
 }
 
+/** The same for a warehouse, and its branch: call it before moving stock. */
+export async function holdActiveWarehouse(tx: Transaction, tenantId: string, id: string) {
+  const condition = and(eq(warehouse.tenantId, tenantId), eq(warehouse.id, id), isNull(warehouse.deletedAt));
+  // Its branch never changes. It is locked first, in the same order as `updateWarehouse`.
+  const [found] = await tx.select({ branchId: warehouse.branchId }).from(warehouse).where(condition);
+  if (!found) fail(404, WAREHOUSE_NOT_FOUND);
+  await holdActiveBranch(tx, tenantId, found.branchId);
+  const [row] = await tx.select().from(warehouse).where(condition).for("share");
+  if (!row) fail(404, WAREHOUSE_NOT_FOUND);
+  if (!row.active) fail(409, `El almacén "${row.name}" está desactivado.`);
+  return row;
+}
+
 /** A branch with what it needs to work: its default warehouse. */
 export async function createBranch(w: Write, input: CreateBranchRequest) {
   const { tx, tenantId, audit } = w;
@@ -92,6 +105,11 @@ export async function updateBranch({ tx, tenantId, audit }: Write, id: string, i
         const reason = await blocker(tx, tenantId, id);
         if (reason) fail(409, reason);
       }
+      const warehouses = await tx
+        .select({ id: warehouse.id })
+        .from(warehouse)
+        .where(and(eq(warehouse.tenantId, tenantId), eq(warehouse.branchId, id), isNull(warehouse.deletedAt)));
+      for (const row of warehouses) await assertWarehouseCanClose(tx, tenantId, row.id);
     }
   }
   const before = await lockRow(tx, branch, tenantId, id, BRANCH_NOT_FOUND);

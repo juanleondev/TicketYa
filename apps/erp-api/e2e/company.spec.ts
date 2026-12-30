@@ -146,6 +146,7 @@ test.describe("logo", () => {
       { ...png(), contentType: "image/svg+xml" },
       { ...png(), contentType: "image/jpeg" },
       { ...png(), data: "%%%" },
+      png(Buffer.concat([full, Buffer.alloc(1)])),
       png(Buffer.concat([full, Buffer.alloc(3)])),
     ];
     for (const data of bad) expect((await owner.put(LOGO, { data })).status()).toBe(400);

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { createCompany, createTwoBranches, errorOf, expect, test } from "./helpers";
 
 const PATH = "/api/v1/warehouses";
-const NOT_DEFAULT = "Es el almacén principal de la sucursal. Elige otro como principal y mantenlo activo.";
+const INACTIVE = "Un almacén desactivado no puede ser el principal.";
+const NOT_DEFAULT = "Es el almacén principal de la sucursal. Elige otro como principal primero.";
 
 test("the owner adds, renames and lists warehouses by branch", async ({ newClient }) => {
   const { owner, main, north } = await createTwoBranches(newClient);
@@ -38,9 +39,9 @@ test("a branch always has one active default warehouse", async ({ newClient }) =
 
   expect(await errorOf(await patch(first.id, { active: false }))).toEqual([409, NOT_DEFAULT]);
   expect((await patch(first.id, { isDefault: false })).status()).toBe(400);
-  expect(await errorOf(await patch(second.id, { isDefault: true, active: false }))).toEqual([409, NOT_DEFAULT]);
+  expect(await errorOf(await patch(second.id, { isDefault: true, active: false }))).toEqual([409, INACTIVE]);
   expect((await patch(second.id, { active: false })).status()).toBe(200);
-  expect(await errorOf(await patch(second.id, { isDefault: true }))).toEqual([409, NOT_DEFAULT]);
+  expect(await errorOf(await patch(second.id, { isDefault: true }))).toEqual([409, INACTIVE]);
   expect((await patch(second.id, { active: true, isDefault: true })).status()).toBe(200);
   expect(await list(north.id)).toEqual([
     { ...second, isDefault: true },
@@ -83,6 +84,13 @@ test("rejects invalid data and repeated names", async ({ newClient }) => {
   expect(await errorOf(await owner.patch(`${PATH}/${warehouse.id}`, { data: { name: "almacén PRINCIPAL" } }))).toEqual(
     repeated,
   );
+});
+
+test("an inactive branch gets no new warehouses", async ({ newClient }) => {
+  const { owner, north } = await createTwoBranches(newClient);
+  expect((await owner.patch(`/api/v1/branches/${north.id}`, { data: { active: false } })).status()).toBe(200);
+  const response = await owner.post(PATH, { data: { branchId: north.id, name: "Patio" } });
+  expect(await errorOf(response)).toEqual([409, 'La sucursal "Norte" está desactivada.']);
 });
 
 test("only the owner of the tenant writes; every role reads", async ({ newClient }) => {

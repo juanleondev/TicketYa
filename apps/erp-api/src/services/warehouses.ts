@@ -9,19 +9,29 @@ import type { CreateWarehouseRequest, UpdateWarehouseRequest, WarehouseResponse 
 const { branch, warehouse } = schema;
 type Warehouse = typeof warehouse.$inferSelect;
 
-const NOT_FOUND = "Almacén no encontrado.";
+export const WAREHOUSE_NOT_FOUND = "Almacén no encontrado.";
 
 const onConflict = conflicts({ warehouse_name_idx: "Esta sucursal ya tiene un almacén con ese nombre." });
 
-/** Says in Spanish why the warehouse cannot be deactivated yet, or null. See `branchBlockers`. */
+/**
+ * Says in Spanish why the warehouse cannot be deactivated yet, or null. They also run for every
+ * warehouse of a branch that is being deactivated. See `branchBlockers`.
+ */
 export type WarehouseBlocker = (tx: Transaction, tenantId: string, warehouseId: string) => Promise<string | null>;
 export const warehouseBlockers: WarehouseBlocker[] = [];
+
+export async function assertWarehouseCanClose(tx: Transaction, tenantId: string, id: string) {
+  for (const blocker of warehouseBlockers) {
+    const reason = await blocker(tx, tenantId, id);
+    if (reason) fail(409, reason);
+  }
+}
 
 function toResponse({ id, branchId, name, isDefault, active }: Warehouse): WarehouseResponse["warehouse"] {
   return { id, branchId, name, isDefault, active };
 }
 
-/** The default of each branch first. Those of an inactive branch count as inactive. */
+/** The default of each branch first. The active ones leave out those of an inactive branch. */
 export async function listWarehouses(db: Database, tenantId: string, query: BranchListQuery) {
   const onlyActive = query.includeInactive === "false";
   const rows = await db
@@ -56,7 +66,8 @@ export async function addWarehouse(
 }
 
 export async function createWarehouse(w: Write, input: CreateWarehouseRequest) {
-  await lockRow(w.tx, branch, w.tenantId, input.branchId, "Sucursal no encontrada.");
+  const { active, name } = await lockRow(w.tx, branch, w.tenantId, input.branchId, "Sucursal no encontrada.");
+  if (!active) fail(409, `La sucursal "${name}" está desactivada.`);
   return addWarehouse(w, input);
 }
 
@@ -65,21 +76,17 @@ export async function updateWarehouse({ tx, tenantId, audit }: Write, id: string
     .select({ branchId: warehouse.branchId })
     .from(warehouse)
     .where(and(eq(warehouse.tenantId, tenantId), eq(warehouse.id, id)));
-  if (!found) fail(404, NOT_FOUND);
+  if (!found) fail(404, WAREHOUSE_NOT_FOUND);
   // The branch first: its default changes in two rows, and only one request at a time may do it.
   await lockRow(tx, branch, tenantId, found.branchId);
-  const before = await lockRow(tx, warehouse, tenantId, id, NOT_FOUND);
+  const before = await lockRow(tx, warehouse, tenantId, id, WAREHOUSE_NOT_FOUND);
 
   const active = input.active ?? before.active;
-  if (!active && (before.isDefault || input.isDefault)) {
-    fail(409, "Es el almacén principal de la sucursal. Elige otro como principal y mantenlo activo.");
+  if (!active && !before.isDefault && input.isDefault) fail(409, "Un almacén desactivado no puede ser el principal.");
+  if (!active && before.isDefault) {
+    fail(409, "Es el almacén principal de la sucursal. Elige otro como principal primero.");
   }
-  if (!active && before.active) {
-    for (const blocker of warehouseBlockers) {
-      const reason = await blocker(tx, tenantId, id);
-      if (reason) fail(409, reason);
-    }
-  }
+  if (!active && before.active) await assertWarehouseCanClose(tx, tenantId, id);
   if (input.isDefault && !before.isDefault) {
     const [previous] = await tx
       .select()

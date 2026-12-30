@@ -3,7 +3,13 @@ import type { AuditEntry } from "../src/lib/audit";
 import { recordAudit } from "../src/lib/audit";
 import { inTransaction } from "../src/lib/transaction";
 import type { Write } from "../src/lib/write";
-import { branchBlockers, createBranch, holdActiveBranch, updateBranch } from "../src/services/branches";
+import {
+  branchBlockers,
+  createBranch,
+  holdActiveBranch,
+  holdActiveWarehouse,
+  updateBranch,
+} from "../src/services/branches";
 import { createWarehouse, updateWarehouse, warehouseBlockers } from "../src/services/warehouses";
 import { createTenant, useDb } from "./helpers";
 
@@ -38,12 +44,18 @@ describe("deactivating", () => {
     expect(await deactivate(second.id)).toMatchObject({ active: false });
   });
 
-  it("is refused to a warehouse with stock", async () => {
+  it("is refused to a warehouse with stock, and to its branch", async () => {
     const { tenantId, first } = await twoBranches();
     const { id } = await writeAs(tenantId, (w) => createWarehouse(w, { branchId: first.id, name: "Patio" }));
     warehouseBlockers.push(async () => "Tiene stock.");
-    const deactivate = writeAs(tenantId, (w) => updateWarehouse(w, id, { active: false }));
-    await expect(deactivate).rejects.toMatchObject({ status: 409, message: "Tiene stock." });
+    const refused = { status: 409, message: "Tiene stock." };
+    await expect(writeAs(tenantId, (w) => updateWarehouse(w, id, { active: false }))).rejects.toMatchObject(refused);
+    await expect(writeAs(tenantId, (w) => updateBranch(w, first.id, { active: false }))).rejects.toMatchObject(refused);
+    warehouseBlockers.length = 0;
+    const hold = () => inTransaction(db, (tx) => holdActiveWarehouse(tx, tenantId, id));
+    expect(await hold()).toMatchObject({ id });
+    await writeAs(tenantId, (w) => updateWarehouse(w, id, { active: false }));
+    await expect(hold()).rejects.toMatchObject({ status: 409 });
   });
 
   it("waits for whoever is using the branch, and nobody can use it afterwards", async () => {

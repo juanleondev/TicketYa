@@ -101,9 +101,11 @@ Every write goes through `write` (`src/lib/write.ts`):
 
 ### Branches
 
-- What is kept per branch or warehouse and must stop it from being deactivated (stock, pending
-  documents) adds a check to `branchBlockers` or `warehouseBlockers`. Whatever creates that data
-  calls `holdActiveBranch(tx, tenantId, branchId)` first, so the branch cannot be deactivated meanwhile.
+- What must stop a branch from being deactivated (pending documents) adds a check to
+  `branchBlockers`; what is kept per warehouse (stock), to `warehouseBlockers`. Whatever creates
+  that data calls `holdActiveBranch` or `holdActiveWarehouse` first, so nobody can deactivate them
+  meanwhile.
+- The address of a branch is its own: the first one starts with the company's and does not follow it.
 - `findIgvRate(tx, tenantId, day)` gives the rate of an issue date. Save a copy in the document.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
