@@ -254,7 +254,7 @@ async function goodsOf({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, noteId:
 }
 
 /** Each line without what its notes credited, also those that SUNAT has not answered yet. */
-async function whatIsLeft({ tx, tenantId }: Write, affected: SalesDocumentRow) {
+export async function whatIsLeft({ tx, tenantId }: Write, affected: SalesDocumentRow) {
   const lines = await tx
     .select()
     .from(salesDocumentLine)

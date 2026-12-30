@@ -4,10 +4,10 @@ import { useMutation } from "@tanstack/react-query";
 import type { Product } from "@ticketya/erp-api/schemas/products";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ComponentProps, type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { BackLink, EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { AmountInput } from "@/components/form/amount-input";
-import { Field, FormError, SaveButton, Section, TextField } from "@/components/form/fields";
+import { Field, FormError, type Named, SaveButton, Section, SelectField, TextField } from "@/components/form/fields";
 import { moveWithKeys } from "@/components/form/form-keys";
 import { useLeaveGuard } from "@/components/form/leave-guard";
 import { type Supplier, SupplierPicker } from "@/components/parties/supplier-picker";
@@ -82,7 +82,7 @@ export function EditProduct({ id }: { id: string }) {
   );
 }
 
-const NotAllowed = () => (
+export const NotAllowed = () => (
   <EmptyState title="No puedes cambiar productos" description="Pídeselo al dueño o a alguien de almacén." />
 );
 
@@ -98,11 +98,6 @@ function ProductForm(props: { editing?: Product; copied?: Product }) {
   const failed = Object.values(lists).filter((list) => list.isError);
   if (failed[0]) return <ErrorState error={failed[0].error} onRetry={() => failed.map((list) => list.refetch())} />;
   return <LoadingProduct />;
-}
-
-interface Named {
-  id: string;
-  name: string;
 }
 
 /**
@@ -360,25 +355,4 @@ function readPrices({ igvType, ...typed }: Pick<Product, "igvType"> & { listPric
     }
   };
   return { igvType, listPrice: read(typed.listPrice), minPrice: read(typed.minPrice) };
-}
-
-function SelectField({
-  name,
-  label,
-  hint,
-  options,
-  ...props
-}: { name: string; label: string; hint?: string; options: readonly Named[] } & Omit<ComponentProps<"select">, "size">) {
-  return (
-    <Field label={label} htmlFor={name} hint={hint}>
-      <NativeSelect id={name} name={name} className="h-11 w-full lg:h-9" {...props}>
-        <NativeSelectOption value="">{props.required ? "Elige una" : "Sin elegir"}</NativeSelectOption>
-        {options.map((option) => (
-          <NativeSelectOption key={option.id} value={option.id}>
-            {option.name}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
-    </Field>
-  );
 }

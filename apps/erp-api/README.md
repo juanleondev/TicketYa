@@ -33,6 +33,18 @@ The web app also sends `x-erp-acting-as`, the user and tenant its screen was ope
 in `src/lib/session.ts`). If the session is now another one, because of a sign-in in another tab, the
 answer is 409 and nothing is read or saved.
 
+### Sample data
+
+To try it with the size of a real business, with `pnpm dev` running and `pnpm --filter @ticketya/erp-db db:migrate:local` done:
+
+```sh
+pnpm --filter @ticketya/erp-api sample-data      # less than a minute; --products 500 --sales 1000 is faster
+```
+
+It creates a new invented business and prints how to sign in: two branches with their store, register,
+series and warehouse, 12,500 products and 60,000 sold lines. Registers sell from the ERP's catalog. Only
+for this machine.
+
 ## Endpoints
 
 | Method | Path                                              | Roles      | Notes                                                                                                                                    |
@@ -85,6 +97,7 @@ answer is 409 and nothing is read or saved.
 | DELETE | the same, `/:id`                                  | warehouse  | Soft delete. 409 while something uses it.                                                                                                |
 | GET    | `/api/v1/products`                                | all        | `q`, `familyId`, `groupId`, `brandId`, `supplierId`, `includeInactive`, `page`, `pageSize`; also `/:id`.                                 |
 | POST   | `/api/v1/products`                                | warehouse  | Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.                                                              |
+| POST   | `/api/v1/products/prices`                         | warehouse  | Up to 1000 at once, all or none. Needs `Idempotency-Key`. 409 when a `before` is not the current price.                                  |
 | PATCH  | `/api/v1/products/:id`                            | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                                                        |
 | DELETE | `/api/v1/products/:id`                            | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                                                   |
 | GET    | `/api/v1/purchases`                               | warehouse  | Drafts first. `branchId`, `supplierId`, `status`, `currency`, `number`, `from`, `to`. Also `/:id`, and for the accountant.               |
@@ -95,47 +108,46 @@ answer is 409 and nothing is read or saved.
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
 | GET    | `/api/v1/payables`                                | warehouse  | What is owed, the first due first. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. Also for the accountant. |
-<<<<<<< /tmp/mdm2
-| GET | `/api/v1/sales-documents` | all | With credit notes, newest first. Filters: branch, type, status, customer, number, dates, `issuedBy`, `unpaid`, `affectedId`. `totals` of every page. |
-=======
-| GET | `/api/v1/sales-documents` | all | With credit notes, newest first, and `totals`. By branch, type, status, customer, number, dates, `issuedBy`, `unpaid`, `affectedId`. |
->>>>>>> /tmp/mdm3
-| POST | `/api/v1/sales-documents/search`            | all       | The same with everything in the body, plus `q`: a number, or the name or document of the customer.                                       |
-| ---- | ------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| POST | `/api/v1/sales-documents`                   | sales     | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                                |
-| POST | the same, `/:id/credit-notes`               | owner     | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
-| GET  | `/api/v1/collections`                       | sales     | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
-| POST | `/api/v1/collections`                       | sales     | For one or several documents of a customer, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
-| POST | `/api/v1/collections/:id/void`              | owner     | `{ reason }`. The documents owe again. Nothing is erased.                                                                                |
-| GET  | `/api/v1/receivables/statement`             | sales     | What a customer owed and what changed it, by currency. `customerId`, `branchId`, `from`, `to` (a year at most). Also for the accountant. |
-| GET  | `/api/v1/receivables/aging`                 | sales     | What each customer owes today by days overdue, by currency. `status`, `branchId`, `customerId`, `currency`. Also for the accountant.     |
-| GET  | `/api/v1/stock`                             | all       | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                        |
-| GET  | `/api/v1/stock/:id`                         | all       | The same of one product, by its id, also if it was deleted.                                                                              |
-| GET  | `/api/v1/stock/movements`                   | all       | Newest first. `productId`, `branchId`, `warehouseId`, `sourceId`, `from`, `to`. Only of the branches they read.                          |
-| GET  | `/api/v1/stock-adjustments`                 | all       | Only of the branches they read. Filter `branchId`. Also `/:id`, with its lines.                                                          |
-| POST | `/api/v1/stock-adjustments`                 | warehouse | Needs `Idempotency-Key`, a `reason` and signed quantities. Never changed: correct it with the opposite one.                              |
-| GET  | `/api/v1/stock-counts`                      | all       | Only of the branches they read. Filters `branchId` and `status`. `/:id` says how many are pending and differ.                            |
-| GET  | `/api/v1/stock-counts/:id/lines`            | all       | The products, with what was counted and expected. Filters `q` and `state`.                                                               |
-| POST | `/api/v1/stock-counts`                      | warehouse | Starts one, of a warehouse or of a `familyId` in it. Needs `Idempotency-Key`.                                                            |
-| PUT  | `/api/v1/stock-counts/:id/lines`            | warehouse | Needs `Idempotency-Key`. What was counted, 500 products at most each time. `quantity: null` clears it. Moves no stock.                   |
-| POST | `/api/v1/stock-counts/:id/import`           | warehouse | Needs `Idempotency-Key`. Rows of `code` and `quantity`, 5,000 at most. All or none: `problems` says which rows.                          |
-| POST | `…/:id/apply`, `…/:id/cancel`               | warehouse | Puts the differences in the stock, or gives up with a `reason`. 409 once it is closed.                                                   |
-| GET  | `/api/v1/stock-transfers`                   | branches  | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.                             |
-| GET  | `/api/v1/stock-transfers/:id`               | branches  | With its lines: what was sent and what arrived.                                                                                          |
-| POST | `/api/v1/stock-transfers`                   | warehouse | Sends. Needs `Idempotency-Key` and to work in the branch it leaves. Answers `shortages` too.                                             |
-| POST | `…/:id/receive`                             | warehouse | Of the branch it goes to. Every line; a `note` if something differs. 409 if it is not on the road.                                       |
-| POST | `…/:id/cancel`                              | warehouse | Of the branch it left, with a `reason`: the goods go back. 409 if it is not on the road.                                                 |
-| GET  | `/api/v1/sales-documents/:id/sending`       | sales     | Where it is with SUNAT: every attempt, what it answered and when it is tried again.                                                      |
-| POST | `/api/v1/sales-documents/:id/sending/retry` | sales     | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
-| GET  | `/api/v1/sunat-attention`                   | all       | Sales documents SUNAT has not accepted, most urgent first, how many of each reason, and whether any is being sent.                       |
-| GET  | `/api/v1/sunat-sending`                     | owner     | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
-| POST | `/api/v1/sunat-sending/resume`              | owner     | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
-| GET  | `/api/v1/audit-log`                         | owner     | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.                                     |
-| POST | `/api/v1/audit-log/search`                  | owner     | The same with everything in the body, plus `q`: text in the values before or after.                                                      |
-| GET  | `/api/v1/stores`                            | owner     | TicketYa stores of the business, `active: false` ones too, to link each one to a branch.                                                 |
-| GET  | `/api/v1/users`                             | owner     | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.                               |
-| GET  | `/api/v1/users/names`                       | all       | Id and name of the people of the business, to say who did something.                                                                     |
-| PUT  | `/api/v1/users/:userId/roles`               | owner     | Replaces roles and, if sent, `branches` (ids or `"all"`). No roles: no access. 404 before the company exists.                            |
+| GET    | `/api/v1/sales-documents`                         | all        | With credit notes, newest first, and `totals`. By branch, type, status, customer, number, dates, `issuedBy`, `unpaid`, `affectedId`.     |
+| POST   | `/api/v1/sales-documents/search`                  | all        | The same with everything in the body, plus `q`: a number, or the name or document of the customer.                                       |
+| GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments and payments.                                                                                           |
+| POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                                |
+| POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
+| GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `status`, `number`, `from`, `to`. Also `/:id`, with its lines.               |
+| POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
+| GET    | `/api/v1/collections`                             | sales      | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
+| POST   | `/api/v1/collections`                             | sales      | For one or several documents of a customer, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
+| POST   | `/api/v1/collections/:id/void`                    | owner      | `{ reason }`. The documents owe again. Nothing is erased.                                                                                |
+| GET    | `/api/v1/receivables/statement`                   | sales      | What a customer owed and what changed it, by currency. `customerId`, `branchId`, `from`, `to` (a year at most). Also for the accountant. |
+| GET    | `/api/v1/receivables/aging`                       | sales      | What each customer owes today by days overdue, by currency. `status`, `branchId`, `customerId`, `currency`. Also for the accountant.     |
+| GET    | `/api/v1/stock`                                   | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                        |
+| GET    | `/api/v1/stock/:id`                               | all        | The same of one product, by its id, also if it was deleted.                                                                              |
+| GET    | `/api/v1/stock/movements`                         | all        | Newest first. `productId`, `branchId`, `warehouseId`, `sourceId`, `from`, `to`. Only of the branches they read.                          |
+| GET    | `/api/v1/stock-adjustments`                       | all        | Only of the branches they read. Filter `branchId`. Also `/:id`, with its lines.                                                          |
+| POST   | `/api/v1/stock-adjustments`                       | warehouse  | Needs `Idempotency-Key`, a `reason` and signed quantities. Never changed: correct it with the opposite one.                              |
+| GET    | `/api/v1/stock-counts`                            | all        | Only of the branches they read. Filters `branchId` and `status`. `/:id` says how many are pending and differ.                            |
+| GET    | `/api/v1/stock-counts/:id/lines`                  | all        | The products, with what was counted and expected. Filters `q` and `state`.                                                               |
+| POST   | `/api/v1/stock-counts`                            | warehouse  | Starts one, of a warehouse or of a `familyId` in it. Needs `Idempotency-Key`.                                                            |
+| PUT    | `/api/v1/stock-counts/:id/lines`                  | warehouse  | Needs `Idempotency-Key`. What was counted, 500 products at most each time. `quantity: null` clears it. Moves no stock.                   |
+| POST   | `/api/v1/stock-counts/:id/import`                 | warehouse  | Needs `Idempotency-Key`. Rows of `code` and `quantity`, 5,000 at most. All or none: `problems` says which rows.                          |
+| POST   | `…/:id/apply`, `…/:id/cancel`                     | warehouse  | Puts the differences in the stock, or gives up with a `reason`. 409 once it is closed.                                                   |
+| GET    | `/api/v1/stock-transfers`                         | branches   | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.                             |
+| GET    | `/api/v1/stock-transfers/:id`                     | branches   | With its lines: what was sent and what arrived.                                                                                          |
+| POST   | `/api/v1/stock-transfers`                         | warehouse  | Sends. Needs `Idempotency-Key` and to work in the branch it leaves. Answers `shortages` too.                                             |
+| POST   | `…/:id/receive`                                   | warehouse  | Of the branch it goes to. Every line; a `note` if something differs. 409 if it is not on the road.                                       |
+| POST   | `…/:id/cancel`                                    | warehouse  | Of the branch it left, with a `reason`: the goods go back. 409 if it is not on the road.                                                 |
+| GET    | `/api/v1/sales-documents/:id/sending`             | sales      | Where it is with SUNAT: every attempt, what it answered and when it is tried again.                                                      |
+| POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
+| GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, how many of each reason, and whether any is being sent.                       |
+| GET    | `/api/v1/sunat-attention/days`                    | all        | Issued against accepted, by day. `branchId`, `from`, `to`; `page` and `pageSize`.                                                        |
+| GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
+| POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
+| GET    | `/api/v1/audit-log`                               | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.                                     |
+| POST   | `/api/v1/audit-log/search`                        | owner      | The same with everything in the body, plus `q`: text in the values before or after.                                                      |
+| GET    | `/api/v1/stores`                                  | owner      | TicketYa stores of the business, `active: false` ones too, to link each one to a branch.                                                 |
+| GET    | `/api/v1/users`                                   | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.                               |
+| GET    | `/api/v1/users/names`                             | all        | Id and name of the people of the business, to say who did something.                                                                     |
+| PUT    | `/api/v1/users/:userId/roles`                     | owner      | Replaces roles and, if sent, `branches` (ids or `"all"`). No roles: no access. 404 before the company exists.                            |
 
 Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role,
 no role at all or a branch that is not theirs, 404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data, 503 TicketYa does not answer.
@@ -347,6 +359,22 @@ or a boleta: stock, number, document, lines and receivable in one transaction. `
   `receivable_payment`: whoever adds a payment locks the customer first and changes both.
 - **The credit limit is of the whole company**, in soles: what the customer owes in every branch, each debt at the
   rate of its document. The customer stays locked until the commit, so two sales at once cannot both fit in it.
+
+### Despatch guides
+
+`issueDespatchGuide` (`src/services/despatch-guides.ts`) issues a sender's guide for a sale or another reason. It
+works like a sales document: a number, copies of everything it prints, born `pending`, never edited or deleted.
+**Nothing sends it yet.** Transfers between branches, and issuing the factura of a guide, are not built either.
+
+- **The goods leave the stock once.** A guide without a sales document takes them out, from the default warehouse of
+  its branch. With `salesDocumentId` they already left with that factura or boleta, so the guide moves nothing, and all
+  the guides of a document together cannot take more units of a product than it sold, nor than its credit notes
+  left. Lines of free text are not compared. For goods that left with a sale of the register, say `movesStock: false`.
+  For `other` reasons whoever issues it says it, and only the warehouse and the owner may take goods out that way.
+  Until the factura of a guide can be issued from it, a factura made by hand for the same goods takes them out again.
+- Weight and packages are always asked for: there is no default.
+- The freeze trigger covers every column except the state of the sending, also those added later.
+- `toGuideRequest(saved)` builds what SUNAT gets, and issuing checks it before the commit.
 
 **Transfers** (`src/services/stock-transfers.ts`) have two steps. Sending takes the goods out of the first
 warehouse (`transfer_out`); while the status is `sent` they are on the road, in the balance of no warehouse. What is

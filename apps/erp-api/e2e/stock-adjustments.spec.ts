@@ -40,6 +40,9 @@ test("adds and takes away with a reason, and stays recorded", async ({ newClient
     sourceType: "adjustment",
     sourceId: adjustment.id,
   });
+  // The kardex says its number.
+  const { movements } = await (await owner.get(`/api/v1/stock/movements?productId=${nail.id}&pageSize=1`)).json();
+  expect(movements[0].source.document).toEqual({ type: "adjustment", series: null, number: "1" });
   expect(await (await owner.get(`${PATH}/${adjustment.id}`)).json()).toEqual({ adjustment });
   const { lines: _, ...listed } = adjustment;
   expect(await (await owner.get(PATH)).json()).toEqual({ page: 1, pageSize: 50, total: 1, adjustments: [listed] });

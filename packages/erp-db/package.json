@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./decimal": "./src/decimal.ts",
+    "./environments": "./src/environments.ts",
     "./roles": "./src/roles.ts",
     "./schema": "./src/schema/index.ts",
     "./stock": "./src/stock.ts",
