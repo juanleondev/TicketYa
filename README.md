@@ -125,6 +125,10 @@ in its config. The provider name selects a `CatalogProvider` in
   older than 10 minutes. Today the interface returns a full snapshot; paginate
   inside the adapter and respect the vendor's rate limits. An incremental
   `fetchChanges(since)` is planned (see [docs/STACK.md](docs/STACK.md)).
+- **ERP (`erp`)**: `apps/api/src/connectors/erp-provider.ts`, chosen in `/admin/catalog` ("Usar el
+  catálogo del ERP") by a business that [has the ERP](#enable-the-erp-for-a-business). It replaces the
+  previous source. Changes arrive in about 10 minutes and everything is copied again at night
+  ([docs/ERP.md](docs/ERP.md), section 4).
 - **Susii (`susii`)**: `apps/api/src/connectors/susii.ts`, connected from
   `/admin/catalog` ("Conectar Susii"). It also confirms prices and stock live, see
   [Live search](#live-search).
@@ -355,6 +359,10 @@ says what is missing, without failing. Setup, once:
    to that project), and give `CLOUDFLARE_API_TOKEN` the Hyperdrive edit
    permission in the three environments.
 5. Run **Deploy ERP** manually.
+6. Deploy TicketYa again (run **Deploy** for staging, publish a release for production). Each API binds
+   to the other, and Cloudflare refuses a binding to a Worker that does not exist, so TicketYa only
+   binds to an ERP that is already there (`.github/scripts/bind-erp.sh`). Until then Catálogo does not
+   offer the ERP as a source.
 
 ### Enable the ERP for a business
 

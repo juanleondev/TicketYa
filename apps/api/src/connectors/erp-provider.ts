@@ -1,0 +1,85 @@
+import { type CatalogProduct, type ErpCatalog, parseMessage } from "@ticketya/contracts";
+import type { ProductInput } from "@ticketya/shared";
+import { type CatalogProvider, type ProviderContext, ProviderNotConfiguredError, SourceError } from "./types";
+
+const PAGE_SIZE = 500;
+/** 100,000 products. Only an ERP that never says it finished would reach it. */
+const MAX_PAGES = 200;
+const PAGE_TIMEOUT_MS = 20_000;
+
+function toProductInput(item: CatalogProduct): ProductInput {
+  return {
+    externalId: item.id,
+    sku: item.sku,
+    barcode: item.barcode,
+    alias: item.alias,
+    name: item.name,
+    description: item.description,
+    brand: item.brand,
+    category: item.category,
+    unit: item.unit,
+    price: item.salePrice,
+    priceUsd: item.salePriceUsd,
+    active: item.active,
+    // Without the date: registers only download again what changed for them.
+    sourceUpdatedAt: null,
+  };
+}
+
+async function withTimeout<T>(task: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("The ERP took too long")), PAGE_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([task, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readPage({ env, tenantId }: ProviderContext, cursor: string | null) {
+  if (!env.ERP_CATALOG || !env.ERP_SERVICE_SECRET) throw new ProviderNotConfiguredError();
+  const erp = env.ERP_CATALOG as ErpCatalog;
+  const answer = await withTimeout(erp.changes(env.ERP_SERVICE_SECRET, { tenantId, cursor, limit: PAGE_SIZE }));
+  const message = parseMessage(answer);
+  if (message.type !== "catalog.changes" || message.tenantId !== tenantId) {
+    throw new Error("The ERP answered something else");
+  }
+  return message.data;
+}
+
+/** Everything that changed after `start`. A product that changes meanwhile comes twice: the last one counts. */
+async function readChanges(context: ProviderContext, start: string | null) {
+  const products = new Map<string, ProductInput>();
+  let cursor = start;
+  let resumeFrom: string | undefined;
+  for (let pages = 0; pages < MAX_PAGES; pages++) {
+    const page = await readPage(context, cursor);
+    for (const item of page.products) products.set(item.id, toProductInput(item));
+    resumeFrom ??= page.resumeFrom;
+    if (!page.hasMore) return { products: [...products.values()], cursor: resumeFrom ?? page.cursor };
+    if (page.cursor === cursor) throw new Error("The ERP sent the same page twice");
+    cursor = page.cursor;
+  }
+  throw new Error("The ERP sent too many pages");
+}
+
+/** Products and sale prices of the ERP (`ErpCatalog` in apps/erp-api). */
+export const erpCatalogProvider: CatalogProvider = {
+  async fetchProducts(config, context) {
+    return (await erpCatalogProvider.fetchChanges?.(config, context, null))?.products ?? [];
+  },
+
+  async fetchChanges(_config, context, cursor) {
+    const changes = await readChanges(context, cursor).catch((error) => {
+      if (error instanceof ProviderNotConfiguredError) throw error;
+      throw new SourceError("El ERP no respondió. Inténtalo de nuevo en un momento.", { cause: error });
+    });
+    // The ERP deletes nothing, so an empty catalog is a mistake that would empty the registers too.
+    if (cursor === null && !changes.products.some((product) => product.active)) {
+      throw new SourceError("El ERP no tiene productos con precio para vender. Regístralos primero.");
+    }
+    return changes;
+  },
+};

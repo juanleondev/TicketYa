@@ -29,7 +29,7 @@ const onConflict = conflicts({
   product_barcode_idx: "Ya tienes un producto activo con ese código de barras.",
 });
 
-const paddedCode = (code: number) => String(code).padStart(6, "0");
+export const paddedCode = (code: number) => String(code).padStart(6, "0");
 
 /** A code without separators or accents. Not `normalizeText`, which rewrites fractions and units. */
 const joinCode = (code: string) =>

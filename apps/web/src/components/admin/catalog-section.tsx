@@ -40,6 +40,9 @@ const CONNECTOR_TYPE: Record<AdminConnector["type"], string> = {
   sqlserver_agent: "Agente SQL Server",
 };
 
+/** `provider` of the connector that brings the products of the ERP. */
+const ERP = "erp";
+
 export function CatalogSection() {
   return (
     <>
@@ -70,6 +73,7 @@ function ConnectorsPanel() {
   const [creating, setCreating] = useState(false);
   const [agentToken, setAgentToken] = useState<string | null>(null);
   const [susiiOpen, setSusiiOpen] = useState(false);
+  const [erpOpen, setErpOpen] = useState(false);
 
   const connectors = useQuery({
     queryKey: ["admin", "connectors"],
@@ -90,14 +94,24 @@ function ConnectorsPanel() {
   });
 
   const susii = connectors.data?.connectors.find((connector) => connector.provider === "susii");
+  const usesErp = connectors.data?.connectors.some(({ provider, status }) => provider === ERP && status === "active");
 
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap justify-end gap-2">
-        {connectors.data && !susii ? <Button onClick={() => setSusiiOpen(true)}>Conectar Susii</Button> : null}
-        <Button variant="outline" onClick={() => setCreating(true)}>
-          Agregar agente SQL Server
-        </Button>
+        {connectors.data?.erpAvailable && !usesErp ? (
+          <Button onClick={() => setErpOpen(true)}>Usar el catálogo del ERP</Button>
+        ) : null}
+        {connectors.data && !susii ? (
+          <Button variant={connectors.data.erpAvailable ? "outline" : "default"} onClick={() => setSusiiOpen(true)}>
+            Conectar Susii
+          </Button>
+        ) : null}
+        {usesErp ? null : (
+          <Button variant="outline" onClick={() => setCreating(true)}>
+            Agregar agente SQL Server
+          </Button>
+        )}
       </div>
 
       {connectors.isPending ? <LoadingRows rows={2} /> : null}
@@ -120,14 +134,22 @@ function ConnectorsPanel() {
                 ) : null}
               </CardTitle>
               <CardDescription>
-                {connector.provider && !connector.live ? `Proveedor: ${connector.provider}. ` : ""}
+                {connector.provider && !connector.live && connector.provider !== ERP
+                  ? `Proveedor: ${connector.provider}. `
+                  : ""}
                 {connector.lastSyncAt
                   ? `Última sincronización: ${formatLimaDateTime(connector.lastSyncAt)}`
                   : "Sin sincronizar todavía"}
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3">
-              {connector.live ? (
+              {connector.provider === ERP && connector.status === "active" ? (
+                <p className="text-sm">
+                  Los productos y los precios de venta vienen del ERP. Lo que cambies ahí llega a las cajas en unos 10
+                  minutos.
+                </p>
+              ) : null}
+              {connector.live && connector.status !== "paused" ? (
                 <p className="text-sm">
                   Las cajas buscan en esta copia y confirman precio y stock en {connector.name} al abrir un producto. Si
                   no responde en {(connector.live.timeoutMs / 1000).toLocaleString("es-PE")} s, usan el precio guardado.
@@ -172,6 +194,7 @@ function ConnectorsPanel() {
       })}
 
       {susiiOpen ? <SusiiDialog connector={susii ?? null} onClose={() => setSusiiOpen(false)} /> : null}
+      {erpOpen ? <ErpDialog onClose={() => setErpOpen(false)} /> : null}
       <RunsDialog connector={runsFor} onClose={() => setRunsFor(null)} />
       <CreateAgentDialog
         open={creating}
@@ -213,6 +236,50 @@ function ConnectorsPanel() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function ErpDialog({ onClose }: { onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const connect = useMutation({
+    mutationFn: () => parseResponse(adminApi.api.v1.admin.connectors.erp.$put()),
+    onSuccess: () => {
+      toast.success("Listo. Estamos copiando los productos del ERP.");
+      onClose();
+    },
+    // After an error too: the attempt stays in the list with its reason.
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "connectors"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "runs"] });
+    },
+  });
+
+  return (
+    <Dialog open onOpenChange={(open) => (open || connect.isPending ? undefined : onClose())}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Usar el catálogo del ERP</DialogTitle>
+          <DialogDescription>
+            Las cajas venderán los productos del ERP, con su precio de venta. Los productos que tienes ahora dejarán de
+            aparecer en las cajas. Tus notas de venta anteriores no cambian.
+          </DialogDescription>
+        </DialogHeader>
+        {connect.isError ? (
+          <p role="alert" className="text-destructive text-sm">
+            {apiErrorMessage(connect.error, "No se pudo usar el catálogo del ERP.")}
+          </p>
+        ) : null}
+        <DialogFooter>
+          <Button variant="outline" disabled={connect.isPending} onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button disabled={connect.isPending} onClick={() => connect.mutate()}>
+            {connect.isPending ? <Spinner /> : null}
+            {connect.isPending ? "Copiando productos…" : "Usar el ERP"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

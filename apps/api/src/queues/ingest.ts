@@ -78,7 +78,7 @@ export async function processIngestMessage(env: Bindings, db: Database, message:
   if (run?.expectedBatches != null && run.batches >= run.expectedBatches) await finalizeRun(env, db, message);
 }
 
-async function finalizeRun(env: Bindings, db: Database, { tenantId, connectorId, batch }: IngestMessage) {
+async function finalizeRun(env: Bindings, db: Database, { tenantId, connectorId, batch, sync }: IngestMessage) {
   const run = await db.query.syncRun.findFirst({
     where: and(eq(syncRun.tenantId, tenantId), eq(syncRun.id, batch.runId)),
     columns: { status: true, startedAt: true },
@@ -117,9 +117,9 @@ async function finalizeRun(env: Bindings, db: Database, { tenantId, connectorId,
         and(
           eq(connector.tenantId, tenantId),
           eq(connector.id, connectorId),
-          // Incremental runs of a REST connector only refresh what a live search returned:
-          // counting them would postpone the scheduled full sync.
-          batch.mode === "full" ? undefined : eq(connector.type, "sqlserver_agent"),
+          // The other incremental runs of a REST connector only refresh what a live search
+          // returned: counting them would postpone the scheduled full sync.
+          batch.mode === "full" || sync ? undefined : eq(connector.type, "sqlserver_agent"),
         ),
       ),
   ]);

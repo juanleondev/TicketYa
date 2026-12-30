@@ -5,6 +5,7 @@ import { type AuditEntry, recordAudit } from "./audit";
 import type { BranchAccess } from "./branch-access";
 import { fail } from "./errors";
 import { runOnce, sha256 } from "./idempotency";
+import { ticketya } from "./ticketya";
 import { inTransaction } from "./transaction";
 
 export interface Write {
@@ -19,6 +20,18 @@ export interface Write {
 export interface WriteOptions {
   /** Answer 400 without an `Idempotency-Key`: for writes that a retry would duplicate. */
   requireKey?: boolean;
+}
+
+/** Tables whose rows the registers have a copy of, see `services/catalog-feed.ts`. */
+const CATALOG_ENTITIES = new Set(["product", "product_family", "brand", "unit"]);
+
+/** Tells TicketYa after the answer: the registers may wait, whoever is saving may not. */
+function announceCatalog(c: Context<AppEnv>, tenantId: string): void {
+  const told = ticketya(c.env)
+    .catalogChanged(tenantId)
+    // Already logged. The nightly copy brings the change.
+    .catch(() => {});
+  c.executionCtx.waitUntil(told);
 }
 
 /**
@@ -38,6 +51,7 @@ export async function write<T>(
   if (key !== undefined && !/^[\w-]{8,100}$/.test(key))
     fail(400, "La clave de operación (Idempotency-Key) no es válida.");
 
+  let catalogChanged = false;
   const audited = async (tx: Transaction) => {
     let entries = 0;
     const result = await run({
@@ -48,6 +62,7 @@ export async function write<T>(
       audit: async (entry) => {
         await recordAudit(tx, { tenantId, userId }, entry);
         entries++;
+        if (CATALOG_ENTITIES.has(entry.entity)) catalogChanged = true;
       },
     });
     if (entries === 0) throw new Error(`${c.req.method} ${c.req.path} wrote without an audit row`);
@@ -55,7 +70,11 @@ export async function write<T>(
     return result;
   };
 
-  if (key === undefined) return inTransaction(c.get("db"), audited);
+  if (key === undefined) {
+    const result = await inTransaction(c.get("db"), audited);
+    if (catalogChanged) announceCatalog(c, tenantId);
+    return result;
+  }
   const { pathname, search } = new URL(c.req.url);
   const requestHash = await sha256(JSON.stringify([userId, c.req.method, pathname + search, await c.req.text()]));
   const { result, replayed } = await inTransaction(c.get("db"), (tx) =>
@@ -65,5 +84,6 @@ export async function write<T>(
     branches.markChecked();
     c.header("Idempotency-Replayed", "true");
   }
+  if (catalogChanged) announceCatalog(c, tenantId);
   return result;
 }

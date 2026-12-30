@@ -10,8 +10,8 @@ import {
   type SusiiPreviewResponse,
   type SyncRun,
 } from "@ticketya/shared";
-import { and, desc, eq, gt, isNull, lte, or } from "drizzle-orm";
-import { getCatalogProvider, ProviderNotConfiguredError, type SourceEnv } from "../connectors";
+import { and, desc, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
+import { ERP_PROVIDER, getCatalogProvider, ProviderNotConfiguredError, type SourceEnv } from "../connectors";
 import {
   hasPrice,
   isPurchaseField,
@@ -27,6 +27,7 @@ import { sha256Hex } from "../lib/hash";
 import { encryptSecret } from "../lib/secret-box";
 import { randomToken } from "../lib/tokens";
 import type { Bindings, IngestMessage } from "../types";
+import { dueErpSync } from "./erp-schedule";
 
 const { connector, store, syncRun } = schema;
 
@@ -38,7 +39,9 @@ export const SYNC_INTERVAL_MS = 10 * 60_000;
 // finishes, slightly after the tick; without slack every other tick is skipped.
 const CRON_SLACK_MS = 60_000;
 
-type ConnectorRow = typeof connector.$inferSelect;
+export const SYNC_RUNNING = "Ya hay una sincronización en curso. Espera a que termine.";
+
+export type ConnectorRow = typeof connector.$inferSelect;
 type SyncRunRow = typeof syncRun.$inferSelect;
 
 export function toSyncRun(row: SyncRunRow): SyncRun {
@@ -66,7 +69,7 @@ export function parseConfig(row: Pick<ConnectorRow, "config">): RestApiConnector
   }
 }
 
-async function lastRunOf(db: Database, tenantId: string, connectorId: string): Promise<SyncRunRow | undefined> {
+export async function lastRunOf(db: Database, tenantId: string, connectorId: string): Promise<SyncRunRow | undefined> {
   return db.query.syncRun.findFirst({
     where: and(eq(syncRun.tenantId, tenantId), eq(syncRun.connectorId, connectorId)),
     // UUIDv7 ids break ties between runs started in the same millisecond.
@@ -74,7 +77,7 @@ async function lastRunOf(db: Database, tenantId: string, connectorId: string): P
   });
 }
 
-function toAdminConnector(row: ConnectorRow, lastRun: SyncRunRow | undefined): AdminConnector {
+export function toAdminConnector(row: ConnectorRow, lastRun: SyncRunRow | undefined): AdminConnector {
   const config = row.type === "rest_api" ? parseConfig(row) : null;
   return {
     id: row.id,
@@ -116,6 +119,9 @@ export async function createConnector(
   tenantId: string,
   input: CreateConnectorRequest,
 ): Promise<{ connector: AdminConnector; agentToken: string | null }> {
+  if ((await findErpConnector(db, tenantId))?.status === "active") {
+    fail(409, "Tu catálogo viene del ERP. No puedes agregar otro conector.");
+  }
   const id = newId();
   if (input.type === "sqlserver_agent") {
     if (input.storeId) {
@@ -151,12 +157,16 @@ export async function createConnector(
 }
 
 /** The tenant's Susii connector (at most one). */
-async function findSusii(db: Database, tenantId: string): Promise<ConnectorRow | undefined> {
+const findSusii = (db: Database, tenantId: string) => findByProvider(db, tenantId, "susii");
+/** The tenant's ERP connector (at most one), also while it is paused. */
+export const findErpConnector = (db: Database, tenantId: string) => findByProvider(db, tenantId, ERP_PROVIDER);
+
+async function findByProvider(db: Database, tenantId: string, provider: string): Promise<ConnectorRow | undefined> {
   const rows = await db
     .select()
     .from(connector)
     .where(and(eq(connector.tenantId, tenantId), eq(connector.type, "rest_api")));
-  return rows.find((row) => parseConfig(row)?.provider === "susii");
+  return rows.find((row) => parseConfig(row)?.provider === provider);
 }
 
 type SusiiEnv = Pick<Bindings, "INGEST_QUEUE" | "BETTER_AUTH_SECRET" | "SUSII_API_URL">;
@@ -199,7 +209,7 @@ export async function previewSusii(
 
 /**
  * Connects Susii or updates its settings, and starts a sync. The trial catalog
- * is retired: a store with its real products must not sell the sample ones.
+ * is retired: a store with its real products must not sell the sample ones. So is the ERP's.
  */
 export async function saveSusiiConnector(
   env: SusiiEnv,
@@ -228,6 +238,9 @@ export async function saveSusiiConnector(
       usdRate: input.usdRate,
     },
   };
+  const erp = await findErpConnector(db, tenantId);
+  if (erp && (await hasRunningSync(db, tenantId, erp.id))) fail(409, SYNC_RUNNING);
+
   const values = { config: JSON.stringify(config), status: "active" as const };
   const [row] = existing
     ? await db
@@ -241,7 +254,7 @@ export async function saveSusiiConnector(
         .returning();
   if (!row) throw new Error("Susii connector not saved");
 
-  if (!existing) await retireTrialCatalog(env, db, tenantId);
+  await retireSources(env, db, tenantId, existing ? [ERP_PROVIDER] : [ERP_PROVIDER, "mock"]);
   if (!(await hasRunningSync(db, tenantId, row.id))) {
     // The credentials just worked; a failure here is recorded in the run and retried by the cron.
     await startConnectorSync(env, db, row).catch((error) => console.error("First Susii sync failed", error));
@@ -250,25 +263,38 @@ export async function saveSusiiConnector(
   return toAdminConnector(saved, await lastRunOf(db, tenantId, row.id));
 }
 
-/** Pauses the mock connector and removes its products, through the queue like any other change. */
-async function retireTrialCatalog(env: Pick<Bindings, "INGEST_QUEUE">, db: Database, tenantId: string): Promise<void> {
+/** Pauses the connectors of these providers and removes their products, through the queue like any other change. */
+async function retireSources(
+  env: Pick<Bindings, "INGEST_QUEUE">,
+  db: Database,
+  tenantId: string,
+  providers: string[],
+): Promise<void> {
   const rows = await db
     .select()
     .from(connector)
     .where(and(eq(connector.tenantId, tenantId), eq(connector.type, "rest_api"), eq(connector.status, "active")));
   for (const row of rows) {
-    if (parseConfig(row)?.provider !== "mock") continue;
+    if (!providers.includes(parseConfig(row)?.provider ?? "")) continue;
     await db
       .update(connector)
       .set({ status: "paused" })
       .where(and(eq(connector.tenantId, tenantId), eq(connector.id, row.id)));
-    // A full snapshot without products: the consumer deletes the ones it had.
-    await env.INGEST_QUEUE.send({
-      tenantId,
-      connectorId: row.id,
-      batch: { mode: "full", runId: newId(), index: 0, final: true, totalBatches: 1, products: [] },
-    });
+    await removeProducts(env, tenantId, row.id);
   }
+}
+
+/** Sends a full snapshot without products: the consumer soft-deletes the ones the connector had. */
+export async function removeProducts(
+  env: Pick<Bindings, "INGEST_QUEUE">,
+  tenantId: string,
+  connectorId: string,
+): Promise<void> {
+  await env.INGEST_QUEUE.send({
+    tenantId,
+    connectorId,
+    batch: { mode: "full", runId: newId(), index: 0, final: true, totalBatches: 1, products: [] },
+  });
 }
 
 export async function listRuns(db: Database, tenantId: string, connectorId: string, limit: number): Promise<SyncRun[]> {
@@ -289,32 +315,43 @@ export async function markRunFailed(db: Database, tenantId: string, runId: strin
     .where(and(eq(syncRun.tenantId, tenantId), eq(syncRun.id, runId), eq(syncRun.status, "running")));
 }
 
+/** Changes part of `config.erp` without touching the rest: a notice of the ERP can arrive during a sync. */
+export function patchErpConfig(values: NonNullable<RestApiConnectorConfig["erp"]>) {
+  return sql`json_set(${connector.config}, '$.erp',
+    json(json_patch(coalesce(json_extract(${connector.config}, '$.erp'), '{}'), ${JSON.stringify(values)})))`;
+}
+
 /**
- * Full sync of a `rest_api` connector: bumps `config.revision`, creates a
+ * Sync of a `rest_api` connector: bumps `config.revision`, creates a
  * `sync_run`, fetches the provider catalog and enqueues it in batches of at
  * most 100 products (the last one `final`). The queue consumer upserts them
- * and finalizes the run. Throws `ProviderNotConfiguredError` (run failed) for
+ * and finalizes the run. `incremental` only asks for what changed since the
+ * last one, where the provider can tell. Throws `ProviderNotConfiguredError` (run failed) for
  * unknown providers.
  */
 export async function startConnectorSync(
   env: Pick<Bindings, "INGEST_QUEUE"> & SourceEnv,
   db: Database,
   row: ConnectorRow,
+  wanted: "full" | "incremental" = "full",
 ): Promise<SyncRun> {
   const current = parseConfig(row);
   const config = current ? { ...current, revision: current.revision + 1 } : null;
+  const cursor = (wanted === "incremental" && config?.erp?.cursor) || null;
+  const mode = cursor === null ? "full" : "incremental";
   const runId = newId();
+  const mine = and(eq(connector.tenantId, row.tenantId), eq(connector.id, row.id));
 
   const runInsert = db
     .insert(syncRun)
-    .values({ id: runId, tenantId: row.tenantId, connectorId: row.id, mode: "full", startedAt: new Date() });
+    .values({ id: runId, tenantId: row.tenantId, connectorId: row.id, mode, startedAt: new Date() });
   if (config) {
     await db.batch([
       runInsert,
       db
         .update(connector)
-        .set({ config: JSON.stringify(config) })
-        .where(and(eq(connector.tenantId, row.tenantId), eq(connector.id, row.id))),
+        .set({ config: sql`json_set(${connector.config}, '$.revision', ${config.revision})` })
+        .where(mine),
     ]);
   } else {
     await runInsert;
@@ -322,14 +359,19 @@ export async function startConnectorSync(
 
   try {
     if (!config) throw new ProviderNotConfiguredError();
-    const products = await getCatalogProvider(config.provider).fetchProducts(config, { env, tenantId: row.tenantId });
+    const provider = getCatalogProvider(config.provider);
+    const context = { env, tenantId: row.tenantId };
+    const startedAt = Date.now();
+    const changes = await provider.fetchChanges?.(config, context, cursor);
+    const products = changes?.products ?? (await provider.fetchProducts(config, context));
     const batches = products.length > 0 ? chunk(products, SYNC_BATCH_SIZE) : [[]];
     for (const [i, part] of batches.entries()) {
       const message: IngestMessage = {
         tenantId: row.tenantId,
         connectorId: row.id,
+        sync: true,
         batch: {
-          mode: "full",
+          mode,
           runId,
           index: i,
           final: i === batches.length - 1,
@@ -339,6 +381,14 @@ export async function startConnectorSync(
         },
       };
       await env.INGEST_QUEUE.send(message);
+    }
+    if (changes) {
+      // If the queue fails later, so does the run, and the next sync is a full one.
+      const state = { cursor: changes.cursor, startedAt, ...(mode === "full" && { fullAt: startedAt }) };
+      await db
+        .update(connector)
+        .set({ config: patchErpConfig(state) })
+        .where(mine);
     }
   } catch (error) {
     await markRunFailed(db, row.tenantId, runId, error);
@@ -376,7 +426,8 @@ export async function hasRunningSync(
 
 /**
  * Cron: syncs active `rest_api` connectors whose last sync is older than 10
- * minutes (or never ran) and that have no run in progress.
+ * minutes (or never ran) and that have no run in progress. The ERP is only
+ * asked when it has something to say, see `dueErpSync`.
  */
 export async function runScheduledSyncs(env: Bindings, now = Date.now()): Promise<number> {
   const db = createDb(env.DB);
@@ -395,7 +446,13 @@ export async function runScheduledSyncs(env: Bindings, now = Date.now()): Promis
   for (const row of due) {
     if (await hasRunningSync(db, row.tenantId, row.id, now)) continue;
     try {
-      await startConnectorSync(env, db, row);
+      const config = parseConfig(row);
+      const mode =
+        config?.provider === ERP_PROVIDER
+          ? dueErpSync(config, await lastRunOf(db, row.tenantId, row.id), now)
+          : ("full" as const);
+      if (!mode) continue;
+      await startConnectorSync(env, db, row, mode);
       started++;
     } catch (error) {
       console.error("Scheduled connector sync failed", { connectorId: row.id, error });
