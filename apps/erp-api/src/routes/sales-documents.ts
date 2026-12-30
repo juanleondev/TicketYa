@@ -5,6 +5,7 @@ import { validate } from "../lib/validator";
 import { write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
+import type { ToSendResponse } from "../schemas/despatch-guides";
 import {
   addDeliveryRequestSchema,
   type DeliveriesResponse,
@@ -30,6 +31,7 @@ import {
 import { closeDocument } from "../services/close-document";
 import { closeVoid } from "../services/close-void";
 import { getCreditable, issueCreditNote } from "../services/credit-notes";
+import { getToSend } from "../services/despatch-guides";
 import { addDelivery, listDeliveries } from "../services/document-deliveries";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
 import { requestVoid } from "../services/sales-voids";
@@ -78,6 +80,11 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
   .get("/:id/creditable", requireRole("owner"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const body: CreditableResponse = await getCreditable(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    return c.json(body);
+  })
+  .get("/:id/to-send", requireRole("sales", "warehouse"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const body: ToSendResponse = await getToSend(c.get("db"), c.get("tenantId"), c.get("branches"), id);
     return c.json(body);
   })
   .post(

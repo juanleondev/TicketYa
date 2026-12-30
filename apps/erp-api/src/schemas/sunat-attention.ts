@@ -58,12 +58,28 @@ export const attentionVoidSchema = attentionDocumentSchema
   });
 export type AttentionVoid = z.infer<typeof attentionVoidSchema>;
 
+/** A guide that SUNAT did not accept, or has not accepted some minutes after it was issued: its goods cannot leave. */
+export const attentionGuideSchema = attentionDocumentSchema
+  .pick({ id: true, branchId: true, series: true, number: true, issueDate: true, lastDay: true, issues: true })
+  .extend({
+    recipientName: z.string(),
+    /** Its goods left the stock when it was issued. If it is never accepted, they come back when the owner closes it. */
+    movesStock: z.boolean(),
+    /** `rejected` and `expired` are over: only another guide can carry the goods. It stays here until the owner closes it. */
+    status: z.enum(["pending", "sending", "processing", "unknown", "needs_fix", "conflict", "rejected", "expired"]),
+  });
+export type AttentionGuide = z.infer<typeof attentionGuideSchema>;
+
+/**
+ * `paused`: nothing is sent until the owner resumes it. Why is in `/sunat-sending`, only for the owner.
+ * `not_ready`: nothing is even tried, usually without a certificate that works.
+ */
+const sendingStateSchema = z.enum(["on", "paused", "not_ready"]);
+export type SendingState = z.infer<typeof sendingStateSchema>;
+
 export const sunatAttentionResponseSchema = pageInfoSchema.extend({
-  /**
-   * `paused`: nothing is sent until the owner resumes it. Why is in `/sunat-sending`, only for the owner.
-   * `not_ready`: nothing is even tried, usually without a certificate that works.
-   */
-  sending: z.enum(["on", "paused", "not_ready"]),
+  /** Of the documents and their voids. */
+  sending: sendingStateSchema,
   /** How many there are of each reason. */
   counts: z.record(z.enum(ATTENTION_REASONS), z.number().int()),
   documents: z.array(attentionDocumentSchema),
@@ -71,6 +87,14 @@ export const sunatAttentionResponseSchema = pageInfoSchema.extend({
   voidTotal: z.number().int(),
   /** The first 50, whatever the page. */
   voids: z.array(attentionVoidSchema),
+  /** Apart too: they go to another service, with credentials of their own. */
+  guides: z.object({
+    /** `not_ready` also in a business that never registered those credentials. */
+    sending: sendingStateSchema,
+    total: z.number().int(),
+    /** The newest 50, whatever the page. */
+    first: z.array(attentionGuideSchema),
+  }),
 });
 export type SunatAttentionResponse = z.infer<typeof sunatAttentionResponseSchema>;
 

@@ -8,6 +8,7 @@ import { logoQuery } from "@/components/company-logo";
 import { placesQuery } from "@/components/inventory/places";
 import { type Paper, PrintJob } from "@/components/printing/print-job";
 import { useWorkspace } from "@/components/shell/workspace";
+import { DOCUMENT_SENDING_KEY } from "@/components/sunat/use-attention";
 import { Button } from "@/components/ui/button";
 import { apiErrorMessage, parseResponse } from "@/lib/api";
 import { documentNumber } from "@/lib/document-status";
@@ -21,17 +22,16 @@ export function PrintGuide({ guide }: { guide: DespatchGuide }) {
   const places = useQuery(placesQuery(api));
   const logo = useQuery(logoQuery(api, company?.logoId ?? null));
   const sending = useQuery({
-    queryKey: ["despatch-guide-sending", guide.id],
+    // The same one as in `GuideSending`.
+    queryKey: [...DOCUMENT_SENDING_KEY, guide.id, guide.status],
     queryFn: async () =>
       (await parseResponse(api["despatch-guides"][":id"].sending.$get({ param: { id: guide.id } }))).sending,
     enabled: accepted,
-    // What SUNAT said when it accepted it does not change.
-    staleTime: Number.POSITIVE_INFINITY,
   });
   const [paper, setPaper] = useState<Paper | null>(null);
   if (!accepted) return null;
   // Never without its QR just because it could not be read.
-  if (sending.isError) {
+  if (sending.isError && !sending.data) {
     return (
       <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive text-sm">
         No se puede imprimir. {apiErrorMessage(sending.error)}
