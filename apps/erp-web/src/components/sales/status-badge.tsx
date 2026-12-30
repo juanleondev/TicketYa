@@ -9,6 +9,12 @@ const TONES = {
   over: "bg-muted text-muted-foreground",
 };
 
+export type Tone = keyof typeof TONES;
+
+export const ToneBadge = ({ tone, children }: { tone: Tone; children: string }) => (
+  <Badge className={cn(TONES[tone])}>{children}</Badge>
+);
+
 export const StatusBadge = ({ status }: { status: DocumentStatus }) => (
-  <Badge className={cn(TONES[statusTone(status)])}>{DOCUMENT_STATUSES[status]}</Badge>
+  <ToneBadge tone={statusTone(status)}>{DOCUMENT_STATUSES[status]}</ToneBadge>
 );

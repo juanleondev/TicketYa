@@ -11,12 +11,15 @@ import { placesQuery } from "@/components/inventory/places";
 import { DataList } from "@/components/list/data-list";
 import { StatusBadge } from "@/components/sales/status-badge";
 import { useWorkspace } from "@/components/shell/workspace";
+import { buttonVariants } from "@/components/ui/button";
 import { parseResponse } from "@/lib/api";
 import { excelDate, formatDate } from "@/lib/dates";
+import { TRANSPORT_PATH } from "@/lib/despatch-guides";
 import { DOCUMENT_STATUSES, documentNumber } from "@/lib/document-status";
 import { describeGuideReason } from "@/lib/guides";
 import type { Column, ListQuery } from "@/lib/list";
 import { DOC_TYPES } from "@/lib/parties";
+import { cn } from "@/lib/utils";
 
 const LINK = "text-primary tabular-nums underline-offset-4 hover:underline";
 
@@ -126,7 +129,15 @@ export function GuideList() {
   );
   return (
     <>
-      <PageHeader title="Guías" description="Guías de remisión de los productos que salen de tus sucursales." />
+      <PageHeader
+        title="Guías"
+        description="Guías de remisión de los productos que salen de tus sucursales."
+        actions={
+          <Link href={TRANSPORT_PATH} className={cn(buttonVariants({ variant: "outline", size: "lg" }))}>
+            Transporte
+          </Link>
+        }
+      />
       {notice ?? (
         <DataList
           queryKey={["despatch-guides", branchFilter?.branchId ?? "all"]}

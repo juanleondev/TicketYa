@@ -118,6 +118,12 @@ of SUNAT's resolution 114-2019 and carries the digest of the signature, so nothi
 `PartyDialog` (`src/components/parties/party-dialog.tsx`) registers one over the screen that needs it, such
 as a purchase: mount it to open it, and `onDone` gets the one that was saved or chosen.
 
+### Despatch guides
+
+`/despatch-guides/transport` keeps the drivers, vehicles and carriers to choose in the guides. `DriverDialog`,
+`VehicleDialog` and `CarrierDialog` (`src/components/despatch-guides/transport-dialogs.tsx`) also work over another
+screen: `onSaved` gets the one that was saved.
+
 ## Tests
 
 ```sh

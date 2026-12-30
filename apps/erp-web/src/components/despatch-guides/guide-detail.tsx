@@ -9,7 +9,7 @@ import { z } from "zod";
 import { BackLink, EmptyState, ErrorState, Notice, PageHeader } from "@/components/common";
 import { Section } from "@/components/form/fields";
 import { placesQuery } from "@/components/inventory/places";
-import { StockMoves } from "@/components/inventory/stock-moves";
+import { StockMoves } from "@/components/sales/document-detail";
 import { StatusBadge } from "@/components/sales/status-badge";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -84,7 +84,7 @@ function Guide({ guide }: { guide: DespatchGuide }) {
             </dl>
           </Section>
           {guide.movesStock ? (
-            <StockMoves document={guide} empty="Esta guía no movió stock." />
+            <StockMoves sourceId={guide.id} branchId={guide.branchId} empty="Esta guía no movió stock." />
           ) : (
             <Section title="Movimientos de stock">
               <p className="text-muted-foreground text-sm">

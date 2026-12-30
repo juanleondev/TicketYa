@@ -10,7 +10,6 @@ import { z } from "zod";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { Section } from "@/components/form/fields";
 import { placesQuery } from "@/components/inventory/places";
-import { StockMoves } from "@/components/inventory/stock-moves";
 import { useWorkspace } from "@/components/shell/workspace";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,9 +18,11 @@ import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/amounts";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { documentNumber, isInvalid, isMoving, paymentStatus } from "@/lib/document-status";
+import { fetchAllRows } from "@/lib/list";
 import { DOC_TYPES } from "@/lib/parties";
 import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
+import { describeReason, formatChange, namePlaces } from "@/lib/stock";
 import { cn } from "@/lib/utils";
 import { CreditNotes, canCredit, isCreditable, isSale, useAnswered } from "./credit-notes";
 import { FirstDelivery } from "./deliveries";
@@ -106,7 +107,7 @@ function Detail({ document }: { document: SalesDocument }) {
           </Section>
           {isSale(document) ? <CreditNotes document={document} /> : null}
           <DocumentSending document={document} />
-          <StockMoves document={document} empty="Este comprobante no movió stock." />
+          <StockMoves sourceId={document.id} branchId={document.branchId} empty="Este comprobante no movió stock." />
         </div>
         <div className="grid gap-4">
           <Section title="Resumen">
@@ -213,7 +214,7 @@ function Detail({ document }: { document: SalesDocument }) {
   );
 }
 
-const Row = ({ label, children }: { label: string; children: ReactNode }) => (
+export const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="flex items-baseline justify-between gap-4">
     <dt className="shrink-0 text-muted-foreground">{label}</dt>
     <dd className="min-w-0 break-words text-right">{children}</dd>
@@ -266,5 +267,64 @@ function Lines({ document, money }: { document: SalesDocument; money: (amount: s
         ))}
       </TableBody>
     </Table>
+  );
+}
+
+/** The movements of a document or a register sale. */
+export function StockMoves({ sourceId, branchId, empty }: { sourceId: string; branchId: string; empty: string }) {
+  const { api } = useWorkspace();
+  const places = useQuery(placesQuery(api));
+  const moves = useQuery({
+    queryKey: ["document-movements", sourceId],
+    queryFn: () =>
+      fetchAllRows(
+        async (page) => {
+          const { movements, total } = await parseResponse(api.stock.movements.$get({ query: { ...page, sourceId } }));
+          return { rows: movements, total };
+        },
+        ({ id }) => id,
+        {},
+      ),
+  });
+  const named = places.data ? namePlaces(places.data.branches, places.data.warehouses, branchId) : [];
+  return (
+    <Section title="Movimientos de stock">
+      {moves.isError ? (
+        <ErrorState error={moves.error} onRetry={moves.refetch} />
+      ) : !moves.data ? (
+        LOADING
+      ) : moves.data.length === 0 ? (
+        <p className="text-muted-foreground text-sm">{empty}</p>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Producto</TableHead>
+              <TableHead>Almacén</TableHead>
+              <TableHead className="text-right">Cantidad</TableHead>
+              <TableHead className="text-right">Quedó</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {moves.data.map((move) => (
+              <TableRow key={move.id}>
+                <TableCell className="w-full min-w-44 whitespace-normal">
+                  <Link
+                    href={`/inventory/stock/${move.product.id}`}
+                    className="text-primary underline-offset-4 hover:underline"
+                  >
+                    {move.product.name}
+                  </Link>
+                  <span className="block text-muted-foreground">{describeReason(move)}</span>
+                </TableCell>
+                <TableCell>{named.find(({ id }) => id === move.warehouseId)?.name ?? "—"}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatChange(move.quantity)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatQuantity(move.balance)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </Section>
   );
 }

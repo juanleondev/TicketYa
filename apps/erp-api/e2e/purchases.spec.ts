@@ -500,7 +500,7 @@ test("list: filters, order and pages", async ({ newClient }) => {
   expect((await owner.get(`${PATH}?number=%C3%B1`)).status()).toBe(400);
   expect(await ids(`?from=${daysAgo(3)}&to=${daysAgo(2)}`)).toEqual([b.id, c.id]);
   expect(await ids("?pageSize=2&page=2")).toEqual([c.id, a.id]);
-  const { lines: _l, payable: _p, creditNotes: _n, ...summary } = a;
+  const { lines: _l, payable: _p, creditNotes: _n, payments: _m, ...summary } = a;
   expect((await (await owner.get(`${PATH}?pageSize=1&page=4`)).json()).purchases).toEqual([summary]);
   expect((await owner.get(`${PATH}?from=2026-02-02&to=2026-02-01`)).status()).toBe(400);
   expect((await owner.get(`${PATH}?status=x`)).status()).toBe(400);

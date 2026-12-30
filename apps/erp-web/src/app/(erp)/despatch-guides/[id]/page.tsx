@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { GuideDetail } from "@/components/guides/guide-detail";
+import { GuideDetail } from "@/components/despatch-guides/guide-detail";
 
 export const metadata: Metadata = { title: "Guía de remisión" };
 
