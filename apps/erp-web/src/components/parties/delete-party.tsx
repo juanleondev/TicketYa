@@ -39,13 +39,16 @@ export function DeleteParty({ party, kind }: { party: Party; kind: PartyKind }) 
     onError: (error) => {
       if (apiErrorStatus(error) !== 404) return;
       // Someone else deleted it: the page says so once it loads again.
-      refreshLists();
-      client.invalidateQueries({ queryKey: ["party", party.id] });
+      reload();
     },
   });
   function refreshLists() {
     client.removeQueries({ queryKey: ["list"], type: "inactive" });
     client.invalidateQueries({ queryKey: ["list"] });
+  }
+  function reload() {
+    refreshLists();
+    client.invalidateQueries({ queryKey: ["party", party.id] });
   }
   // Here and not in the mutation, so that it does nothing when the user already left the page.
   const run = () => remove.mutate(undefined, { onSuccess: () => router.replace(PARTY_KINDS[kind].path) });
@@ -58,6 +61,8 @@ export function DeleteParty({ party, kind }: { party: Party; kind: PartyKind }) 
         if (remove.isPending) return;
         setKey(next ? crypto.randomUUID() : null);
         if (next) remove.reset();
+        // It may have been deleted, with only the answer lost.
+        else if (remove.isError) reload();
       }}
     >
       <DialogTrigger render={<Button variant="destructive" />}>Eliminar</DialogTrigger>

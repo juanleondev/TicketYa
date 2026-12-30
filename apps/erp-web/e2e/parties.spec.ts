@@ -210,6 +210,35 @@ test("repeats a deletion whose answer was lost", async ({ page, tenant }) => {
   await expect(page.getByText("Todavía no hay clientes")).toBeVisible();
 });
 
+test("a deletion whose answer was lost is seen after cancelling", async ({ page, tenant }) => {
+  const [id] = await register(tenant, CUSTOMER);
+  await page.goto(`/customers/${id}`);
+  await page.route(`**/api/v1/parties/${id}`, async (route) => {
+    if (route.request().method() !== "DELETE") return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Eliminar" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Eliminar" }).click();
+  await expect(alert(page, "No hay conexión con el servidor.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancelar" }).click();
+  await expect(alert(page, "Está eliminado")).toBeVisible();
+});
+
+test("a long link in an address stays inside the page", async ({ page, tenant }) => {
+  const [id] = await register(tenant, CUSTOMER);
+  await tenant.write("POST", `/api/v1/parties/${id}/addresses`, {
+    address: "Jr. Prueba 456",
+    reference: `https://maps.example/${"a".repeat(270)}`,
+  });
+  await page.goto(`/customers/${id}`);
+  const card = page.getByRole("region", { name: "Direcciones de entrega" });
+  await expect(card).toContainText("https://maps.example/");
+  const box = await card.boundingBox();
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+});
+
 test("only the owner and the accountant can delete", async ({ page, tenant }) => {
   const [id] = await register(tenant, CUSTOMER);
   await tenant.signIn("sales");

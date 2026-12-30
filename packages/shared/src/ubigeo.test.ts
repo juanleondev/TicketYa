@@ -19,6 +19,15 @@ describe("ubigeo", () => {
     expect(codes.every((code) => /^\d{6}$/.test(code) && findDistrict(code)?.name)).toBe(true);
   });
 
+  it("writes the accents of a district like those of its province", () => {
+    const plain = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "");
+    const all = ["0", "1", "2"].flatMap((digit) => searchDistricts(digit, 5000));
+    expect(all).toHaveLength(1893);
+    const capitals = all.filter(({ name, province }) => plain(name) === plain(province));
+    expect(capitals.length).toBeGreaterThan(100);
+    for (const { name, province } of capitals) expect(name).toBe(province);
+  });
+
   it("uses the codes of the INEI, not RENIEC's", () => {
     expect(findDistrict("150122")).toEqual({
       code: "150122",

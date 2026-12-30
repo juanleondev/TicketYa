@@ -30,7 +30,8 @@ export function PartyDetail({ kind, id }: { kind: PartyKind; id: string }) {
   const { api } = useWorkspace();
   const { path, plural, one } = PARTY_KINDS[kind];
   const query = useQuery({
-    queryKey: ["party", id],
+    // Lower case, as the API gives it: others refresh it by that id.
+    queryKey: ["party", id.toLowerCase()],
     queryFn: async () => (await parseResponse(api.parties[":id"].$get({ param: { id } }))).party,
   });
   return (
@@ -106,7 +107,9 @@ function PartyData({ party, kind }: { party: PartyWithAddresses; kind: PartyKind
           </Section>
           {party.isCustomer ? (
             <Section title="Como cliente">
-              <Item label="Crédito">{formatCredit(party)}</Item>
+              <Item label="Crédito">
+                <span className="tabular-nums">{formatCredit(party)}</span>
+              </Item>
               <Item label="Vendedor">{party.sellerName}</Item>
             </Section>
           ) : null}
@@ -134,9 +137,9 @@ function Addresses({ addresses }: Pick<PartyWithAddresses, "addresses">) {
         <ul className="mt-2 divide-y">
           {addresses.map((address) => (
             <li key={address.id} className="py-3 text-sm last:pb-0">
-              {address.label ? <p className="font-medium">{address.label}</p> : null}
-              <p className="break-words">{formatAddress(address)}</p>
-              {address.reference ? <p className="break-words text-muted-foreground">{address.reference}</p> : null}
+              {address.label ? <p className="wrap-anywhere font-medium">{address.label}</p> : null}
+              <p className="wrap-anywhere">{formatAddress(address)}</p>
+              {address.reference ? <p className="wrap-anywhere text-muted-foreground">{address.reference}</p> : null}
             </li>
           ))}
         </ul>

@@ -26,7 +26,7 @@ function columnsOf(kind: PartyKind): Column<Party>[] {
   const terms: Column<Party>[] =
     kind === "customer"
       ? [
-          { header: "Crédito", cell: formatCredit },
+          { header: "Crédito", cell: (party) => <span className="tabular-nums">{formatCredit(party)}</span> },
           { header: "Días de crédito", excel: (party) => party.paymentTermDays, width: 16 },
           {
             header: "Límite de crédito (S/)",
