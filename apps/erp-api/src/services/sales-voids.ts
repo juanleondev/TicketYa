@@ -81,9 +81,9 @@ export async function readVoid(
   tenantId: string,
   branches: BranchAccess,
   documentId: string,
-): Promise<SalesVoidRow> {
+): Promise<SalesVoidRow & { issueDate: string }> {
   const [found] = await db
-    .select({ row: salesVoid })
+    .select({ row: salesVoid, issueDate: salesDocument.issueDate })
     .from(salesVoid)
     .innerJoin(
       salesDocument,
@@ -98,7 +98,8 @@ export async function readVoid(
     )
     .orderBy(desc(salesVoid.id))
     .limit(1);
-  return found?.row ?? fail(404, "Este comprobante no tiene una anulación.");
+  if (!found) fail(404, "Este comprobante no tiene una anulación.");
+  return { ...found.row, issueDate: found.issueDate };
 }
 
 type On = Context<

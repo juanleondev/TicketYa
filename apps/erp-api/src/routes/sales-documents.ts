@@ -19,8 +19,22 @@ import type { DocumentSendingResponse } from "../schemas/sunat-sending";
 import { issueCreditNote } from "../services/credit-notes";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
 import { requestVoid } from "../services/sales-voids";
-import { getDocumentSending, getVoidSending, retryDocument, retryVoid } from "../services/sunat-sending";
+import {
+  getDocumentSending,
+  getReceipt,
+  getSentFile,
+  getVoidSending,
+  retryDocument,
+  retryVoid,
+} from "../services/sunat-sending";
 import type { AppEnv } from "../types";
+
+const download = (contentType: string, fileName: string) => ({
+  "Content-Type": contentType,
+  "Content-Disposition": `attachment; filename="${fileName}"`,
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+});
 
 export const salesDocumentRoutes = new Hono<AppEnv>()
   .use(requireBranch)
@@ -80,7 +94,7 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
       return c.json(body satisfies SalesVoidResponse, 201);
     },
   )
-  .get("/:id/void/sending", requireRole("sales"), validate("param", idParamSchema), async (c) => {
+  .get("/:id/void/sending", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const sending = await getVoidSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
     const body: DocumentSendingResponse = { sending };
@@ -93,11 +107,21 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     const body: DocumentSendingResponse = { sending };
     return c.json(body, 202);
   })
-  .get("/:id/sending", requireRole("sales"), validate("param", idParamSchema), async (c) => {
+  .get("/:id/sending", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
     const body: DocumentSendingResponse = { sending };
     return c.json(body);
+  })
+  .get("/:id/sending/xml", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const { fileName, data } = await getSentFile(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    return c.body(data, 200, download("application/xml", fileName));
+  })
+  .get("/:id/sending/cdr", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const { fileName, data } = await getReceipt(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    return c.body(data, 200, download("application/zip", fileName));
   })
   .post("/:id/sending/retry", requireRole("sales"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");

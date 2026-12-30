@@ -80,9 +80,13 @@ jobs:
           if-no-files-found: ignore
 
   erp-web-e2e:
-    name: ERP screens
+    name: ERP screens ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/4, 2/4, 3/4, 4/4] # Together they take more than 20 minutes: add one before each takes 15.
     services: *postgres
     steps:
       - uses: actions/checkout@v7
@@ -102,10 +106,10 @@ jobs:
         if: steps.changes.outputs.erp == 'true'
         run: |
           pnpm --filter @ticketya/erp-web exec playwright install --with-deps --only-shell chromium
-          pnpm --filter @ticketya/erp-web run test:e2e
+          pnpm --filter @ticketya/erp-web run test:e2e --shard=${{ matrix.shard }}
       - uses: actions/upload-artifact@v6
         if: failure() && steps.changes.outputs.erp == 'true'
         with:
-          name: erp-web-e2e-report
+          name: erp-web-e2e-report-${{ strategy.job-index }}
           path: apps/erp-web/playwright-report
           if-no-files-found: ignore

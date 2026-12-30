@@ -5,6 +5,8 @@ import { createProvider } from "../einvoicing/create";
 import type { FakeStore } from "../einvoicing/fake";
 import { type EInvoicingProvider, InvalidRequestError, type Issue, type Payload } from "../einvoicing/provider";
 import {
+  DAYS_TO_SEND,
+  decidingAnswer,
   IN_FLIGHT_MS,
   nextTry,
   type PastAttempt,
@@ -12,6 +14,7 @@ import {
   type WaitingStatus,
   winningSend,
 } from "../einvoicing/sending";
+import { VOID_DAYS } from "../einvoicing/voiding";
 import { type AuditEntry, recordAudit } from "../lib/audit";
 import { type BranchAccess, lockBranchRow, systemBranches } from "../lib/branch-access";
 import { describeError, fail } from "../lib/errors";
@@ -402,6 +405,7 @@ const attemptsOf = (db: Reader, { kind, tenantId, id }: Target) =>
       at: sunatAttempt.createdAt,
       outcome: sunatAnswer.outcome,
       detail: sunatAnswer.detail,
+      answerId: sunatAnswer.id,
       answeredAt: sunatAnswer.createdAt,
       receiptName: sunatAnswer.receiptName,
     })
@@ -413,20 +417,21 @@ const attemptsOf = (db: Reader, { kind, tenantId, id }: Target) =>
     .where(and(eq(sunatAttempt.tenantId, tenantId), eq(sunatAttempt[kind.owner], id)))
     .orderBy(asc(sunatAttempt.id));
 
-type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "what" | "ticket">> & {
+type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "accountProblem" | "what" | "ticket">> & {
   issues?: Issue[];
   observations?: Issue[];
 };
 
 function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAttempt[] {
   return attempts.map(({ kind, at, outcome, detail }) => {
-    const { retryable, invalid, what, ticket } = (detail ?? {}) as Detail;
+    const { retryable, invalid, accountProblem, what, ticket } = (detail ?? {}) as Detail;
     return {
       kind,
       at,
       outcome: outcome as PastAttempt["outcome"],
       ...(retryable !== undefined && { retryable }),
       ...(invalid !== undefined && { invalid }),
+      ...(accountProblem !== undefined && { accountProblem }),
       ...(what !== undefined && { what }),
       ...(ticket !== undefined && { ticket }),
     };
@@ -534,12 +539,8 @@ export async function resumeSending(w: Write): Promise<SendJob[]> {
   return wakeDocuments(w);
 }
 
-export async function getDocumentSending(
-  db: Database,
-  tenantId: string,
-  branches: BranchAccess,
-  documentId: string,
-): Promise<DocumentSending> {
+/** The document, its calls to SUNAT, and which file and which answer are the ones that count. */
+async function readSending(db: Reader, tenantId: string, branches: BranchAccess, documentId: string) {
   const [row] = await db
     .select()
     .from(salesDocument)
@@ -551,10 +552,57 @@ export async function getDocumentSending(
       ),
     );
   if (!row) fail(404, NOT_FOUND);
-  return sendingOf(db, { kind: SALES_DOCUMENT, tenantId, id: documentId }, row);
+  const attempts = await attemptsOf(db, { kind: SALES_DOCUMENT, tenantId, id: documentId });
+  const past = toPast(attempts);
+  const answer = attempts[decidingAnswer(row.status, past)];
+  return {
+    row,
+    attempts,
+    fileId: attempts[winningSend(past)]?.fileId ?? null,
+    answerId: answer?.receiptName ? answer.answerId : null,
+  };
 }
 
-/** The same of its last void. */
+/** The signed file that SUNAT has, or else the last one that was sent, byte by byte: any change breaks its signature. */
+export async function getSentFile(db: Database, tenantId: string, branches: BranchAccess, documentId: string) {
+  const { fileId } = await readSending(db, tenantId, branches, documentId);
+  if (!fileId) fail(404, "Este comprobante todavía no tiene XML: aún no se envía a SUNAT.");
+  const [file] = await db
+    .select({ name: sunatFile.fileName, xml: sunatFile.xml })
+    .from(sunatFile)
+    .where(and(eq(sunatFile.tenantId, tenantId), eq(sunatFile.id, fileId)));
+  if (!file) fail(404, NOT_FOUND);
+  return { fileName: `${file.name}.xml`, data: Uint8Array.from(new TextEncoder().encode(file.xml)) };
+}
+
+/** The signed answer (CDR) with which SUNAT accepted or rejected it, the zip as it came. */
+export async function getReceipt(db: Database, tenantId: string, branches: BranchAccess, documentId: string) {
+  const { answerId } = await readSending(db, tenantId, branches, documentId);
+  if (!answerId) fail(404, "SUNAT todavía no entrega la constancia (CDR) de este comprobante.");
+  const [answer] = await db
+    .select({ fileName: sunatAnswer.receiptName, data: sunatAnswer.receipt })
+    .from(sunatAnswer)
+    .where(and(eq(sunatAnswer.tenantId, tenantId), eq(sunatAnswer.id, answerId)));
+  if (!answer?.fileName || !answer.data) fail(404, NOT_FOUND);
+  return { fileName: answer.fileName, data: new Uint8Array(answer.data) };
+}
+
+export async function getDocumentSending(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  documentId: string,
+): Promise<DocumentSending> {
+  const { row, attempts, fileId, answerId } = await readSending(db, tenantId, branches, documentId);
+  const sending = await describeSending(db, tenantId, row, attempts, fileId);
+  return {
+    ...sending,
+    lastDay: daysAfter(row.issueDate, DAYS_TO_SEND[row.type]),
+    files: { xml: sending.hash !== null, cdr: answerId !== null },
+  };
+}
+
+/** The same of its last void. Its files have no download. */
 export async function getVoidSending(
   db: Database,
   tenantId: string,
@@ -562,13 +610,22 @@ export async function getVoidSending(
   documentId: string,
 ): Promise<DocumentSending> {
   const row = await readVoid(db, tenantId, branches, documentId);
-  return sendingOf(db, { kind: SALES_VOID, tenantId, id: row.id }, row);
+  const attempts = await attemptsOf(db, { kind: SALES_VOID, tenantId, id: row.id });
+  const fileId = attempts[winningSend(toPast(attempts))]?.fileId ?? null;
+  const sending = await describeSending(db, tenantId, row, attempts, fileId);
+  return { ...sending, lastDay: daysAfter(row.issueDate, VOID_DAYS), files: { xml: false, cdr: false } };
 }
 
-async function sendingOf(db: Database, target: Target, row: QueuedRow): Promise<DocumentSending> {
-  const { tenantId } = target;
-  const attempts = await attemptsOf(db, target);
-  const fileId = attempts[winningSend(toPast(attempts))]?.fileId;
+const daysAfter = (day: string, days: number) =>
+  new Date(Date.parse(day) + days * 86_400_000).toISOString().slice(0, 10);
+
+async function describeSending(
+  db: Database,
+  tenantId: string,
+  row: QueuedRow,
+  attempts: Awaited<ReturnType<typeof attemptsOf>>,
+  fileId: string | null,
+): Promise<Omit<DocumentSending, "lastDay" | "files">> {
   const [file] = fileId
     ? await db
         .select({ hash: sunatFile.hash })

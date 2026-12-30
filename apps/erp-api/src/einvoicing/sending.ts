@@ -5,6 +5,9 @@
  */
 import type { Registered, SendOutcome, StatusOutcome, VoidOutcome } from "./provider";
 
+/** Days after the issue date to send each type and its credit notes: R1 and R2 in docs/erp/einvoicing.md. */
+export const DAYS_TO_SEND = { factura: 3, boleta: 5, factura_credit_note: 3, boleta_credit_note: 5 };
+
 /** States the sending works on. In the others there is nothing to do, or a person must act. */
 export const WAITING_STATUSES = ["pending", "sending", "processing", "unknown"] as const;
 export type WaitingStatus = (typeof WAITING_STATUSES)[number];
@@ -21,6 +24,8 @@ export type PastAttempt = {
   invalid?: boolean;
   /** Of `already_registered`, in a void. */
   what?: "document" | "notice";
+  /** Of `rejected`: refused for the company or its certificate, not for the document. */
+  accountProblem?: boolean;
   /** With which to ask about it later, for what SUNAT does not answer at once. */
   ticket?: string;
 };
@@ -97,8 +102,19 @@ export function needsNewFile({ past, canLookUp }: Situation, signedWithCurrentAc
 /** Position in `past` of the send whose file SUNAT has, or else of the last one. */
 export function winningSend(past: PastAttempt[]): number {
   const refused = ["already_registered", "not_reported", "account_blocked"];
-  const last = past.findLastIndex(({ kind, outcome }) => kind === "send" && !refused.includes(outcome ?? ""));
+  const last = past.findLastIndex(
+    ({ kind, outcome, accountProblem }) => kind === "send" && !accountProblem && !refused.includes(outcome ?? ""),
+  );
   return last >= 0 ? last : past.findLastIndex(({ kind }) => kind === "send");
+}
+
+/**
+ * Position in `past` of the answer that settled the document as it is, or -1. The CDR of any other answer is
+ * of something else: a refused resend, or whoever else has the number.
+ */
+export function decidingAnswer(status: string, past: PastAttempt[]): number {
+  const wanted = { accepted: "accepted", voided: "accepted", rejected: "rejected", superseded: "rejected" }[status];
+  return wanted ? past.findLastIndex(({ outcome }) => outcome === wanted) : -1;
 }
 
 export function afterSend(outcome: SendOutcome, { past, canLookUp, hashes }: Situation): Decision {

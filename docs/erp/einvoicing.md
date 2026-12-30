@@ -235,7 +235,8 @@ What this asks of the code:
 > schema: no test environment was found for guides, so SUNAT has not seen one.
 > The client of SUNAT's service of guides (`sunat/guide-provider.ts`, `sunat/guide-rest.ts`) is tested only with answers
 > written by us from its manual. Nothing uses it yet, and it has its own switch, `ERP_SUNAT_GUIDES_PRODUCTION`.
-> Guides of a sale or of another reason can be issued (`services/despatch-guides.ts`), and stay `pending`.
+> Guides of a sale, of a transfer between branches or of another reason can be issued (`services/despatch-guides.ts`),
+> and stay `pending`.
 > What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`), and saved once for each
 > reason in `sunat_alert` (`services/sunat-alerts.ts`), after each answer and in every scheduled run. Nobody is told outside
 > the ERP yet: that is what a provider of emails would read.
