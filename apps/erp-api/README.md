@@ -108,7 +108,8 @@ for this machine.
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
 | GET    | `/api/v1/payables`                                | warehouse  | What is owed, the first due first. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. Also for the accountant. |
-| GET    | `/api/v1/sales-documents`                         | all        | With credit notes, newest first. Filters: branch, type, status, customer, number, dates, `unpaid`, `affectedId`.                         |
+| GET    | `/api/v1/sales-documents`                         | all        | With credit notes, newest first, and `totals`. By branch, type, status, customer, number, dates, `issuedBy`, `unpaid`, `affectedId`.     |
+| POST   | `/api/v1/sales-documents/search`                  | all        | The same with everything in the body, plus `q`: a number, or the name or document of the customer.                                       |
 | GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments and payments.                                                                                           |
 | POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                                |
 | POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
@@ -121,7 +122,7 @@ for this machine.
 | GET    | `/api/v1/receivables/aging`                       | sales      | What each customer owes today by days overdue, by currency. `status`, `branchId`, `customerId`, `currency`. Also for the accountant.     |
 | GET    | `/api/v1/stock`                                   | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                        |
 | GET    | `/api/v1/stock/:id`                               | all        | The same of one product, by its id, also if it was deleted.                                                                              |
-| GET    | `/api/v1/stock/movements`                         | all        | Newest first. `productId`, `branchId`, `warehouseId`, `from`, `to`. Only of the branches they read.                                      |
+| GET    | `/api/v1/stock/movements`                         | all        | Newest first. `productId`, `branchId`, `warehouseId`, `sourceId`, `from`, `to`. Only of the branches they read.                          |
 | GET    | `/api/v1/stock-adjustments`                       | all        | Only of the branches they read. Filter `branchId`. Also `/:id`, with its lines.                                                          |
 | POST   | `/api/v1/stock-adjustments`                       | warehouse  | Needs `Idempotency-Key`, a `reason` and signed quantities. Never changed: correct it with the opposite one.                              |
 | GET    | `/api/v1/stock-counts`                            | all        | Only of the branches they read. Filters `branchId` and `status`. `/:id` says how many are pending and differ.                            |
@@ -145,6 +146,7 @@ for this machine.
 | POST   | `/api/v1/audit-log/search`                        | owner      | The same with everything in the body, plus `q`: text in the values before or after.                                                      |
 | GET    | `/api/v1/stores`                                  | owner      | TicketYa stores of the business, `active: false` ones too, to link each one to a branch.                                                 |
 | GET    | `/api/v1/users`                                   | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.                               |
+| GET    | `/api/v1/users/names`                             | all        | Id and name of the people of the business, to say who did something.                                                                     |
 | PUT    | `/api/v1/users/:userId/roles`                     | owner      | Replaces roles and, if sent, `branches` (ids or `"all"`). No roles: no access. 404 before the company exists.                            |
 
 Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role,

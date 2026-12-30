@@ -115,13 +115,16 @@ function CurrentStock({ stock, places }: { stock: ProductStock; places: readonly
   );
 }
 
+const SCREENS: Partial<Record<string, string>> = { transfer: "/inventory/transfers", sales_document: "/sales" };
+
 /** Links the document once it has a screen. */
 function SourceDocument({ source }: Pick<Movement, "source">) {
   const className = "block text-muted-foreground tabular-nums";
   const name = describeSource(source);
-  if (source.type !== "transfer") return <span className={className}>{name}</span>;
+  const screen = SCREENS[source.type];
+  if (!screen) return <span className={className}>{name}</span>;
   return (
-    <Link href={`/inventory/transfers/${source.id}`} className={cn(className, "underline-offset-4 hover:underline")}>
+    <Link href={`${screen}/${source.id}`} className={cn(className, "text-primary underline-offset-4 hover:underline")}>
       {name}
     </Link>
   );

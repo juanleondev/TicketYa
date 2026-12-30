@@ -36,6 +36,12 @@ const moneyFormats = {
   USD: new Intl.NumberFormat("es-PE", { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol" }),
 };
 
+/** With up to 7 decimals, as unit prices are kept: `S/ 0.035`. */
+export function formatUnitPrice(price: string, currency: Currency): string {
+  const [whole = "", decimals = ""] = price.split(".");
+  return `${formatMoney(whole, currency).slice(0, -3)}.${decimals.replace(/0+$/, "").padEnd(2, "0")}`;
+}
+
 /** An amount of the API: `S/ 1,250.00`, `US$ 1,250.00`. */
 export const formatMoney = (amount: string, currency: Currency) => {
   const text = moneyFormats[currency].format(amount as Intl.StringNumericLiteral);

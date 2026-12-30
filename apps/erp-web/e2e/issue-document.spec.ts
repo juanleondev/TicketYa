@@ -262,7 +262,7 @@ test("each role, and only in one branch", async ({ page, tenant }) => {
 
   await tenant.signIn("warehouse");
   await page.goto("/sales");
-  await expect(page.getByText("La lista todavía no está disponible")).toBeVisible();
+  await expect(page.getByText("Todavía no hay ventas")).toBeVisible();
   await expect(page.getByRole("link", { name: "Emitir comprobante" })).toHaveCount(0);
   await page.goto(PATH);
   await expect(page.getByText("Tu rol no emite comprobantes")).toBeVisible();

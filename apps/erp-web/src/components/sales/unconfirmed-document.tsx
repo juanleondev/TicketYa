@@ -50,7 +50,7 @@ export function UnconfirmedDocument({
       {leaving ? (
         <FormDialog
           title="¿Dejar de averiguarlo?"
-          description={`Puede que la ${type} ya esté emitida. Antes de hacer otra por la misma venta, confírmalo con el dueño en el Historial de cambios.`}
+          description={`Puede que la ${type} ya esté emitida. Antes de hacer otra por la misma venta, búscala en la lista de Ventas.`}
           submitLabel="Dejarla así"
           destructive
           pending={false}
