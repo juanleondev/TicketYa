@@ -1,3 +1,4 @@
+import { ACTING_AS_HEADER } from "../src/lib/session";
 import { COMPANY } from "./helpers";
 import { authorize, ERP_APP, expect, location, openErp, setErp, signIn, test, ticketyaSql } from "./ticketya";
 
@@ -10,6 +11,16 @@ test("the owner signs in to the ERP with their TicketYa account", async ({ newBu
   const me = await owner.erp.get(ME);
   expect(me.status()).toBe(200);
   expect(await me.json()).toEqual({ tenantId, user: { id: owner.id, name: "Rosa Peña" }, roles: ["owner"] });
+});
+
+test("a screen opened with another account is refused", async ({ newBusiness }) => {
+  const { tenantId, owner } = await newBusiness();
+  await signIn(owner);
+  const acting = (tenant: string, user: string) =>
+    owner.erp.get(ME, { headers: { [ACTING_AS_HEADER]: encodeURIComponent(JSON.stringify([tenant, user])) } });
+  expect((await acting(tenantId, owner.id)).status()).toBe(200);
+  expect((await acting(tenantId, "other")).status()).toBe(409);
+  expect((await acting("other", owner.id)).status()).toBe(409);
 });
 
 test("without a TicketYa session, it asks to sign in there first", async ({ newBusiness }) => {
