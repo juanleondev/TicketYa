@@ -88,7 +88,7 @@ test("the statement of a customer, by period, on paper and in Excel", async ({ p
     new RegExp(`${shown(daysAgo(20))}.*Cobro: Transferencia BCP 0012.*Paga F001-1.*150\\.00.*350\\.00`),
     /Saldo final.*500\.00.*150\.00.*350\.00/,
   ]);
-  await expect(soles).toContainText(/Vencido a hoy: S\/\s*350\.00/);
+  await expect(soles).toContainText(new RegExp(`Vencido al ${shown(daysAgo(0))}: S/\\s*350\\.00`));
   const dollars = page.getByRole("region", { name: "Dólares" });
   await expect(dollars.getByRole("row").last()).toContainText(/US\$\s*60\.00/);
   await expect(dollars).not.toContainText("Vencido");
@@ -107,6 +107,8 @@ test("the statement of a customer, by period, on paper and in Excel", async ({ p
   await expect(page.getByRole("navigation", { name: "Menú principal" })).toBeHidden();
   await expect(page.getByRole("button", { name: "Imprimir o guardar PDF" })).toBeHidden();
   await expect(soles).toBeVisible();
+  // Not a footer, which would repeat at the end of each page.
+  await expect(soles.getByRole("rowgroup").last()).toHaveCSS("display", "table-row-group");
   await page.emulateMedia({ media: "screen" });
   await page.evaluate(() => {
     window.print = () => document.body.setAttribute("data-printed", "yes");
@@ -115,13 +117,32 @@ test("the statement of a customer, by period, on paper and in Excel", async ({ p
   await expect(page.locator("body")).toHaveAttribute("data-printed", "yes");
 
   await page.getByLabel("Desde", { exact: true }).fill(shown(daysAgo(30)));
-  await page.getByLabel("Desde", { exact: true }).press("Enter");
+  // Without leaving the field first: the file is of the new period.
+  expect((await exported(page)).name).toContain(daysAgo(30));
   await expect(soles.getByRole("row").nth(1)).toContainText(/Saldo anterior.*500\.00/);
   await expect(soles).not.toContainText("Factura F001-1");
   await page.getByLabel("Hasta", { exact: true }).fill(shown(daysAgo(50)));
   await page.getByLabel("Hasta", { exact: true }).press("Enter");
   await expect(page.getByText("La fecha inicial debe ser anterior a la final.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Imprimir o guardar PDF" })).toBeDisabled();
+});
+
+test("a sale in instalments, and the debts of a closed branch", async ({ page, tenant }) => {
+  const { north, accept, addCustomer, sell } = await openShopWithCredit(tenant);
+  const { id } = await addCustomer("Constructora Prueba S.A.");
+  const instalments = [
+    { dueDate: daysAgo(-10), amount: "100" },
+    { dueDate: daysAgo(-20), amount: "200" },
+  ];
+  await accept(await sell(id, "300", { branchId: north.id, payment: { condition: "credit", instalments } }));
+  await page.goto("/collections");
+  await expect(page.getByText("Nadie debe nada en Centro")).toBeVisible();
+
+  await tenant.write("PATCH", `/api/v1/branches/${north.id}`, { active: false });
+  await page.reload();
+  await expect(rows(page)).toContainText("300.00");
+  await page.getByRole("link", { name: "Constructora Prueba S.A." }).click();
+  await expect(page.getByText(`En 2 cuotas, la última vence el ${shown(daysAgo(-20))}`)).toBeVisible();
 });
 
 test("nothing to show, a broken link, a failure, and who may not see it", async ({ page, tenant }) => {
@@ -141,6 +162,11 @@ test("nothing to show, a broken link, a failure, and who may not see it", async 
   await page.route("**/api/v1/receivables/**", (route) => route.abort());
   await page.goto(`/collections/debts/${id}`);
   await expect(page.getByRole("alert").filter({ hasText: "No hay conexión con el servidor." })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Imprimir o guardar PDF" })).toBeDisabled();
+  await page.goto("/collections");
+  await expect(page.getByText("No se pudieron cargar los totales.")).toBeVisible();
+  await page.goto(`/collections/debts/${id}`);
+  await expect(page.getByRole("alert").filter({ hasText: "No hay conexión" })).toBeVisible();
   await page.unroute("**/api/v1/receivables/**");
   await page.getByRole("button", { name: "Reintentar" }).click();
   await expect(page.getByText("No hay movimientos en este periodo")).toBeVisible();

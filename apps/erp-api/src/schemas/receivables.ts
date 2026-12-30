@@ -31,6 +31,8 @@ export const statementEntrySchema = z.object({
   documents: z.array(documentSchema),
   /** Only of a sale. */
   dueDate: limaDateSchema.nullable(),
+  /** Only of a sale: with several, `dueDate` is that of the last one. */
+  instalments: z.number().int().positive().nullable(),
   /** Only of a collection. */
   method: collectionMethodSchema.nullable(),
   reference: z.string().nullable(),

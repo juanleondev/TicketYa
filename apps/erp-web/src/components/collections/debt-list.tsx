@@ -8,10 +8,10 @@ import { useWorkspace } from "@/components/shell/workspace";
 import { type Currency, formatMoney } from "@/lib/amounts";
 import { parseResponse } from "@/lib/api";
 import { AGES, CURRENCY_NAMES, type Debtor, statementPath } from "@/lib/collections";
-import { formatDate } from "@/lib/dates";
+import { excelDate, formatDate } from "@/lib/dates";
 import type { Column, ListQuery } from "@/lib/list";
 import { cn } from "@/lib/utils";
-import { useCollectionsNotice } from "./collections-notice";
+import { useCollectionsNotice, useDebtPlace } from "./collections-notice";
 
 function Money({ amount, currency, className }: { amount: string; currency: Currency; className?: string }) {
   const nothing = Number(amount) === 0;
@@ -53,7 +53,7 @@ const COLUMNS: Column<Debtor>[] = [
   {
     header: "Vence desde",
     cell: ({ oldestDueDate }) => <span className="tabular-nums">{formatDate(oldestDueDate)}</span>,
-    excel: ({ oldestDueDate }) => formatDate(oldestDueDate),
+    excel: ({ oldestDueDate }) => excelDate(oldestDueDate),
     width: 14,
   },
   ...Object.entries(AGES).map(([field, header]) =>
@@ -65,9 +65,10 @@ const COLUMNS: Column<Debtor>[] = [
 
 /** Who owes, in the branch or in all of them. */
 export function DebtList() {
-  const { api, branch, branchFilter } = useWorkspace();
+  const { api, branch: current } = useWorkspace();
+  const { place, branchFilter } = useDebtPlace();
+  const branch = place === "all" ? null : current;
   const notice = useCollectionsNotice();
-  const place = branchFilter?.branchId ?? "all";
   const fetchPage = useCallback(
     async ({ status, currency, ...query }: ListQuery) => {
       const { debtors, total } = await parseResponse(
@@ -86,7 +87,7 @@ export function DebtList() {
   if (notice) return notice;
   return (
     <div className="grid gap-6">
-      <Totals key={place} place={place} />
+      <Totals />
       <DataList
         queryKey={["debts", place]}
         fetchPage={fetchPage}
@@ -107,14 +108,24 @@ export function DebtList() {
 }
 
 /** Of everyone, whatever the list filters. */
-function Totals({ place }: { place: string }) {
-  const { api, branchFilter } = useWorkspace();
-  const { data, isError } = useQuery({
-    queryKey: ["debt-totals", place],
+function Totals() {
+  const { api } = useWorkspace();
+  const { place, branchFilter } = useDebtPlace();
+  const { data, isError, refetch } = useQuery({
+    queryKey: ["list", "debt-totals", place],
     queryFn: () => parseResponse(api.receivables.aging.$get({ query: { ...branchFilter, pageSize: "1" } })),
   });
-  // The list below already says what failed, and old totals would not match it.
-  if (!data || isError || data.totals.length === 0) return null;
+  if (isError) {
+    return (
+      <p role="alert" className="text-destructive text-sm">
+        No se pudieron cargar los totales.{" "}
+        <button type="button" className="font-medium underline underline-offset-3" onClick={() => refetch()}>
+          Volver a cargarlos
+        </button>
+      </p>
+    );
+  }
+  if (!data || data.totals.length === 0) return null;
   return (
     <section aria-label="Totales" className="grid gap-3 sm:grid-cols-2">
       {data.totals.map(({ currency, total, overdue }) => (

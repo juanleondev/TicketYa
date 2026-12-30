@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { computeSaleNoteTotals } from "../sale-note";
+import { requestedDocumentSchema } from "./common";
 
 const cents = z.number().int().nonnegative();
 
@@ -47,6 +48,11 @@ export const saleNoteInputSchema = z
     number: z.number().int().positive(),
     sellerId: z.string().min(1),
     customer: saleNoteCustomerSchema.nullish(),
+    /**
+     * Boleta or factura the customer asked for. Missing in registers that have not updated. A wrong
+     * customer for it is not rejected: the sale already happened, so the ERP puts it in review.
+     */
+    requestedDocument: requestedDocumentSchema.nullish(),
     items: z.array(saleNoteItemInputSchema).min(1).max(500),
     payments: z.array(saleNotePaymentInputSchema).max(10),
     discount: cents.default(0),

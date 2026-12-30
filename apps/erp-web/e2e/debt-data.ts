@@ -31,8 +31,7 @@ export async function openShopWithCredit(tenant: Tenant) {
     (await tenant.write<{ document: { id: string } }>("POST", "/api/v1/sales-documents", sale(...args))).document;
   /** The API only issues today: an old debt goes through the service, with the clock of that day. */
   const sellBefore = async (days: number, ...args: Parameters<typeof sale>) => {
-    const connectionString = process.env.ERP_E2E_DATABASE_URL ?? "";
-    const { db, close } = openDb({ ERP_DB: { connectionString } } as Parameters<typeof openDb>[0]);
+    const { db, close } = connect();
     const { tenantId, userId } = { tenantId: tenant.id, userId: "ana" };
     const run = () =>
       inTransaction(db, (tx) =>
@@ -52,7 +51,18 @@ export async function openShopWithCredit(tenant: Tenant) {
       ...{ customerId, method: "transfer", documents: [{ documentId, amount }] },
       ...more,
     });
-  return { ...shop, addCustomer, sell, sellBefore, collect };
+  /** What SUNAT would do. */
+  const accept = async ({ id }: { id: string }) => {
+    const { db, close } = connect();
+    await db.execute(`update sales_document set status = 'accepted' where id = '${id}'`);
+    await close();
+  };
+  return { ...shop, accept, addCustomer, sell, sellBefore, collect };
+}
+
+function connect() {
+  const connectionString = process.env.ERP_E2E_DATABASE_URL ?? "";
+  return openDb({ ERP_DB: { connectionString } } as Parameters<typeof openDb>[0]);
 }
 
 /** An invented RUC with a valid check digit. */

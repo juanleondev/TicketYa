@@ -80,6 +80,13 @@ brings what follows. In a form of its own:
 back, and the request that carries them is forgotten when its dialog closes. Tests make their own certificate
 with `apps/erp-api/test/einvoicing/certificates.ts`; never use a real one.
 
+### Documents SUNAT has not accepted
+
+`/sales/attention` lists them, most urgent first, and `AttentionBanner` says on every screen that there are some. Both
+use `GET /sunat-attention`; the reasons are in `ATTENTION_REASONS`. After an action that sends something, call
+`useRefreshSending` once `waitForAnswer` ends: the queue answers a moment later. The notice is read again when the
+user moves to another screen, never on a timer, so that a screen left open does not keep the database awake.
+
 ### Issuing documents
 
 `/sales/new` keeps what is being written and what was sent in `useIssuing` (`src/components/sales/use-issuing.ts`), outside

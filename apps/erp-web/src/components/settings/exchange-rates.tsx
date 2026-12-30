@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import type { ExchangeRate } from "@ticketya/erp-api/schemas/exchange-rates";
-import { toLimaDateString, toLimaExcelSerial } from "@ticketya/shared";
+import { toLimaDateString } from "@ticketya/shared";
 import { PlusIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { ErrorState, PageHeader } from "@/components/common";
@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type Api, apiErrorMessage, apiErrorStatus, InputError, parseResponse } from "@/lib/api";
-import { formatDate, isIsoDate } from "@/lib/dates";
+import { excelDate, formatDate, isIsoDate } from "@/lib/dates";
 import { parseRates } from "@/lib/exchange-rates";
 import { text } from "@/lib/forms";
 import type { Column, ListQuery } from "@/lib/list";
@@ -65,7 +65,7 @@ export function ExchangeRates() {
       {
         header: "Fecha",
         cell: ({ date }) => <span className="font-medium tabular-nums">{formatDate(date)}</span>,
-        excel: ({ date }) => ({ type: "date", value: toLimaExcelSerial(`${date}T00:00:00-05:00`) }),
+        excel: ({ date }) => excelDate(date),
         width: 18,
       },
       {

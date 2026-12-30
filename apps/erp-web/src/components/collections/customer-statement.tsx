@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { StatementResponse } from "@ticketya/erp-api/schemas/receivables";
 import { FileSpreadsheetIcon, PrinterIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BackLink, EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { DateFilter } from "@/components/list/list-filters";
 import { useWorkspace } from "@/components/shell/workspace";
@@ -22,7 +22,7 @@ import {
 } from "@/lib/collections";
 import { formatDate } from "@/lib/dates";
 import { saveXlsx } from "@/lib/files";
-import { useCollectionsNotice } from "./collections-notice";
+import { useCollectionsNotice, useDebtPlace } from "./collections-notice";
 
 /** What a customer owes and why, to see it, print it or send it. */
 export function CustomerStatement({ customerId }: { customerId: string }) {
@@ -37,23 +37,48 @@ export function CustomerStatement({ customerId }: { customerId: string }) {
   );
 }
 
+type Output = "print" | "excel";
+
 function Statement({ customerId }: { customerId: string }) {
-  const { api, branchFilter } = useWorkspace();
+  const { api } = useWorkspace();
+  const { place, branchFilter } = useDebtPlace();
   const [period, setPeriod] = useState<{ from?: string; to?: string }>({});
-  const place = branchFilter?.branchId ?? "all";
+  const id = customerId.toLowerCase();
   const query = useQuery({
-    queryKey: ["statement", customerId.toLowerCase(), place, period],
-    queryFn: () => parseResponse(api.receivables.statement.$get({ query: { customerId, ...branchFilter, ...period } })),
-    // The dates stay where they are while the new ones load.
-    placeholderData: (previous, last) => (last?.queryKey[2] === place ? previous : undefined),
-  });
-  const debts = useQuery({
-    queryKey: ["debt-of", customerId.toLowerCase(), place],
-    queryFn: () => parseResponse(api.receivables.aging.$get({ query: { customerId, ...branchFilter } })),
-    enabled: query.isSuccess,
+    // "list": whatever changes a list, such as a new sale, changes this too.
+    queryKey: ["list", "statement", id, place, period],
+    // Together: without what is overdue, the paper would seem to say that nothing is.
+    queryFn: async () => {
+      const [statement, { today, totals }] = await Promise.all([
+        parseResponse(api.receivables.statement.$get({ query: { customerId, ...branchFilter, ...period } })),
+        parseResponse(api.receivables.aging.$get({ query: { customerId, ...branchFilter } })),
+      ]);
+      return { ...statement, today, totals };
+    },
+    // The name and the dates stay where they are while a new period loads.
+    placeholderData: (previous, last) =>
+      last?.queryKey[2] === id && last.queryKey[3] === place ? previous : undefined,
   });
   const setDay = (name: "from" | "to") => (day: string) =>
     setPeriod(({ [name]: _, ...others }) => (day ? { ...others, [name]: day } : others));
+
+  const shown = query.isError || query.isPlaceholderData ? undefined : query.data;
+  const nothing = query.isError || shown?.accounts.length === 0;
+  // A click right after typing a date comes before its period: it waits, instead of getting lost.
+  const [wanted, setWanted] = useState<Output | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!wanted || (!shown && !nothing)) return;
+    setWanted(null);
+    if (!shown || nothing) return;
+    if (wanted === "print") return window.print();
+    setFailed(false);
+    const name = `estado de cuenta ${shown.customer.docNumber} ${shown.from} a ${shown.to}`;
+    saveXlsx(name, statementSheets(shown)).catch((error) => {
+      console.error(error);
+      setFailed(true);
+    });
+  }, [wanted, shown, nothing]);
 
   const chosen = Object.keys(period).length > 0;
   const status = apiErrorStatus(query.error);
@@ -61,16 +86,22 @@ function Statement({ customerId }: { customerId: string }) {
   if (status === 404 || (status === 400 && !chosen)) {
     return <EmptyState title="No encontramos este cliente" description="Puede que el enlace esté incompleto." />;
   }
-  const shown = query.isError || query.isPlaceholderData ? undefined : query.data;
   return (
     <>
-      {shown ? <Heading statement={shown} /> : <PageHeader title="Estado de cuenta" />}
+      {query.data ? <Heading statement={query.data} /> : <PageHeader title="Estado de cuenta" />}
       <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 print:hidden">
         <DateFilter label="Desde" onChange={setDay("from")} />
         <DateFilter label="Hasta" onChange={setDay("to")} />
         <div className="ml-auto flex flex-wrap gap-2">
-          <ExportStatement statement={shown} />
-          <Button variant="outline" disabled={!shown?.accounts.length} onClick={() => window.print()}>
+          {failed ? (
+            <p role="alert" className="self-center text-destructive text-sm">
+              No se pudo crear el archivo. Inténtalo de nuevo.
+            </p>
+          ) : null}
+          <Button variant="outline" disabled={nothing} onClick={() => setWanted("excel")}>
+            <FileSpreadsheetIcon /> Exportar a Excel
+          </Button>
+          <Button variant="outline" disabled={nothing} onClick={() => setWanted("print")}>
             <PrinterIcon /> Imprimir o guardar PDF
           </Button>
         </div>
@@ -98,9 +129,7 @@ function Statement({ customerId }: { customerId: string }) {
             key={account.currency}
             account={account}
             period={shown}
-            overdue={
-              debts.isError ? undefined : debts.data?.totals.find((row) => row.currency === account.currency)?.overdue
-            }
+            overdue={shown.totals.find((row) => row.currency === account.currency)?.overdue}
           />
         ))}
       </div>
@@ -108,52 +137,15 @@ function Statement({ customerId }: { customerId: string }) {
   }
 }
 
-/** On paper it also says who sends it, because the menu and the bar are not printed. */
-function Heading({ statement: { customer, from, to } }: { statement: StatementResponse }) {
-  const { company, branch } = useWorkspace();
-  return (
-    <>
-      <div className="mb-6 hidden border-b pb-4 text-sm print:block">
-        <p className="font-semibold text-base">{company?.legalName}</p>
-        <p className="tabular-nums">RUC {company?.ruc}</p>
-        <p>{branch ? `Sucursal: ${branch.name}` : "Todas las sucursales"}</p>
-        <p className="mt-3 font-semibold text-base">Estado de cuenta</p>
-      </div>
-      <PageHeader
-        title={customer.name}
-        description={`${customer.docNumber} · Del ${formatDate(from)} al ${formatDate(to)}`}
-      />
-    </>
-  );
-}
-
-function ExportStatement({ statement }: { statement: StatementResponse | undefined }) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <>
-      {failed ? (
-        <p role="alert" className="self-center text-destructive text-sm">
-          No se pudo crear el archivo. Inténtalo de nuevo.
-        </p>
-      ) : null}
-      <Button
-        variant="outline"
-        disabled={!statement?.accounts.length}
-        onClick={() => {
-          if (!statement) return;
-          setFailed(false);
-          const name = `estado de cuenta ${statement.customer.docNumber} ${statement.from} a ${statement.to}`;
-          saveXlsx(name, statementSheets(statement)).catch((error) => {
-            console.error(error);
-            setFailed(true);
-          });
-        }}
-      >
-        <FileSpreadsheetIcon /> Exportar a Excel
-      </Button>
-    </>
-  );
-}
+const Heading = ({ statement: { customer, from, to } }: { statement: StatementResponse }) => (
+  <>
+    <p className="hidden font-semibold print:block">Estado de cuenta</p>
+    <PageHeader
+      title={customer.name}
+      description={`${customer.docNumber} · Del ${formatDate(from)} al ${formatDate(to)}`}
+    />
+  </>
+);
 
 function AccountTable({
   account: { currency, opening, charged, collected, closing, entries },
@@ -161,7 +153,7 @@ function AccountTable({
   overdue,
 }: {
   account: Account;
-  period: { from: string; to: string };
+  period: { from: string; to: string; today: string };
   overdue: string | undefined;
 }) {
   const name = CURRENCY_NAMES[currency];
@@ -170,7 +162,9 @@ function AccountTable({
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <h2 className="font-semibold text-lg">{name}</h2>
         {overdue && Number(overdue) > 0 ? (
-          <p className="text-destructive text-sm tabular-nums">Vencido a hoy: {formatMoney(overdue, currency)}</p>
+          <p className="text-destructive text-sm tabular-nums">
+            Vencido al {formatDate(period.today)}: {formatMoney(overdue, currency)}
+          </p>
         ) : null}
       </div>
       <div className="overflow-hidden rounded-xl border bg-card shadow-sm print:rounded-none print:shadow-none">
@@ -204,7 +198,8 @@ function AccountTable({
               </TableRow>
             ))}
           </TableBody>
-          <TableFooter>
+          {/* As one more group of rows: browsers repeat a footer at the end of every printed page. */}
+          <TableFooter className="print:table-row-group">
             <TableRow>
               <TableCell className="px-3 tabular-nums">{formatDate(period.to)}</TableCell>
               <TableCell className="px-3">Saldo final</TableCell>

@@ -110,6 +110,7 @@ answer is 409 and nothing is read or saved.
 | POST   | `…/:id/cancel`                                    | warehouse  | Of the branch it left, with a `reason`: the goods go back. 409 if it is not on the road.                                                 |
 | GET    | `/api/v1/sales-documents/:id/sending`             | sales      | Where it is with SUNAT: every attempt, what it answered and when it is tried again.                                                      |
 | POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
+| GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, how many of each reason, and whether any is being sent.                       |
 | GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
 | POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
 | GET    | `/api/v1/audit-log`                               | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.                                     |
@@ -366,6 +367,12 @@ Issuing leaves the document `pending` and a message in the queue `ERP_SENDS`. `d
   nothing polls Neon. The scheduled run looks for documents whose message was lost.
 - A problem of the account **pauses the whole business** (`sunat_pause`) until its owner resumes it.
 - Whoever changes `status` from somewhere else locks the document, and sets `send_next_at` if it has to be sent.
+- **Another kind of thing that goes to SUNAT** (a void, a guide) uses the same queue. Its table has `status`,
+  `send_next_at` and `send_tries` with the same meaning, and `sunat_file` and `sunat_attempt` a column that points to it.
+  Describe it as a `Sendable` (`src/services/sendable.ts`) and pass it to `dispatch`. A ticket that SUNAT gave is in
+  `progress.past`, for `lookUp` to ask with it. Its messages (`SendJob`) must say of which kind they are, and `queue` in
+  `src/index.ts` choose by it. Add it also to `findOverdue` and `wakeDocuments`. `sunat_pause` points to a sales document,
+  so something that is about none, such as a guide between branches, first needs its own column there.
 - To see each answer in development, write its tag in a line: `[sunat:rejected]`. The list is `FAKE_SCENARIOS`.
 
 ### Secrets of each business

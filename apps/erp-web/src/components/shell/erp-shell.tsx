@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Logo } from "@/components/brand/logo";
 import { SignOutButton } from "@/components/sign-out-button";
+import { AttentionBanner } from "@/components/sunat/attention-banner";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { ALL_BRANCHES, NO_BRANCH } from "@/lib/branches";
 import { SIGN_IN_URL } from "@/lib/sign-in";
@@ -31,7 +32,9 @@ export function ErpShell({ children }: { children: ReactNode }) {
             <SignedOutNotice />
             <WorkspaceBar />
           </div>
+          <AttentionBanner />
           <main id="content" tabIndex={-1} className="p-4 outline-none md:p-6 lg:p-8 print:p-0">
+            <PrintedWorkspace />
             <div className="mx-auto max-w-7xl">{children}</div>
           </main>
         </div>
@@ -132,6 +135,19 @@ function WorkspaceBar() {
       </div>
       <BranchPicker />
     </header>
+  );
+}
+
+/** On paper, instead of the bar and the menu. */
+function PrintedWorkspace() {
+  const { company, branches, branch, allBranches } = useWorkspace();
+  const place = allBranches ? ALL_BRANCHES.name : branch && `Sucursal: ${branch.name}`;
+  return (
+    <div className="mb-6 hidden border-b pb-4 text-sm print:block">
+      <p className="font-semibold text-base">{company?.legalName}</p>
+      {company ? <p className="tabular-nums">RUC {company.ruc}</p> : null}
+      {branches.length > 1 && place ? <p>{place}</p> : null}
+    </div>
   );
 }
 

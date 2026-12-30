@@ -2,7 +2,7 @@ import type { AgingResponse, StatementResponse } from "@ticketya/erp-api/schemas
 import type { Role } from "@ticketya/erp-api/session";
 import type { XlsxSheet } from "@ticketya/shared/xlsx";
 import type { Currency } from "./amounts";
-import { formatDate } from "./dates";
+import { excelDate, formatDate } from "./dates";
 import { METHODS } from "./payment";
 
 export type Debtor = AgingResponse["debtors"][number];
@@ -40,8 +40,12 @@ export function describeEntry(entry: Pick<Entry, "kind" | "documents" | "method"
 }
 
 /** What the second line says: when a sale is due, or what a collection paid. */
-export const explainEntry = (entry: Pick<Entry, "kind" | "documents" | "dueDate">): string =>
-  entry.kind === "sale" ? `Vence el ${formatDate(entry.dueDate ?? "")}` : `Paga ${namesOf(entry)}`;
+export function explainEntry(entry: Pick<Entry, "kind" | "documents" | "dueDate" | "instalments">): string {
+  if (entry.kind !== "sale") return `Paga ${namesOf(entry)}`;
+  const day = formatDate(entry.dueDate ?? "");
+  const { instalments } = entry;
+  return instalments && instalments > 1 ? `En ${instalments} cuotas, la última vence el ${day}` : `Vence el ${day}`;
+}
 
 /** `-450.00` as `450.00`: its column already says that it lowers the debt. */
 export const withoutSign = (amount: string) => amount.replace(/^-/, "");
@@ -56,23 +60,25 @@ export function statementSheets({ from, to, accounts }: Pick<StatementResponse, 
         { header: "Fecha", width: 12 },
         { header: "Movimiento", width: 40 },
         { header: "Comprobantes", width: 28 },
-        { header: "Vence", width: 12 },
+        { header: "Cuotas", width: 8 },
+        { header: "Vence (última cuota)", width: 20 },
         { header: "Venta", width: 14 },
         { header: "Cobro", width: 14 },
         { header: "Saldo", width: 14 },
       ],
       rows: [
-        [formatDate(from), "Saldo anterior", null, null, null, null, decimal(opening)],
+        [excelDate(from), "Saldo anterior", null, null, null, null, null, decimal(opening)],
         ...entries.map((entry) => [
-          formatDate(entry.date),
+          excelDate(entry.date),
           describeEntry(entry),
           namesOf(entry),
-          entry.dueDate && formatDate(entry.dueDate),
+          entry.instalments,
+          entry.dueDate && excelDate(entry.dueDate),
           entry.kind === "sale" ? decimal(entry.amount) : null,
           entry.kind === "sale" ? null : decimal(withoutSign(entry.amount)),
           decimal(entry.balance),
         ]),
-        [formatDate(to), "Saldo final", null, null, null, null, decimal(closing)],
+        [excelDate(to), "Saldo final", null, null, null, null, null, decimal(closing)],
       ],
     }),
   );

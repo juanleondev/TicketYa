@@ -25,6 +25,7 @@ import { stockRoutes } from "./routes/stock";
 import { stockTransferRoutes } from "./routes/stock-transfers";
 import { storeRoutes } from "./routes/stores";
 import { sunatAccountRoutes } from "./routes/sunat-account";
+import { sunatAttentionRoutes } from "./routes/sunat-attention";
 import { sunatSendingRoutes } from "./routes/sunat-sending";
 import { userRoutes } from "./routes/users";
 import { warehouseRoutes } from "./routes/warehouses";
@@ -60,6 +61,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/stock-transfers", stockTransferRoutes)
   .route("/v1/stores", storeRoutes)
   .route("/v1/sunat-account", sunatAccountRoutes)
+  .route("/v1/sunat-attention", sunatAttentionRoutes)
   .route("/v1/sunat-sending", sunatSendingRoutes)
   .route("/v1/units", unitRoutes)
   .route("/v1/users", userRoutes)
