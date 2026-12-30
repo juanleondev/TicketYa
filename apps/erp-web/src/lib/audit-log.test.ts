@@ -17,7 +17,7 @@ test("lists only the fields that changed", () => {
   ]);
   expect(describeChanges({ tags: ["a"], active: true }, { tags: ["b"], active: false })).toEqual([
     { field: "tags", before: '["a"]', after: '["b"]' },
-    { field: "active", before: "true", after: "false" },
+    { field: "Activo", before: "true", after: "false" },
   ]);
   expect(describeChanges(null, null)).toEqual([]);
 });

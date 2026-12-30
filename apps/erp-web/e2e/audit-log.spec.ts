@@ -8,6 +8,9 @@ const PATH = "/settings/audit-log";
 const today = () => formatLimaDateTime(new Date()).slice(0, 10);
 const rows = (page: Page) => page.getByRole("table").getByRole("rowgroup").nth(1).getByRole("row");
 
+/** Rows of registering the company: itself, its first branch and warehouse, five series and the IGV rate. */
+const REGISTERED = 9;
+
 /** The company and as many changes as asked, the last one named "Cambio <count>". */
 async function changes(
   tenant: { write: (method: "POST" | "PATCH", path: string, data: unknown) => Promise<void> },
@@ -21,7 +24,7 @@ test("opens from the settings and shows each change", async ({ page, tenant }) =
   await changes(tenant, 1);
   await page.goto("/settings");
   await page.getByRole("link", { name: "Historial de cambios" }).click();
-  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page)).toHaveCount(REGISTERED + 1);
   await expect(rows(page).first()).toContainText("Cambió · Empresa");
   await expect(rows(page).first()).toContainText(`Razón social: ${COMPANY.legalName} → Cambio 1`);
   await rows(page).first().getByRole("button", { name: "Ver" }).click();
@@ -41,7 +44,8 @@ test("says when there is nothing yet", async ({ page, tenant }) => {
 test("only the owner gets in", async ({ page, tenant }) => {
   await tenant.signIn("accountant");
   await page.goto("/settings");
-  await expect(page.getByText("No tienes permiso para la configuración")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Empresa" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Historial de cambios" })).toHaveCount(0);
   await page.goto(PATH);
   await expect(page.getByRole("alert").filter({ hasText: "No tienes permiso para hacer esto." })).toBeVisible();
 });
@@ -49,7 +53,7 @@ test("only the owner gets in", async ({ page, tenant }) => {
 test("searches, filters and keeps it all in the address", async ({ page, tenant }) => {
   await changes(tenant, 3);
   await page.goto(PATH);
-  await expect(rows(page)).toHaveCount(4);
+  await expect(rows(page)).toHaveCount(REGISTERED + 3);
   const search = page.getByRole("searchbox");
   await search.pressSequentially("cambio 2");
   // The change to it, and the one that replaced it.
@@ -61,7 +65,7 @@ test("searches, filters and keeps it all in the address", async ({ page, tenant 
   await search.press("Enter");
   await expect(page.getByText("No hay resultados")).toBeVisible();
   await page.getByRole("button", { name: "Quitar filtros" }).click();
-  await expect(rows(page)).toHaveCount(4);
+  await expect(rows(page)).toHaveCount(REGISTERED + 3);
   await expect(search).toHaveValue("");
   await page.getByLabel("Datos").selectOption("Empresa");
   await expect(page).toHaveURL(/\?entity=company$/);
@@ -77,7 +81,7 @@ test("filters by day, typed in any usual way", async ({ page, tenant }) => {
   await from.press("Tab");
   await expect(from).toHaveValue(today());
   await expect(page).toHaveURL(new RegExp(`from=${toLimaDateString(new Date())}`));
-  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page)).toHaveCount(REGISTERED + 1);
   // Not a date: said, and not applied.
   const to = page.getByLabel("Hasta");
   await to.fill("31/2/2026");
@@ -107,7 +111,7 @@ test("keeps the letters typed while the list is loading", async ({ page, tenant 
   // The menu goes to the list without filters, and its fields follow.
   await page.evaluate(() => window.history.pushState(null, "", window.location.pathname));
   await expect(search).toHaveValue("");
-  await expect(rows(page)).toHaveCount(3);
+  await expect(rows(page)).toHaveCount(REGISTERED + 2);
   await page.goBack();
   await expect(search).toHaveValue("cambio 2");
 });
@@ -126,7 +130,7 @@ test("Quitar filtros also clears what was not applied", async ({ page, tenant })
 });
 
 test("pages and exports every row, not only the page", async ({ page, tenant }) => {
-  await changes(tenant, 119);
+  await changes(tenant, 120 - REGISTERED);
   await page.goto(PATH);
   const pages = page.getByRole("navigation", { name: "Páginas" });
   await expect(pages).toContainText("1 a 50 de 120");
@@ -144,12 +148,12 @@ test("pages and exports every row, not only the page", async ({ page, tenant }) 
   expect(file.suggestedFilename()).toBe("historial-de-cambios.xlsx");
   const sheet = strFromU8(unzipSync(await readFile(await file.path()))["xl/worksheets/sheet1.xml"] ?? new Uint8Array());
   expect(sheet.match(/<row /g)).toHaveLength(121);
-  expect(sheet).toContain("Razón social: Cambio 118 → Cambio 119");
+  expect(sheet).toContain("Razón social: Cambio 110 → Cambio 111");
   expect(sheet).toContain(`Razón social: ${COMPANY.legalName}`);
 
   // A search goes back to the first page.
   await page.getByRole("searchbox").fill("cambio 11");
-  await expect(pages).toContainText("1 a 12 de 12");
+  await expect(pages).toContainText("1 a 4 de 4");
   // An address of a page that no longer exists.
   await page.goto(`${PATH}?page=9`);
   await expect(pages).toContainText("Esta página ya no tiene filas.");
@@ -160,7 +164,7 @@ test("pages and exports every row, not only the page", async ({ page, tenant }) 
 test("shows a failure and recovers, also in the export", async ({ page, tenant }) => {
   await changes(tenant, 1);
   await page.goto(PATH);
-  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page)).toHaveCount(REGISTERED + 1);
   await page.route("**/api/v1/audit-log?*", (route) => route.abort());
   await page.getByRole("button", { name: "Exportar a Excel" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "No hay conexión con el servidor." })).toBeVisible();

@@ -32,29 +32,29 @@ answer is 409 and nothing is read or saved.
 
 ## Endpoints
 
-| Method | Path                          | Roles | Notes                                                                                                          |
-| ------ | ----------------------------- | ----- | -------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/health`                 | —     | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails). |
-| GET    | `/api/v1/me`                  | all   | The session: tenant, user and roles.                                                                           |
-| GET    | `/api/v1/company`             | all   | 404 before it is created.                                                                                      |
-| POST   | `/api/v1/company`             | owner | 201, or 409 when it exists. Also creates its first branch, warehouse, series and IGV rate.                     |
-| PATCH  | `/api/v1/company`             | owner | Partial. 409 to a new RUC once a document was issued.                                                          |
-| GET    | `/api/v1/company/logo`        | all   | The file. `company.logoId` changes with it.                                                                    |
-| PUT    | `/api/v1/company/logo`        | owner | `{ contentType, data }`: PNG or JPEG in base64, 256 KB at most.                                                |
-| DELETE | `/api/v1/company/logo`        | owner | Soft delete.                                                                                                   |
-| GET    | `/api/v1/branches`            | all   | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                            |
-| POST   | `/api/v1/branches`            | owner | Also creates its default warehouse and series.                                                                 |
-| PATCH  | `/api/v1/branches/:id`        | owner | Partial. `storeId` links the TicketYa store. `active: false` answers 409 for the last active one.              |
-| GET    | `/api/v1/warehouses`          | all   | Filter `branchId`; `includeInactive` as above.                                                                 |
-| POST   | `/api/v1/warehouses`          | owner | The branch never changes afterwards.                                                                           |
-| PATCH  | `/api/v1/warehouses/:id`      | owner | `isDefault: true` replaces the default of the branch, which cannot be deactivated.                             |
-| GET    | `/api/v1/document-series`     | all   | Filters as in warehouses.                                                                                      |
-| POST   | `/api/v1/document-series`     | owner | One active series per branch and type. Unique in the company.                                                  |
-| PATCH  | `/api/v1/document-series/:id` | owner | `nextNumber` and `active`. Once used, the number only goes up.                                                 |
-| DELETE | `/api/v1/document-series/:id` | owner | Soft delete, only while unused. Creating it again restores it.                                                 |
-| GET    | `/api/v1/igv-rates`           | all   | `current` is the one that applies today in Lima.                                                               |
-| POST   | `/api/v1/igv-rates`           | owner | From today on: past days keep their rate.                                                                      |
-| DELETE | `/api/v1/igv-rates/:id`       | owner | Soft delete, until the day it starts.                                                                          |
+| Method | Path                          | Roles | Notes                                                                                                                          |
+| ------ | ----------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/api/health`                 | —     | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails).                 |
+| GET    | `/api/v1/me`                  | all   | The session: tenant, user and roles.                                                                                           |
+| GET    | `/api/v1/company`             | all   | 404 before it is created.                                                                                                      |
+| POST   | `/api/v1/company`             | owner | 201, or 409 when it exists. Also creates its first branch, warehouse, series and IGV rate.                                     |
+| PATCH  | `/api/v1/company`             | owner | Partial. 409 to a new RUC once a document was issued.                                                                          |
+| GET    | `/api/v1/company/logo`        | all   | The file. `company.logoId` changes with it.                                                                                    |
+| PUT    | `/api/v1/company/logo`        | owner | `{ contentType, data }`: PNG or JPEG in base64, 256 KB at most.                                                                |
+| DELETE | `/api/v1/company/logo`        | owner | Soft delete.                                                                                                                   |
+| GET    | `/api/v1/branches`            | all   | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                                            |
+| POST   | `/api/v1/branches`            | owner | Also creates its default warehouse and series.                                                                                 |
+| PATCH  | `/api/v1/branches/:id`        | owner | Partial. `storeId` links the TicketYa store. `active: false` answers 409 for the last active one.                              |
+| GET    | `/api/v1/warehouses`          | all   | Filter `branchId`; `includeInactive` as above.                                                                                 |
+| POST   | `/api/v1/warehouses`          | owner | The branch never changes afterwards.                                                                                           |
+| PATCH  | `/api/v1/warehouses/:id`      | owner | `isDefault: true` replaces the default of the branch, which cannot be deactivated.                                             |
+| GET    | `/api/v1/document-series`     | all   | Filters as in warehouses.                                                                                                      |
+| POST   | `/api/v1/document-series`     | owner | One active series per branch and type. Unique in the company.                                                                  |
+| PATCH  | `/api/v1/document-series/:id` | owner | `nextNumber` and `active`. Once used, the number only goes up.                                                                 |
+| DELETE | `/api/v1/document-series/:id` | owner | Soft delete, only while unused. Creating it again restores it.                                                                 |
+| GET    | `/api/v1/igv-rates`           | all   | `current` is the one that applies today in Lima.                                                                               |
+| POST   | `/api/v1/igv-rates`           | owner | From today on: past days keep their rate.                                                                                      |
+| DELETE | `/api/v1/igv-rates/:id`       | owner | Soft delete, until the day it starts.                                                                                          |
 | GET    | `/api/v1/audit-log`           | owner | Newest first. Filters `entity`, `entityId`, `q` (text in the values) and the Lima days `from` and `to`; `page` and `pageSize`. |
 
 Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role,

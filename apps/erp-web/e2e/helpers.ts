@@ -5,12 +5,16 @@ import { DEV_SESSION_COOKIE, encodeDevSession } from "../src/lib/dev-session";
 
 export const COMPANY = { ruc: "20999999991", legalName: "Ferretería Prueba S.A.C." };
 
+const API = "http://127.0.0.1:8788";
+
 interface Tenant {
   id: string;
   /** Signs the browser in with those roles. */
   signIn: (...roles: Role[]) => Promise<void>;
   /** Sends a write to the real API as the owner. */
   write: (method: "POST" | "PATCH", path: string, data: unknown) => Promise<void>;
+  /** What the real API answers to the owner. */
+  read: (path: string) => Promise<unknown>;
 }
 
 /** `tenant`: a business nobody else uses, since rows cannot be deleted. Signed in as its owner. */
@@ -19,16 +23,18 @@ export const test = base.extend<{ tenant: Tenant }>({
     const id = `e2e-${randomUUID()}`;
     const session = (...roles: Role[]) =>
       encodeDevSession({ tenantId: id, user: { id: `user-${roles.join("-")}`, name: "Rosa Peña" }, roles });
+    const headers = { [DEV_SESSION_HEADER]: session("owner") };
     const tenant: Tenant = {
       id,
       signIn: (...roles) => context.addCookies([{ name: DEV_SESSION_COOKIE, value: session(...roles), url: baseURL }]),
       write: async (method, path, data) => {
-        const response = await request.fetch(`http://127.0.0.1:8788${path}`, {
-          method,
-          data,
-          headers: { [DEV_SESSION_HEADER]: session("owner") },
-        });
+        const response = await request.fetch(`${API}${path}`, { method, data, headers });
         expect(response.ok()).toBe(true);
+      },
+      read: async (path) => {
+        const response = await request.get(`${API}${path}`, { headers });
+        expect(response.ok()).toBe(true);
+        return response.json();
       },
     };
     await tenant.signIn("owner");

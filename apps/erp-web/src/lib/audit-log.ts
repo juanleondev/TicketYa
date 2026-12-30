@@ -1,11 +1,36 @@
 import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
 
 /** Spanish names of what the audit log records. Whatever is missing here is shown as it comes. */
-export const ENTITIES: Record<string, string> = { company: "Empresa" };
+export const ENTITIES: Record<string, string> = {
+  company: "Empresa",
+  company_logo: "Logo",
+  branch: "Sucursal",
+  warehouse: "Almacén",
+  document_series: "Serie",
+  igv_rate: "Tasa de IGV",
+};
 
 const VERBS: Record<string, string> = { created: "Registró", updated: "Cambió", deleted: "Eliminó" };
 
-const FIELDS: Record<string, string> = { ruc: "RUC", legalName: "Razón social" };
+const FIELDS: Record<string, string> = {
+  ruc: "RUC",
+  legalName: "Razón social",
+  address: "Dirección",
+  ubigeo: "Ubigeo",
+  name: "Nombre",
+  establishmentCode: "Código de establecimiento",
+  phone: "Teléfono",
+  storeId: "Tienda de TicketYa",
+  active: "Activo",
+  branchId: "Sucursal",
+  isDefault: "Principal",
+  type: "Tipo",
+  series: "Serie",
+  nextNumber: "Próximo número",
+  lastNumber: "Último número",
+  percentage: "Tasa (%)",
+  validFrom: "Rige desde",
+};
 
 const HIDDEN = new Set(AUDIT_HIDDEN_FIELDS);
 

@@ -16,7 +16,7 @@ test("goes through the whole menu with the company always in sight", async ({ pa
     await expect(link).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("banner")).toContainText(`${COMPANY.legalName}RUC ${COMPANY.ruc}`);
   }
-  // Without branches there is nothing to choose.
+  // With a single branch there is nothing to choose.
   await expect(page.getByLabel("Sucursal")).toHaveCount(0);
 });
 
