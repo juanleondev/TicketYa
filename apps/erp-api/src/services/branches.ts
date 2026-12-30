@@ -7,7 +7,7 @@ import type { BranchResponse, CreateBranchRequest, UpdateBranchRequest } from ".
 import { addDefaultSeries } from "./document-series";
 import { addWarehouse, assertWarehouseCanClose, WAREHOUSE_NOT_FOUND } from "./warehouses";
 
-const { branch, company, salesDocument, warehouse } = schema;
+const { branch, company, despatchGuide, salesDocument, warehouse } = schema;
 type Branch = typeof branch.$inferSelect;
 
 export const BRANCH_NOT_FOUND = "Sucursal no encontrada.";
@@ -38,6 +38,19 @@ export const branchBlockers: BranchBlocker[] = [
     );
     return unresolved > 0
       ? "Esta sucursal tiene comprobantes que SUNAT todavía no aceptó. Resuélvelos antes de desactivarla."
+      : null;
+  },
+  async (tx, tenantId, id) => {
+    const unresolved = await tx.$count(
+      despatchGuide,
+      and(
+        eq(despatchGuide.tenantId, tenantId),
+        eq(despatchGuide.branchId, id),
+        inArray(despatchGuide.status, schema.UNRESOLVED_STATUSES),
+      ),
+    );
+    return unresolved > 0
+      ? "Esta sucursal tiene guías de remisión que SUNAT todavía no aceptó. Resuélvelas antes de desactivarla."
       : null;
   },
 ];
