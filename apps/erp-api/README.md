@@ -83,7 +83,7 @@ answer is 409 and nothing is read or saved.
 | POST   | `/api/v1/products`              | warehouse  | Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.                                                      |
 | PATCH  | `/api/v1/products/:id`          | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                                                |
 | DELETE | `/api/v1/products/:id`          | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                                           |
-| GET    | `/api/v1/sales-documents`       | all        | Facturas and boletas, newest first. Filters: branch, type, status, customer, number, dates, `unpaid`.                            |
+| GET    | `/api/v1/sales-documents`       | all        | With credit notes, newest first. Filters: branch, type, status, customer, number, dates, `affectedId`.                           |
 | GET    | `/api/v1/sales-documents/:id`   | all        | One, with its lines, instalments and payments.                                                                                   |
 | POST   | `/api/v1/sales-documents`       | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                        |
 | POST   | the same, `/:id/credit-notes`   | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                             |

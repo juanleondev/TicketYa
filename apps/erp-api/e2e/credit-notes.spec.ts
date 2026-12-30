@@ -134,10 +134,10 @@ test("credits a part, until nothing is left", async ({ newClient }) => {
 test("a boleta has its own series, and no discounts after the sale", async ({ newClient }) => {
   const { owner, accepted } = await setUp(newClient);
   const { id } = await accepted({ type: "boleta", customerId: null });
-  const discount = { ...LESS, reasonCode: "05", lines: [{ position: 1, amount: "1" }] };
+  const discount = { ...LESS, lines: [{ position: 1, amount: "1" }] };
   expect(await errorOf(await credit(owner, id, discount))).toEqual([
     409,
-    "SUNAT no permite descuentos después de la venta en una boleta.",
+    "En una boleta solo puedes acreditar devoluciones y anulaciones.",
   ]);
   expect(await created(credit(owner, id, ALL))).toMatchObject({
     type: "boleta_credit_note",

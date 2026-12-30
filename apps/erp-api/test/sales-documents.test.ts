@@ -418,6 +418,36 @@ describe("credit notes", () => {
     expect(await db.$count(salesDocument, notes)).toBe(3);
   });
 
+  it("never credits more base or IGV than each line has", async () => {
+    const { accepted, credit } = await withNotes();
+    for (const [quantity, unitPrice, part, notes] of [
+      ["3", "10", "1", 3],
+      ["100", "0.1", "10", 10],
+      ["7", "0.99", "1", 7],
+    ] as const) {
+      const document = await accepted({ lines: [{ description: "Arena", quantity, unitPrice }] });
+      let [taxed, igv] = [0, 0];
+      for (const _ of upTo(notes)) {
+        const note = await credit(document.id, { ...some, lines: [{ position: 1, quantity: part }] });
+        taxed += Math.round(Number(note.taxed) * 100);
+        igv += Math.round(Number(note.igv) * 100);
+      }
+      expect([taxed, igv]).toEqual([Number(document.taxed), Number(document.igv)].map((sun) => Math.round(sun * 100)));
+    }
+  });
+
+  it("goods of a closed branch can come back, and not what was already credited in full", async () => {
+    const { as, accepted, credit, north } = await withNotes();
+    const lines = [{ description: "Arena", quantity: "2", unitPrice: "1.5" }];
+    const { id } = await accepted({ branchId: north, lines });
+    await as((w) => updateBranch(w, north, { active: false }));
+    await credit(id, { ...less, lines: [{ position: 1, amount: "3" }] });
+    await expect(credit(id, { ...some, lines: [{ position: 1, quantity: "1" }] })).rejects.toMatchObject({
+      status: 409,
+      message: "La línea 1 ya se acreditó por completo. Si los productos volvieron, ajusta su stock.",
+    });
+  });
+
   it("one that SUNAT rejected credits nothing", async () => {
     const { accepted, credit, status } = await withNotes();
     const { id } = await accepted();

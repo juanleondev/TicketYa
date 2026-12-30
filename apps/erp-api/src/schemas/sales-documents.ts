@@ -40,13 +40,13 @@ export const SALES_DOCUMENT_STATUSES = [
 export const ALL_DOCUMENT_TYPES = [...SALES_DOCUMENT_TYPES, "factura_credit_note", "boleta_credit_note"] as const;
 
 /**
- * Why a credit note is issued: the codes of SUNAT's catalog 09 that the ERP can issue. `credits` is all
+ * Why a credit note is issued: the codes of SUNAT's catalog 09 that the ERP can issue. The wrong RUC (02) is
+ * not one yet: it has a deadline in business days, which nothing checks. `credits` is all
  * of the document, a quantity of some lines, or an amount of some lines. `goods` says if they may come
  * back: whoever issues it always confirms it.
  */
 export const CREDIT_NOTE_REASONS = {
   "01": { name: "Anulación de la operación", credits: "all", goods: true },
-  "02": { name: "Anulación por error en el RUC", credits: "all", goods: false },
   "05": { name: "Descuento por ítem", credits: "amount", goods: false },
   "06": { name: "Devolución total", credits: "all", goods: true },
   "07": { name: "Devolución por ítem", credits: "quantity", goods: true },

@@ -26,9 +26,9 @@ import {
 const { company, salesDocument, salesDocumentLine, UNRESOLVED_STATUSES } = schema;
 
 /** What is left to credit of a line. */
-type Left = { line: SalesDocumentLineRow; quantity: Decimal; total: Decimal };
+type Left = { line: SalesDocumentLineRow; quantity: Decimal; value: Decimal; igv: Decimal; total: Decimal };
 /** What a note credits of a line. */
-type Credit = { line: SalesDocumentLineRow; quantity: string; total: string };
+type Credit = { left: Left; quantity: string; total: string };
 
 /**
  * Issues a credit note of a factura or a boleta that SUNAT accepted. Like them it is born `pending` and
@@ -49,15 +49,16 @@ export async function issueCreditNote(
   if (affected.status !== "accepted") {
     fail(409, "Solo puedes emitir una nota de crédito de un comprobante que SUNAT aceptó.");
   }
-  if (affected.type === "boleta" && input.reasonCode === "05") {
-    fail(409, "SUNAT no permite descuentos después de la venta en una boleta.");
+  if (affected.type === "boleta" && CREDIT_NOTE_REASONS[input.reasonCode].credits === "amount") {
+    fail(409, "En una boleta solo puedes acreditar devoluciones y anulaciones.");
   }
   const { left, untouched } = await whatIsLeft(w, affected);
   const credits = creditsOf(input, left, untouched);
 
-  const place = await holdActiveBranch(w, affected.branchId);
+  // Goods sold by a branch may come back after it was closed.
+  const place = await holdActiveBranch(w, affected.branchId, { includeInactive: true });
   const type = `${affected.type}_credit_note` as const;
-  const { ruc, seriesId, series, number } = await takeNumber(w, affected.branchId, type);
+  const { ruc, seriesId, series, number } = await takeNumber(w, affected.branchId, type, { includeInactive: true });
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
   if (!issuer) throw new Error("The company is missing");
 
@@ -116,11 +117,13 @@ export async function issueCreditNote(
 
   const saved = { document, lines, affected, receivable: null, instalments: [], payments: [] };
   assertSunatTakesIt(saved);
+  // Neither is of a note: it is not paid, and nothing was sold.
+  const { paymentCondition: _payment, soldAt: _soldAt, ...after } = document;
   await w.audit({
     action: "sales_document.created",
     entity: "sales_document",
     entityId: id,
-    after: { affected: `${affected.series}-${affected.number}`, ...document },
+    after: { affected: `${affected.series}-${affected.number}`, ...after },
   });
   return { document: toResponse(saved) };
 }
@@ -136,6 +139,8 @@ async function whatIsLeft({ tx, tenantId }: Write, affected: SalesDocumentRow) {
     .select({
       lineId: salesDocumentLine.affectedLineId,
       quantity: salesDocumentLine.quantity,
+      value: salesDocumentLine.value,
+      igv: salesDocumentLine.igv,
       total: salesDocumentLine.total,
       reasonCode: salesDocument.reasonCode,
     })
@@ -161,6 +166,8 @@ async function whatIsLeft({ tx, tenantId }: Write, affected: SalesDocumentRow) {
     return {
       line,
       quantity: decimal(line.quantity).minus(sum(units.map(({ quantity }) => quantity))),
+      value: decimal(line.value).minus(sum(mine.map(({ value }) => value))),
+      igv: decimal(line.igv).minus(sum(mine.map(({ igv }) => igv))),
       total: decimal(line.total).minus(sum(mine.map(({ total }) => total))),
     };
   });
@@ -172,53 +179,66 @@ function creditsOf(input: IssueCreditNoteRequest, left: Left[], untouched: boole
     if (!untouched) {
       fail(409, "Este comprobante ya tiene una nota de crédito. Para lo que queda, elige una devolución por ítem.");
     }
-    return left.map(({ line }) => ({ line, quantity: line.quantity, total: line.total }));
+    return left.map((row) => ({ left: row, quantity: row.line.quantity, total: row.line.total }));
   }
   return input.lines.map((asked) => {
     const { position } = asked;
     const found = left.find(({ line }) => line.position === position);
     if (!found) fail(404, `El comprobante no tiene la línea ${position}.`);
-    const { line, quantity, total } = found;
+    const { quantity, total } = found;
     if ("amount" in asked) {
       if (total.lt(asked.amount)) {
         fail(409, `De la línea ${position} quedan ${toAmount(total)} por acreditar.`);
       }
-      return { line, quantity: "1.0000", total: toAmount(asked.amount) };
+      return { left: found, quantity: "1.0000", total: toAmount(asked.amount) };
     }
     if (quantity.lt(asked.quantity)) {
       fail(409, `De la línea ${position} quedan ${quantity.toFixed()} por devolver.`);
     }
+    if (total.eq("0")) {
+      fail(409, `La línea ${position} ya se acreditó por completo. Si los productos volvieron, ajusta su stock.`);
+    }
     // Its part of what is left, so that the last units take exactly the rest.
     return {
-      line,
+      left: found,
       quantity: toQuantity(asked.quantity),
       total: toAmount(total.times(decimal(asked.quantity)).div(quantity)),
     };
   });
 }
 
-/** A line credited in full keeps its amounts to the céntimo. */
+/**
+ * What finishes a line takes exactly what is left of its base and its IGV. The rest is split like a sale,
+ * but never takes more than that: rounding each note on its own would credit more IGV than was charged.
+ */
 function priceCredits(credits: Credit[], percentage: string) {
-  const isWhole = ({ line, quantity, total }: Credit) => total === line.total && quantity === line.quantity;
-  const partial = credits.filter((credit) => !isWhole(credit) && credit.line.igvType === "taxed");
   const split = splitIgv(
-    partial.map(({ total }) => total),
+    credits.filter(({ left }) => left.line.igvType === "taxed").map(({ total }) => total),
     percentage,
   ).values();
-  return credits.map((credit) => {
-    const { line, quantity, total } = credit;
+  return credits.map(({ left, quantity, total }) => {
+    const { line } = left;
     const { igvType } = line;
-    if (isWhole(credit)) {
-      const { unitPrice, unitValue, value, igv } = line;
-      return { line, igvType, quantity, unitPrice, unitValue, value, igv, total };
+    let value = decimal(total);
+    if (igvType === "taxed") {
+      const own = split.next().value;
+      if (!own) throw new Error("A taxed line was not split");
+      const least = value.minus(left.igv);
+      value = left.total.eq(total) ? left.value : decimal(own.value);
+      if (value.gt(left.value)) value = left.value;
+      if (value.lt(least)) value = least;
     }
-    const { value, igv } = igvType === "taxed" ? (split.next().value ?? {}) : { value: total, igv: "0.00" };
-    if (!value || !igv) throw new Error("A taxed line was not split");
-    const unitPrice = toUnitPrice(decimal(total).div(decimal(quantity)));
-    const unitValue = igvType === "taxed" ? toUnitPrice(withoutIgv(unitPrice, percentage)) : unitPrice;
-    if ([value, unitValue].some((amount) => decimal(amount).eq("0"))) {
+    const igv = decimal(total).minus(value);
+    const whole = line.quantity === quantity && line.total === total;
+    const unitPrice = whole ? line.unitPrice : toUnitPrice(decimal(total).div(decimal(quantity)));
+    const unitValue = whole
+      ? line.unitValue
+      : igvType === "taxed"
+        ? toUnitPrice(withoutIgv(unitPrice, percentage))
+        : unitPrice;
+    if (value.lte("0") || decimal(unitValue).eq("0") || (igvType === "taxed" && igv.lte("0"))) {
       fail(409, `El importe de la línea ${line.position} es demasiado pequeño para una nota de crédito.`);
     }
-    return { line, igvType, quantity, unitPrice, unitValue, value, igv, total };
+    return { line, igvType, quantity, unitPrice, unitValue, value: toAmount(value), igv: toAmount(igv), total };
   });
 }
