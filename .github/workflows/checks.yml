@@ -48,8 +48,7 @@ jobs:
           if [ "$(.github/scripts/affected.sh "$BASE_SHA" .github/workflows/checks.yml)" = true ]; then filter=(); else
             filter=("--filter=...[$BASE_SHA]")
           fi
-          # Two packages at once: with all of them, the tests that measure time or use Postgres starve each other.
-          pnpm turbo run typecheck test --ui=stream --concurrency=2 "${filter[@]}"
+          pnpm turbo run typecheck test --ui=stream "${filter[@]}"
 
   erp-e2e:
     name: ERP end to end
@@ -81,14 +80,13 @@ jobs:
           if-no-files-found: ignore
 
   erp-web-e2e:
-    name: ERP screens (${{ matrix.project }})
+    name: ERP screens ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    # Both together no longer fit in the time limit.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        project: [desktop, tablet]
-    timeout-minutes: 20
+        shard: [1/4, 2/4, 3/4, 4/4] # Together they take more than 20 minutes: add one before each takes 15.
     services: *postgres
     steps:
       - uses: actions/checkout@v7
@@ -104,14 +102,14 @@ jobs:
         run: |
           affected=$(.github/scripts/affected.sh "$BASE_SHA" erp-web web api .github/workflows/checks.yml)
           echo "erp=$affected" >>"$GITHUB_OUTPUT"
-      - name: Screens, with the real API
+      - name: Screens on desktop and tablet, with the real API
         if: steps.changes.outputs.erp == 'true'
         run: |
           pnpm --filter @ticketya/erp-web exec playwright install --with-deps --only-shell chromium
-          pnpm --filter @ticketya/erp-web run test:e2e --project=${{ matrix.project }}
+          pnpm --filter @ticketya/erp-web run test:e2e --shard=${{ matrix.shard }}
       - uses: actions/upload-artifact@v6
         if: failure() && steps.changes.outputs.erp == 'true'
         with:
-          name: erp-web-e2e-report-${{ matrix.project }}
+          name: erp-web-e2e-report-${{ strategy.job-index }}
           path: apps/erp-web/playwright-report
           if-no-files-found: ignore
