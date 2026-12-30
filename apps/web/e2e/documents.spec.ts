@@ -270,6 +270,7 @@ test("the panel shows the number and the state that the ERP gave each document",
   answer = { status: "refused", reason: "Este comprobante tiene una anulación en curso, así que no se entrega." };
   await paper.getByRole("button", { name: "Imprimir" }).click();
   await expect(paper.getByRole("status")).toContainText("anulación en curso");
+  await expect(paper.getByLabel("Enlace", { exact: true })).toHaveCount(0);
   await expect(paper.getByRole("button", { name: "Imprimir" })).toBeDisabled();
   expect(await printCalls(page)).toBe(2);
   await paper.getByRole("button", { name: "Cerrar" }).first().click();

@@ -118,7 +118,11 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
     mutationFn: () => askLink(note.id),
     networkMode: "always",
     onSuccess: (answer) => {
-      if (answer.status !== "ready") toast.error(whyNot(answer));
+      if (answer.status === "ready") return;
+      toast.error(whyNot(answer));
+      if (answer.status !== "refused") return;
+      setPrinting(null);
+      queryClient.setQueryData(["admin", "sale-note-paper", note.id], answer);
     },
     onError: (error) => toast.error(apiErrorMessage(error, "No se pudo crear el enlace.")),
   });
@@ -131,9 +135,11 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
   const number = note.document ? documentNumber(note.document) : null;
 
   const isBusy = print.isPending || printing?.step === "opening";
-  // The ERP may be saving that it was given: without the dialog, the paper would never come out.
+  const isGiving = isBusy || share.isPending;
+  const link = share.data?.status === "ready" && paper.data?.status !== "refused" ? share.data.url : null;
+  // The ERP may be saving that it was given: without the dialog, nobody would get the paper or the link.
   const close = () => {
-    if (!isBusy) onClose();
+    if (!isGiving) onClose();
   };
 
   return (
@@ -145,7 +151,7 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
             {name} {number}
           </DialogTitle>
           <DialogDescription>
-            Al imprimirla o compartirla cuenta como entregada al cliente, y ya no se podrá anular.
+            Al imprimirla o crear su enlace cuenta como entregada al cliente, y ya no se podrá anular.
           </DialogDescription>
         </DialogHeader>
 
@@ -167,14 +173,14 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
           </div>
         ) : null}
 
-        {share.data?.status === "ready" ? <CustomerLink url={share.data.url} title={`${name} ${number}`} /> : null}
+        {link ? <CustomerLink url={link} title={`${name} ${number}`} /> : null}
 
         <DialogFooter>
-          <Button variant="outline" onClick={close} disabled={isBusy}>
+          <Button variant="outline" onClick={close} disabled={isGiving}>
             Cerrar
           </Button>
-          {share.data?.status === "ready" ? null : (
-            <Button variant="outline" onClick={() => share.mutate()} disabled={!ticket || isBusy || share.isPending}>
+          {link ? null : (
+            <Button variant="outline" onClick={() => share.mutate()} disabled={!ticket || isGiving}>
               {share.isPending ? <Spinner /> : <Link aria-hidden />}
               Crear enlace
             </Button>
@@ -185,7 +191,7 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
               Imprimir ahora
             </Button>
           ) : (
-            <Button onClick={() => print.mutate()} disabled={!ticket || isBusy}>
+            <Button onClick={() => print.mutate()} disabled={!ticket || isGiving}>
               {isBusy ? <Spinner /> : <Printer aria-hidden />}
               Imprimir
             </Button>
@@ -216,6 +222,15 @@ function CustomerLink({ url, title }: { url: string; title: string }) {
       toast.error("El navegador no dejó copiarlo. Cópialo desde el recuadro.");
     }
   }
+  async function send() {
+    try {
+      await navigator.share({ title, url });
+    } catch (error) {
+      // Closing the list of apps without choosing one is not an error.
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      toast.error("No se pudo enviar. Copia el enlace.");
+    }
+  }
   return (
     <section aria-label="Enlace para el cliente" className="grid gap-2 rounded-lg border p-3 text-sm">
       <p className="text-muted-foreground">
@@ -228,8 +243,7 @@ function CustomerLink({ url, title }: { url: string; title: string }) {
           Copiar enlace
         </Button>
         {typeof navigator.share === "function" ? (
-          // Closing the list of apps without choosing one is not an error.
-          <Button variant="outline" size="sm" onClick={() => void navigator.share({ title, url }).catch(() => {})}>
+          <Button variant="outline" size="sm" onClick={() => void send()}>
             <Share2 aria-hidden />
             Enviar
           </Button>
