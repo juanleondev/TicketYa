@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { countDifferent, describeDifference, nameDifferent } from "./register-sale-differences";
+import { countDifferent, describeDay, describeDifference, nameDifferent } from "./register-sale-differences";
 
 type Difference = Parameters<typeof describeDifference>[0];
 const document = { id: "d", type: "boleta", series: "B001", number: 7, status: "accepted", total: "10.00" } as const;
@@ -32,4 +32,10 @@ test("shows each total that is another", () => {
 test("counts each sale once", () => {
   expect(countDifferent([{ saleNoteId: "a" }, { saleNoteId: "a" }, { saleNoteId: "b" }])).toBe(2);
   expect(nameDifferent(1)).toBe("1 venta no coincide");
+});
+
+test("a day only matches when nothing of it is on its way", () => {
+  expect(describeDay({ differences: 0, inProgress: 0 })).toBe("Coincide");
+  expect(describeDay({ differences: 0, inProgress: 2 })).toBe("2 ventas en proceso");
+  expect(describeDay({ differences: 1, inProgress: 2 })).toBe("1 venta no coincide");
 });

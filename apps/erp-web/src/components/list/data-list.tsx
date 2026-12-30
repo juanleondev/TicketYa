@@ -134,10 +134,15 @@ function DataListContent<Row>({
     // Having no rows is the answer of the previous filters, not of the ones being loaded.
     if (!list.data || (list.isPlaceholderData && total === 0)) return <LoadingRows />;
     if (total === 0) {
-      return filtered ? (
-        <EmptyState title="No hay resultados" description="Prueba con otra búsqueda o quita los filtros." />
-      ) : (
-        <EmptyState {...empty} />
+      return (
+        <>
+          {list.data.notice}
+          {filtered ? (
+            <EmptyState title="No hay resultados" description="Prueba con otra búsqueda o quita los filtros." />
+          ) : (
+            <EmptyState {...empty} />
+          )}
+        </>
       );
     }
     const { rows } = list.data;
@@ -146,6 +151,7 @@ function DataListContent<Row>({
     const first = (list.data.page - 1) * PAGE_SIZE + 1;
     return (
       <>
+        {list.data.notice}
         {list.data.summary ? (
           <div
             className={cn("transition-opacity", list.isPlaceholderData && "opacity-60")}

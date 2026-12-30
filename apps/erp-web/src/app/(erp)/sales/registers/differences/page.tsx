@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/common";
 import { RegisterDifferences } from "@/components/sales/register-differences";
 import { buttonVariants } from "@/components/ui/button";
 import { REGISTER_SALES_PATH } from "@/lib/register-sales";
+import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Cuadre con las cajas" };
 
@@ -16,7 +17,7 @@ export default function RegisterDifferencesPage() {
         actions={
           <Link
             href={REGISTER_SALES_PATH}
-            className={buttonVariants({ variant: "outline", size: "lg", className: "h-11 lg:h-9" })}
+            className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-11 lg:h-9")}
           >
             Ventas de cajas
           </Link>

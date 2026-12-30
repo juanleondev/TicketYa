@@ -1,4 +1,4 @@
-import type { RegisterSaleDifference } from "@ticketya/erp-api/schemas/register-sales";
+import type { RegisterSaleDay, RegisterSaleDifference } from "@ticketya/erp-api/schemas/register-sales";
 import { formatMoney } from "./amounts";
 import { documentNumber, isInvalid } from "./document-status";
 import { DOCUMENT_TYPES } from "./sales-document";
@@ -74,3 +74,12 @@ export const countDifferent = (differences: readonly Pick<RegisterSaleDifference
   new Set(differences.map(({ saleNoteId }) => saleNoteId)).size;
 
 export const nameDifferent = (sales: number) => (sales === 1 ? "1 venta no coincide" : `${sales} ventas no coinciden`);
+
+/** What the check says of a day. The totals of one with sales in progress are not the same yet. */
+export function describeDay({ differences, inProgress }: Pick<RegisterSaleDay, "differences" | "inProgress">): string {
+  if (differences > 0) return nameDifferent(differences);
+  if (inProgress > 0) return nameInProgress(inProgress);
+  return "Coincide";
+}
+
+export const nameInProgress = (sales: number) => (sales === 1 ? "1 venta en proceso" : `${sales} ventas en proceso`);

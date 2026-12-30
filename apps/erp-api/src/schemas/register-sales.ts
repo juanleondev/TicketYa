@@ -144,7 +144,7 @@ export const MAX_DIFFERENCE_DAYS = 31;
 export const registerSaleDifferencesQuerySchema = z
   .object({
     branchId: uuid.optional(),
-    /** Days of the sale, both included. Without them, the last 7. */
+    /** Days of the sale, both included. Without them, the last 7; without `to`, until today. */
     from: daySchema.optional(),
     to: daySchema.optional(),
   })
@@ -180,6 +180,8 @@ export const registerSaleDaySchema = z.object({
   erp: side,
   /** Sales with some difference. */
   differences: z.number().int(),
+  /** Sales that only one side counts because they, or their void, are still on their way. */
+  inProgress: z.number().int(),
 });
 export type RegisterSaleDay = z.infer<typeof registerSaleDaySchema>;
 export const registerSaleDifferencesResponseSchema = z.object({
@@ -189,5 +191,7 @@ export const registerSaleDifferencesResponseSchema = z.object({
   days: z.array(registerSaleDaySchema),
   /** Newest first. */
   differences: z.array(registerSaleDifferenceSchema),
+  /** With a branch chosen, for who reads them all: sales with differences whose store has no branch, not in the rest. */
+  withoutBranch: z.number().int(),
 });
 export type RegisterSaleDifferencesResponse = z.infer<typeof registerSaleDifferencesResponseSchema>;

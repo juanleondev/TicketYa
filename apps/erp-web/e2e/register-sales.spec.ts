@@ -169,18 +169,18 @@ test("the accountant reads them and solves nothing", async ({ page, tenant }, { 
   await expect(page.getByText("No encontramos esta venta")).toBeVisible();
 });
 
-/** The same sales in TicketYa, two hours old: what is recent is not compared yet. */
+/** The same sales in TicketYa, two hours old unless they are `recent`: those are not compared yet. */
 async function sellInTicketYa(
   config: FullConfig,
   tenant: Tenant,
-  sales: { data: SaleIssuedV1; total?: number; voided?: boolean; confirmed?: boolean }[],
+  sales: { data: SaleIssuedV1; total?: number; voided?: boolean; confirmed?: boolean; recent?: boolean }[],
 ) {
   const [user, register, ago] = [randomUUID(), randomUUID(), Date.now() - 2 * 3_600_000];
   const storeId = sales[0]?.data.store.id;
-  const rows = sales.map(({ data, total = data.total, voided = false }) => {
+  const rows = sales.map(({ data, total = data.total, voided = false, recent = false }) => {
     const { saleNoteId: id, series, number, issuedAt } = data;
     const state = voided ? `'voided', ${ago}` : "'issued', NULL";
-    return `('${id}', '${tenant.id}', '${data.store.id}', '${register}', '${series}', ${number}, '${user}', ${total}, 0, 0, ${total}, ${state}, ${Date.parse(issuedAt)}, ${ago}, ${ago}, ${ago})`;
+    return `('${id}', '${tenant.id}', '${data.store.id}', '${register}', '${series}', ${number}, '${user}', ${total}, 0, 0, ${total}, ${state}, ${Date.parse(issuedAt)}, ${recent ? Date.now() : ago}, ${ago}, ${ago})`;
   });
   const events = sales.map(
     ({ data, confirmed = true }) =>
@@ -259,4 +259,34 @@ test("the daily check is quiet when they are the same, and says so when TicketYa
   );
   await page.reload();
   await expect(page.getByText("No pudimos leer las ventas de tus cajas.")).toBeVisible();
+});
+
+test("the daily check tells what is on its way, and what is in no branch when one is chosen", async ({ page, tenant }, {
+  config,
+}) => {
+  const stores = await addTicketyaStores(config, tenant, ["Tienda Centro", "Tienda Nueva"]);
+  const { sale, nueva } = await setUp(tenant, stores);
+  const issuedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
+  const [onItsWay, lost] = [sale({ issuedAt }), sale({ issuedAt, ...nueva })];
+  await sellInTicketYa(config, tenant, [
+    { ...onItsWay, confirmed: false, recent: true },
+    { ...lost, confirmed: false },
+  ]);
+  await page.goto(`${PATH}/differences`);
+  const branch = page.getByLabel("Sucursal", { exact: true });
+  await branch.selectOption({ label: "Todas las sucursales" });
+  await expect(page.getByRole("region", { name: "1 venta no coincide" }).getByRole("listitem")).toHaveCount(1);
+
+  await branch.selectOption({ label: "Centro" });
+  await expect(page.getByText("1 venta no coincide, de tiendas sin sucursal")).toBeVisible();
+  await expect(page.getByText(/Tienes 1 venta en proceso/)).toBeVisible();
+  await expect(rows(page).first()).toContainText("1 venta en proceso");
+  await expect(page.getByText("Todas las ventas coinciden.")).toHaveCount(0);
+
+  // Without any sale of its own, a branch says it too.
+  await branch.selectOption({ label: "Norte" });
+  await expect(page.getByText("Sin ventas en los últimos 7 días")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Enlazar la tienda" })).toHaveAttribute("href", "/settings/branches");
+  await page.getByRole("link", { name: "Ventas de cajas", exact: true }).last().click();
+  await expect(page.getByText("1 venta no coincide, de tiendas sin sucursal")).toBeVisible();
 });

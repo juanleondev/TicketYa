@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { RegisterSaleDay, RegisterSaleDifference } from "@ticketya/erp-api/schemas/register-sales";
+import type { RegisterSaleDay, RegisterSaleDifferencesResponse } from "@ticketya/erp-api/schemas/register-sales";
 import { formatLimaDateTime, toLimaExcelSerial } from "@ticketya/shared";
 import Link from "next/link";
 import { useCallback, useMemo } from "react";
@@ -13,7 +13,14 @@ import { formatMoney } from "@/lib/amounts";
 import { parseResponse } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import type { Column, ListQuery } from "@/lib/list";
-import { countDifferent, DIFFERENCES_PATH, describeDifference, nameDifferent } from "@/lib/register-sale-differences";
+import {
+  countDifferent,
+  DIFFERENCES_PATH,
+  describeDay,
+  describeDifference,
+  nameDifferent,
+  nameInProgress,
+} from "@/lib/register-sale-differences";
 import { REGISTER_SALES_PATH, saleNumber } from "@/lib/register-sales";
 
 const link = "text-primary underline-offset-4 hover:underline";
@@ -48,13 +55,12 @@ const COLUMNS: Column<RegisterSaleDay>[] = [
   ...sideColumns("ERP", ({ erp }) => erp),
   {
     header: "Resultado",
-    cell: ({ differences }) =>
-      differences === 0 ? (
-        <Badge variant="secondary">Coincide</Badge>
-      ) : (
-        <Badge variant="destructive">{nameDifferent(differences)}</Badge>
-      ),
-    excel: ({ differences }) => (differences === 0 ? "Coincide" : nameDifferent(differences)),
+    cell: (day) => (
+      <Badge variant={day.differences > 0 ? "destructive" : day.inProgress > 0 ? "outline" : "secondary"}>
+        {describeDay(day)}
+      </Badge>
+    ),
+    excel: describeDay,
     width: 24,
   },
 ];
@@ -70,12 +76,14 @@ export function RegisterDifferences() {
   const fetchPage = useCallback(
     async ({ from, to, page, pageSize }: ListQuery) => {
       const query = { ...(from && { from }), ...(to && { to }), ...(branchId && { branchId }) };
-      const { days, differences } = await parseResponse(api["register-sales"].differences.$get({ query }));
+      const answer = await parseResponse(api["register-sales"].differences.$get({ query }));
+      const { days, withoutBranch } = answer;
       const start = (Number(page) - 1) * Number(pageSize);
       return {
         rows: days.slice(start, start + Number(pageSize)),
         total: days.length,
-        summary: <Differences differences={differences} names={names} />,
+        notice: <OfNoBranch sales={withoutBranch} />,
+        summary: <Differences {...answer} names={names} />,
       };
     },
     [api, branchId, names],
@@ -99,21 +107,38 @@ export function RegisterDifferences() {
 }
 
 function Differences({
+  from,
+  to,
+  days,
   differences,
   names,
-}: {
-  differences: RegisterSaleDifference[];
+}: RegisterSaleDifferencesResponse & {
   /** Of the branches, when the sales of several are together. */
   names: ReadonlyMap<string, string> | null;
 }) {
+  const range = `Del ${formatDate(from)} al ${formatDate(to)}.`;
+  const inProgress = days.reduce((sales, day) => sales + day.inProgress, 0);
   if (differences.length === 0) {
-    return <p className="mb-4 font-medium text-success">Todas las ventas coinciden.</p>;
+    return (
+      <div className="mb-4 grid gap-1">
+        {inProgress === 0 ? (
+          <p className="font-medium text-success">Todas las ventas coinciden.</p>
+        ) : (
+          <p className="font-medium">
+            Por ahora no hay diferencias. Tienes {nameInProgress(inProgress)}: su envío o su anulación todavía no
+            termina.
+          </p>
+        )}
+        <p className="text-muted-foreground text-sm">{range}</p>
+      </div>
+    );
   }
   return (
     <section aria-labelledby="differences" className="mb-4 rounded-xl border bg-card p-4 shadow-sm md:p-6">
       <h2 id="differences" className="font-semibold text-lg">
         {nameDifferent(countDifferent(differences))}
       </h2>
+      <p className="text-muted-foreground text-sm">{range}</p>
       <ul className="mt-2 divide-y">
         {differences.slice(0, MAX_SHOWN).map((row) => {
           const { title, help } = describeDifference(row);
@@ -150,6 +175,26 @@ function Differences({
   );
 }
 
+/** With a branch chosen they are in none, and nobody would know of them. */
+function OfNoBranch({ sales }: { sales: number }) {
+  const { session } = useWorkspace();
+  if (sales === 0) return null;
+  const isOwner = session.roles.includes("owner");
+  return (
+    <Notice title={`${nameDifferent(sales)}, de tiendas sin sucursal`}>
+      <p>
+        {isOwner ? "Enlaza la tienda con una sucursal" : "Pídele al dueño que enlace la tienda con una sucursal"} para
+        ver aquí qué pasó.
+      </p>
+      {isOwner ? (
+        <Link href="/settings/branches" className={`mt-2 inline-block ${link}`}>
+          Enlazar la tienda
+        </Link>
+      ) : null}
+    </Notice>
+  );
+}
+
 /** In the list of register sales, so that nobody has to remember to look at the check. */
 export function DifferencesNotice() {
   const { api, company, branchFilter } = useWorkspace();
@@ -164,13 +209,17 @@ export function DifferencesNotice() {
   });
   // When it fails, the page of the check says why.
   const sales = countDifferent(data?.differences ?? []);
-  if (sales === 0) return null;
   return (
-    <Notice title={`${nameDifferent(sales)} con TicketYa`}>
-      <p>De los últimos 7 días.</p>
-      <Link href={DIFFERENCES_PATH} className={`mt-2 inline-block ${link}`}>
-        Ver qué pasó
-      </Link>
-    </Notice>
+    <>
+      <OfNoBranch sales={data?.withoutBranch ?? 0} />
+      {sales > 0 ? (
+        <Notice title={`${nameDifferent(sales)} con TicketYa`}>
+          <p>De los últimos 7 días.</p>
+          <Link href={DIFFERENCES_PATH} className={`mt-2 inline-block ${link}`}>
+            Ver qué pasó
+          </Link>
+        </Notice>
+      ) : null}
+    </>
   );
 }

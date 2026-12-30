@@ -1,11 +1,11 @@
 import type { ErpDeliveryState, ErpSaleChecks } from "@ticketya/contracts";
 import { type Database, schema } from "@ticketya/db";
-import { and, asc, eq, gt, gte, isNull, lt, or } from "drizzle-orm";
+import { and, asc, eq, gt, gte, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { ISSUED, VOIDED } from "./erp-delivery";
 import { storeLabel } from "./stores";
 
-const { domainEvent, saleNote, store } = schema;
+const { domainEvent, saleNote, store, tenantSettings } = schema;
 
 const PAGE = 1000;
 
@@ -39,7 +39,15 @@ export async function listErpSales(
     .from(saleNote)
     .innerJoin(store, eq(store.id, saleNote.storeId))
     .leftJoin(issue, eventOf(issue, ISSUED))
-    .leftJoin(voiding, eventOf(voiding, VOIDED))
+    // Two people can void it at once, and leave two events: the first one counts, as in the ERP.
+    .leftJoin(
+      voiding,
+      and(
+        eventOf(voiding, VOIDED),
+        sql`${voiding}.rowid = (select min(e.rowid) from ${domainEvent} e where e.tenant_id = ${saleNote.tenantId} and e.aggregate_id = ${saleNote.id} and e.type = ${VOIDED})`,
+      ),
+    )
+    .leftJoin(tenantSettings, eq(tenantSettings.tenantId, saleNote.tenantId))
     .where(
       and(
         eq(saleNote.tenantId, tenantId),
@@ -47,6 +55,14 @@ export async function listErpSales(
         lt(saleNote.issuedAt, new Date(to)),
         // One without an event was never sent: it has to come out.
         or(isNull(issue.deliveryHold), eq(issue.deliveryHold, "review")),
+        // From before the ERP was enabled, and the delivery has not marked it yet.
+        or(
+          isNotNull(issue.confirmedAt),
+          isNotNull(issue.deliveryHold),
+          isNotNull(issue.nextDeliveryAt),
+          isNull(tenantSettings.erpEnabledAt),
+          gte(saleNote.receivedAt, tenantSettings.erpEnabledAt),
+        ),
         after ? or(gt(saleNote.issuedAt, seen), gt(saleNote.id, id)) : undefined,
       ),
     )

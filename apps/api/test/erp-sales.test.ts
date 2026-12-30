@@ -80,6 +80,37 @@ it("lists the sales that are for the ERP, with where each one is", async () => {
   expect(sales[2]?.void).toBeNull();
 });
 
+it("gives once a sale that two people voided at the same time", async () => {
+  const { sell, voidSale, list, tenantId } = await setUp();
+  const id = await sell(0.5 * HOUR);
+  await voidSale(id);
+  await env.DB.prepare(
+    "INSERT INTO domain_event (id, tenant_id, type, aggregate_id, payload, created_at) VALUES (?, ?, 'sale_note.voided', ?, '{}', 0)",
+  )
+    .bind(newId(), tenantId, id)
+    .run();
+  await env.DB.prepare(
+    "UPDATE domain_event SET confirmed_at = 1 WHERE type = 'sale_note.voided' AND aggregate_id = ? AND created_at > 0",
+  )
+    .bind(id)
+    .run();
+  expect((await list()).sales).toMatchObject([{ saleNoteId: id, void: { delivery: "confirmed" } }]);
+});
+
+it("leaves out those from before the ERP that the delivery has not marked yet", async () => {
+  const { sell, setEvent, list, tenantId } = await setUp();
+  const id = await sell(0.5 * HOUR);
+  await setEvent(id, "delivery_hold = NULL, next_delivery_at = NULL, confirmed_at = NULL");
+  expect((await list()).sales).toHaveLength(1);
+  await env.DB.prepare("UPDATE tenant_settings SET erp_enabled_at = ? WHERE tenant_id = ?")
+    .bind(Date.now() + HOUR, tenantId)
+    .run();
+  expect((await list()).sales).toEqual([]);
+  // Someone sent it by hand.
+  await setEvent(id, "next_delivery_at = 1");
+  expect((await list()).sales).toHaveLength(1);
+});
+
 it("gives them all in pages, also with the same time, and none of another range or business", async () => {
   const { sell, list, setEvent, tenantId } = await setUp();
   const ids = [await sell(0.5 * HOUR), await sell(0.4 * HOUR), await sell(0.3 * HOUR)];

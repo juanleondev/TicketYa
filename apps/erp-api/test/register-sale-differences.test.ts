@@ -1,5 +1,6 @@
 import type { ErpSaleCheck, SaleIssuedV1 } from "@ticketya/contracts";
 import { schema } from "@ticketya/erp-db";
+import { toLimaDateString } from "@ticketya/shared";
 import { and, eq } from "drizzle-orm";
 import { afterEach, expect, it, vi } from "vitest";
 import { BranchAccess, systemBranches } from "../src/lib/branch-access";
@@ -143,15 +144,60 @@ it("finds the ones without the document they asked for, or with one that is not 
   expect(await about()).toEqual(["no_document"]);
 });
 
-it("a void waits a day for the credit note, unless it is known to be stuck", async () => {
-  const { tenantId, sale, receiveBoth, receive, voidOf, reset, inRegisters, kinds, now, isVoid } = await setUp();
+it("a void waits a day for its document, and is in progress until then", async () => {
+  const { tenantId, sale, receiveBoth, receive, voidOf, reset, inRegisters, saved, find, kinds, now, isVoid } =
+    await setUp();
   const message = await receiveBoth(sale([{ quantity: 1, unitPrice: 1000 }], { ...now(), ...boleta }));
   await issueRequestedDocuments(db, { tenantId });
   await receive(voidOf(message));
   reset();
   inRegisters(message, isVoid());
-  expect(await kinds()).toEqual([]);
-  expect(await kinds({}, systemBranches(), 25 * HOUR)).toEqual([["voided_in_registers", message.data.saleNoteId]]);
+  expect(await find()).toMatchObject({
+    differences: [],
+    days: [{ registers: { sales: 0 }, erp: { sales: 1, total: "10.00" }, differences: 0, inProgress: 1 }],
+  });
+  const later = [{}, systemBranches(), 25 * HOUR] as const;
+  expect(await kinds(...later)).toEqual([["voided_in_registers", message.data.saleNoteId]]);
+
+  // The sale keeps its status once nothing valid is left of its document.
+  const documentId = (await saved(message))?.documentId as string;
+  const [boletaRow] = await db.select().from(salesDocument).where(eq(salesDocument.id, documentId));
+  const setStatus = (status: "voided" | "rejected" | "accepted") =>
+    db.update(salesDocument).set({ status }).where(eq(salesDocument.id, documentId));
+  const isSame = async () => {
+    expect(await find(...later)).toMatchObject({
+      differences: [],
+      days: [{ registers: { sales: 0 }, erp: { sales: 0, total: "0.00" }, inProgress: 0 }],
+    });
+  };
+  for (const status of ["voided", "rejected"] as const) {
+    await setStatus(status);
+    await isSame();
+  }
+  await setStatus("accepted");
+  expect(await kinds(...later)).toHaveLength(1);
+  const { id: _, ...rest } = boletaRow as typeof salesDocument.$inferSelect;
+  await db.insert(salesDocument).values({
+    ...rest,
+    ...{
+      type: "boleta_credit_note",
+      series: "BC01",
+      status: "accepted",
+      affectedId: documentId,
+      reasonCode: "01",
+      reason: "Anulación",
+    },
+  });
+  await isSame();
+});
+
+it("does not say of a void that did not arrive why its document was not issued", async () => {
+  const { tenantId, sale, receiveBoth, find, now, isVoid } = await setUp();
+  const customer = { docType: "ruc" as const, docNumber: "123", name: "Sin RUC" };
+  const wrong = sale([{ quantity: 1, unitPrice: 1000 }], { ...now(), requestedDocument: "factura", customer });
+  await receiveBoth(wrong, isVoid());
+  await issueRequestedDocuments(db, { tenantId });
+  expect((await find()).differences).toMatchObject([{ kind: "voided_in_registers", problem: null }]);
 });
 
 it("each one sees the sales of their branches, and only who reads them all those without one", async () => {
@@ -169,7 +215,13 @@ it("each one sees the sales of their branches, and only who reads them all those
   expect(await kinds()).toHaveLength(3);
   expect(await kinds({}, access(centro))).toEqual([["not_arrived", south.data.saleNoteId]]);
   expect((await find({}, access(centro))).days).toMatchObject([{ registers: { sales: 1 } }]);
-  expect(await kinds({ branchId: norte })).toEqual([["not_arrived", north.data.saleNoteId]]);
+  expect(await find()).toMatchObject({ withoutBranch: 0 });
+  expect(await find({}, access(centro))).toMatchObject({ withoutBranch: 0 });
+  expect(await find({ branchId: norte })).toMatchObject({
+    differences: [{ kind: "not_arrived", saleNoteId: north.data.saleNoteId }],
+    // In no branch, so nobody would know of it.
+    withoutBranch: 1,
+  });
   await expect(find({ branchId: norte }, access(centro))).rejects.toMatchObject({ status: 403 });
 });
 
@@ -182,6 +234,11 @@ it("asks for the last 7 days or the ones chosen, all the pages, and never for to
   await find({ from: "2026-12-01", to: "2026-12-02" });
   const range = { from: "2026-12-01T05:00:00.000Z", to: "2026-12-03T05:00:00.000Z" };
   expect(listSales).toHaveBeenLastCalledWith(env.ERP_SERVICE_SECRET, tenantId, range);
+  const today = toLimaDateString(Date.now());
+  // Without the last day, until today.
+  const since = new Date(Date.parse(today) - 20 * 86_400_000).toISOString().slice(0, 10);
+  expect(await find({ from: since }, systemBranches(), 0)).toMatchObject({ from: since, to: today });
+  await expect(find({ from: "2020-01-01" })).rejects.toMatchObject({ status: 400 });
   await expect(find({ from: "2026-10-01", to: "2026-12-02" })).rejects.toMatchObject({ status: 400 });
   vi.spyOn(console, "error").mockImplementation(() => {});
   listSales.mockRejectedValueOnce(new Error("down"));

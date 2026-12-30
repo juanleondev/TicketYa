@@ -129,7 +129,7 @@ export function RegisterSales() {
         actions={
           <Link
             href={DIFFERENCES_PATH}
-            className={buttonVariants({ variant: "outline", size: "lg", className: "h-11 lg:h-9" })}
+            className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-11 lg:h-9")}
           >
             Cuadre con las cajas
           </Link>

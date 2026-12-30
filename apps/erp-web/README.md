@@ -91,16 +91,17 @@ with what was accepted. The owner closes from there what the sending cannot sett
 what fits each state, as `closeDocument` in the API does, and the API has the last word. When the sale stands, `IssueAgain`
 fills the form of a new document with what the closed one had (`src/lib/issue-again.ts`). It is never sent by itself.
 
+Guides go to another service of SUNAT, with their own login: `guides` of the same answer has theirs, and `SendingPause` shows each
+pause with its own button. What they say is in `src/lib/guide-sending.ts`, because a guide has fewer ways out than a document.
+The owner voids or closes one from its page or from that list (`CloseGuide`, with the rules in `src/lib/close-guide.ts`), and its
+goods come back to the stock. The void itself is done in SUNAT's portal.
+
 ### Register sales against TicketYa
 
 `/sales/registers/differences` compares each sale of the registers with the one of the ERP, by day
 (`GET /register-sales/differences`). What each difference means and what to do is in
 `src/lib/register-sale-differences.ts`. The list of register sales shows a notice when there is any in the last 7 days.
-
-Guides go to another service of SUNAT, with their own login: `guides` of the same answer has theirs, and `SendingPause` shows each
-pause with its own button. What they say is in `src/lib/guide-sending.ts`, because a guide has fewer ways out than a document.
-The owner voids or closes one from its page or from that list (`CloseGuide`, with the rules in `src/lib/close-guide.ts`), and its
-goods come back to the stock. The void itself is done in SUNAT's portal.
+A sale on its way is not a difference: its day says so instead of "Coincide".
 
 ### Issuing documents
 
