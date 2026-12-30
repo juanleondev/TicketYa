@@ -1,0 +1,214 @@
+import { randomUUID } from "node:crypto";
+import { newOpensslPfx } from "../test/einvoicing/certificates";
+import { RUC } from "../test/einvoicing/samples";
+import { type APIRequestContext, createTwoBranches, errorOf, expect, test } from "./helpers";
+
+const PATH = "/api/v1/sales-documents";
+const UNKNOWN = "01900000-0000-7000-8000-00000000ffff";
+type NewClient = Parameters<typeof createTwoBranches>[0];
+
+/** The fake SUNAT answers what the text of a line asks for: see `einvoicing/fake.ts`. */
+async function setUp(newClient: NewClient) {
+  const tenant = await createTwoBranches(newClient);
+  const { owner, main } = tenant;
+  const add = (path: string, data: object) =>
+    owner.post(path, { data, headers: { "Idempotency-Key": randomUUID() } }).then(async (response) => {
+      expect(response.status(), await response.text()).toBe(201);
+      return response.json();
+    });
+  const customer = { docType: "ruc", docNumber: "20999999027", name: "Constructora Prueba S.A.", isCustomer: true };
+  const { party } = await add("/api/v1/parties", customer);
+  const issue = async (scenario = "accepted", more: object = {}) => {
+    const lines = [{ description: `Taladro [sunat:${scenario}]`, quantity: "1", unitPrice: "118" }];
+    const { document } = await add(PATH, { branchId: main.id, type: "factura", customerId: party.id, lines, ...more });
+    expect(document.status).toBe("pending");
+    return document.id as string;
+  };
+  return { ...tenant, issue };
+}
+
+async function sendingOf(client: APIRequestContext, id: string) {
+  const response = await client.get(`${PATH}/${id}/sending`);
+  expect(response.status(), await response.text()).toBe(200);
+  return (await response.json()).sending;
+}
+
+/** The queue works on its own, so the tests wait for it. */
+async function settled(client: APIRequestContext, id: string, status: string) {
+  await expect.poll(async () => (await sendingOf(client, id)).status, { timeout: 20_000 }).toBe(status);
+  const sending = await sendingOf(client, id);
+  return { ...sending, calls: sending.attempts.map((row: Record<string, string>) => `${row.kind}:${row.outcome}`) };
+}
+
+test.describe("each answer of SUNAT", () => {
+  test("accepted: sent by itself after issuing, with its receipt saved", async ({ newClient }) => {
+    const { owner, issue } = await setUp(newClient);
+    const id = await issue();
+    expect(await settled(owner, id, "accepted")).toEqual({
+      status: "accepted",
+      nextTryAt: null,
+      paused: false,
+      hash: expect.any(String),
+      calls: ["send:accepted"],
+      attempts: [
+        {
+          id: expect.any(String),
+          kind: "send",
+          at: expect.any(String),
+          outcome: "accepted",
+          answeredAt: expect.any(String),
+          issues: [],
+          hasReceipt: true,
+        },
+      ],
+    });
+    const { entries } = await (await owner.get("/api/v1/audit-log?entity=sales_document")).json();
+    expect(entries.map(({ action }: { action: string }) => action).sort()).toEqual([
+      "sales_document.created",
+      "sales_document.sent",
+    ]);
+  });
+
+  for (const [scenario, status, calls] of [
+    ["observed", "accepted", ["send:accepted"]],
+    ["rejected", "rejected", ["send:rejected"]],
+    ["invalid", "needs_fix", ["send:not_reported"]],
+    ["conflict", "conflict", ["send:already_registered", "lookup:accepted"]],
+  ] as const) {
+    test(`${scenario}: ${status}, and says why`, async ({ newClient }) => {
+      const { owner, issue } = await setUp(newClient);
+      const sending = await settled(owner, await issue(scenario), status);
+      expect(sending.calls).toEqual(calls);
+      expect(sending.nextTryAt).toBeNull();
+      expect(sending.attempts[0].issues).toEqual([{ code: expect.any(String), message: expect.any(String) }]);
+    });
+  }
+
+  for (const [scenario, status, outcome] of [
+    ["unavailable", "pending", "not_reported"],
+    ["timeout_after_accepting", "unknown", "unknown"],
+    ["timeout_before_arriving", "unknown", "unknown"],
+    ["processing", "processing", "processing"],
+  ] as const) {
+    test(`${scenario}: ${status}, and it is tried again in a minute`, async ({ newClient }) => {
+      const { owner, issue } = await setUp(newClient);
+      const id = await issue(scenario);
+      await expect
+        .poll(async () => (await sendingOf(owner, id)).attempts[0]?.outcome, { timeout: 20_000 })
+        .toBe(outcome);
+      const sending = await sendingOf(owner, id);
+      expect(sending.status).toBe(status);
+      const wait = Date.parse(sending.nextTryAt) - Date.parse(sending.attempts[0].at);
+      expect(wait).toBeGreaterThan(55_000);
+      expect(wait).toBeLessThan(90_000);
+    });
+  }
+
+  test("a boleta is sent too", async ({ newClient }) => {
+    const { owner, issue } = await setUp(newClient);
+    const id = await issue("accepted", { type: "boleta", customerId: null });
+    expect((await settled(owner, id, "accepted")).calls).toEqual(["send:accepted"]);
+  });
+});
+
+test.describe("try again now", () => {
+  const retry = (client: APIRequestContext, id: string) => client.post(`${PATH}/${id}/sending/retry`);
+
+  test("one without answer is asked for, not sent twice", async ({ newClient }) => {
+    const { owner, issue } = await setUp(newClient);
+    const id = await issue("timeout_after_accepting");
+    await settled(owner, id, "unknown");
+    expect((await retry(owner, id)).status()).toBe(202);
+    expect((await settled(owner, id, "accepted")).calls).toEqual(["send:unknown", "lookup:accepted"]);
+    expect(await errorOf(await retry(owner, id))).toEqual([409, "Este comprobante no se puede enviar otra vez."]);
+  });
+
+  test("one with wrong data goes again with the same number", async ({ newClient }) => {
+    const { owner, issue } = await setUp(newClient);
+    const id = await issue("invalid");
+    const before = await settled(owner, id, "needs_fix");
+    expect((await retry(owner, id)).status()).toBe(202);
+    await expect.poll(async () => (await sendingOf(owner, id)).attempts.length, { timeout: 20_000 }).toBe(3);
+    const after = await settled(owner, id, "needs_fix");
+    expect(after.calls).toEqual(["send:not_reported", "lookup:not_found", "send:not_reported"]);
+    expect(before.hash).not.toBeNull();
+  });
+});
+
+test.describe("a blocked account", () => {
+  test("stops everything until the owner resumes it", async ({ newClient }) => {
+    const { tenantId, owner, issue } = await setUp(newClient);
+    const get = async () => (await (await owner.get("/api/v1/sunat-sending")).json()).sending;
+    expect(await get()).toEqual({ pause: null, unresolved: {} });
+    expect(await errorOf(await owner.post("/api/v1/sunat-sending/resume"))).toEqual([
+      409,
+      "El envío a SUNAT no está en pausa.",
+    ]);
+
+    const blocked = await issue("account_blocked");
+    await expect.poll(async () => (await get()).pause, { timeout: 20_000 }).not.toBeNull();
+    const waiting = await issue();
+    expect(await errorOf(await owner.post(`${PATH}/${waiting}/sending/retry`))).toEqual([
+      409,
+      "El envío a SUNAT está en pausa. El dueño debe reanudarlo.",
+    ]);
+    expect(await get()).toEqual({
+      pause: { since: expect.any(String), issues: [{ code: expect.any(String), message: expect.any(String) }] },
+      unresolved: { pending: 2 },
+    });
+    expect(await sendingOf(owner, waiting)).toMatchObject({ status: "pending", paused: true, attempts: [] });
+
+    const sales = await newClient(tenantId, "sales");
+    expect((await sales.get("/api/v1/sunat-sending")).status()).toBe(403);
+    expect((await sales.post("/api/v1/sunat-sending/resume")).status()).toBe(403);
+
+    expect((await owner.post("/api/v1/sunat-sending/resume")).status()).toBe(200);
+    // The first one is still blocked, so it may stop again before or after the other goes out.
+    await expect
+      .poll(async () => (await sendingOf(owner, blocked)).attempts.length, { timeout: 20_000 })
+      .toBeGreaterThan(1);
+    const { entries } = await (await owner.get("/api/v1/audit-log?entity=sunat_pause")).json();
+    expect(entries.map(({ action }: { action: string }) => action)).toContain("sunat_pause.resumed");
+  });
+});
+
+test.describe("who may see it", () => {
+  test("only their branches, and never another business", async ({ newClient, newBranchClient, request }) => {
+    const { tenantId, owner, main, north, issue } = await setUp(newClient);
+    const id = await issue();
+    await settled(owner, id, "accepted");
+    const elsewhere = await newBranchClient(tenantId, [north.id], "sales");
+    const other = await setUp(newClient);
+    for (const client of [elsewhere, other.owner]) {
+      expect(await errorOf(await client.get(`${PATH}/${id}/sending`))).toEqual([404, "Comprobante no encontrado."]);
+      expect(await errorOf(await client.post(`${PATH}/${id}/sending/retry`))).toEqual([
+        404,
+        "Comprobante no encontrado.",
+      ]);
+    }
+    const here = await newBranchClient(tenantId, [main.id], "sales");
+    expect((await sendingOf(here, id)).status).toBe("accepted");
+    expect((await request.get(`${PATH}/${id}/sending`)).status()).toBe(401);
+    expect((await (await newClient(tenantId, "warehouse")).get(`${PATH}/${id}/sending`)).status()).toBe(403);
+    expect((await owner.get(`${PATH}/${UNKNOWN}/sending`)).status()).toBe(404);
+    expect((await owner.get(`${PATH}/nope/sending`)).status()).toBe(400);
+  });
+});
+
+test("a new certificate tries again what was waiting, signed with it", async ({ newClient }) => {
+  const { owner, issue } = await setUp(newClient);
+  expect((await owner.patch("/api/v1/company", { data: { ruc: RUC } })).status()).toBe(200);
+  const id = await issue("unavailable");
+  await expect.poll(async () => (await sendingOf(owner, id)).attempts[0]?.outcome, { timeout: 20_000 }).toBeTruthy();
+  const before = await settled(owner, id, "pending");
+  const certificate = { data: Buffer.from(newOpensslPfx("clave")).toString("base64"), password: "clave" };
+  const sol = { user: "USUARIO1", password: "clave" };
+  expect((await owner.put("/api/v1/sunat-account", { data: { certificate, sol } })).status()).toBe(200);
+  await expect.poll(async () => (await sendingOf(owner, id)).attempts.length, { timeout: 20_000 }).toBe(3);
+  expect(before.calls).toEqual(["send:not_reported"]);
+  expect((await settled(owner, id, "pending")).calls).toEqual([
+    "send:not_reported",
+    "lookup:not_found",
+    "send:not_reported",
+  ]);
+});

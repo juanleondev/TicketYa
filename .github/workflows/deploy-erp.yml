@@ -82,6 +82,13 @@ jobs:
           ERP_DATABASE_URL_STAGING: ${{ secrets.ERP_DATABASE_URL_STAGING }}
           ERP_DATABASE_URL_PRODUCTION: ${{ secrets.ERP_DATABASE_URL_PRODUCTION }}
         run: pnpm --filter @ticketya/erp-db run db:migrate:${TARGET_ENV}
+      # A deploy fails when a queue of its wrangler.jsonc does not exist.
+      - name: Create the queue if it is missing
+        working-directory: apps/erp-api
+        env:
+          QUEUE: ticketya-erp-sends${{ github.event_name != 'release' && '-staging' || '' }}
+          WRANGLER_SEND_METRICS: false
+        run: pnpm exec wrangler queues info "$QUEUE" >/dev/null 2>&1 || pnpm exec wrangler queues create "$QUEUE"
       # The API goes first: the web Worker's service binding points at it.
       - name: Deploy ERP API Worker
         run: pnpm --filter @ticketya/erp-api run deploy:${TARGET_ENV}
