@@ -3,6 +3,7 @@ import { describeProblem, expiresSoon, lastDay, needsBoth, type SunatAccount } f
 
 const account = (problem: SunatAccount["problem"]): SunatAccount => ({
   solUser: "USUARIO1",
+  guides: null,
   certificate: { validFrom: "2026-01-01T00:00:00.000Z", validTo: "2027-01-31T04:59:59.000Z", namesRuc: true },
   problem,
 });

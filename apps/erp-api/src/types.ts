@@ -30,6 +30,8 @@ export interface Bindings {
   ERP_LOOKUP_TOKEN?: string;
   /** Secret: `on` lets production send to the real SUNAT, see `einvoicing/create.ts`. */
   ERP_SUNAT_PRODUCTION?: string;
+  /** Secret: the same for despatch guides, which go to another service. */
+  ERP_SUNAT_GUIDES_PRODUCTION?: string;
 }
 
 export interface AppEnv {

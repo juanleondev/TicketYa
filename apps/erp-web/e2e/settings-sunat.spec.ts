@@ -90,6 +90,29 @@ test("changes each one on its own, and both are in the history without secrets",
   await expect(rows.nth(2)).toContainText("Usuario SOL: USUARIO1 → USUARIO2");
 });
 
+test("the credentials of guides are optional, and their secret is not shown again", async ({ page, tenant }) => {
+  await register(page, tenant);
+  const guides = section(page, "Credenciales de guías");
+  await expect(guides).toContainText("Todavía no las registras.");
+  await guides.getByRole("button", { name: "Registrar credenciales" }).click();
+  await expect(dialogOf(page).getByLabel("Archivo")).toHaveCount(0);
+  await expect(dialogOf(page).getByLabel("Contraseña SOL")).toHaveCount(0);
+  await dialogOf(page).getByLabel("ID").fill(" 11111111-2222-3333-4444-555555555555 ");
+  await dialogOf(page).getByLabel("Clave", { exact: true }).fill("secreto+/==");
+  await save(page);
+  await expect(guides).toContainText("11111111-2222-3333-4444-555555555555");
+  await expect(section(page, "Usuario SOL")).toContainText("USUARIO1");
+
+  await page.reload();
+  await guides.getByRole("button", { name: "Cambiar credenciales" }).click();
+  await expect(dialogOf(page).getByLabel("Clave", { exact: true })).toHaveValue("");
+  expect(await page.content()).not.toContain("secreto+/==");
+
+  await page.goto("/settings/audit-log?entity=sunat_account");
+  const rows = page.getByRole("table").getByRole("rowgroup").nth(1).getByRole("row");
+  await expect(rows.first()).toContainText("Escribió las credenciales de guías");
+});
+
 test("says what is wrong and keeps the rest of the form", async ({ page, tenant }) => {
   await tenant.write("POST", "/api/v1/company", COMPANY);
   await page.goto(PATH);
@@ -145,7 +168,7 @@ for (const [problem, says, button] of [
     await tenant.write("POST", "/api/v1/company", COMPANY);
     const certificate = { validFrom: "2025-01-01T05:00:00.000Z", validTo: "2027-01-01T04:59:59.000Z", namesRuc: true };
     await page.route(API, (route) =>
-      route.fulfill({ json: { sunatAccount: { solUser: "USUARIO1", certificate, problem } } }),
+      route.fulfill({ json: { sunatAccount: { solUser: "USUARIO1", certificate, guides: null, problem } } }),
     );
     await page.goto(PATH);
     await expect(page.getByRole("alert").filter({ hasText: says })).toBeVisible();

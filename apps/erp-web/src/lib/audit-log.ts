@@ -169,6 +169,7 @@ const FIELDS: Record<string, string> = {
   namesRuc: "El certificado dice el RUC",
   newCertificate: "Subió un certificado",
   newPassword: "Escribió la contraseña SOL",
+  newGuideCredentials: "Escribió las credenciales de guías",
   issues: "Respuesta de SUNAT",
   resumedAt: "Reanudado",
 };

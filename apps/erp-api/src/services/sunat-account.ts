@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { type Database, schema } from "@ticketya/erp-db";
 import { and, eq, isNull } from "drizzle-orm";
 import { InvalidCertificateError, readCertificate, type SigningCertificate } from "../einvoicing/sunat/certificate";
+import type { GuideCredentials } from "../einvoicing/sunat/guide-rest";
 import type { SunatAccount } from "../einvoicing/sunat/provider";
 import { fail } from "../lib/errors";
 import { seal, unseal } from "../lib/secrets";
@@ -19,7 +20,7 @@ const USE = "sunat_account";
 const NOT_FOUND = "Todavía no registras tu certificado ni tu usuario SOL.";
 
 /** What goes encrypted. Binary values in base64. */
-type Secrets = { solPassword: string; privateKey: string; certificate: string };
+type Secrets = { solPassword: string; privateKey: string; certificate: string; guides?: GuideCredentials };
 
 const WRONG_CERTIFICATE = {
   password: "La contraseña no abre el certificado.",
@@ -52,16 +53,17 @@ function problemOf({ validTo, ruc }: Account, companyRuc: string, secrets: Secre
   return validTo < new Date() ? "expired" : null;
 }
 
-function toResponse(row: Account, problem: Problem): SunatAccountResponse["sunatAccount"] {
+function toResponse(row: Account, secrets: Secrets | null, companyRuc: string): SunatAccountResponse["sunatAccount"] {
   const { solUser, validFrom, validTo, namesRuc } = row;
   const certificate = { validFrom: validFrom.toISOString(), validTo: validTo.toISOString(), namesRuc };
-  return { solUser, certificate, problem };
+  const guides = secrets?.guides ? { clientId: secrets.guides.clientId } : null;
+  return { solUser, certificate, guides, problem: problemOf(row, companyRuc, secrets) };
 }
 
 export async function getSunatAccount(db: Database, env: Env, tenantId: string) {
   const { ruc } = await getCompany(db, tenantId);
   const row = (await findAccount(db, tenantId)) ?? fail(404, NOT_FOUND);
-  return toResponse(row, problemOf(row, ruc, await readSecrets(env, row)));
+  return toResponse(row, await readSecrets(env, row), ruc);
 }
 
 /** Opens the uploaded file. Slow, so do it once and before the transaction. */
@@ -84,7 +86,7 @@ export function openCertificate({ certificate }: SaveSunatAccountRequest): Signi
 export async function saveSunatAccount(
   w: Write,
   env: Env,
-  { sol }: SaveSunatAccountRequest,
+  { sol, guides }: SaveSunatAccountRequest,
   opened: SigningCertificate | null,
 ) {
   const { tx, tenantId, audit } = w;
@@ -93,16 +95,17 @@ export async function saveSunatAccount(
   if (!before && !(sol && opened)) fail(400, "Registra tu certificado y tu usuario SOL.");
   if (opened?.rucs.length && !opened.rucs.includes(ruc)) fail(400, "El certificado es de otro RUC.");
   if (sol?.user.startsWith(ruc)) fail(400, "Escribe el usuario SOL sin el RUC.");
-  let old: Secrets | null = null;
+  // Those of another RUC are not kept, not even the ones of guides.
+  const old = before?.ruc === ruc ? await readSecrets(env, before) : null;
   if (before && !(sol && opened)) {
     if (before.ruc !== ruc) fail(400, "Cambiaste el RUC de tu empresa: registra su certificado y su usuario SOL.");
-    old = await readSecrets(env, before);
     if (!old) fail(400, "No se pueden leer los datos guardados: registra otra vez tu certificado y tu usuario SOL.");
   }
   const secrets = {
     ...old,
     ...(sol && { solPassword: sol.password }),
     ...(opened && { privateKey: toBase64(opened.privateKey), certificate: toBase64(opened.certificate) }),
+    ...(guides && { guides }),
   } as Secrets;
   const about = opened
     ? { validFrom: opened.validFrom, validTo: opened.validTo, namesRuc: opened.rucs.length > 0 }
@@ -127,9 +130,9 @@ export async function saveSunatAccount(
     entity: "sunat_account",
     entityId: row.id,
     before: before && forAudit(before),
-    after: { ...forAudit(row), newPassword: !!sol, newCertificate: !!opened },
+    after: { ...forAudit(row), newPassword: !!sol, newCertificate: !!opened, newGuideCredentials: !!guides },
   });
-  return toResponse(row, problemOf(row, ruc, secrets));
+  return toResponse(row, secrets, ruc);
 }
 
 export async function deleteSunatAccount(w: Write): Promise<void> {
@@ -152,16 +155,17 @@ export async function openSunatAccount(
   db: Database,
   env: Env,
   tenantId: string,
-): Promise<(SunatAccount & { id: string }) | null> {
+): Promise<(SunatAccount & { id: string; guides: GuideCredentials | null }) | null> {
   const row = await findAccount(db, tenantId);
   if (!row) return null;
   const secrets = await readSecrets(env, row);
   if (!secrets || problemOf(row, (await getCompany(db, tenantId)).ruc, secrets)) return null;
-  const { solPassword, privateKey, certificate } = secrets;
+  const { solPassword, privateKey, certificate, guides = null } = secrets;
   const { ruc, solUser, validFrom, validTo } = row;
   return {
     id: row.id,
     login: { ruc, user: solUser, password: solPassword },
+    guides,
     certificate: {
       privateKey: fromBase64(privateKey),
       certificate: fromBase64(certificate),

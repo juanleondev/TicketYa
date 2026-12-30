@@ -50,7 +50,7 @@ answer is 409 and nothing is read or saved.
 | PUT    | `/api/v1/company/logo`                            | owner      | `{ contentType, data }`: PNG or JPEG in base64, 256 KB at most.                                                                          |
 | DELETE | `/api/v1/company/logo`                            | owner      | Soft delete.                                                                                                                             |
 | GET    | `/api/v1/sunat-account`                           | owner      | SOL user, validity of the certificate and its `problem`. Never a secret. 404 without one.                                                |
-| PUT    | `/api/v1/sunat-account`                           | owner      | `{ certificate: { data, password }, sol: { user, password } }`: the PFX in base64, 64 KB at most. Later either one can go alone.         |
+| PUT    | `/api/v1/sunat-account`                           | owner      | `{ certificate: { data, password }, sol: { user, password } }`, and `guides: { clientId, clientSecret }`. Later, only what changes.      |
 | DELETE | `/api/v1/sunat-account`                           | owner      | Soft delete. Nothing can be sent until there is a new one.                                                                               |
 | GET    | `/api/v1/branches`                                | all        | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                                                      |
 | POST   | `/api/v1/branches`                                | owner      | Also creates its default warehouse and series.                                                                                           |
@@ -345,7 +345,11 @@ Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOn
 | `staging`                | SUNAT's test service, always with its public test login. No tax value                      |
 | `production`             | The real SUNAT, only if the secret `ERP_SUNAT_PRODUCTION` is `on`; if not, nothing is sent |
 
-Set that secret by hand the day the first business goes live, and nowhere else. The rules and what is
+Despatch guides go to another service of SUNAT, with credentials of their own, and `createGuideProvider` chooses:
+the fake in development and previews, and the real one only in production with **another** secret,
+`ERP_SUNAT_GUIDES_PRODUCTION`. In staging nothing is sent: no test service was found for guides.
+
+Set those secrets by hand the day the first business goes live, and nowhere else. The rules and what is
 still not proven are in [`docs/erp/einvoicing.md`](../../docs/erp/einvoicing.md).
 
 ### The queue
