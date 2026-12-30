@@ -167,7 +167,7 @@ test.describe("close by hand", () => {
     const { owner, issue } = await setUp(newClient);
     const [replaced, ours] = [await issue("conflict"), await issue("conflict")];
     for (const id of [replaced, ours]) await settled(owner, id, "conflict");
-    expect((await close(owner, replaced, { as: "superseded", reason })).status()).toBe(200);
+    expect((await close(owner, replaced, { as: "superseded", reason, checkedInSunat: true })).status()).toBe(200);
     expect((await close(owner, ours, { as: "accepted", reason })).status()).toBe(409);
     expect((await close(owner, ours, { as: "accepted", reason, checkedInSunat: true })).status()).toBe(200);
     expect((await sendingOf(owner, replaced)).status).toBe("superseded");

@@ -1,6 +1,6 @@
 import { schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
-import { IN_FLIGHT_MS, lastSendingDay, mayStillBeThere } from "../einvoicing/sending";
+import { IN_FLIGHT_MS, lastSendingDay, mayStillBeThere, type PastAttempt } from "../einvoicing/sending";
 import { lockBranchRow } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import type { Write } from "../lib/write";
@@ -18,9 +18,21 @@ export async function closeDocument(
   { as, reason, checkedInSunat }: CloseDocumentRequest,
   now = new Date(),
 ): Promise<void> {
+  if (reason.length < 10) fail(400, "Explica el motivo con al menos 10 letras.");
   const row = await lockBranchRow(w, schema.salesDocument, documentId, "Comprobante no encontrado.");
-  if (row.status === "conflict") assertFitsConflict(as, checkedInSunat);
-  else await assertCanStop(w, row, as, checkedInSunat, now);
+  if (!["needs_fix", "conflict"].includes(row.status) && !isWaiting(row.status)) {
+    fail(409, "Este comprobante ya no se puede cerrar.");
+  }
+  const past = toPast(await attemptsOf(w.tx, w.tenantId, documentId));
+  const last = past.at(-1);
+  // Its worker is waiting for the answer, or died a moment ago.
+  if (last?.outcome === null && now.getTime() - last.at.getTime() < IN_FLIGHT_MS) {
+    fail(409, "Este comprobante se está enviando o consultando ahora. Intenta en unos minutos.");
+  }
+  // SUNAT said that it has one, and the lookup that would settle it has not worked yet.
+  const registered = past.findLast(({ kind }) => kind === "send")?.outcome === "already_registered";
+  if (row.status === "conflict" || registered) assertFitsConflict(as, checkedInSunat, past);
+  else assertCanStop(row, as, checkedInSunat, past, now);
 
   await update(w.tx, row, { status: as, sendNextAt: null, sendTries: 0 });
   await w.audit({
@@ -28,43 +40,39 @@ export async function closeDocument(
     entity: "sales_document",
     entityId: documentId,
     before: { status: row.status },
-    after: { status: as, reason, checkedInSunat },
+    after: { document: `${row.series}-${row.number}`, status: as, reason, checkedInSunat },
   });
 }
 
-/** SUNAT has a document under this number, so the sending already stopped. */
-function assertFitsConflict(as: CloseDocumentRequest["as"], checkedInSunat: boolean): void {
+/** SUNAT has a document under this number: it is this one, or the sale needs another number. */
+function assertFitsConflict(as: CloseDocumentRequest["as"], checkedInSunat: boolean, past: PastAttempt[]): void {
   if (as === "expired" || as === "cancelled") {
     fail(409, "SUNAT ya tiene un comprobante con este número. Confirma que es este, o reemplázalo por uno nuevo.");
   }
-  if (as === "accepted" && !checkedInSunat) {
-    fail(409, "Antes busca el número en el portal de SUNAT y confirma que es este comprobante.");
+  // Otherwise one that is ours could be replaced, and the sale would have two.
+  if (!checkedInSunat) fail(409, "Antes busca el número en el portal de SUNAT y mira de quién es el comprobante.");
+  const invalid = past.some(({ outcome, invalid }) => invalid || outcome === "rejected" || outcome === "voided");
+  if (as === "accepted" && invalid) {
+    fail(409, "SUNAT tiene este número como rechazado o anulado. Reemplázalo por uno nuevo.");
   }
 }
 
 /** Closing one that SUNAT may have would leave a valid document that here does not count. */
-async function assertCanStop(
-  { tx, tenantId }: Write,
+function assertCanStop(
   row: SalesDocumentRow,
   as: CloseDocumentRequest["as"],
   checkedInSunat: boolean,
+  past: PastAttempt[],
   now: Date,
-): Promise<void> {
-  if (row.status !== "needs_fix" && !isWaiting(row.status)) fail(409, "Este comprobante ya no se puede cerrar.");
+) {
   if (as === "accepted" || as === "superseded") {
     fail(409, "Eso solo se puede con un comprobante en conflicto con SUNAT.");
   }
-  const past = toPast(await attemptsOf(tx, tenantId, row.id));
-  const last = past.at(-1);
-  // Its worker is waiting for the answer, or died a moment ago.
-  if (last?.outcome === null && now.getTime() - last.at.getTime() < IN_FLIGHT_MS) {
-    fail(409, "Este comprobante se está enviando o consultando ahora. Intenta en unos minutos.");
-  }
-
   const lastDay = lastSendingDay(row);
+  const shown = lastDay.split("-").reverse().join("/");
   const inTime = toLimaDateString(now) <= lastDay;
-  if (as === "expired" && inTime) fail(409, `Este comprobante todavía se puede enviar hasta el ${lastDay}.`);
+  if (as === "expired" && inTime) fail(409, `Este comprobante todavía se puede enviar hasta el ${shown}.`);
   if (!mayStillBeThere(past)) return;
-  if (inTime) fail(409, `SUNAT puede tener este comprobante. Se podrá cerrar después del ${lastDay}, si no aparece.`);
+  if (inTime) fail(409, `SUNAT puede tener este comprobante. Se podrá cerrar después del ${shown}, si no aparece.`);
   if (!checkedInSunat) fail(409, "Antes busca el número en el portal de SUNAT y confirma que no existe.");
 }

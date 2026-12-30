@@ -490,7 +490,7 @@ describe("the owner closes one by hand", () => {
     expect(entry).toMatchObject({
       userId: expect.any(String),
       before: { status: "pending" },
-      after: { status: "cancelled", reason: "El cliente desistió", checkedInSunat: false },
+      after: { document: "F001-1", status: "cancelled", reason: "El cliente desistió", checkedInSunat: false },
     });
     await refused(id, "cancelled", "ya no se puede cerrar");
   });
@@ -503,9 +503,10 @@ describe("the owner closes one by hand", () => {
     sunat.next("invalid");
     const id = await issue(type);
     expect((await follow(id)).status).toBe("needs_fix");
-    pass(days * DAY);
+    // Its clock starts a minute ahead.
+    pass(days * DAY - 1);
     await refused(id, "expired", "todavía se puede enviar");
-    pass(DAY);
+    pass(DAY + 1);
     await close(id, "expired");
     expect((await sendingOf(id)).status).toBe("expired");
   });
@@ -547,13 +548,35 @@ describe("the owner closes one by hand", () => {
     await refused(id, "cancelled", "ya no se puede cerrar");
   });
 
+  it("one that SUNAT said it has is a conflict, even if nobody could look it up yet", async () => {
+    const { sunat, issue, follow, pass, close, refused, sendingOf } = await setUpToClose();
+    sunat.next("conflict");
+    sunat.nextStatus({ kind: "unknown", issues: [] });
+    const id = await issue();
+    expect((await follow(id)).status).toBe("unknown");
+    pass(6 * DAY);
+    await refused(id, "cancelled", "SUNAT ya tiene un comprobante", true);
+    await close(id, "superseded", true);
+    expect((await sendingOf(id)).status).toBe("superseded");
+  });
+
+  it("one that SUNAT has as voided is never accepted", async () => {
+    const { sunat, issue, follow, refused } = await setUpToClose();
+    sunat.next("conflict");
+    sunat.nextStatus({ kind: "voided" });
+    const id = await issue();
+    expect((await follow(id)).status).toBe("conflict");
+    await refused(id, "accepted", "rechazado o anulado", true);
+  });
+
   it("a conflict is replaced, or confirmed as ours", async () => {
     const { sunat, issue, follow, close, refused, sendingOf } = await setUpToClose();
     sunat.next("conflict", "conflict");
     const [replaced, ours] = [await issue(), await issue()];
     for (const id of [replaced, ours]) expect((await follow(id)).status).toBe("conflict");
     await refused(replaced, "cancelled", "SUNAT ya tiene un comprobante");
-    await close(replaced, "superseded");
+    await refused(replaced, "superseded", "portal de SUNAT");
+    await close(replaced, "superseded", true);
     await refused(ours, "accepted", "portal de SUNAT");
     await close(ours, "accepted", true);
     expect([(await sendingOf(replaced)).status, (await sendingOf(ours)).status]).toEqual(["superseded", "accepted"]);

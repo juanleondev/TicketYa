@@ -39,7 +39,7 @@ export const closeDocumentRequestSchema = z.object({
    * `accepted`, what SUNAT has is this document.
    */
   as: z.enum(["expired", "cancelled", "superseded", "accepted"]),
-  reason: z.string().trim().min(10, "Explica el motivo con al menos 10 letras").max(500),
+  reason: z.string().trim().min(1).max(500),
   /** Whoever closes it looked its number up in SUNAT's portal. */
   checkedInSunat: z.boolean().default(false),
 });
