@@ -192,7 +192,8 @@ Rules:
   ERP applies after a count (a late sale, a link, a void, a line solved in review) changes the
   counted balance only if the goods left or came back after the count, whenever the message
   arrived. The register's clock alone never decides that: doubtful cases are listed for
-  someone to confirm. The method is designed with the counts (task C4).
+  someone to confirm. `moveStock` does the first part with the `occurredAt` it receives (see "Counts"
+  in the [README](../apps/erp-api/README.md) of the API); whoever calls it finds the doubtful ones before.
 - A sale line carries the ERP's product id (`product.external_id` in TicketYa). A line of a
   product that came from another source goes to the ERP's review list.
 - **The catalog cursor is safe with concurrent writes.** In Postgres a change with a lower version can

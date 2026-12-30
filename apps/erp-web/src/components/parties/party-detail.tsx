@@ -3,12 +3,14 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Party, PartyResponse } from "@ticketya/erp-api/schemas/parties";
 import { formatLimaDateTime } from "@ticketya/shared";
+import Link from "next/link";
 import { useState } from "react";
 import { BackLink, EmptyState, ErrorState, Item, ItemSection, Notice, PageHeader } from "@/components/common";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
+import { canSeeDebts, statementPath } from "@/lib/collections";
 import {
   CURRENCIES,
   formatAddress,
@@ -70,6 +72,7 @@ export function PartyDetail({ kind, id }: { kind: PartyKind; id: string }) {
 }
 
 function PartyData({ party, kind }: { party: PartyWithAddresses; kind: PartyKind }) {
+  const { session } = useWorkspace();
   return (
     <>
       <PageHeader
@@ -123,6 +126,13 @@ function PartyData({ party, kind }: { party: PartyWithAddresses; kind: PartyKind
                 <span className="tabular-nums">{formatCredit(party)}</span>
               </Item>
               <Item label="Vendedor">{party.sellerName}</Item>
+              {canSeeDebts(session.roles) ? (
+                <Item label="Cobranzas">
+                  <Link href={statementPath(party.id)} className="text-primary underline-offset-4 hover:underline">
+                    Ver su estado de cuenta
+                  </Link>
+                </Item>
+              ) : null}
             </ItemSection>
           ) : null}
           {party.isSupplier ? (

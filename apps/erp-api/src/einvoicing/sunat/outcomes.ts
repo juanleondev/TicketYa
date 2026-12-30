@@ -2,8 +2,10 @@
  * What each of SUNAT's codes means for us. This is our reading of its list, still not proven against
  * its service: see "Not proven" in docs/erp/einvoicing.md.
  */
+import type { GuideSendOutcome, GuideTicketOutcome } from "../guide";
 import type { Issue, Payload, SendOutcome, VoidOutcome } from "../provider";
 import type { Cdr } from "./cdr";
+import type { RestFailure } from "./guide-rest";
 import type { Answer } from "./soap";
 
 export type Failure = Exclude<Answer, { kind: "result" }>;
@@ -57,7 +59,7 @@ export function lookupFailure(failure: Failure): { kind: "account_blocked" | "un
 }
 
 /** `sendBill` answered without a CDR. */
-export function sendFailure(failure: Failure): SendOutcome {
+export function sendFailure(failure: Failure): Exclude<SendOutcome, { kind: "accepted" }> {
   const issues = [issueOf(failure)];
   const code = codeOf(failure);
   if (isBlocked(failure)) return { kind: "account_blocked", issues };
@@ -114,4 +116,69 @@ function voidCode(code: number, issues: Issue[], receipt: Cdr["receipt"] | null)
     return { kind: "not_reported", retryable: false, issues, receipt, ...accountProblem(code) };
   }
   return { kind: "unknown", issues, ...kept };
+}
+
+/** What SUNAT's service of guides says is wrong, wherever it writes it. Empty if it says nothing. */
+export function guideErrors(body: object | null, status: number): Issue[] {
+  const { error, errors, cod, msg } = (body ?? {}) as Record<string, unknown>;
+  const list = [...(Array.isArray(errors) ? errors : []), error].flatMap((entry) => {
+    if (typeof entry !== "object" || !entry) return [];
+    const { numError, codError, cod, desError, msg } = entry as Record<string, unknown>;
+    return guideIssue(numError ?? codError ?? cod, desError ?? msg, status);
+  });
+  // Outside the list, `cod` repeats the HTTP status, which is not one of SUNAT's codes.
+  return list.length ? list : guideIssue(Number(cod) === status ? null : cod, msg, status);
+}
+
+function guideIssue(cod: unknown, msg: unknown, status: number): Issue[] {
+  const text = typeof cod === "string" || typeof cod === "number" ? String(cod).trim() : "";
+  const isCode = /^\d{1,4}$/.test(text) && Number(text) !== 0;
+  const message = typeof msg === "string" ? msg.trim().slice(0, 500) : "";
+  if (!isCode && !message) return [];
+  return [{ code: isCode ? text.padStart(4, "0") : `HTTP_${status}`, message }];
+}
+
+export const isUnknownTicket = ({ code }: Issue) => code === "0127";
+
+type NotReceived = Exclude<GuideSendOutcome, { kind: "received" }>;
+
+/** The order of the table in docs/erp/einvoicing.md, for when SUNAT gives several codes at once. */
+const ORDER = ["already_registered", "processing", "account_blocked", "not_reported", "rejected", "unknown"];
+/** Within a kind, first the one that lets nothing go ahead, or that may go again. */
+const isFirst = (outcome: object) =>
+  ("invalid" in outcome && outcome.invalid) || ("retryable" in outcome && outcome.retryable);
+
+/** SUNAT gave no ticket, or the ticket ended without a CDR. */
+export function guideSendFailure(failure: RestFailure): NotReceived {
+  if (failure.kind === "no_answer") return { kind: "unknown", issues: failure.issues };
+  if (failure.kind === "no_token") {
+    const { refused, issues } = failure;
+    return refused ? { kind: "account_blocked", issues } : { kind: "not_reported", retryable: true, issues };
+  }
+  const { status } = failure;
+  const issues = failure.issues.length ? failure.issues : [issueOf({ kind: "http", status })];
+  // From 4000 on they are observations, which stop nothing.
+  const outcomes = issues
+    .filter(({ code }) => /^[0-3]\d{3}$/.test(code))
+    .map(({ code, message }) => sendFailure({ kind: "fault", status, code, message }));
+  const rank = (outcome: SendOutcome) => ORDER.indexOf(outcome.kind) - (isFirst(outcome) ? 0.5 : 0);
+  const [first] = outcomes.sort((a, b) => rank(a) - rank(b));
+  // "In process" says nothing without a ticket to ask for.
+  if (first) return first.kind === "processing" ? { kind: "unknown", issues } : { ...first, issues };
+  if (status === 401 || status === 403) return { kind: "account_blocked", issues };
+  // It answered that it does not take it, without saying why: the same file may go later.
+  if (status >= 400 && status < 500 && status !== 408) return { kind: "not_reported", retryable: true, issues };
+  return { kind: "unknown", issues };
+}
+
+/** A ticket that could not be asked for says nothing about the guide. */
+export function guideLookupFailure(failure: RestFailure): GuideTicketOutcome {
+  const issues =
+    failure.issues.length || failure.kind !== "error" ? failure.issues : [issueOf({ ...failure, kind: "http" })];
+  if (failure.kind === "no_token") return { kind: failure.refused ? "account_blocked" : "unknown", issues };
+  if (failure.kind === "no_answer") return { kind: "unknown", issues };
+  if (failure.status === 401 || failure.status === 403) return { kind: "account_blocked", issues };
+  // Only if SUNAT itself says it: a 404 without its text may be of a proxy in front of it.
+  const isUnknown = issues.some(isUnknownTicket) || (failure.status === 404 && failure.issues.length > 0);
+  return { kind: isUnknown ? "not_found" : "unknown", issues };
 }

@@ -1,10 +1,11 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toQuantity } from "@ticketya/erp-db/decimal";
 import { newId } from "@ticketya/shared";
-import { and, asc, desc, eq, getTableColumns, inArray, max, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type BranchAccess, systemBranches } from "../lib/branch-access";
 import { fail } from "../lib/errors";
+import { nextNumber } from "../lib/numbers";
 import type { Write } from "../lib/write";
 import type {
   CancelTransferRequest,
@@ -17,11 +18,11 @@ import type {
   TransfersResponse,
 } from "../schemas/stock-transfers";
 import { holdActiveWarehouse } from "./branches";
-import { holdProducts, PRODUCT_NOT_FOUND, paddedCode } from "./products";
-import { moveStock, reverseStock, type StockLine } from "./stock";
+import { describeLine, holdProducts, PRODUCT_NOT_FOUND, paddedCode } from "./products";
+import { movedBetween, moveStock, reverseStock, type StockLine } from "./stock";
 import { WAREHOUSE_NOT_FOUND } from "./warehouses";
 
-const { branch, company, product, stockMovement, stockTransfer, stockTransferLine, warehouse } = schema;
+const { branch, product, stockMovement, stockTransfer, stockTransferLine, warehouse } = schema;
 type TransferRow = typeof stockTransfer.$inferSelect;
 type LineRow = typeof stockTransferLine.$inferSelect & { code: number };
 type Reader = Pick<Database, "select">;
@@ -159,20 +160,6 @@ async function holdBothEnds({ tx, tenantId, branches }: Write, fromId: string, t
   return { from, to };
 }
 
-/** Under a lock on the company, so two transfers never get the same. */
-async function nextNumber({ tx, tenantId }: Write): Promise<number> {
-  await tx.select({ id: company.id }).from(company).where(eq(company.tenantId, tenantId)).for("no key update");
-  const [last] = await tx
-    .select({ number: max(stockTransfer.number) })
-    .from(stockTransfer)
-    .where(eq(stockTransfer.tenantId, tenantId));
-  return (last?.number ?? 0) + 1;
-}
-
-/** For the audit log, short: people search in it and export it to Excel, and a transfer can have 500 lines. */
-const describeLine = ({ code, quantity }: { code: number; quantity: string }) =>
-  `${paddedCode(code)}: ${decimal(quantity).toFixed()}`;
-
 /** The goods leave the first warehouse. Until someone receives them they are on the road, in none. */
 export async function sendTransfer(w: Write, input: SendTransferRequest): Promise<SendTransferResponse> {
   const { tx, tenantId, userId, audit } = w;
@@ -211,7 +198,7 @@ export async function sendTransfer(w: Write, input: SendTransferRequest): Promis
     .values({
       id,
       tenantId,
-      number: await nextNumber(w),
+      number: await nextNumber(w, stockTransfer),
       fromWarehouseId: from.id,
       toWarehouseId: to.id,
       fromBranchId: from.branchId,
@@ -254,6 +241,8 @@ async function lockSent(
   return { row, lines };
 }
 
+const productsOf = (lines: { productId: string }[]) => lines.map((line) => line.productId);
+
 /**
  * The goods enter the second warehouse. What was sent always enters whole, and what was missing or came in
  * excess is a separate adjustment there: a transfer alone never changes the total of the company, and the
@@ -294,8 +283,10 @@ export async function receiveTransfer(w: Write, id: string, input: ReceiveTransf
   const hasDifferences = moves.length > lines.length;
   if (hasDifferences && !input.note) fail(400, "Llegó una cantidad distinta de la enviada: escribe qué pasó.");
 
+  const counted = { since: before.sentAt, warehouseId: before.toWarehouseId, productIds: productsOf(lines) };
+  const occurredAt = await movedBetween(w, counted, input.countedProductIds);
+  await moveStock(w, { type: "transfer", id, occurredAt }, moves);
   const receivedAt = new Date();
-  await moveStock(w, { type: "transfer", id, occurredAt: receivedAt }, moves);
   const [row] = await tx
     .update(stockTransfer)
     .set({ status: "received", receivedAt, receivedBy: userId, receivedNote: input.note ?? null, hasDifferences })
@@ -324,12 +315,17 @@ export async function receiveTransfer(w: Write, id: string, input: ReceiveTransf
 }
 
 /** It never arrived: the goods go back to where they left. After it was received, send another one back. */
-export async function cancelTransfer(w: Write, id: string, { reason }: CancelTransferRequest): Promise<TransferDetail> {
+export async function cancelTransfer(
+  w: Write,
+  id: string,
+  { reason, countedProductIds }: CancelTransferRequest,
+): Promise<TransferDetail> {
   const { tx, tenantId, userId, branches, audit } = w;
-  const { row: before } = await lockSent(w, id);
+  const { row: before, lines } = await lockSent(w, id);
   branches.assertCanWrite(before.fromBranchId);
+  const counted = { since: before.sentAt, warehouseId: before.fromWarehouseId, productIds: productsOf(lines) };
+  await reverseStock(w, { type: "transfer", id, occurredAt: await movedBetween(w, counted, countedProductIds) });
   const cancelledAt = new Date();
-  await reverseStock(w, { type: "transfer", id, occurredAt: cancelledAt });
   const [after] = await tx
     .update(stockTransfer)
     .set({ status: "cancelled", cancelledAt, cancelledBy: userId, cancelReason: reason })

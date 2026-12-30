@@ -8,10 +8,11 @@ import { BranchAccess, systemBranches } from "../src/lib/branch-access";
 import { handleSales } from "../src/queues/sales";
 import { getRegisterSale, listRegisterSales } from "../src/services/register-sale-reads";
 import { retrySale, settleWaitingSales } from "../src/services/register-sales";
+import { applyCount, saveCountLines, startCount } from "../src/services/stock-counts";
 import { env, useDb } from "./helpers";
 import { setUpSales } from "./register-sale-data";
 
-const { branch, ticketyaMessage } = schema;
+const { branch, ticketyaMessage, warehouse } = schema;
 const db = useDb();
 afterEach(() => void vi.restoreAllMocks());
 
@@ -382,5 +383,36 @@ describe("reading and retrying", () => {
     await expect(retry(only(centro))).rejects.toMatchObject({ status: 404 });
     await expect(retry(new BranchAccess({ read: "all", write: [centro] }))).rejects.toMatchObject({ status: 403 });
     expect(await retry(only(norte))).toMatchObject({ status: "to_invoice", branchId: norte });
+  });
+});
+
+describe("goods that were counted", () => {
+  it("never stops a late sale nor its void, whatever it was waiting for", async () => {
+    const { as, centro, drill, sale, voidOf, receive, saved, left, change, store } = await setUp();
+    const [there] = await db.select().from(warehouse).where(eq(warehouse.branchId, centro));
+    const warehouseId = there?.id ?? "";
+    const line = { productId: drill, quantity: 1, unitPrice: 100 };
+    const [taken, waiting] = [sale([line]), sale([line], store("store-sur"))];
+    await receive(waiting);
+    const { id } = await as((w) => startCount(w, { warehouseId, familyId: null, note: null }));
+    await as((w) => saveCountLines(w, id, { lines: [{ productId: drill, quantity: "5" }] }));
+    // While the count is open, and once it was applied.
+    await receive(taken);
+    await as((w) => applyCount(w, id));
+    expect(await left(drill)).toBe(5);
+    const late = sale([line]);
+    await receive(late);
+    expect(await saved(late)).toMatchObject({ status: "to_invoice" });
+    // Both were made before the count: it had already seen the shelf.
+    await receive(voidOf(late));
+    expect(await saved(late)).toMatchObject({ status: "voided" });
+    // It waited for its store, and was voided before leaving the stock.
+    await receive(voidOf(waiting));
+    await change(centro, { storeId: "store-sur" });
+    await settleWaitingSales(db);
+    expect(await saved(waiting)).toMatchObject({ status: "voided" });
+    // Now, after the count, there is one less.
+    await receive(sale([line], { ...store("store-sur"), issuedAt: new Date().toISOString() }));
+    expect(await left(drill)).toBe(4);
   });
 });

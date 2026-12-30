@@ -35,7 +35,10 @@ const documentFields = {
   status: salesDocument.status,
 };
 
-function toSummary(row: Row, document: RegisterSaleSummary["document"], review: boolean): RegisterSaleSummary {
+type Document = NonNullable<RegisterSaleSummary["document"]>;
+type AnyDocument = Pick<typeof salesDocument.$inferSelect, "id" | "type" | "series" | "number" | "status">;
+
+function toSummary(row: Row, document: AnyDocument | null, review: boolean): RegisterSaleSummary {
   const { id, saleNoteId, series, number, storeId, storeName, branchId, status, waitingReason, total } = row;
   return {
     ...{ id, saleNoteId, series, number, branchId, status, waitingReason, total },
@@ -43,7 +46,8 @@ function toSummary(row: Row, document: RegisterSaleSummary["document"], review: 
     soldAt: row.soldAt?.toISOString() ?? null,
     receivedAt: row.createdAt.toISOString(),
     requestedDocument: row.requestedDocument,
-    document,
+    // Never a credit note: `issueFor` issues what the customer asked for.
+    document: document && { ...document, type: document.type as Document["type"] },
     documentProblem: row.documentProblem && { code: row.documentProblem, message: row.documentProblemDetail ?? "" },
     needsReview: review,
     void: row.voidedAt && { at: row.voidedAt.toISOString(), reason: row.voidReason ?? "", by: row.voidedBy },

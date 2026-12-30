@@ -8,6 +8,7 @@ import { loadExchangeRate } from "./services/exchange-rates";
 import { issueRequestedDocuments } from "./services/register-sale-documents";
 import { settleWaitingSales } from "./services/register-sales";
 import { checkStock } from "./services/stock-reads";
+import { recordAlerts } from "./services/sunat-alerts";
 import { dispatchDocument, findOverdue } from "./services/sunat-sending";
 import type { Bindings } from "./types";
 
@@ -18,6 +19,7 @@ export type _BindingsMatchWrangler = Env extends Omit<
   | "ERP_LOOKUP_TOKEN"
   | "ERP_SECRETS_KEY"
   | "ERP_SERVICE_SECRET"
+  | "ERP_SUNAT_GUIDES_PRODUCTION"
   | "ERP_SUNAT_PRODUCTION"
   | "TICKETYA"
 > & { TICKETYA: unknown }
@@ -35,6 +37,7 @@ export default {
     try {
       const jobs = [
         loadExchangeRate(db, createRateSource(env)),
+        recordAlerts(db, new Date(scheduledTime)),
         findOverdue(db).then((overdue) => enqueueSends(env, overdue)),
         // In this order, but the documents of the others are not stopped by a sale that cannot take its stock.
         settleWaitingSales(db).finally(async () => enqueueSends(env, await issueRequestedDocuments(db))),

@@ -1,5 +1,6 @@
 import { limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
+import { ALL_DOCUMENT_TYPES } from "./sales-documents";
 import { issueSchema } from "./sunat-sending";
 
 /** Most urgent first. */
@@ -21,7 +22,7 @@ export type SunatAttentionQuery = z.infer<typeof sunatAttentionQuerySchema>;
 export const attentionDocumentSchema = z.object({
   id: z.uuid(),
   branchId: z.uuid(),
-  type: z.enum(["factura", "boleta"]),
+  type: z.enum(ALL_DOCUMENT_TYPES),
   series: z.string(),
   number: z.number().int(),
   customerName: z.string().nullable(),

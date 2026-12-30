@@ -188,20 +188,24 @@ async function pullBootstrap(): Promise<Omit<PosBootstrapResponse, "sellers" | "
 }
 
 /** Pulls catalog changes since the stored cursor. Deleted products are dropped from the device. */
-async function pullCatalog(): Promise<void> {
+async function pullCatalog(registerId: string): Promise<void> {
   let cursor = (await getMeta("catalogCursor")) ?? 0;
   for (;;) {
     const page = await parseResponse(
       posApi().api.v1.pos.catalog.$get({ query: { cursor: String(cursor), limit: String(CATALOG_PAGE_SIZE) } }),
     );
-    await localDb.transaction("rw", [localDb.products, localDb.meta], async () => {
+    const saved = await localDb.transaction("rw", [localDb.products, localDb.meta], async () => {
+      // Another register was activated meanwhile: its own download starts from the beginning.
+      if ((await getMeta("device"))?.registerId !== registerId) return false;
+      if (((await getMeta("catalogCursor")) ?? 0) !== cursor) return false;
       const kept = page.products.filter((p) => !p.deleted).map((p) => ({ ...p, searchText: buildSearchText(p) }));
       const removed = page.products.filter((p) => p.deleted).map((p) => p.id);
       if (kept.length > 0) await localDb.products.bulkPut(kept);
       if (removed.length > 0) await localDb.products.bulkDelete(removed);
       await setMeta("catalogCursor", page.cursor);
+      return true;
     });
-    if (!page.hasMore || page.cursor <= cursor) return;
+    if (!saved || !page.hasMore || page.cursor <= cursor) return;
     cursor = page.cursor;
   }
 }
@@ -292,7 +296,7 @@ async function syncOnce(): Promise<void> {
       setState({ running: false, lastError: firstError ? errorMessage(firstError) : null, unauthorized: false });
       return;
     }
-    await pullCatalog();
+    await pullCatalog(device.registerId);
     await syncLogo(bootstrap.settings).catch((error) => console.warn("Logo download failed", error));
     await setMeta("lastSyncAt", new Date().toISOString());
   } catch (error) {
