@@ -28,6 +28,7 @@ import { runSync } from "@/lib/pos/sync-engine";
 import { isSearchable, lookupCode, useSourceSearch } from "@/lib/pos/use-live-search";
 import { CartPanel } from "./cart-panel";
 import { CustomerDialog } from "./customer-dialog";
+import { DocumentAfterSale, type SaleWithDocument } from "./document-after-sale";
 import { PaymentDialog } from "./payment-dialog";
 import { usePosSession } from "./pos-context";
 import { usePrintNote } from "./print-provider";
@@ -82,6 +83,8 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
   const [customerOpen, setCustomerOpen] = useState(false);
   const [scanning, setScanning] = useState<string | null>(null);
   const [opened, setOpened] = useState<Product | null>(null);
+  /** The last sale, while its boleta or factura is on screen. */
+  const [documented, setDocumented] = useState<SaleWithDocument | null>(null);
 
   const deferredQuery = useDeferredValue(query);
   const semantic = useSemanticIds(query, online);
@@ -218,7 +221,13 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       setPaymentOpen(false);
       dispatch({ type: "clear" });
       toast.success(`Nota ${formatSaleNoteNumber(note.series, note.number)} emitida`);
-      print(note);
+      const { requestedDocument } = note;
+      // With connection, the customer takes the boleta or factura. Otherwise the note, which says what was asked for.
+      if (requestedDocument && online) setDocumented({ ...note, requestedDocument });
+      else {
+        setDocumented(null);
+        print(note);
+      }
       void runSync();
       focusSearch();
     } catch (error) {
@@ -264,6 +273,19 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
             </Button>
           )}
         </div>
+
+        {documented && seller ? (
+          <DocumentAfterSale
+            key={documented.id}
+            note={documented}
+            sellerId={seller.id}
+            busy={cart.items.length > 0}
+            onClose={() => {
+              setDocumented(null);
+              focusSearch();
+            }}
+          />
+        ) : null}
 
         {trimmedQuery !== "" && (
           <form
