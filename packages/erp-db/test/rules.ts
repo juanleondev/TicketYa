@@ -4,6 +4,7 @@ import type { Client } from "pg";
 const NO_SOFT_DELETE: Record<string, string> = {
   idempotency_key: "written and completed inside one transaction, then never touched",
   receivable: "never deleted: it is settled or reversed with its document, and its payments are a ledger",
+  register_sale: "a sale of TicketYa: it is voided there, never deleted",
   sales_document: "never deleted: it is voided or credited, and a trigger freezes it",
   stock_balance: "the sum of its movements, which are a ledger",
   stock_count: "it is cancelled, never deleted: it may have moved stock",

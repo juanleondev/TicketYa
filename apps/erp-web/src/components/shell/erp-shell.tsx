@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Logo } from "@/components/brand/logo";
 import { SignOutButton } from "@/components/sign-out-button";
+import { AttentionBanner } from "@/components/sunat/attention-banner";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { ALL_BRANCHES, NO_BRANCH } from "@/lib/branches";
 import { SIGN_IN_URL } from "@/lib/sign-in";
@@ -31,6 +32,7 @@ export function ErpShell({ children }: { children: ReactNode }) {
             <SignedOutNotice />
             <WorkspaceBar />
           </div>
+          <AttentionBanner />
           <main id="content" tabIndex={-1} className="p-4 outline-none md:p-6 lg:p-8">
             <div className="mx-auto max-w-7xl">{children}</div>
           </main>

@@ -6,7 +6,7 @@ import { newId, type SaleNoteInput } from "@ticketya/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ERP_PROVIDER } from "../src/connectors";
 import worker from "../src/index";
-import { deliverSales } from "../src/services/erp-delivery";
+import { confirmDelivery, deliverSales } from "../src/services/erp-delivery";
 import { pushSaleNotes, voidSaleNote } from "../src/services/sale-notes";
 import { createFakeQueue } from "./fakes";
 import { activateDevice, countReads, createOnboardedOwner, deviceFetch } from "./helpers";
@@ -21,6 +21,7 @@ interface Row {
   id: string;
   type: string;
   published_at: number | null;
+  confirmed_at: number | null;
   delivery_hold: string | null;
   delivery_attempts: number;
   next_delivery_at: number | null;
@@ -85,6 +86,14 @@ async function setup(enabledAgo: number | null = HOUR) {
 const types = (messages: Message[]) => messages.map((message) => message.type).sort();
 
 describe("messages", () => {
+  it.each(["boleta", "factura", null, undefined] as const)("carries the document asked for: %s", async (document) => {
+    const { sell, deliver, sent } = await setup();
+    // Wrong data does not reject the sale: the ERP decides what to do with it.
+    await sell({ requestedDocument: document, customer: { docType: "ruc", docNumber: "123", name: null } });
+    await deliver();
+    expect(sent[0]?.data).toMatchObject({ requestedDocument: document ?? null, customer: { docNumber: "123" } });
+  });
+
   it("sends the whole sale as the contract says", async () => {
     const { tenantId, ids, sell, deliver, sent, events } = await setup();
     const erpProduct = newId();
@@ -334,6 +343,44 @@ describe("delivery", () => {
     await passTime();
     await deliver();
     expect(sent).toHaveLength(6);
+  });
+
+  it("stops with the confirmation of the ERP, which only counts for its own business", async () => {
+    const { tenantId, sell, deliver, sent, events, passTime } = await setup();
+    const notes = [await sell(), await sell(), await sell()] as const;
+    await deliver();
+    const ids = sent.slice(0, 2).map((message) => message.id);
+    await confirmDelivery(db, "another-tenant", ids);
+    await passTime();
+    await deliver();
+    expect(sent).toHaveLength(6);
+
+    // More than fit in one statement of D1.
+    await confirmDelivery(db, tenantId, [...Array.from({ length: 120 }, newId), ...ids]);
+    const confirmed = (await Promise.all(notes.map(events))).map(([event]) => event.confirmed_at);
+    expect(confirmed.filter((value) => value !== null)).toHaveLength(2);
+    await confirmDelivery(db, tenantId, ids);
+    expect((await Promise.all(notes.map(events))).map(([event]) => event.confirmed_at)).toEqual(confirmed);
+    await passTime();
+    await deliver();
+    expect(sent).toHaveLength(7);
+  });
+
+  it("sends again what the ERP confirmed after the copy it was restored from", async () => {
+    const { tenantId, sell, deliver, sent, events } = await setup();
+    const [kept, lost] = [await sell(), await sell()];
+    await deliver();
+    const [before, after] = [(await events(kept))[0], (await events(lost))[0]];
+    await confirmDelivery(db, tenantId, [before.id, after.id]);
+    await env.DB.prepare("UPDATE domain_event SET confirmed_at = unixepoch('2026-12-29 04:29:59') * 1000 WHERE id = ?")
+      .bind(before.id)
+      .run();
+    // The command of docs/erp/backups.md, with the time of the copy in UTC.
+    await env.DB.prepare(
+      "UPDATE domain_event SET confirmed_at = NULL, next_delivery_at = 1, delivery_attempts = 0 WHERE confirmed_at >= unixepoch('2026-12-29 04:30:00') * 1000",
+    ).run();
+    await deliver();
+    expect(sent.slice(2).map((message) => message.id)).toEqual([after.id]);
   });
 });
 

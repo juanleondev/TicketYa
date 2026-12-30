@@ -1,7 +1,7 @@
 import { isoDateTimeSchema } from "@ticketya/shared";
 import { z } from "zod";
 
-const issueSchema = z.object({ code: z.string(), message: z.string() });
+export const issueSchema = z.object({ code: z.string(), message: z.string() });
 
 /** Where a document is with SUNAT. The states and outcomes are in docs/erp/einvoicing.md. */
 export const documentSendingSchema = z.object({
