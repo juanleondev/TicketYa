@@ -66,7 +66,10 @@ export const sunatAttempt = pgTable(
     voidId: uuid("void_id"),
     guideId: uuid("guide_id"),
     kind: text("kind", { enum: ["send", "lookup"] }).notNull(),
-    /** What was sent. Null when the file could not even be made, and nothing left. */
+    /**
+     * What was sent. Null when the file could not even be made, and nothing left; or in one without an answer that was
+     * saved after restoring a backup, and which SUNAT may have.
+     */
     fileId: uuid("file_id"),
     ...timestamps,
   },

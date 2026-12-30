@@ -1,5 +1,6 @@
 import { type Database, newId, schema } from "@ticketya/erp-db";
 import { and, asc, desc, eq } from "drizzle-orm";
+import { recordAudit } from "../../src/lib/audit";
 import { inTransaction } from "../../src/lib/transaction";
 import { DESPATCH_GUIDE } from "../../src/services/guide-sending";
 import { SALES_VOID } from "../../src/services/sales-voids";
@@ -36,7 +37,7 @@ export async function markSent(db: Database, { apply }: { apply: boolean }): Pro
       for (const { id, tenantId } of waiting) {
         const last = (await attemptsOf(tx, { kind, tenantId, id })).at(-1);
         // Marked by an earlier run.
-        if (last && last.outcome === null) continue;
+        if (last?.kind === "send" && last.outcome === null) continue;
         marked[name]++;
         if (!apply) continue;
         const [file] = await tx
@@ -47,6 +48,22 @@ export async function markSent(db: Database, { apply }: { apply: boolean }): Pro
           .limit(1);
         const send = { id: newId(), tenantId, [kind.owner]: id, kind: "send" as const, fileId: file?.id };
         await tx.insert(sunatAttempt).values(send);
+        // `pending` would say that SUNAT does not have it.
+        await tx
+          .update(table)
+          .set({ status: "unknown", sendNextAt: new Date(), sendTries: 0 })
+          .where(and(eq(table.tenantId, tenantId), eq(table.id, id)));
+        await recordAudit(
+          tx,
+          { tenantId, userId: null },
+          {
+            action: `${kind.entity}.sent`,
+            entity: kind.entity,
+            entityId: id,
+            before: { status: "pending" },
+            after: { status: "unknown" },
+          },
+        );
       }
     }
     return marked;

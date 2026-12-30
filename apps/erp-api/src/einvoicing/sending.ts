@@ -176,7 +176,8 @@ export function afterLookup(outcome: StatusOutcome, situation: Situation): Decis
       return { ...settled("rejected"), ...(outcome.accountProblem && { pause: true }) };
     }
     case "voided":
-      return settled(mayBeOurs(past) ? "voided" : "conflict");
+      // Not by us: only an accepted one can have a void here. Its goods and its debt are still there, and a person settles them.
+      return settled("conflict");
     case "processing":
       return { status: "processing", next: "later" };
     case "already_registered":

@@ -9,6 +9,7 @@ import { Client, Pool } from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeProvider } from "../src/einvoicing/fake";
 import { FakeGuideProvider } from "../src/einvoicing/fake-guide";
+import { systemBranches } from "../src/lib/branch-access";
 import type { SendJob } from "../src/lib/send-queue";
 import { createBranch } from "../src/services/branches";
 import { issueDespatchGuide } from "../src/services/despatch-guides";
@@ -16,7 +17,7 @@ import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { issueSalesDocument } from "../src/services/sales-documents";
 import { requestVoid } from "../src/services/sales-voids";
-import { dispatchJob } from "../src/services/sunat-sending";
+import { dispatchJob, getSentFile, getSentGuide, getSignature } from "../src/services/sunat-sending";
 import { createTenant, env, writeAs } from "./helpers";
 
 const { despatchGuide, salesDocument, salesVoid, sunatAttempt } = schema;
@@ -135,7 +136,7 @@ async function business() {
       guide: guideRow?.status,
     };
   };
-  return { url: database.url, jobs, send, statusOf, clock };
+  return { url: database.url, jobs, send, statusOf, sunat, clock };
 }
 
 describe("after-restore sent", () => {
@@ -170,10 +171,43 @@ describe("after-restore sent", () => {
       guide: "accepted",
     });
 
+    // Each one can be printed and downloaded with the file that was signed again.
+    for (const { tenantId, documentId } of [jobs.factura, jobs.boleta, jobs.unsent]) {
+      expect(await getSignature(restored, tenantId, systemBranches(), documentId)).toBeTruthy();
+      expect((await getSentFile(restored, tenantId, systemBranches(), documentId)).fileName).toContain("20999999991");
+    }
+    expect((await getSentGuide(restored, jobs.guide.tenantId, systemBranches(), jobs.guide.guideId)).data).toBeTruthy();
+
     // What happens without the command: SUNAT has our boleta, and the ERP takes it for somebody else's.
     const forgetful = open(unmarked);
     await send(forgetful, jobs.boleta);
     expect(await statusOf(forgetful)).toMatchObject({ boleta: "conflict" });
+  });
+
+  it("one that was voided after the copy waits for a person, who gives back its debt and its goods", async () => {
+    const { url, jobs, send, statusOf, sunat, clock } = await business();
+    await command(url, "sent", "--apply");
+    const db = open(url);
+    // Nobody can take it for something that SUNAT does not have.
+    expect(await statusOf(db)).toMatchObject({
+      factura: "unknown",
+      boleta: "unknown",
+      void: "unknown",
+      guide: "unknown",
+    });
+    clock.now += 60 * 60_000;
+    sunat.nextStatus({ kind: "voided" });
+    await send(db, jobs.factura);
+    expect(await statusOf(db)).toMatchObject({ factura: "conflict" });
+  });
+
+  it("marks one that was being looked up, and only once", async () => {
+    const { url, jobs } = await business();
+    const db = open(url);
+    const { tenantId, documentId } = jobs.factura;
+    await db.insert(sunatAttempt).values({ tenantId, documentId, kind: "lookup" });
+    expect((await command(url, "sent", "--apply")).output).toContain("3 documents");
+    expect((await command(url, "sent", "--apply")).output).toContain("0 documents");
   });
 
   it("leaves alone what is not waiting", async () => {

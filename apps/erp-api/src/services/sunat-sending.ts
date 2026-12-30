@@ -649,11 +649,15 @@ async function readGuideSending(db: Reader, tenantId: string, branches: BranchAc
   return { row, ...whichCount(row.status, attempts, withTickets(toPast(attempts))) };
 }
 
+/** One marked as sent after restoring a backup has no file: it was signed again later. */
+const fileThatCounts = (attempts: Awaited<ReturnType<typeof attemptsOf>>, past: PastAttempt[]) =>
+  attempts[winningSend(past)]?.fileId ?? attempts.findLast(({ fileId }) => fileId)?.fileId ?? null;
+
 function whichCount(status: string, attempts: Awaited<ReturnType<typeof attemptsOf>>, past: PastAttempt[]) {
   const answer = attempts[decidingAnswer(status, past)];
   return {
     attempts,
-    fileId: attempts[winningSend(past)]?.fileId ?? null,
+    fileId: fileThatCounts(attempts, past),
     answerId: answer?.receiptName ? answer.answerId : null,
   };
 }
@@ -742,7 +746,7 @@ export async function getVoidSending(
 ): Promise<DocumentSending> {
   const row = await readVoid(db, tenantId, branches, documentId);
   const attempts = await attemptsOf(db, { kind: SALES_VOID, tenantId, id: row.id });
-  const fileId = attempts[winningSend(toPast(attempts))]?.fileId ?? null;
+  const fileId = fileThatCounts(attempts, toPast(attempts));
   const sending = await describeSending(db, tenantId, row, attempts, fileId);
   return { ...sending, lastDay: daysAfter(row.issueDate, VOID_DAYS), files: { xml: false, cdr: false } };
 }
