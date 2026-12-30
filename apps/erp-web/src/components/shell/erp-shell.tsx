@@ -1,5 +1,6 @@
 "use client";
 
+import { branchScope } from "@ticketya/erp-api/session";
 import { Building2Icon, LogOutIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -7,6 +8,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Logo } from "@/components/brand/logo";
 import { SignOutButton } from "@/components/sign-out-button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { ALL_BRANCHES, NO_BRANCH } from "@/lib/branches";
 import { SIGN_IN_URL } from "@/lib/sign-in";
 import { cn } from "@/lib/utils";
 import { ERP_NAV } from "./nav";
@@ -134,8 +136,15 @@ function WorkspaceBar() {
 }
 
 function BranchPicker() {
-  const { branches, branch, closedBranch, selectBranch } = useWorkspace();
-  if (!branch && !closedBranch) return null;
+  const { company, session, branches, branch, closedBranch, seesAll, allBranches, selectBranch } = useWorkspace();
+  if (company && branches.length === 0 && branchScope(session).read !== "all") {
+    return (
+      <p role="alert" className="text-sm text-warning">
+        {NO_BRANCH}
+      </p>
+    );
+  }
+  if (!branch && !closedBranch && !allBranches) return null;
   if (branch && branches.length === 1) {
     return (
       <p className="text-sm">
@@ -146,29 +155,33 @@ function BranchPicker() {
   }
   const notice = closedBranch ? (
     <p role="alert" className="text-sm text-warning">
-      {closedBranch.name} ya no está disponible.
+      {closedBranch.id === ALL_BRANCHES.id
+        ? "Elige en qué sucursal trabajas."
+        : `${closedBranch.name} ya no está disponible.`}
     </p>
   ) : null;
   if (branches.length === 0) return notice;
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       {notice}
+      {allBranches ? <span className="text-muted-foreground">Solo consulta</span> : null}
       <label htmlFor="branch" className="text-muted-foreground">
         Sucursal
       </label>
       <NativeSelect
         id="branch"
-        value={branch?.id ?? ""}
+        value={allBranches ? ALL_BRANCHES.id : (branch?.id ?? "")}
         onChange={(event) => {
-          const selected = branches.find(({ id }) => id === event.target.value);
+          const selected = [ALL_BRANCHES, ...branches].find(({ id }) => id === event.target.value);
           if (selected) selectBranch(selected);
         }}
       >
-        {branch ? null : (
+        {branch || allBranches ? null : (
           <NativeSelectOption value="" disabled>
             Elige una
           </NativeSelectOption>
         )}
+        {seesAll ? <NativeSelectOption value={ALL_BRANCHES.id}>{ALL_BRANCHES.name}</NativeSelectOption> : null}
         {branches.map(({ id, name }) => (
           <NativeSelectOption key={id} value={id}>
             {name}

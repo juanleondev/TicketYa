@@ -12,6 +12,9 @@ type Options = {
   key?: "missing" | "other";
   /** Brings an expired certificate of the same key, before the current one. */
   renewed?: boolean;
+  years?: [number, number];
+  /** Where the RUC goes. */
+  unit?: string;
 };
 
 const newKey = () =>
@@ -28,6 +31,7 @@ function newCertificate(
   name: string,
   serial: string,
   [from, to] = [2026, 2036],
+  unit = `AGENTE DE PRUEBA ${RUC}`,
 ): forge.pki.Certificate {
   const certificate = forge.pki.createCertificate();
   certificate.publicKey = forge.pki.setRsaPublicKey(key.n, key.e);
@@ -37,7 +41,7 @@ function newCertificate(
   const subject = [
     // biome-ignore lint/suspicious/noExplicitAny: the types of node-forge lack this one.
     { name: "commonName", value: name, valueTagClass: forge.asn1.Type.UTF8 as any },
-    { shortName: "OU", value: `AGENTE DE PRUEBA ${RUC}` },
+    { shortName: "OU", value: unit },
   ];
   certificate.setSubject(subject);
   certificate.setIssuer(subject);
@@ -48,13 +52,13 @@ function newCertificate(
 /** A self-signed certificate made on the spot, like a real file: with its issuer's certificate too. */
 export function newPfx(
   password: string,
-  { algorithm = "aes256", key: keyOption, renewed }: Options = {},
+  { algorithm = "aes256", key: keyOption, renewed, years, unit }: Options = {},
 ): Uint8Array<ArrayBuffer> {
   const key = newKey();
   const chain = [
     newCertificate(newKey(), "Emisor de prueba", "02"),
     ...(renewed ? [newCertificate(key, "Ñandú & Hijos", "03", [2022, 2024])] : []),
-    newCertificate(key, "Ñandú & Hijos", "01"),
+    newCertificate(key, "Ñandú & Hijos", "01", years, unit),
   ];
   const bagged = keyOption === "other" ? newKey() : keyOption === "missing" ? null : key;
   const asn1 = forge.pkcs12.toPkcs12Asn1(bagged as forge.pki.rsa.PrivateKey, chain, password, { algorithm });

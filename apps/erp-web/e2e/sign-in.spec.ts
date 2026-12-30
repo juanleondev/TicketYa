@@ -1,28 +1,16 @@
 import { randomUUID } from "node:crypto";
-import type { APIRequestContext, FullConfig, Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { test as base, expect } from "@playwright/test";
+import { ticketyaSql } from "../../erp-api/e2e/ticketya";
 
 // The real sign-in, from the login page of TicketYa and back. The endpoints are tested in apps/erp-api.
 
 const TICKETYA = "http://localhost:3000";
 const PASSWORD = "correct-horse-battery";
-/** `database_id` of the local D1 in apps/api/wrangler.jsonc. */
-const TICKETYA_DB = "00000000-0000-0000-0000-000000000000";
 
 interface Person {
   id: string;
   email: string;
-}
-
-/** TicketYa has no endpoint for these, on purpose: see `ticketyaSql` in apps/erp-api/e2e. */
-async function ticketyaSql(config: FullConfig, sql: string) {
-  const url = `${config.metadata.ticketyaApiUrl}/cdn-cgi/local/explorer/api/d1/database/${TICKETYA_DB}/raw`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sql }),
-  });
-  expect(response.ok, await response.text()).toBe(true);
 }
 
 const test = base.extend<{
