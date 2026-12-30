@@ -35,51 +35,51 @@ answer is 409 and nothing is read or saved.
 
 ## Endpoints
 
-| Method | Path                            | Roles      | Notes                                                                                                                       |
-| ------ | ------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/health`                   | —          | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails).              |
-| GET    | `/api/auth/login`               | —          | The browser navigates here to sign in; it ends at `/`.                                                                      |
-| GET    | `/api/auth/callback`            | —          | Where TicketYa sends the browser back. 400 when the sign-in expired or was started in another browser.                      |
-| POST   | `/api/auth/sign-out`            | —          | Ends the TicketYa session too. Can be repeated.                                                                             |
-| GET    | `/api/v1/me`                    | all        | The session: tenant, user, roles and branches (`"all"` or their ids).                                                       |
-| GET    | `/api/v1/company`               | all        | 404 before it is created.                                                                                                   |
-| POST   | `/api/v1/company`               | owner      | 201, or 409 when it exists. Also creates its first branch, warehouse, series, IGV rate and units.                           |
-| PATCH  | `/api/v1/company`               | owner      | Partial. 409 to a new RUC once a document was issued.                                                                       |
-| GET    | `/api/v1/company/logo`          | all        | The file. `company.logoId` changes with it.                                                                                 |
-| PUT    | `/api/v1/company/logo`          | owner      | `{ contentType, data }`: PNG or JPEG in base64, 256 KB at most.                                                             |
-| DELETE | `/api/v1/company/logo`          | owner      | Soft delete.                                                                                                                |
-| GET    | `/api/v1/branches`              | all        | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                                         |
-| POST   | `/api/v1/branches`              | owner      | Also creates its default warehouse and series.                                                                              |
-| PATCH  | `/api/v1/branches/:id`          | owner      | Partial. `storeId` links the TicketYa store. `active: false` answers 409 for the last active one.                           |
-| GET    | `/api/v1/warehouses`            | all        | Filter `branchId`; `includeInactive` as above.                                                                              |
-| POST   | `/api/v1/warehouses`            | owner      | The branch never changes afterwards.                                                                                        |
-| PATCH  | `/api/v1/warehouses/:id`        | owner      | `isDefault: true` replaces the default of the branch, which cannot be deactivated.                                          |
-| GET    | `/api/v1/document-series`       | all        | Filters as in warehouses. Only of the branches they read.                                                                   |
-| POST   | `/api/v1/document-series`       | owner      | One active series per branch and type. Unique in the company.                                                               |
-| PATCH  | `/api/v1/document-series/:id`   | owner      | `nextNumber` and `active`. Once used, the number only goes up.                                                              |
-| DELETE | `/api/v1/document-series/:id`   | owner      | Soft delete, only while unused. Creating it again restores it.                                                              |
-| GET    | `/api/v1/igv-rates`             | all        | `current` is the one that applies today in Lima.                                                                            |
-| POST   | `/api/v1/igv-rates`             | owner      | From today on: past days keep their rate.                                                                                   |
-| DELETE | `/api/v1/igv-rates/:id`         | owner      | Soft delete, until the day it starts.                                                                                       |
-| GET    | `/api/v1/exchange-rates`        | all        | Newest first. `from`, `to`, `page`, `pageSize`.                                                                             |
-| GET    | `/api/v1/exchange-rates/:date`  | all        | The rate for a day, or the last one with a `notice`. See [exchange-rate.md](../../docs/erp/exchange-rate.md).               |
-| PUT    | `/api/v1/exchange-rates/:date`  | accountant | Types or corrects a rate.                                                                                                   |
-| DELETE | `/api/v1/exchange-rates/:date`  | accountant | Soft delete.                                                                                                                |
-| POST   | `/api/v1/parties/search`        | all        | Customers and suppliers. Words `q`, `role`, `page`, `pageSize`, in the body.                                                |
-| POST   | `/api/v1/parties/lookup`        | all        | Data behind a RUC or DNI: `registered`, `found`, `not_found` or `unavailable`.                                              |
-| POST   | `/api/v1/parties`               | all        | 409 when the document exists. Credit (`paymentTermDays`, `creditLimit`): owner and accountant.                              |
-| GET    | `/api/v1/parties/:id`           | all        | With its delivery addresses. Also finds deleted ones (`deletedAt`).                                                         |
-| PATCH  | `/api/v1/parties/:id`           | all        | Partial; the document changes with `document`. `isSupplier: true` makes a customer a supplier too.                          |
-| DELETE | `/api/v1/parties/:id`           | accountant | Soft delete. 409 once it has operations.                                                                                    |
-| POST   | `/api/v1/parties/:id/addresses` | all        | Needs `Idempotency-Key`. `PATCH` and `DELETE` on `/:addressId`.                                                             |
-| GET    | `/api/v1/product-families`      | all        | Also `/product-groups` (filter `familyId`), `/brands` and `/units`. Not paged.                                              |
-| POST   | the same four                   | warehouse  | And accountant, as below. A group needs `familyId`; a unit, `sunatCode` (`SUNAT_UNITS`).                                    |
-| PATCH  | the same, `/:id`                | warehouse  | Partial. A group never changes its family.                                                                                  |
-| DELETE | the same, `/:id`                | warehouse  | Soft delete. 409 while something uses it.                                                                                   |
-| GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.                        |
-| POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                                         |
-| GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.                  |
-| PUT    | `/api/v1/users/:userId/roles`   | owner      | Replaces the roles and, if sent, `branches`: ids or `"all"`. No roles takes the access away. 404 before the company exists. |
+| Method | Path                            | Roles      | Notes                                                                                                          |
+| ------ | ------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/health`                   | —          | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails). |
+| GET    | `/api/auth/login`               | —          | The browser navigates here to sign in; it ends at `/`.                                                         |
+| GET    | `/api/auth/callback`            | —          | Where TicketYa sends the browser back. 400 when the sign-in expired or was started in another browser.         |
+| POST   | `/api/auth/sign-out`            | —          | Ends the TicketYa session too. Can be repeated.                                                                |
+| GET    | `/api/v1/me`                    | all        | The session: tenant, user, roles and branches (`"all"` or their ids).                                          |
+| GET    | `/api/v1/company`               | all        | 404 before it is created.                                                                                      |
+| POST   | `/api/v1/company`               | owner      | 201, or 409 when it exists. Also creates its first branch, warehouse, series, IGV rate and units.              |
+| PATCH  | `/api/v1/company`               | owner      | Partial. 409 to a new RUC once a document was issued.                                                          |
+| GET    | `/api/v1/company/logo`          | all        | The file. `company.logoId` changes with it.                                                                    |
+| PUT    | `/api/v1/company/logo`          | owner      | `{ contentType, data }`: PNG or JPEG in base64, 256 KB at most.                                                |
+| DELETE | `/api/v1/company/logo`          | owner      | Soft delete.                                                                                                   |
+| GET    | `/api/v1/branches`              | all        | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                            |
+| POST   | `/api/v1/branches`              | owner      | Also creates its default warehouse and series.                                                                 |
+| PATCH  | `/api/v1/branches/:id`          | owner      | Partial. `storeId` links the TicketYa store. `active: false` answers 409 for the last active one.              |
+| GET    | `/api/v1/warehouses`            | all        | Filter `branchId`; `includeInactive` as above.                                                                 |
+| POST   | `/api/v1/warehouses`            | owner      | The branch never changes afterwards.                                                                           |
+| PATCH  | `/api/v1/warehouses/:id`        | owner      | `isDefault: true` replaces the default of the branch, which cannot be deactivated.                             |
+| GET    | `/api/v1/document-series`       | all        | Filters as in warehouses. Only of the branches they read.                                                      |
+| POST   | `/api/v1/document-series`       | owner      | One active series per branch and type. Unique in the company.                                                  |
+| PATCH  | `/api/v1/document-series/:id`   | owner      | `nextNumber` and `active`. Once used, the number only goes up.                                                 |
+| DELETE | `/api/v1/document-series/:id`   | owner      | Soft delete, only while unused. Creating it again restores it.                                                 |
+| GET    | `/api/v1/igv-rates`             | all        | `current` is the one that applies today in Lima.                                                               |
+| POST   | `/api/v1/igv-rates`             | owner      | From today on: past days keep their rate.                                                                      |
+| DELETE | `/api/v1/igv-rates/:id`         | owner      | Soft delete, until the day it starts.                                                                          |
+| GET    | `/api/v1/exchange-rates`        | all        | Newest first. `from`, `to`, `page`, `pageSize`.                                                                |
+| GET    | `/api/v1/exchange-rates/:date`  | all        | The rate for a day, or the last one with a `notice`. See [exchange-rate.md](../../docs/erp/exchange-rate.md).  |
+| PUT    | `/api/v1/exchange-rates/:date`  | accountant | Types or corrects a rate.                                                                                      |
+| DELETE | `/api/v1/exchange-rates/:date`  | accountant | Soft delete.                                                                                                   |
+| POST   | `/api/v1/parties/search`        | all        | Customers and suppliers. Words `q`, `role`, `page`, `pageSize`, in the body.                                   |
+| POST   | `/api/v1/parties/lookup`        | all        | Data behind a RUC or DNI: `registered`, `found`, `not_found` or `unavailable`.                                 |
+| POST   | `/api/v1/parties`               | all        | 409 when the document exists. Credit (`paymentTermDays`, `creditLimit`): owner and accountant.                 |
+| GET    | `/api/v1/parties/:id`           | all        | With its delivery addresses. Also finds deleted ones (`deletedAt`).                                            |
+| PATCH  | `/api/v1/parties/:id`           | all        | Partial; the document changes with `document`. `isSupplier: true` makes a customer a supplier too.             |
+| DELETE | `/api/v1/parties/:id`           | accountant | Soft delete. 409 once it has operations.                                                                       |
+| POST   | `/api/v1/parties/:id/addresses` | all        | Needs `Idempotency-Key`. `PATCH` and `DELETE` on `/:addressId`.                                                |
+| GET    | `/api/v1/product-families`      | all        | Also `/product-groups` (filter `familyId`), `/brands` and `/units`. Not paged.                                 |
+| POST   | the same four                   | warehouse  | And accountant, as below. A group needs `familyId`; a unit, `sunatCode` (`SUNAT_UNITS`).                       |
+| PATCH  | the same, `/:id`                | warehouse  | Partial. A group never changes its family.                                                                     |
+| DELETE | the same, `/:id`                | warehouse  | Soft delete. 409 while something uses it.                                                                      |
+| GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.           |
+| POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                            |
+| GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.     |
+| PUT    | `/api/v1/users/:userId/roles`   | owner      | Replaces roles and, if sent, `branches` (ids or `"all"`). No roles: no access. 404 before the company exists.  |
 
 Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role
 no role at all or a branch that is not theirs, 404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data, 503 TicketYa does not answer.

@@ -22,7 +22,12 @@ export const test = base.extend<{ tenant: Tenant }>({
   tenant: async ({ context, request, baseURL }, use) => {
     const id = `e2e-${randomUUID()}`;
     const session = (...roles: Role[]) =>
-      encodeDevSession({ tenantId: id, user: { id: `user-${roles.join("-")}`, name: "Rosa Peña" }, roles });
+      encodeDevSession({
+        tenantId: id,
+        user: { id: `user-${roles.join("-")}`, name: "Rosa Peña" },
+        roles,
+        branches: "all",
+      });
     const headers = { [DEV_SESSION_HEADER]: session("owner") };
     const tenant: Tenant = {
       id,
