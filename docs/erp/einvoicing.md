@@ -240,8 +240,8 @@ What this asks of the code:
 > What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`), and saved once for each
 > reason in `sunat_alert` (`services/sunat-alerts.ts`), after each answer and in every scheduled run. Nobody is told outside
 > the ERP yet: that is what a provider of emails would read.
-> Voids of facturas and boletas are built (`voiding.ts`) and tested with the fake adapter only. Alerts of voids, closing a
-> void by hand, the queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
+> Voids of facturas and boletas are built (`voiding.ts`) and tested with the fake adapter only. Alerts of voids,
+> the queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs,
@@ -312,7 +312,8 @@ and only then becomes `voided`.
   processed, the void is tried once more before it ends as `refused`.
 - `refused` (SUNAT says the document cannot be voided) and `late` (the 7 days are over and no notice may have reached
   SUNAT; one in `needs_fix` is only looked at when a person tries it again) alert: what is left is a credit note. A void still in progress never becomes `late`
-  by itself: a person closes it as `done` or `late` after looking in SUNAT's portal.
+  by itself: a person closes it as `done` or `late` after looking in SUNAT's portal (`services/close-void.ts`). As `late`,
+  only a day after the last notice that SUNAT may have: until then it could still void the document.
 - **One at a time**: while a void is unresolved, no credit note or second void for that document, and while a credit note is
   unresolved or accepted, no void. Before issuing a credit note, check **under a lock** that it plus
   the document's other credit notes, accepted or unresolved, do not exceed the document, by line and in total. Otherwise

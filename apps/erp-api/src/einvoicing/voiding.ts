@@ -45,6 +45,10 @@ const isSpent = (past: PastAttempt[]) =>
 /** With which to ask for the last notice. */
 export const ticketOf = (past: PastAttempt[]) => (isSpent(past) ? undefined : lastSend(past)?.ticket);
 
+/** SUNAT is processing a notice, or may have one whose result it never gave. */
+export const isInSunat = ({ status, past }: { status: string; past: PastAttempt[] }) =>
+  mayBeThere(past) || (status !== "needs_fix" && ticketOf(past) !== undefined);
+
 /** `pending` is only for what SUNAT does not have. */
 export function firstVoidStep({ status, past, canLookUp, now }: VoidSituation): Step {
   const sent = lastSend(past);

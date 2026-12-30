@@ -16,7 +16,7 @@ import {
 import { type BranchAccess, lockBranchRow, systemBranches } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import { lockRow } from "../lib/transaction";
-import type { Write } from "../lib/write";
+import type { SystemWrite, Write } from "../lib/write";
 import type { SalesVoid, VoidSalesDocumentRequest } from "../schemas/sales-documents";
 import { hasOpenVoid, undoSale } from "./credit-notes";
 import { readSalesDocument, type SavedDocument, toIssueRequest, toVoid } from "./sales-documents";
@@ -166,23 +166,35 @@ export function salesVoids(
     },
     decide: (step, outcome, on) => afterVoid(step, outcome as VoidStepOutcome, situationOf(on)),
     async settled(w, { facts }, status) {
-      if (status !== "done") return;
-      const { tx, tenantId, audit } = w;
-      const document = await lockRow(tx, salesDocument, tenantId, facts.documentId);
-      if (!document) throw new Error("The voided document is missing");
-      if (document.status === "voided") return;
-      const mine = and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, document.id));
-      await tx.update(salesDocument).set({ status: "voided", sendNextAt: null }).where(mine);
-      await audit({
-        action: "sales_document.voided",
-        entity: "sales_document",
-        entityId: document.id,
-        before: { status: document.status },
-        after: { status: "voided", reason: facts.reason },
-      });
-      await undoSale(w, document, facts.goodsLeft ? { backAt: facts.requestedAt } : { neverMoved: true });
+      if (status === "done") await voidDocument(w, facts);
     },
   };
+}
+
+/** Once its void is `done`: the document has no validity, and its sale is undone. The second time it does nothing. */
+export async function voidDocument(
+  w: SystemWrite,
+  {
+    documentId,
+    reason,
+    goodsLeft,
+    requestedAt,
+  }: Pick<On["facts"], "documentId" | "reason" | "goodsLeft" | "requestedAt">,
+): Promise<void> {
+  const { tx, tenantId, audit } = w;
+  const document = await lockRow(tx, salesDocument, tenantId, documentId);
+  if (!document) throw new Error("The voided document is missing");
+  if (document.status === "voided") return;
+  const mine = and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, document.id));
+  await tx.update(salesDocument).set({ status: "voided", sendNextAt: null }).where(mine);
+  await audit({
+    action: "sales_document.voided",
+    entity: "sales_document",
+    entityId: document.id,
+    before: { status: document.status },
+    after: { status: "voided", reason },
+  });
+  await undoSale(w, document, goodsLeft ? { backAt: requestedAt } : { neverMoved: true });
 }
 
 /** The next number, which nobody else can take until the commit. */

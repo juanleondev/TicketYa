@@ -116,6 +116,7 @@ for this machine.
 | POST   | the same, `/:id/void`                             | owner      | `{ reason, notDelivered, goodsLeft }`. Asks SUNAT to void it, within 7 days. Needs `Idempotency-Key`.                                    |
 | GET    | the same, `/:id/void/sending`                     | sales      | How its last void goes with SUNAT. Also for the accountant.                                                                              |
 | POST   | the same, `/:id/void/sending/retry`               | owner      | Tries it, or asks for it, now.                                                                                                           |
+| POST   | the same, `/:id/void/close`                       | owner      | `{ as, reason, checkedInSunat }`. Ends by hand one that SUNAT does not answer: `done` or `late`.                                         |
 | GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `transferId`, `status`, `number`, `from`, `to`. Also `/:id`.                 |
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
 | GET    | `/api/v1/collections`                             | sales      | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
@@ -469,6 +470,9 @@ queue as the documents, with the rules of `src/einvoicing/voiding.ts`.
   back. `goodsLeft` says whether the goods left the shelf, for who counted them meanwhile. If SUNAT refuses it, or the days run out, nothing changes and a credit note can be issued.
 - **One at a time**: no void while a credit note is accepted or on its way, and no credit note while a void is.
 - SUNAT answers with a ticket, and the queue asks for it a minute later. `POST /:id/void/sending/retry` asks now.
+- One that SUNAT never answers is closed by its owner with `closeVoid` (`src/services/close-void.ts`): as `done`, the same
+  happens as when SUNAT says it, and as `late` the document stays valid. If SUNAT may have it, only after looking in its
+  portal, and as `late` only a day after the last notice.
 - Order of the locks: the void, then its document. `requestVoid` only inserts, so it locks the document alone.
 
 ## Send to SUNAT

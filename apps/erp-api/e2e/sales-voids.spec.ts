@@ -202,3 +202,52 @@ test("once: repeated and simultaneous requests", async ({ newClient }) => {
   const statuses = (await Promise.all([1, 2, 3].map(() => ask(owner, other)))).map((response) => response.status());
   expect(statuses.sort()).toEqual([201, 409, 409]);
 });
+
+test("the owner closes one by hand, and only the owner", async ({ request, newClient }) => {
+  const { tenantId, owner, accepted } = await setUp(newClient);
+  const id = await accepted();
+  const close = (client: APIRequestContext, data: object, document = id) =>
+    client.post(`${PATH}/${document}/void/close`, { data });
+  const reason = "SUNAT la muestra anulada";
+  const done = { as: "done", reason, checkedInSunat: true };
+  expect(await errorOf(await close(owner, done))).toEqual([404, "Este comprobante no tiene una anulación."]);
+  await created(ask(owner, id, { ...VOID, reason: "Error [sunat:invalid]" }));
+  await expect.poll(async () => (await read(owner, id)).void.status, { timeout: 20_000 }).toBe("needs_fix");
+
+  for (const role of ["accountant", "sales", "warehouse"] as const) {
+    expect((await close(await newClient(tenantId, role), done)).status(), role).toBe(403);
+  }
+  expect((await close(request, done)).status()).toBe(401);
+  expect((await close(await newClient(newTenantId(), "owner"), done)).status()).toBe(404);
+  for (const wrong of [
+    {},
+    { as: "done" },
+    { ...done, reason: "corto" },
+    { ...done, as: "refused" },
+    { ...done, x: 1 },
+  ]) {
+    expect((await close(owner, wrong)).status(), JSON.stringify(wrong)).toBe(400);
+  }
+  expect((await close(owner, done, "x")).status()).toBe(400);
+  expect((await close(owner, done, UNKNOWN)).status()).toBe(404);
+  expect(await errorOf(await close(owner, { as: "done", reason }))).toEqual([
+    409,
+    "Antes busca el comprobante en el portal de SUNAT y mira si está anulado.",
+  ]);
+  expect(await read(owner, id)).toMatchObject({ status: "accepted", void: { status: "needs_fix" } });
+
+  const both = await Promise.all([close(owner, done), close(owner, done)]);
+  expect(both.map((response) => response.status()).sort()).toEqual([200, 409]);
+  expect(await read(owner, id)).toMatchObject({
+    status: "voided",
+    void: { status: "done" },
+    payment: { credited: "30.00", balance: "0.00" },
+  });
+
+  const other = await accepted();
+  await created(ask(owner, other, { ...VOID, reason: "Error [sunat:invalid]" }));
+  await expect.poll(async () => (await read(owner, other)).void.status, { timeout: 20_000 }).toBe("needs_fix");
+  const { sending } = await (await close(owner, { as: "late", reason: "Ya no la vamos a anular" }, other)).json();
+  expect(sending).toMatchObject({ status: "late", nextTryAt: null });
+  await created(send(owner, `sales-documents/${other}/credit-notes`, NOTE));
+});

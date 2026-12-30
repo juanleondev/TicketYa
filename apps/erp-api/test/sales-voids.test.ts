@@ -5,6 +5,7 @@ import { FakeProvider, type FakeScenario } from "../src/einvoicing/fake";
 import { systemBranches } from "../src/lib/branch-access";
 import type { IssueCreditNoteRequest } from "../src/schemas/sales-documents";
 import { createBranch } from "../src/services/branches";
+import { closeVoid } from "../src/services/close-void";
 import { issueCreditNote } from "../src/services/credit-notes";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
@@ -328,5 +329,97 @@ describe("the queue", () => {
       .insert(salesVoid)
       .values({ tenantId, documentId, reason: "Otra vez", goodsLeft: true, requestedBy: "u" });
     await expect(again).rejects.toMatchObject({ cause: { constraint: "sales_void_current_idx" } });
+  });
+});
+
+describe("closed by hand", () => {
+  const reason = "SUNAT no responde hace días";
+  const LOOK_FIRST = "Antes busca el comprobante en el portal de SUNAT y mira si está anulado.";
+
+  /** One that SUNAT never answers, sent `days` ago. */
+  async function stuck(days = 0) {
+    const all = await setUp();
+    const id = await all.accepted();
+    const { id: voidId } = await all.request(id);
+    all.sunat.next("timeout_after_accepting");
+    await dispatchJob(db, env, { tenantId: all.tenantId, voidId }, all.options);
+    all.pass(days);
+    const close = (as: "done" | "late", checkedInSunat = true) =>
+      all.as((w) => closeVoid(w, id, { as, reason, checkedInSunat }, all.options.now()));
+    const statusOf = async () => (await getVoidSending(db, all.tenantId, systemBranches(), id)).status;
+    return { ...all, id, voidId, close, statusOf };
+  }
+
+  it("as done does the same as SUNAT, once", async () => {
+    const { tenantId, id, voidId, close, stateOf, follow, statusOf } = await stuck(1);
+    await expect(close("done", false)).rejects.toMatchObject({ status: 409, message: LOOK_FIRST });
+    await close("done");
+    expect(await stateOf(id)).toEqual(VOIDED);
+    await expect(close("done")).rejects.toMatchObject({ status: 409, message: "Esta anulación ya terminó." });
+    // The queue leaves it alone.
+    await follow(id, voidId);
+    expect(await statusOf()).toBe("done");
+    expect(await stateOf(id)).toEqual(VOIDED);
+    const log = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_void.closed")));
+    expect(log).toMatchObject([
+      { before: { status: "unknown" }, after: { status: "done", reason, checkedInSunat: true } },
+    ]);
+  });
+
+  it("as late only a day after what SUNAT may have, and the document can be credited", async () => {
+    const { as, id, close, stateOf, pass } = await stuck();
+    pass(0.5);
+    await expect(close("late", false)).rejects.toMatchObject({ status: 409, message: LOOK_FIRST });
+    await expect(close("late")).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("SUNAT todavía puede anularlo"),
+    });
+    pass(1);
+    await close("late");
+    expect(await stateOf(id)).toEqual(VALID);
+    expect((await as((w) => issueCreditNote(w, id, NOTE))).document.type).toBe("factura_credit_note");
+  });
+
+  it("the same with a ticket that SUNAT never settles", async () => {
+    const { tenantId, as, accepted, request, stateOf, pass, options } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    await dispatchJob(db, env, { tenantId, voidId }, options);
+    const late = () => as((w) => closeVoid(w, id, { as: "late", reason, checkedInSunat: true }, options.now()));
+    pass(0.5);
+    await expect(late()).rejects.toMatchObject({ status: 409 });
+    pass(1);
+    await late();
+    expect(await stateOf(id)).toEqual(VALID);
+  });
+
+  it("one that SUNAT never had needs nobody to look", async () => {
+    const { as, sunat, accepted, request, follow, stateOf, options } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    sunat.next("invalid");
+    expect((await follow(id, voidId)).status).toBe("needs_fix");
+    await as((w) => closeVoid(w, id, { as: "late", reason, checkedInSunat: false }, options.now()));
+    expect(await stateOf(id)).toEqual(VALID);
+    await request(id);
+  });
+
+  it("not while its worker waits for the answer", async () => {
+    const { tenantId, as, sunat, accepted, request, options } = await setUp();
+    const id = await accepted();
+    const { id: voidId } = await request(id);
+    let refused: unknown;
+    const send = sunat.void.bind(sunat);
+    vi.spyOn(sunat, "void").mockImplementation(async (payload) => {
+      refused = await as((w) => closeVoid(w, id, { as: "done", reason, checkedInSunat: true }, options.now())).catch(
+        (error) => error,
+      );
+      return send(payload);
+    });
+    await dispatchJob(db, env, { tenantId, voidId }, options);
+    expect(refused).toMatchObject({ status: 409, message: expect.stringContaining("se está enviando") });
   });
 });
