@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -42,6 +42,7 @@ import {
   useRegisters,
   useSellers,
 } from "./queries";
+import { StoreFilter, StoresError, useStoreOptions } from "./store-filter";
 
 /** `YYYY-MM-DD` Lima day as `dd/mm/yyyy`. */
 function formatLimaDay(day: string): string {
@@ -67,6 +68,7 @@ function StatusBadge({ movement }: { movement: CashMovement }) {
 export function CashSection() {
   const [from, setFrom] = useState(() => limaToday(-6));
   const [to, setTo] = useState(() => limaToday());
+  const [storeId, setStoreId] = useState("");
   const [registerId, setRegisterId] = useState("");
   const [userId, setUserId] = useState("");
   const [direction, setDirection] = useState<"" | CashMovementDirection>("");
@@ -78,16 +80,20 @@ export function CashSection() {
   const [voiding, setVoiding] = useState<CashMovement | null>(null);
   const registers = useRegisters();
   const sellers = useSellers();
+  const stores = useStoreOptions();
+  const manyStores = stores.length > 0;
+  const registerOptions = registers.data?.registers.filter((r) => !storeId || r.storeId === storeId);
 
   const rangeInvalid = Boolean(from && to && from > to);
   // The summary needs both days; the list also works with an open range.
   const summaryEnabled = Boolean(from && to) && !rangeInvalid;
-  const summary = useCashSummary({ from, to, registerId }, summaryEnabled);
+  const summary = useCashSummary({ from, to, storeId, registerId }, summaryEnabled);
   // "Solo préstamos abiertos" already fixes the type, reason and status, and ignores the
   // dates: a loan from last month that is still owed must not look paid back.
   const filters: CashMovementFilters = {
     from: openLoans ? "" : from,
     to: openLoans ? "" : to,
+    storeId,
     registerId,
     userId,
     direction: openLoans ? "" : direction,
@@ -120,7 +126,10 @@ export function CashSection() {
         description="Ingresos y salidas de efectivo registrados en tus cajas, fuera de las ventas. Las fechas son días en hora de Lima."
       />
 
-      <form className="mb-4 grid gap-3 sm:grid-cols-3" onSubmit={(e) => e.preventDefault()}>
+      <form
+        className={cn("mb-4 grid gap-3", manyStores ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3")}
+        onSubmit={(e) => e.preventDefault()}
+      >
         <Field label="Desde" htmlFor="c-from">
           <Input
             id="c-from"
@@ -139,6 +148,19 @@ export function CashSection() {
             onChange={(e) => resetPage(setTo)(e.target.value)}
           />
         </Field>
+        {manyStores ? (
+          <StoreFilter
+            id="c-store"
+            stores={stores}
+            value={storeId}
+            onChange={(next) => {
+              resetPage(setStoreId)(next);
+              // Keep the register only if it belongs to the new store.
+              const current = registers.data?.registers.find((r) => r.id === registerId);
+              if (next && current?.storeId !== next) setRegisterId("");
+            }}
+          />
+        ) : null}
         <Field label="Caja" htmlFor="c-register">
           <NativeSelect
             id="c-register"
@@ -147,8 +169,9 @@ export function CashSection() {
             onChange={(e) => resetPage(setRegisterId)(e.target.value)}
           >
             <NativeSelectOption value="">Todas</NativeSelectOption>
-            {registers.data?.registers.map((r) => (
+            {registerOptions?.map((r) => (
               <NativeSelectOption key={r.id} value={r.id}>
+                {manyStores && !storeId ? `${r.storeName} · ` : ""}
                 {r.name} · {r.series}
               </NativeSelectOption>
             ))}
@@ -156,6 +179,7 @@ export function CashSection() {
         </Field>
       </form>
 
+      <StoresError />
       {rangeInvalid ? (
         <p role="alert" className="mb-4 text-destructive text-sm">
           La fecha inicial no puede ser posterior a la final.
@@ -184,7 +208,14 @@ export function CashSection() {
           />
         ) : null}
         {summaryEnabled && summary.data && summary.data.rows.length > 0 ? (
-          <SummaryTable rows={summary.data.rows} />
+          <SummaryTable
+            rows={summary.data.rows}
+            manyStores={manyStores}
+            showAll={!storeId}
+            // The rows of one register are not the total of its store.
+            showTotals={manyStores && !registerId}
+            stale={summary.isPlaceholderData}
+          />
         ) : null}
       </section>
 
@@ -278,7 +309,7 @@ export function CashSection() {
             title={openLoans ? "No hay préstamos abiertos" : "No hay movimientos de caja"}
             description={
               openLoans
-                ? "No hay préstamos por cobrar con la caja y el vendedor elegidos."
+                ? "No hay préstamos por cobrar con los filtros elegidos."
                 : "Prueba con otro rango de fechas o quita algún filtro."
             }
           />
@@ -290,6 +321,7 @@ export function CashSection() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Fecha</TableHead>
+                    {manyStores ? <TableHead>Tienda</TableHead> : null}
                     <TableHead>Caja</TableHead>
                     <TableHead>Vendedor</TableHead>
                     <TableHead>Motivo</TableHead>
@@ -303,6 +335,7 @@ export function CashSection() {
                   {movements.data.cashMovements.map((movement) => (
                     <TableRow key={movement.id}>
                       <TableCell>{formatLimaDateTime(movement.occurredAt)}</TableCell>
+                      {manyStores ? <TableCell>{movement.storeName}</TableCell> : null}
                       <TableCell>{movement.registerName}</TableCell>
                       <TableCell>{movement.userName}</TableCell>
                       <TableCell className="whitespace-normal">
@@ -362,17 +395,75 @@ export function CashSection() {
         ) : null}
       </section>
 
-      <VoidMovementDialog movement={voiding} onClose={() => setVoiding(null)} />
+      <VoidMovementDialog movement={voiding} showStore={manyStores} onClose={() => setVoiding(null)} />
     </>
   );
 }
 
-function SummaryTable({ rows }: { rows: CashSummaryRow[] }) {
+type CashTotal = Pick<
+  CashSummaryRow,
+  "cashSales" | "cashIn" | "cashOut" | "expected" | "openLoansCount" | "openLoansAmount"
+>;
+
+function sumRows(rows: CashSummaryRow[]): CashTotal {
+  const total = { cashSales: 0, cashIn: 0, cashOut: 0, expected: 0, openLoansCount: 0, openLoansAmount: 0 };
+  for (const row of rows) {
+    for (const key of Object.keys(total) as (keyof CashTotal)[]) total[key] += row[key];
+  }
+  return total;
+}
+
+/** Totals of the range per store, by name, and of every store when none is chosen. */
+function cashTotals(rows: CashSummaryRow[], showAll: boolean): { key: string; label: string; total: CashTotal }[] {
+  const byStore = new Map<string, CashSummaryRow[]>();
+  for (const row of rows) byStore.set(row.storeId, [...(byStore.get(row.storeId) ?? []), row]);
+  const totals = [...byStore].map(([key, storeRows]) => ({
+    key,
+    label: storeRows[0]?.storeName ?? "",
+    total: sumRows(storeRows),
+  }));
+  totals.sort((a, b) => a.label.localeCompare(b.label, "es"));
+  return showAll ? [...totals, { key: "all", label: "Todas las tiendas", total: sumRows(rows) }] : totals;
+}
+
+function AmountCells({ row }: { row: CashTotal }) {
+  return (
+    <>
+      <TableCell className="text-right tabular-nums">{formatPEN(row.cashSales)}</TableCell>
+      <TableCell className="text-right text-success tabular-nums">+ {formatPEN(row.cashIn)}</TableCell>
+      <TableCell className="text-right tabular-nums">− {formatPEN(row.cashOut)}</TableCell>
+      <TableCell
+        className={cn("text-right font-semibold tabular-nums", row.expected < 0 ? "text-destructive" : "text-primary")}
+      >
+        {formatSignedPEN(row.expected)}
+      </TableCell>
+      <TableCell className="text-right tabular-nums">
+        {row.openLoansCount > 0 ? `${row.openLoansCount} · ${formatPEN(row.openLoansAmount)}` : "Ninguno"}
+      </TableCell>
+    </>
+  );
+}
+
+function SummaryTable({
+  rows,
+  manyStores,
+  showAll,
+  showTotals,
+  stale,
+}: {
+  rows: CashSummaryRow[];
+  manyStores: boolean;
+  showAll: boolean;
+  showTotals: boolean;
+  /** The rows are still those of the previous filters. */
+  stale: boolean;
+}) {
   return (
     <div className="overflow-x-auto rounded-xl border">
       <Table>
         <TableHeader>
           <TableRow>
+            {manyStores ? <TableHead>Tienda</TableHead> : null}
             <TableHead>Caja</TableHead>
             <TableHead>Fecha</TableHead>
             <TableHead className="text-right">Ventas efectivo</TableHead>
@@ -385,44 +476,52 @@ function SummaryTable({ rows }: { rows: CashSummaryRow[] }) {
         <TableBody>
           {rows.map((row) => (
             <TableRow key={`${row.registerId}|${row.date}`}>
+              {manyStores ? <TableCell>{row.storeName}</TableCell> : null}
               <TableCell>
                 {row.registerName} · {row.series}
               </TableCell>
               <TableCell className="tabular-nums">{formatLimaDay(row.date)}</TableCell>
-              <TableCell className="text-right tabular-nums">{formatPEN(row.cashSales)}</TableCell>
-              <TableCell className="text-right text-success tabular-nums">+ {formatPEN(row.cashIn)}</TableCell>
-              <TableCell className="text-right tabular-nums">− {formatPEN(row.cashOut)}</TableCell>
-              <TableCell
-                className={cn(
-                  "text-right font-semibold tabular-nums",
-                  row.expected < 0 ? "text-destructive" : "text-primary",
-                )}
-              >
-                {formatSignedPEN(row.expected)}
-              </TableCell>
-              <TableCell className="text-right tabular-nums">
-                {row.openLoansCount > 0 ? `${row.openLoansCount} · ${formatPEN(row.openLoansAmount)}` : "Ninguno"}
-              </TableCell>
+              <AmountCells row={row} />
             </TableRow>
           ))}
         </TableBody>
+        {showTotals ? (
+          // Hidden in place until the rows match the filters, so no total gets a wrong label.
+          <TableFooter className={cn(stale && "invisible")}>
+            {cashTotals(rows, showAll).map(({ key, label, total }) => (
+              <TableRow key={key}>
+                <TableCell colSpan={3}>{key === "all" ? label : `Total ${label}`}</TableCell>
+                <AmountCells row={total} />
+              </TableRow>
+            ))}
+          </TableFooter>
+        ) : null}
       </Table>
     </div>
   );
 }
 
 /** e.g. "Salida de S/ 20.00 · Préstamo · Pedro · Caja 1, 03/12/2026 10:15". */
-function describeMovement(movement: CashMovement): string {
+function describeMovement(movement: CashMovement, showStore: boolean): string {
   const parts = [
     `${CASH_MOVEMENT_DIRECTION_LABELS[movement.direction]} de ${formatPEN(movement.amount)}`,
     CASH_MOVEMENT_REASON_LABELS[movement.reason],
     movement.counterparty,
+    showStore && movement.storeName,
     `${movement.registerName}, ${formatLimaDateTime(movement.occurredAt)}`,
   ];
   return parts.filter(Boolean).join(" · ");
 }
 
-function VoidMovementDialog({ movement, onClose }: { movement: CashMovement | null; onClose: () => void }) {
+function VoidMovementDialog({
+  movement,
+  showStore,
+  onClose,
+}: {
+  movement: CashMovement | null;
+  showStore: boolean;
+  onClose: () => void;
+}) {
   const queryClient = useQueryClient();
   const [reason, setReason] = useState("");
 
@@ -459,7 +558,7 @@ function VoidMovementDialog({ movement, onClose }: { movement: CashMovement | nu
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Anular movimiento</DialogTitle>
-          <DialogDescription>{movement ? describeMovement(movement) : ""}</DialogDescription>
+          <DialogDescription>{movement ? describeMovement(movement, showStore) : ""}</DialogDescription>
         </DialogHeader>
         <form
           className="grid gap-4"

@@ -1,7 +1,8 @@
 name: Deploy
 
-# Every merge to `main` deploys to staging. Production is deployed only by
-# publishing a GitHub release; the workflow builds the release tag.
+# TicketYa only; the ERP has its own workflow (deploy-erp.yml). A merge to `main` that changes
+# TicketYa deploys to staging. Production is deployed only by publishing a GitHub release with a
+# `v*` tag; the workflow builds the release tag. Releases of the ERP (`erp-v*`) do nothing here.
 on:
   push:
     branches: [main]
@@ -10,13 +11,49 @@ on:
   # Manual redeploy of `main` to staging (e.g. after rotating a secret).
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: read
+
+# An ERP release waits in a group of its own: in `deploy-production` it would cancel a TicketYa
+# release that is waiting there.
 concurrency:
-  group: deploy-${{ github.event_name == 'release' && 'production' || 'staging' }}
+  group: deploy-${{ github.event_name != 'release' && 'staging' || startsWith(github.event.release.tag_name, 'erp-v') && 'none' || 'production' }}
   cancel-in-progress: false
 
 jobs:
+  changes:
+    name: Look for changes in TicketYa
+    if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'erp-v')
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.changes.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Releases, manual runs and re-runs always deploy.
+      - id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALWAYS: ${{ github.event_name != 'push' || github.run_attempt > 1 }}
+        run: |
+          if [ "$ALWAYS" = true ]; then deploy=true; else
+            base=$(.github/scripts/last-deployed.sh deploy.yml)
+            deploy=$(.github/scripts/affected.sh "$base" api web .github/workflows/deploy.yml)
+          fi
+          echo "deploy=$deploy" >>"$GITHUB_OUTPUT"
+
   deploy:
     name: Deploy to ${{ github.event_name == 'release' && 'production' || 'staging' }}
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     # The `production` environment only accepts deployments from release tags.
     environment:

@@ -59,14 +59,14 @@ test("saving does not undo what someone else changed meanwhile", async ({ page, 
 
 test("a change that arrives while the form is open does not mix with it", async ({ page, tenant }) => {
   await tenant.write("POST", "/api/v1/company", COMPANY);
+  await page.clock.install();
   await page.goto("/settings/company");
   const form = section(page, "Datos de la empresa");
   await expect(form.getByLabel("Dirección fiscal")).toHaveValue("");
   await tenant.write("PATCH", "/api/v1/company", { legalName: "Otro Nombre S.A.C.", address: "Jr. Lima 1" });
-  // Coming back to the tab asks again, once what it has is old.
-  await page.clock.install();
-  await page.clock.fastForward("10:00");
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  // Coming back to the tab asks again.
+  await page.clock.fastForward(31_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
   await expect(page.getByRole("banner")).toContainText("Otro Nombre S.A.C.");
   await expect(form.getByLabel("Dirección fiscal")).toHaveValue("");
 });

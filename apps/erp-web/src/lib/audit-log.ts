@@ -7,36 +7,54 @@ export const ENTITIES: Record<string, string> = {
   branch: "Sucursal",
   warehouse: "Almacén",
   document_series: "Serie",
-  igv_rate: "Tasa de IGV",
+  igv_rate: "IGV",
+  exchange_rate: "Tipo de cambio",
+  party: "Cliente o proveedor",
+  party_address: "Dirección de entrega",
 };
 
 const VERBS: Record<string, string> = {
   created: "Registró",
   updated: "Cambió",
   deleted: "Eliminó",
-  restored: "Restauró",
+  restored: "Recuperó",
+  loaded: "Cargó",
+  reloaded: "Volvió a cargar",
 };
 
 const FIELDS: Record<string, string> = {
   ruc: "RUC",
   legalName: "Razón social",
+  name: "Nombre",
+  tradeName: "Nombre comercial",
   address: "Dirección",
   ubigeo: "Ubigeo",
-  name: "Nombre",
-  establishmentCode: "Código de establecimiento",
   phone: "Teléfono",
-  storeId: "Tienda de TicketYa",
-  active: "Activo",
-  branchId: "Sucursal",
+  establishmentCode: "Código de establecimiento",
+  active: "En uso",
   isDefault: "Principal",
   type: "Tipo",
   series: "Serie",
-  nextNumber: "Próximo número",
+  nextNumber: "Siguiente número",
   lastNumber: "Último número",
-  percentage: "Tasa (%)",
-  validFrom: "Rige desde",
-  contentType: "Formato",
-  bytes: "Tamaño (bytes)",
+  validFrom: "Vigente desde",
+  percentage: "Porcentaje",
+  date: "Fecha",
+  buy: "Compra",
+  sell: "Venta",
+  docType: "Tipo de documento",
+  docNumber: "Número de documento",
+  contactName: "Contacto",
+  contactPhone: "Teléfono del contacto",
+  contactEmail: "Correo del contacto",
+  isCustomer: "Es cliente",
+  isSupplier: "Es proveedor",
+  sellerName: "Vendedor",
+  paymentTermDays: "Días de crédito",
+  creditLimit: "Límite de crédito",
+  supplierCurrency: "Moneda",
+  label: "Nombre",
+  reference: "Referencia",
 };
 
 const HIDDEN = new Set(AUDIT_HIDDEN_FIELDS);
@@ -58,6 +76,7 @@ const isRow = (value: unknown): value is Record<string, unknown> =>
 
 function text(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "boolean") return value ? "Sí" : "No";
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 

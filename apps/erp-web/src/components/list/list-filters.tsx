@@ -11,20 +11,12 @@ const onEnter = (run: () => void) => (event: KeyboardEvent) => {
   if (event.key === "Enter") run();
 };
 
-// The fields own their text: `value` is only where they start. See `resetKey` in `useListState`.
+// Text fields own what is typed; see `resetKey` in `useListState`.
 
-/** Searches a moment after the last key, or at once with Enter. */
-export function SearchFilter({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const [text, setText] = useState(value);
-  const sent = useRef(value);
+/** Searches a moment after the last key, or at once with Enter and on leaving the field. */
+export function SearchFilter({ label, onChange }: { label: string; onChange: (value: string) => void }) {
+  const [text, setText] = useState("");
+  const sent = useRef("");
   const search = () => {
     if (text.trim() === sent.current) return;
     sent.current = text.trim();
@@ -49,6 +41,7 @@ export function SearchFilter({
         className="pl-8"
         value={text}
         onChange={(event) => setText(event.target.value)}
+        onBlur={search}
         onKeyDown={onEnter(search)}
       />
     </div>
@@ -88,16 +81,16 @@ export function SelectFilter({
 /** A day, applied on leaving the field or with Enter, not while it is half typed. */
 export function DateFilter({
   label,
-  value,
+  initial = "",
   onChange,
 }: {
   label: string;
-  value: string;
+  initial?: string;
   onChange: (value: string) => void;
 }) {
   const id = useId();
-  const [draft, setDraft] = useState(value);
-  const sent = useRef(value);
+  const [draft, setDraft] = useState(initial);
+  const sent = useRef(initial);
   const valid = draft === "" || isIsoDate(draft);
   const [touched, setTouched] = useState(false);
   const send = (day: string) => {
@@ -107,7 +100,8 @@ export function DateFilter({
   };
   const apply = () => {
     setTouched(true);
-    if (valid) send(draft);
+    // Not a date: it stops filtering, rather than going on with a day that is not on the screen.
+    send(valid ? draft : "");
   };
   const failed = touched && !valid;
   return (

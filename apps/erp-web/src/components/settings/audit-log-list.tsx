@@ -33,7 +33,7 @@ export function AuditLogList() {
   const { api, session } = useWorkspace();
   const fetchPage = useCallback(
     async (query: ListQuery) => {
-      const { entries, total } = await parseResponse(api["audit-log"].$get({ query }));
+      const { entries, total } = await parseResponse(api["audit-log"].search.$post({ json: query }));
       return { rows: entries, total };
     },
     [api],

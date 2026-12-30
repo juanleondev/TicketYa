@@ -18,19 +18,19 @@ database and deployments. TicketYa itself is described in [STACK.md](STACK.md).
 | The ERP database is **Postgres on Neon**        | See [Why Postgres](#why-postgres-on-neon-and-not-d1). TicketYa stays on D1.            |
 | **Several branches** per company from the start | Every operation stores its branch. Tests of anything kept per branch use at least two. |
 | SIEPERU's **current data is migrated later**    | It does not hold up the build. Development and tests use sample data only.             |
+| Documents go **straight to SUNAT**, no provider | We sign and send, behind one interface. See [erp/einvoicing.md](erp/einvoicing.md).    |
 | **No data may be lost**; soft delete everywhere | See [No data loss](#5-no-data-loss).                                                   |
 
 **Assumptions, not confirmed yet.** The code is built on them, so each says what
 changes if the owner decides otherwise.
 
-| Assumption                                                | If it changes                                                                                                                  |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| **Same repository** as TicketYa, separate apps            | The import boundary (section 3) lets the `erp-*` folders move out together with `packages/contracts`.                          |
-| SUNAT documents go through a **provider (PSE)**           | The provider sits behind one interface in `apps/erp-api`. The provider and SUNAT rules are chosen in `docs/erp/einvoicing.md`. |
-| **One sign-in** for both products                         | Only the session exchange (section 6) goes away; the ERP keeps its own roles and branch access.                                |
-| **Neon Free** at first                                    | Moving to a paid plan is a billing change, not a code change.                                                                  |
-| **Same sale price in every branch**                       | The price is read in one place in the ERP. A price per branch needs a new version of the catalog message.                      |
-| **Sale prices include IGV**, as the register charges them | The register would have to add the tax before it can sell.                                                                     |
+| Assumption                                                | If it changes                                                                                             |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Same repository** as TicketYa, separate apps            | The import boundary (section 3) lets the `erp-*` folders move out together with `packages/contracts`.     |
+| **One sign-in** for both products                         | Only the session exchange (section 6) goes away; the ERP keeps its own roles and branch access.           |
+| **Neon Free** at first                                    | Moving to a paid plan is a billing change, not a code change.                                             |
+| **Same sale price in every branch**                       | The price is read in one place in the ERP. A price per branch needs a new version of the catalog message. |
+| **Sale prices include IGV**, as the register charges them | The register would have to add the tax before it can sell.                                                |
 
 Multi-tenancy is also assumed: `tenant_id` everywhere, one tenant at launch. A
 tenant without the ERP sees TicketYa exactly as today.
@@ -63,13 +63,13 @@ around the clock**: scheduled work runs in opening hours or once at night.
           │           ◄──     Queues     ──►      │ Hyperdrive (no cache)
    D1 (packages/db)                        Postgres on Neon (packages/erp-db)
                                                   │
-                                              PSE ──► SUNAT
+                                                SUNAT
 ```
 
 | Path                 | What goes there                                                                                |
 | -------------------- | ---------------------------------------------------------------------------------------------- |
 | `apps/erp-web`       | ERP screens (Next.js on OpenNext), in Spanish. Proxies `/api/*` to `erp-api`, like `apps/web`. |
-| `apps/erp-api`       | ERP endpoints, queue consumers, scheduled jobs and the PSE adapter (Hono).                     |
+| `apps/erp-api`       | ERP endpoints, queue consumers, scheduled jobs and the SUNAT adapter (Hono).                   |
 | `packages/erp-db`    | Postgres schema, migrations and the transaction and decimal helpers.                           |
 | `packages/contracts` | Versioned messages between both products. Zod only: it knows nothing about either product.     |
 
@@ -98,7 +98,8 @@ Rules:
 
 - Neither product reads the other's database. `erp-*` never imports `apps/api` or
   `packages/db`, nor the reverse. Both may import `packages/shared`,
-  `packages/search`, `packages/contracts` and `packages/config`.
+  `packages/search`, `packages/contracts` and `packages/config`, which import neither product.
+  `pnpm lint` checks it (`.github/scripts/check-boundaries.mjs`).
 - **Costs never reach TicketYa**, not even in a field the register ignores.
 - **Branch ↔ store.** A branch is the ERP's; a store is TicketYa's. The ERP branch
   records the id of its TicketYa store. Messages from TicketYa carry the store id;
@@ -192,7 +193,7 @@ Rules:
 | TicketYa API          | The register sells as if it were offline. The ERP works for users already checked, for at most a minute          | New ERP sign-ins and session checks fail closed                                             |
 | ERP API               | Selling, searching the copy, everything in TicketYa                                                              | Live stock says "sin confirmar". Sales wait in the outbox and the queue.                    |
 | Neon                  | The same as with the ERP down                                                                                    | ERP screens show an error; nothing is half written. Sales are sent again later.             |
-| PSE or SUNAT          | Everything except despatch guides: goods wait for SUNAT's acceptance. Documents get their number and stock moves | The document stays "pendiente" and is retried. Users are alerted before the legal deadline. |
+| SUNAT                 | Everything except despatch guides: goods wait for SUNAT's acceptance. Documents get their number and stock moves | The document stays "pendiente" and is retried. Users are alerted before the legal deadline. |
 
 The register never waits for the ERP to finish a sale.
 
@@ -222,7 +223,7 @@ These rules apply to every ERP pull request.
     movement.
   - Every sale, void and link the ERP had confirmed since the backup **started** is received
     again.
-  - Every document issued since then that the PSE or TicketYa knows is back, with its effects.
+  - Every document issued since then that SUNAT or TicketYa knows is back, with its effects.
   - Status revisions and catalog versions never go back, or TicketYa would ignore the news.
   - Users know from what time to enter their own work again, and which documents not to.
 - **Known limit for the owner to accept:** a daily backup can lose up to a day of what is
@@ -292,7 +293,7 @@ Notes for A6:
   céntimos for amounts that come from TicketYa.
 - **Transactions**: everything that touches stock, numbers or balances uses the transaction
   helper with row locks. Never read, change in memory and write back without a lock. Never
-  call the PSE or any other service inside a transaction.
+  call SUNAT or any other service inside a transaction.
 - **Time**: timestamps are UTC. Document dates, exchange rates and reports use the day in
   Lima, with the helpers of `packages/shared/src/time.ts`: at 7 p.m. in Lima it is already
   tomorrow in UTC.
@@ -309,11 +310,13 @@ Notes for A6:
 | Workers    | `wrangler dev`                   | `ticketya-erp-*-staging` | `ticketya-erp-*` |
 | Postgres   | Local Postgres 16 (compose file) | Neon, separate project   | Neon             |
 | Hyperdrive | Local connection string          | `ERP_DB`                 | `ERP_DB`         |
-| PSE        | Fake adapter                     | Provider's test account  | Provider         |
+| SUNAT      | Fake adapter                     | Beta service             | Production       |
 
-Names of cloud resources are proposals until the deploy task (A4) creates them. Neon's
+Each product is deployed on its own, also to production: see "ERP deploys" in the
+[README](../README.md). A pull request that touches the ERP gets its own Workers and a branch of
+the staging database. Neon's
 hours are counted per project, so staging and previews must not share production's. Credentials
-live only in Worker and GitHub secrets, except each company's PSE account: it is stored per
+live only in Worker and GitHub secrets, except each company's certificate and SUNAT logins: they are stored per
 tenant, encrypted with a key that is a Worker secret, so one company can never issue with
 another's.
 
@@ -331,6 +334,6 @@ another's.
 | IGV                  | Peruvian value-added tax.                                                                           |
 | RUC / DNI            | Taxpayer number (11 digits) / national identity number (8 digits).                                  |
 | SUNAT                | Peruvian tax authority.                                                                             |
-| PSE                  | Company authorised to sign and send electronic documents to SUNAT for others.                       |
+| PSE                  | Company authorised to sign and send electronic documents to SUNAT for others. We do not use one.    |
 | CDR                  | SUNAT's signed answer to a document: accepted, accepted with observations or rejected. Always kept. |
 | Serie                | Prefix of a document number, such as `F001`. Each branch has its own.                               |

@@ -11,6 +11,8 @@ export interface Bindings {
   ERP_ENV: string;
   /** `on` accepts development sessions. Only given on the command line, see `lib/session.ts`. */
   ERP_DEV_SESSIONS?: string;
+  /** Secret: token of the RUC and DNI service, see `lib/document-lookup.ts`. */
+  ERP_LOOKUP_TOKEN?: string;
 }
 
 export interface AppEnv {

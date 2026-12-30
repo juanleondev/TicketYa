@@ -12,8 +12,8 @@ import {
   newId,
   toLimaExcelSerial,
 } from "@ticketya/shared";
-import { buildXlsx, XLSX_CONTENT_TYPE, type XlsxCell } from "@ticketya/shared/xlsx";
-import { and, asc, desc, eq, inArray, isNull, type SQL } from "drizzle-orm";
+import { buildXlsx, XLSX_CONTENT_TYPE, type XlsxCell, type XlsxSheet } from "@ticketya/shared/xlsx";
+import { and, asc, count, desc, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { HTTPException } from "hono/http-exception";
 import { chunk } from "../lib/chunk";
@@ -21,6 +21,7 @@ import { fail } from "../lib/errors";
 import type { Bindings } from "../types";
 import { cashMovementFilters } from "./cash-movements";
 import { saleNoteFilters } from "./sale-notes";
+import { storeLabel } from "./stores";
 
 const { cashMovement, exportBatch, product, register, saleNote, saleNoteItem, saleNotePayment, store, user } = schema;
 
@@ -41,7 +42,7 @@ function toExportBatch(row: ExportBatchRow, requestedByName: string | null): Exp
   const parsed = exportFiltersSchema.safeParse(row.filters);
   const filters: ExportFilters = parsed.success
     ? parsed.data
-    : { from: "", to: "", sellerId: null, status: null, onlyNotExported: true };
+    : { from: "", to: "", storeId: null, sellerId: null, status: null, onlyNotExported: true };
   return {
     id: row.id,
     status: row.status,
@@ -79,9 +80,9 @@ function markExported(
 
 /**
  * Generates the .xlsx of the notes matching the filters (sheets "Notas",
- * "Ítems", "Pagos"), stores it in R2, records the `export_batch` and marks the
+ * "Ítems", "Pagos", and "Resumen" for businesses with several stores), stores it in R2, records the `export_batch` and marks the
  * notes as exported. The "Movimientos" sheet adds the cash movements of the
- * same Lima days and seller; they are not marked, so every export of a range
+ * same Lima days, store and seller; they are not marked, so every export of a range
  * lists all of its movements. 422 only when neither a note nor a movement matches.
  *
  * With `onlyNotExported` the notes are claimed (marked with this batch where
@@ -99,6 +100,7 @@ export async function createExport(
   const filters: ExportFilters = {
     from: input.from,
     to: input.to,
+    storeId: input.storeId ?? null,
     sellerId: input.sellerId ?? null,
     status: input.status ?? null,
     onlyNotExported: input.onlyNotExported,
@@ -107,7 +109,14 @@ export async function createExport(
   const fileKey = exportFileKey(tenantId, id);
   const claim = filters.onlyNotExported;
   const filterWhere = saleNoteFilters(tenantId, { ...filters, exported: claim ? "no" : undefined });
-  const movementWhere = cashMovementFilters(tenantId, { from: filters.from, to: filters.to, userId: filters.sellerId });
+  const movementWhere = cashMovementFilters(tenantId, {
+    from: filters.from,
+    to: filters.to,
+    storeId: filters.storeId,
+    userId: filters.sellerId,
+  });
+  const [stores] = await db.select({ value: count() }).from(store).where(eq(store.tenantId, tenantId));
+  const withSummary = (stores?.value ?? 0) > 1;
 
   if (claim) {
     // No candidates still builds a file when the range has cash movements; `buildAndStore` decides.
@@ -131,7 +140,7 @@ export async function createExport(
   // Claimed notes are read back by batch id: a concurrent export may have taken some of the candidates.
   const where = claim ? (and(eq(saleNote.tenantId, tenantId), eq(saleNote.exportBatchId, id)) as SQL) : filterWhere;
   try {
-    const noteIds = await buildAndStore(env, db, where, movementWhere, fileKey);
+    const noteIds = await buildAndStore(env, db, where, movementWhere, fileKey, withSummary);
     const now = new Date();
     if (claim) {
       await db
@@ -183,7 +192,8 @@ async function releaseClaim(db: Database, tenantId: string, batchId: string, dis
 /**
  * Builds the workbook of the notes matching `where` and the cash movements
  * matching `movementWhere`, uploads it and returns the note IDs (422 when
- * neither a note nor a movement matches).
+ * neither a note nor a movement matches). `withSummary` adds the "Resumen"
+ * sheet with the totals per store and of all of them.
  */
 async function buildAndStore(
   env: Pick<Bindings, "FILES">,
@@ -191,6 +201,7 @@ async function buildAndStore(
   where: SQL,
   movementWhere: SQL,
   fileKey: string,
+  withSummary: boolean,
 ): Promise<string[]> {
   const order = [asc(saleNote.issuedAt), asc(saleNote.series), asc(saleNote.number)];
 
@@ -200,7 +211,8 @@ async function buildAndStore(
       series: saleNote.series,
       number: saleNote.number,
       issuedAt: saleNote.issuedAt,
-      storeName: store.name,
+      storeId: saleNote.storeId,
+      storeName: storeLabel,
       registerName: register.name,
       sellerName: user.name,
       customerDocType: saleNote.customerDocType,
@@ -229,6 +241,7 @@ async function buildAndStore(
         series: saleNote.series,
         number: saleNote.number,
         issuedAt: saleNote.issuedAt,
+        storeName: storeLabel,
         position: saleNoteItem.position,
         description: saleNoteItem.description,
         sku: product.sku,
@@ -241,6 +254,7 @@ async function buildAndStore(
       })
       .from(saleNoteItem)
       .innerJoin(saleNote, eq(saleNote.id, saleNoteItem.saleNoteId))
+      .innerJoin(store, eq(store.id, saleNote.storeId))
       .leftJoin(product, eq(product.id, saleNoteItem.productId))
       .leftJoin(reconciledProduct, eq(reconciledProduct.id, saleNoteItem.reconciledProductId))
       .where(where)
@@ -251,17 +265,21 @@ async function buildAndStore(
         series: saleNote.series,
         number: saleNote.number,
         issuedAt: saleNote.issuedAt,
+        storeName: storeLabel,
         method: saleNotePayment.paymentMethodName,
         amount: saleNotePayment.amount,
         reference: saleNotePayment.reference,
       })
       .from(saleNotePayment)
       .innerJoin(saleNote, eq(saleNote.id, saleNotePayment.saleNoteId))
+      .innerJoin(store, eq(store.id, saleNote.storeId))
       .where(where)
       .orderBy(...order),
     db
       .select({
         occurredAt: cashMovement.occurredAt,
+        storeId: cashMovement.storeId,
+        storeName: storeLabel,
         registerName: register.name,
         userName: user.name,
         direction: cashMovement.direction,
@@ -272,6 +290,7 @@ async function buildAndStore(
         note: cashMovement.note,
       })
       .from(cashMovement)
+      .innerJoin(store, eq(store.id, cashMovement.storeId))
       .innerJoin(register, eq(register.id, cashMovement.registerId))
       .innerJoin(user, eq(user.id, cashMovement.userId))
       .where(movementWhere)
@@ -339,6 +358,8 @@ async function buildAndStore(
         { header: "Total", width: 12 },
         { header: "No listado", width: 10 },
         { header: "Producto conciliado", width: 30 },
+        // Last on this and the next sheets, so the columns people already use do not move.
+        { header: "Tienda", width: 18 },
       ],
       rows: items
         .filter((item) => noteIds.has(item.saleNoteId))
@@ -354,6 +375,7 @@ async function buildAndStore(
           money(item.total),
           item.isUnlisted ? "Sí" : "No",
           item.reconciledProductName,
+          item.storeName,
         ]),
     },
     {
@@ -364,6 +386,7 @@ async function buildAndStore(
         { header: "Método de pago", width: 18 },
         { header: "Monto", width: 12 },
         { header: "Referencia", width: 18 },
+        { header: "Tienda", width: 18 },
       ],
       rows: payments
         .filter((payment) => noteIds.has(payment.saleNoteId))
@@ -373,6 +396,7 @@ async function buildAndStore(
           payment.method,
           money(payment.amount),
           payment.reference,
+          payment.storeName,
         ]),
     },
     {
@@ -387,6 +411,7 @@ async function buildAndStore(
         { header: "Monto", width: 12 },
         { header: "Estado", width: 10 },
         { header: "Nota", width: 30 },
+        { header: "Tienda", width: 18 },
       ],
       rows: movements.map((movement) => [
         date(movement.occurredAt),
@@ -398,12 +423,83 @@ async function buildAndStore(
         money(movement.amount),
         MOVEMENT_STATUS_LABELS[movement.status] ?? movement.status,
         movement.note,
+        movement.storeName,
       ]),
     },
+    ...(withSummary ? [summarySheet(notes, movements)] : []),
   ]);
 
   await env.FILES.put(fileKey, file, { httpMetadata: { contentType: XLSX_CONTENT_TYPE } });
   return [...noteIds];
+}
+
+interface StoreSummary {
+  name: string;
+  issuedCount: number;
+  issuedTotal: number;
+  voidedCount: number;
+  cashIn: number;
+  cashOut: number;
+}
+
+/** Totals of the file per store, by name, and of all of them in the last row. Voided notes and movements add no money. */
+function summarySheet(
+  notes: { storeId: string; storeName: string; status: string; total: number }[],
+  movements: { storeId: string; storeName: string; status: string; direction: string; amount: number }[],
+): XlsxSheet {
+  const empty = (name: string): StoreSummary => ({
+    name,
+    issuedCount: 0,
+    issuedTotal: 0,
+    voidedCount: 0,
+    cashIn: 0,
+    cashOut: 0,
+  });
+  const all = empty("Todas las tiendas");
+  const byStore = new Map<string, StoreSummary>();
+  const summariesOf = (row: { storeId: string; storeName: string }) => {
+    const summary = byStore.get(row.storeId) ?? empty(row.storeName);
+    byStore.set(row.storeId, summary);
+    return [summary, all];
+  };
+  for (const note of notes) {
+    for (const summary of summariesOf(note)) {
+      if (note.status === "voided") summary.voidedCount += 1;
+      else {
+        summary.issuedCount += 1;
+        summary.issuedTotal += note.total;
+      }
+    }
+  }
+  for (const movement of movements) {
+    for (const summary of summariesOf(movement)) {
+      if (movement.status === "voided") continue;
+      if (movement.direction === "in") summary.cashIn += movement.amount;
+      else summary.cashOut += movement.amount;
+    }
+  }
+  const stores = [...byStore.values()].sort((a, b) => a.name.localeCompare(b.name, "es"));
+  return {
+    name: "Resumen",
+    columns: [
+      { header: "Tienda", width: 24 },
+      // Only what is in the file, which the filters may have cut down: not all that the store sold or paid.
+      { header: "Notas emitidas en el archivo", width: 27 },
+      { header: "Total de esas notas", width: 19 },
+      { header: "Notas anuladas en el archivo", width: 27 },
+      { header: "Ingresos de caja en el archivo", width: 28 },
+      { header: "Salidas de caja en el archivo", width: 28 },
+    ],
+    // With one store in the file its row already is the total.
+    rows: (stores.length > 1 ? [...stores, all] : stores).map((summary) => [
+      summary.name,
+      summary.issuedCount,
+      money(summary.issuedTotal),
+      summary.voidedCount,
+      money(summary.cashIn),
+      money(summary.cashOut),
+    ]),
+  };
 }
 
 function selectExports(db: Database) {

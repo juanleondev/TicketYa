@@ -44,7 +44,7 @@ describe("development sessions", () => {
     const file = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
     const config = JSON.parse(file.replace(/^\s*\/\/.*$/gm, ""));
     const environments: { vars: Bindings }[] = Object.values(config.env);
-    expect(environments).toHaveLength(2);
+    expect(environments).toHaveLength(3);
     for (const { vars } of environments) {
       expect(devSessionsEnabled({ ...vars, ERP_DEV_SESSIONS: "on" })).toBe(false);
     }

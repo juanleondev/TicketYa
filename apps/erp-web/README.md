@@ -33,8 +33,10 @@ the states. Give it the columns and a function that calls the endpoint; `audit-l
 complete example. The endpoint takes `pageQuerySchema` plus `q`, the names of your `selects`, and
 `from` and `to` as Lima days, and answers `total`.
 
+- The search never goes in an address, because names and documents are personal data: `DataList` keeps
+  it in memory, and a list with `search` calls its endpoint with a `POST`.
 - Put whatever else decides the rows in `queryKey`, such as `branch.id`.
-- Sort by something that never ties, such as the id: otherwise a row can be missing between pages.
+- Sort by something that never ties, ending with the id: otherwise a row can be missing between pages.
 - In `excel`, send amounts and quantities as `{ type: "decimal", value }`, with the exact text of the
   API, and dates as `{ type: "date", value: toLimaExcelSerial(date) }`.
 

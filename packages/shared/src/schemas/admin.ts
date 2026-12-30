@@ -123,12 +123,39 @@ export type LogoUploadForm = z.infer<typeof logoUploadFormSchema>;
 export const adminStoreSchema = z.object({
   id: z.string(),
   name: z.string(),
+  /** Printed on tickets instead of the business address; null prints the business one. */
   address: z.string().nullable(),
+  phone: z.string().nullable(),
+  /** Inactive stores keep their history but cannot have active registers. */
+  active: z.boolean(),
 });
 export type AdminStore = z.infer<typeof adminStoreSchema>;
 
 export const storesResponseSchema = z.object({ stores: z.array(adminStoreSchema) });
 export type StoresResponse = z.infer<typeof storesResponseSchema>;
+
+export const createStoreRequestSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  address: nullableText(300),
+  phone: nullableText(40),
+});
+export type CreateStoreRequest = z.input<typeof createStoreRequestSchema>;
+export type CreateStoreInput = z.output<typeof createStoreRequestSchema>;
+
+/** Partial update: omitted fields are kept, `null` or `""` clears nullable ones. */
+export const updateStoreRequestSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    address: nullableText(300),
+    phone: nullableText(40),
+    active: z.boolean().optional(),
+  })
+  .refine((value) => Object.values(value).some((v) => v !== undefined), "Nothing to update");
+export type UpdateStoreRequest = z.input<typeof updateStoreRequestSchema>;
+export type UpdateStoreInput = z.output<typeof updateStoreRequestSchema>;
+
+export const storeResponseSchema = z.object({ store: adminStoreSchema });
+export type StoreResponse = z.infer<typeof storeResponseSchema>;
 
 export const adminRegisterSchema = z.object({
   id: z.string(),
@@ -155,6 +182,10 @@ export const createRegisterRequestSchema = z.object({
   series: z.string().trim().toUpperCase().pipe(seriesSchema),
 });
 export type CreateRegisterRequest = z.input<typeof createRegisterRequestSchema>;
+
+/** A register never changes store: its notes and series belong to the one it was created in. */
+export const updateRegisterRequestSchema = z.object({ active: z.boolean() });
+export type UpdateRegisterRequest = z.infer<typeof updateRegisterRequestSchema>;
 
 export const registerResponseSchema = z.object({ register: adminRegisterSchema });
 export type RegisterResponse = z.infer<typeof registerResponseSchema>;
@@ -406,6 +437,7 @@ export const saleNotesQuerySchema = pageQuerySchema
     /** Lima days, inclusive; filter on `issuedAt`. */
     from: limaDateSchema.optional(),
     to: limaDateSchema.optional(),
+    storeId: z.string().min(1).optional(),
     sellerId: z.string().min(1).optional(),
     registerId: z.string().min(1).optional(),
     status: saleNoteStatusSchema.optional(),
@@ -420,6 +452,8 @@ export const saleNoteSummarySchema = z.object({
   series: z.string(),
   number: z.number().int(),
   storeId: z.string(),
+  /** Ends in " (desactivada)" if the store is: its name may be in use again. */
+  storeName: z.string(),
   registerId: z.string(),
   registerName: z.string(),
   sellerId: z.string(),
@@ -443,8 +477,21 @@ export const saleNoteSummarySchema = z.object({
 });
 export type SaleNoteSummary = z.infer<typeof saleNoteSummarySchema>;
 
+/** What one store sold with the filters of the list, on every page. Voided notes do not count. */
+export const saleNoteStoreTotalSchema = z.object({
+  storeId: z.string(),
+  storeName: z.string(),
+  issuedCount: z.number().int().nonnegative(),
+  issuedTotal: centsSchema,
+});
+export type SaleNoteStoreTotal = z.infer<typeof saleNoteStoreTotalSchema>;
+
 /** Newest `issuedAt` first. */
-export const saleNotesResponseSchema = pageInfoSchema.extend({ saleNotes: z.array(saleNoteSummarySchema) });
+export const saleNotesResponseSchema = pageInfoSchema.extend({
+  saleNotes: z.array(saleNoteSummarySchema),
+  /** Only stores with a matching note, by name. */
+  storeTotals: z.array(saleNoteStoreTotalSchema),
+});
 export type SaleNotesResponse = z.infer<typeof saleNotesResponseSchema>;
 
 export const saleNoteItemDetailSchema = z.object({
@@ -547,6 +594,8 @@ export type ReconcileItemResponse = z.infer<typeof reconcileItemResponseSchema>;
 export const exportFiltersSchema = z.object({
   from: limaDateSchema,
   to: limaDateSchema,
+  /** Missing in exports made before this filter existed: every store. */
+  storeId: z.string().nullish(),
   sellerId: z.string().nullish(),
   status: saleNoteStatusSchema.nullish(),
   onlyNotExported: z.boolean(),
@@ -558,6 +607,7 @@ export const createExportRequestSchema = z
     /** Lima days, inclusive; filter on `issuedAt`. */
     from: limaDateSchema,
     to: limaDateSchema,
+    storeId: z.string().min(1).nullish(),
     sellerId: z.string().min(1).nullish(),
     status: saleNoteStatusSchema.nullish(),
     /** Skip notes already included in a previous export. */

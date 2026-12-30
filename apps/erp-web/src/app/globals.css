@@ -145,8 +145,4 @@
   h3 {
     @apply tracking-tight;
   }
-  /* Search inputs render their own clear button. */
-  input[type="search"]::-webkit-search-cancel-button {
-    appearance: none;
-  }
 }

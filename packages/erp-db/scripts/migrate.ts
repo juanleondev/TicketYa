@@ -3,8 +3,8 @@ import { databaseUrl, type Environment } from "../src/environments";
 import { applyMigrations } from "../src/migrate";
 
 const environment = process.argv[2] as Environment;
-if (!["local", "staging", "production"].includes(environment)) {
-  console.error("Usage: tsx scripts/migrate.ts <local|staging|production>");
+if (!["local", "staging", "production", "preview"].includes(environment)) {
+  console.error("Usage: tsx scripts/migrate.ts <local|staging|production|preview>");
   process.exit(1);
 }
 

@@ -103,7 +103,10 @@ function BusinessCard({ settings }: { settings: AdminSettings }) {
     <Card>
       <CardHeader>
         <CardTitle>Datos del negocio</CardTitle>
-        <CardDescription>Se imprimen en la cabecera de cada nota de venta.</CardDescription>
+        <CardDescription>
+          Se imprimen en la cabecera de cada nota de venta. Si una tienda tiene su propia dirección o teléfono, se usan
+          esos.
+        </CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>

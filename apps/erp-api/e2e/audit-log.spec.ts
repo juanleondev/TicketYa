@@ -33,31 +33,47 @@ test("filters and pages", async ({ newClient }) => {
 });
 
 test("searches in the values before and after", async ({ newClient }) => {
-  const { owner } = await createCompany(newClient);
+  const { owner, tenantId } = await createCompany(newClient);
   await owner.patch("/api/v1/company", { data: { legalName: 'Clavos "100%" \\ Ñandú_1' } });
   await owner.patch("/api/v1/company", { data: { legalName: "Final" } });
-  const search = async (q: string) => (await owner.get(PATH, { params: { q } })).json();
+  const search = async (data: object) => (await owner.post(`${PATH}/search`, { data })).json();
+  const count = async (q: string) => (await search({ q, entity: "company" })).total;
   // Set by one change and replaced by the next one.
-  for (const q of ["clavos", 'S "100%" \\', "ñandú_1", " 100% "]) expect((await search(q)).total).toBe(2);
-  expect((await search("final")).total).toBe(1);
+  for (const q of ["clavos", 'S "100%" \\', "ñandú_1", " 100% "]) expect(await count(q)).toBe(2);
+  expect(await count("final")).toBe(1);
   // Nor the names of the fields, the ids and the times of the row.
-  for (const q of ["legal", "at", "e2e-", "-7", String(new Date().getUTCFullYear())])
-    expect((await search(q)).total).toBe(0);
+  for (const q of ["legal", "at", "e2e-", String(new Date().getUTCFullYear())]) expect(await count(q)).toBe(0);
   // Not wildcards.
-  for (const q of ["1%0", "Clavos_", "cl%s", "no está"]) expect((await search(q)).total).toBe(0);
-  for (const q of ["", "  ", "x".repeat(101)]) expect((await owner.get(PATH, { params: { q } })).status()).toBe(400);
+  for (const q of ["1%0", "Clavos_", "cl%s", "no está"]) expect(await count(q)).toBe(0);
+  // Without `q`, the same as the list.
+  expect(await search({ entity: "company", pageSize: 2 })).toEqual(
+    await (await owner.get(`${PATH}?entity=company&pageSize=2`)).json(),
+  );
+  for (const q of ["", "  ", "x".repeat(101), 5]) {
+    expect((await owner.post(`${PATH}/search`, { data: { q } })).status()).toBe(400);
+  }
+  expect((await (await newClient(tenantId, "accountant")).post(`${PATH}/search`, { data: {} })).status()).toBe(403);
+  const other = await createCompany(newClient);
+  expect((await (await other.owner.post(`${PATH}/search`, { data: { q: "clavos" } })).json()).total).toBe(0);
 });
 
 test("filters by days in Lima, both included", async ({ newClient }) => {
   const { owner } = await createCompany(newClient);
   const day = (offset: number) => toLimaDateString(Date.now() + offset * 86_400_000);
-  const count = async (params: Record<string, string>) => (await (await owner.get(PATH, { params })).json()).total;
+  const count = async (params: Record<string, string>) =>
+    (await (await owner.get(PATH, { params: { entity: "company", ...params } })).json()).total;
   expect(await count({ from: day(-1), to: day(1) })).toBe(1);
   expect(await count({ from: day(0) })).toBe(1);
   expect(await count({ to: day(0) })).toBe(1);
   expect(await count({ from: day(1) })).toBe(0);
   expect(await count({ to: day(-1) })).toBe(0);
-  const wrong: Record<string, string>[] = [{ from: day(1), to: day(0) }, { from: "2026-02-30" }, { to: "ayer" }];
+  const wrong: Record<string, string>[] = [
+    { from: day(1), to: day(0) },
+    { from: "2026-02-30" },
+    { to: "ayer" },
+    { to: "9999-12-31" },
+    { from: "0050-01-01" },
+  ];
   for (const params of wrong) {
     expect((await owner.get(PATH, { params })).status()).toBe(400);
   }
