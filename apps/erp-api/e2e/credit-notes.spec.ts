@@ -32,14 +32,20 @@ async function answer(id: string, status: string) {
 }
 
 /** A factura of 3 nails at S/ 10 and a service of S/ 50, already accepted, in the main branch. */
-async function setUp(newClient: Parameters<typeof createTwoBranches>[0]) {
+async function setUp(newClient: Parameters<typeof createTwoBranches>[0], terms: object = {}) {
   const tenant = await createTwoBranches(newClient);
   const { owner, main } = tenant;
   const { units } = await (await owner.get("/api/v1/units")).json();
   const unitId = units.find((row: { sunatCode: string }) => row.sunatCode === "NIU").id;
   const nail = await created(send(owner, "products", { name: "Clavo", sku: "CLA", unitId }));
   const customer = await created(
-    send(owner, "parties", { docType: "ruc", docNumber: "20999999027", name: "Cliente S.A.", isCustomer: true }),
+    send(owner, "parties", {
+      docType: "ruc",
+      docNumber: "20999999027",
+      name: "Cliente S.A.",
+      isCustomer: true,
+      ...terms,
+    }),
   );
   const issue = async (more: object = {}) => {
     const lines = [
@@ -87,7 +93,11 @@ test("credits a whole factura, and says what it credits", async ({ newClient }) 
   const read = async () => (await (await owner.get(`${PATH}/${note.id}`)).json()).document;
   await expect.poll(async () => (await read()).status, { timeout: 20_000 }).toBe("accepted");
   expect(await read()).toEqual({ ...note, status: "accepted" });
-  expect((await (await owner.get(`${PATH}/${sale.id}`)).json()).document).toEqual({ ...sale, status: "accepted" });
+  expect((await (await owner.get(`${PATH}/${sale.id}`)).json()).document).toEqual({
+    ...sale,
+    status: "accepted",
+    payment: { ...(sale.payment as object), toReturn: "80.00" },
+  });
 
   // It is in the list, but it neither owes anything nor is something paid.
   const ids = async (query: string) =>
@@ -105,6 +115,92 @@ test("credits a whole factura, and says what it credits", async ({ newClient }) 
   expect(entries.at(-1)).toMatchObject({ action: "sales_document.created", entity: "sales_document" });
   expect(entries.at(-1).after).toMatchObject({ affected: "F001-1", reasonCode: "06" });
   expect(nail.id).toBe((note.lines as { productId: string }[])[0]?.productId);
+});
+
+test("the goods come back and the debt goes down when SUNAT accepts, not before", async ({ newClient }) => {
+  const { owner, nail, customer, accepted } = await setUp(newClient, { creditLimit: "1000", paymentTermDays: 30 });
+  const lines = [
+    { productId: nail.id, quantity: "3", unitPrice: "10" },
+    // The fake SUNAT does what the text asks for.
+    { description: "Corte [sunat:rejected]", unit: "ZZ", quantity: "1", unitPrice: "50" },
+  ];
+  const { id } = await accepted({ lines, payment: { condition: "credit" } });
+  const settled = async (note: { id: string }, status: string) => {
+    const read = async () => (await (await owner.get(`${PATH}/${note.id}`)).json()).document.status;
+    await expect.poll(read, { timeout: 20_000 }).toBe(status);
+  };
+  const now = async () => {
+    const { payment } = (await (await owner.get(`${PATH}/${id}`)).json()).document;
+    const { movements } = await (await owner.get(`/api/v1/stock/movements?productId=${nail.id}`)).json();
+    return [payment.credited, payment.balance, movements.map((row: { quantity: string }) => row.quantity)];
+  };
+  expect(await now()).toEqual(["0.00", "80.00", ["-3.0000"]]);
+
+  await settled(await created(credit(owner, id, ALL)), "rejected");
+  expect(await now()).toEqual(["0.00", "80.00", ["-3.0000"]]);
+
+  const part = { ...SOME, lines: [{ position: 1, quantity: "2" }] };
+  await settled(await created(credit(owner, id, part)), "accepted");
+  expect(await now()).toEqual(["20.00", "60.00", ["2.0000", "-3.0000"]]);
+  // The kardex names the note.
+  const { movements } = await (await owner.get(`/api/v1/stock/movements?productId=${nail.id}`)).json();
+  expect(movements[0].source.document).toEqual({ type: "factura_credit_note", series: "FC01", number: "2" });
+  // So does the statement of the customer, which ends in what the list of debts says.
+  const { accounts } = await (await owner.get(`/api/v1/receivables/statement?customerId=${customer.id}`)).json();
+  expect(accounts).toMatchObject([{ charged: "80.00", collected: "0.00", credited: "20.00", closing: "60.00" }]);
+  expect(accounts[0].entries).toMatchObject([
+    { kind: "sale", id, balance: "80.00" },
+    {
+      ...{ kind: "credit", amount: "-20.00", balance: "60.00", dueDate: null, method: null, reference: null },
+      documents: [{ type: "factura_credit_note", series: "FC01", number: 2 }],
+    },
+  ]);
+  const { totals } = await (await owner.get("/api/v1/receivables/aging")).json();
+  expect(totals).toMatchObject([{ currency: "PEN", total: "60.00" }]);
+  const { entries } = await (await owner.get("/api/v1/audit-log?entity=receivable")).json();
+  expect(entries).toMatchObject([
+    {
+      action: "receivable.credited",
+      userId: null,
+      before: { credited: "0.00" },
+      after: { document: "FC01-2", credited: "20.00", toReturn: "0.00" },
+    },
+    { action: "receivable.created" },
+  ]);
+});
+
+test("what was credited is not owed in the list of sales", async ({ newClient }) => {
+  const { owner, accepted } = await setUp(newClient, { creditLimit: "1000", paymentTermDays: 60 });
+  const [soon, later] = [30, 60].map((days) => toLimaDateString(Date.now() + days * 86_400_000));
+  const instalments = [
+    { amount: "20", dueDate: soon },
+    { amount: "60", dueDate: later },
+  ];
+  const sale = await accepted({ payment: { condition: "credit", instalments } });
+  const owes = async () => {
+    const { documents, totals } = await (await owner.get(`${PATH}?type=factura`)).json();
+    const { payment } = (await (await owner.get(`${PATH}/${sale.id}`)).json()).document;
+    expect(documents[0].payment).toMatchObject({ balance: payment.balance, nextDueDate: payment.nextDueDate });
+    expect(totals).toMatchObject([{ total: "80.00", balance: payment.balance }]);
+    return [payment.balance, payment.nextDueDate];
+  };
+  const note = async (data: object) => {
+    const { id } = await created(credit(owner, sale.id, data));
+    const read = async () => (await (await owner.get(`${PATH}/${id}`)).json()).document.status;
+    await expect.poll(read, { timeout: 20_000 }).toBe("accepted");
+  };
+  expect(await owes()).toEqual(["80.00", soon]);
+  await note({ ...SOME, lines: [{ position: 1, quantity: "2" }] });
+  expect(await owes()).toEqual(["60.00", later]);
+  await note({
+    ...SOME,
+    lines: [
+      { position: 1, quantity: "1" },
+      { position: 2, quantity: "1" },
+    ],
+  });
+  expect(await owes()).toEqual(["0.00", null]);
+  expect((await (await owner.get(`${PATH}?unpaid=true`)).json()).documents).toEqual([]);
 });
 
 test("credits a part, until nothing is left", async ({ newClient }) => {

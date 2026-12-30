@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import type { StatementResponse } from "@ticketya/erp-api/schemas/receivables";
+import { sum, toAmount } from "@ticketya/erp-db/decimal";
 import { FileSpreadsheetIcon, PrinterIcon } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
@@ -164,7 +165,7 @@ const Heading = ({
 );
 
 function AccountTable({
-  account: { currency, opening, charged, collected, closing, entries },
+  account: { currency, opening, charged, collected, credited, closing, entries },
   period,
   overdue,
 }: {
@@ -190,7 +191,7 @@ function AccountTable({
               <TableHead className="px-3">Fecha</TableHead>
               <TableHead className="w-full px-3">Movimiento</TableHead>
               <TableHead className="px-3 text-right">Venta</TableHead>
-              <TableHead className="px-3 text-right">Cobro</TableHead>
+              <TableHead className="px-3 text-right">Abono</TableHead>
               <TableHead className="px-3 text-right">Saldo</TableHead>
             </TableRow>
           </TableHeader>
@@ -202,7 +203,7 @@ function AccountTable({
               <Amount value={opening} currency={currency} />
             </TableRow>
             {entries.map((entry) => (
-              <TableRow key={entry.id} className="break-inside-avoid">
+              <TableRow key={`${entry.kind}-${entry.id}`} className="break-inside-avoid">
                 <TableCell className="px-3 align-top tabular-nums">{formatDate(entry.date)}</TableCell>
                 <TableCell className="wrap-anywhere min-w-48 whitespace-normal px-3">
                   {entry.kind === "collection" ? (
@@ -229,7 +230,7 @@ function AccountTable({
               <TableCell className="px-3 tabular-nums">{formatDate(period.to)}</TableCell>
               <TableCell className="px-3">Saldo final</TableCell>
               <Amount value={charged} currency={currency} />
-              <Amount value={collected} currency={currency} />
+              <Amount value={toAmount(sum([collected, credited]))} currency={currency} />
               <Amount value={closing} currency={currency} />
             </TableRow>
           </TableFooter>

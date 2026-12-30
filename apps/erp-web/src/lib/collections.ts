@@ -37,17 +37,20 @@ export const COLLECTION_METHODS: Record<CollectionMethod, string> = { ...METHODS
 const namesOf = ({ documents }: Pick<Entry, "documents">) =>
   documents.map(({ series, number }) => `${series}-${number}`).join(", ");
 
-/** `Factura F001-12`, or `Cobro: Transferencia BCP 123`. */
+/** `Factura F001-12`, `Cobro: Transferencia BCP 123` or `Nota de crédito FC01-3`. */
 export function describeEntry(entry: Pick<Entry, "kind" | "documents" | "method" | "reference">): string {
-  const [document] = entry.documents;
-  if (entry.kind === "sale") return `${document?.type === "boleta" ? "Boleta" : "Factura"} ${namesOf(entry)}`;
+  const type = entry.documents[0]?.type;
+  const name = `${type?.endsWith("credit_note") ? "Nota de crédito" : type === "boleta" ? "Boleta" : "Factura"} ${namesOf(entry)}`;
+  if (entry.kind === "sale") return name;
+  if (entry.kind === "credit") return type?.endsWith("credit_note") ? name : `Anulación: ${name}`;
   const method = entry.method ? COLLECTION_METHODS[entry.method] : "";
   return `Cobro: ${[method, entry.reference].filter(Boolean).join(" ")}`;
 }
 
-/** What the second line says: when a sale is due, or what a collection paid. */
+/** What the second line says: when a sale is due, what a collection paid, or what a credit does. */
 export function explainEntry(entry: Pick<Entry, "kind" | "documents" | "dueDate" | "instalments">): string {
-  if (entry.kind !== "sale") return `Paga ${namesOf(entry)}`;
+  if (entry.kind === "credit") return "Baja la deuda";
+  if (entry.kind === "collection") return `Paga ${namesOf(entry)}`;
   const day = formatDate(entry.dueDate ?? "");
   const { instalments } = entry;
   return instalments && instalments > 1 ? `En ${instalments} cuotas, la última vence el ${day}` : `Vence el ${day}`;
@@ -69,7 +72,7 @@ export function statementSheets({ from, to, accounts }: Pick<StatementResponse, 
         { header: "Cuotas", width: 8 },
         { header: "Vence (última cuota)", width: 20 },
         { header: "Venta", width: 14 },
-        { header: "Cobro", width: 14 },
+        { header: "Abono", width: 14 },
         { header: "Saldo", width: 14 },
       ],
       rows: [

@@ -170,21 +170,25 @@ export async function getStock(
 type SourceType = (typeof stockMovement.$inferSelect)["sourceType"];
 type SourceDocument = StockMovementsResponse["movements"][number]["source"]["document"];
 
+type FindDocuments = (
+  db: Reader,
+  tenantId: string,
+  ids: string[],
+) => Promise<(NonNullable<SourceDocument> & { id: string })[]>;
+
+const findSalesDocuments: FindDocuments = async (db, tenantId, ids) => {
+  const { id, type, series, number } = salesDocument;
+  const rows = await db
+    .select({ id, type, series, number })
+    .from(salesDocument)
+    .where(and(eq(salesDocument.tenantId, tenantId), inArray(id, ids)));
+  return rows.map((row) => ({ ...row, number: String(row.number) }));
+};
+
 /** How to find the number of a document. A new kind of document with a number adds itself here. */
-const DOCUMENTS: Partial<
-  Record<
-    SourceType,
-    (db: Reader, tenantId: string, ids: string[]) => Promise<(NonNullable<SourceDocument> & { id: string })[]>
-  >
-> = {
-  sales_document: async (db, tenantId, ids) => {
-    const { id, type, series, number } = salesDocument;
-    const rows = await db
-      .select({ id, type, series, number })
-      .from(salesDocument)
-      .where(and(eq(salesDocument.tenantId, tenantId), inArray(id, ids)));
-    return rows.map((row) => ({ ...row, number: String(row.number) }));
-  },
+const DOCUMENTS: Partial<Record<SourceType, FindDocuments>> = {
+  sales_document: findSalesDocuments,
+  credit_note: findSalesDocuments,
   transfer: async (db, tenantId, ids) => {
     const { id, number } = stockTransfer;
     const rows = await db

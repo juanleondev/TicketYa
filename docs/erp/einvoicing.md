@@ -240,7 +240,7 @@ What this asks of the code:
 > What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`), and saved once for each
 > reason in `sunat_alert` (`services/sunat-alerts.ts`), after each answer and in every scheduled run. Nobody is told outside
 > the ERP yet: that is what a provider of emails would read.
-> Voids, credit notes, the queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
+> Voids, the queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs,
@@ -419,7 +419,7 @@ Has SUNAT accepted it?
       └─ later ─────────────────────► give it to the customer, then credit note (R14)
 ```
 
-Printing it, or sending its link or PDF, counts as giving it. Store when that happened. At a register
+Printing it, or sending its link or PDF, counts as giving it. `document_delivery` keeps when that happened. At a register
 it is nearly always given, so **"void the sale" in E6 normally means a credit note**.
 
 ## 5. What each document needs

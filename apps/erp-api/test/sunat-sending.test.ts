@@ -12,7 +12,7 @@ import { createBranch } from "../src/services/branches";
 import { issueCreditNote } from "../src/services/credit-notes";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
-import { issueSalesDocument } from "../src/services/sales-documents";
+import { issueSalesDocument, readSalesDocument } from "../src/services/sales-documents";
 import { saveSunatAccount } from "../src/services/sunat-account";
 import {
   dispatchDocument,
@@ -137,15 +137,21 @@ describe("one document", () => {
   });
 
   it("a credit note goes out naming what it credits", async () => {
-    const { as, issue, follow, filesOf } = await setUp();
-    const id = await issue();
+    const { tenantId, as, sunat, issue, follow, filesOf } = await setUp();
+    const id = await issue("factura", "Corte", { condition: "credit" });
     await follow(id);
+    const credited = async () => (await readSalesDocument(db, tenantId, systemBranches(), id)).receivable?.credited;
     const input = { reasonCode: "01", reason: "Se anuló la venta", returnsGoods: false } as const;
+    sunat.next("rejected");
+    await follow((await as((w) => issueCreditNote(w, id, input))).document.id);
+    expect(await credited()).toBe("0.00");
     const note = (await as((w) => issueCreditNote(w, id, input))).document;
     expect(await follow(note.id)).toMatchObject({ status: "accepted", calls: ["send:accepted"] });
     const [file] = await filesOf(note.id);
-    expect(file?.fileName).toBe("20999999991-07-FC01-1");
+    expect(file?.fileName).toBe("20999999991-07-FC01-2");
     expect(file?.xml).toContain("<cbc:ReferenceID>F001-1</cbc:ReferenceID>");
+    // And only then the customer owes nothing.
+    expect(await credited()).toBe("118.00");
   });
 
   it("SUNAT is down: asks, sends the same file again, and waits longer each time", async () => {

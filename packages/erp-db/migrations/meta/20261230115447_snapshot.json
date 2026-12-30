@@ -1,6 +1,6 @@
 {
-  "id": "5769cc19-6b51-46ad-bdf0-76051ab1dbd0",
-  "prevId": "a2026f00-bee7-4c5f-aeff-b67bca7c1c6f",
+  "id": "3c8073d4-9885-4e3e-b633-9231c13b47cd",
+  "prevId": "6891be9c-ca8b-4790-a125-830245fe3e36",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4519,6 +4519,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "credited": {
+          "name": "credited",
+          "type": "numeric(14, 2)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'0.00'"
+        },
         "due_date": {
           "name": "due_date",
           "type": "date",
@@ -4579,7 +4586,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"receivable\".\"paid\" < \"receivable\".\"amount\"",
+          "where": "\"receivable\".\"paid\" + \"receivable\".\"credited\" < \"receivable\".\"amount\"",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -4660,7 +4667,7 @@
       "checkConstraints": {
         "receivable_amount_check": {
           "name": "receivable_amount_check",
-          "value": "\"receivable\".\"amount\" > 0 and \"receivable\".\"paid\" between 0 and \"receivable\".\"amount\""
+          "value": "\"receivable\".\"amount\" > 0 and least(\"receivable\".\"paid\", \"receivable\".\"credited\") >= 0 and \"receivable\".\"paid\" + \"receivable\".\"credited\" <= \"receivable\".\"amount\""
         },
         "receivable_customer_check": {
           "name": "receivable_customer_check",
@@ -4669,6 +4676,170 @@
         "receivable_currency_check": {
           "name": "receivable_currency_check",
           "value": "\"receivable\".\"currency\" in ('PEN', 'USD') and (\"receivable\".\"currency\" = 'PEN') = (\"receivable\".\"exchange_rate\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.receivable_credit": {
+      "name": "receivable_credit",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "receivable_id": {
+          "name": "receivable_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reduces": {
+          "name": "reduces",
+          "type": "numeric(14, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_return": {
+          "name": "to_return",
+          "type": "numeric(14, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "receivable_credit_document_idx": {
+          "name": "receivable_credit_document_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "receivable_credit_receivable_idx": {
+          "name": "receivable_credit_receivable_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "receivable_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "receivable_credit_tenant_id_company_tenant_id_fk": {
+          "name": "receivable_credit_tenant_id_company_tenant_id_fk",
+          "tableFrom": "receivable_credit",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "receivable_credit_receivable_fk": {
+          "name": "receivable_credit_receivable_fk",
+          "tableFrom": "receivable_credit",
+          "tableTo": "receivable",
+          "columnsFrom": [
+            "tenant_id",
+            "receivable_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "receivable_credit_document_fk": {
+          "name": "receivable_credit_document_fk",
+          "tableFrom": "receivable_credit",
+          "tableTo": "sales_document",
+          "columnsFrom": [
+            "tenant_id",
+            "document_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "receivable_credit_tenant_id_key": {
+          "name": "receivable_credit_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "receivable_credit_amount_check": {
+          "name": "receivable_credit_amount_check",
+          "value": "least(\"receivable_credit\".\"reduces\", \"receivable_credit\".\"to_return\") >= 0 and \"receivable_credit\".\"reduces\" + \"receivable_credit\".\"to_return\" > 0"
         }
       },
       "isRLSEnabled": false
@@ -5083,12 +5254,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "warehouse_id": {
-          "name": "warehouse_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "status": {
           "name": "status",
           "type": "text",
@@ -5128,30 +5293,6 @@
         "requested_document": {
           "name": "requested_document",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "document_id": {
-          "name": "document_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "document_problem": {
-          "name": "document_problem",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "document_problem_detail": {
-          "name": "document_problem_detail",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "document_tried_at": {
-          "name": "document_tried_at",
-          "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false
         },
@@ -5237,60 +5378,6 @@
           "method": "btree",
           "with": {}
         },
-        "register_sale_sold_idx": {
-          "name": "register_sale_sold_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "sold_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "register_sale_number_idx": {
-          "name": "register_sale_number_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "series",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "number",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "register_sale_waiting_idx": {
           "name": "register_sale_waiting_idx",
           "columns": [
@@ -5309,49 +5396,6 @@
           ],
           "isUnique": false,
           "where": "\"register_sale\".\"status\" = 'waiting'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "register_sale_document_idx": {
-          "name": "register_sale_document_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "document_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "register_sale_pending_idx": {
-          "name": "register_sale_pending_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "document_tried_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"register_sale\".\"status\" = 'to_invoice' and \"register_sale\".\"requested_document\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5385,36 +5429,6 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
-        },
-        "register_sale_warehouse_fk": {
-          "name": "register_sale_warehouse_fk",
-          "tableFrom": "register_sale",
-          "tableTo": "warehouse",
-          "columnsFrom": [
-            "tenant_id",
-            "warehouse_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "register_sale_document_fk": {
-          "name": "register_sale_document_fk",
-          "tableFrom": "register_sale",
-          "tableTo": "sales_document",
-          "columnsFrom": [
-            "tenant_id",
-            "document_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -5432,15 +5446,7 @@
       "checkConstraints": {
         "register_sale_status_check": {
           "name": "register_sale_status_check",
-          "value": "\"register_sale\".\"status\" in ('awaiting_sale', 'waiting', 'to_invoice', 'invoiced', 'void_pending', 'voided')"
-        },
-        "register_sale_invoiced_check": {
-          "name": "register_sale_invoiced_check",
-          "value": "case when \"register_sale\".\"status\" in ('invoiced', 'void_pending') then \"register_sale\".\"document_id\" is not null else \"register_sale\".\"document_id\" is null or \"register_sale\".\"status\" = 'voided' end"
-        },
-        "register_sale_problem_check": {
-          "name": "register_sale_problem_check",
-          "value": "(\"register_sale\".\"document_problem\" is null) = (\"register_sale\".\"document_problem_detail\" is null)\n        and (\"register_sale\".\"document_problem\" is null or (\"register_sale\".\"status\" = 'to_invoice' and \"register_sale\".\"document_problem\" in ('customer', 'amounts', 'other')))"
+          "value": "\"register_sale\".\"status\" in ('awaiting_sale', 'waiting', 'to_invoice', 'voided')"
         },
         "register_sale_waiting_check": {
           "name": "register_sale_waiting_check",
@@ -5452,11 +5458,11 @@
         },
         "register_sale_void_check": {
           "name": "register_sale_void_check",
-          "value": "num_nulls(\"register_sale\".\"voided_at\", \"register_sale\".\"void_reason\") = case when \"register_sale\".\"status\" in ('awaiting_sale', 'void_pending', 'voided') then 0 else 2 end"
+          "value": "num_nulls(\"register_sale\".\"voided_at\", \"register_sale\".\"void_reason\") = case when \"register_sale\".\"status\" in ('awaiting_sale', 'voided') then 0 else 2 end"
         },
         "register_sale_branch_check": {
           "name": "register_sale_branch_check",
-          "value": "\"register_sale\".\"status\" not in ('to_invoice', 'invoiced', 'void_pending') or \"register_sale\".\"branch_id\" is not null"
+          "value": "\"register_sale\".\"status\" <> 'to_invoice' or \"register_sale\".\"branch_id\" is not null"
         },
         "register_sale_document_check": {
           "name": "register_sale_document_check",
@@ -5699,185 +5705,6 @@
         "register_sale_item_amount_check": {
           "name": "register_sale_item_amount_check",
           "value": "\"register_sale_item\".\"position\" > 0 and \"register_sale_item\".\"quantity\" > 0 and least(\"register_sale_item\".\"unit_price\", \"register_sale_item\".\"discount\", \"register_sale_item\".\"total\") >= 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.register_sale_link": {
-      "name": "register_sale_link",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "message_id": {
-          "name": "message_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "sale_note_id": {
-          "name": "sale_note_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "item_id": {
-          "name": "item_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "product_id": {
-          "name": "product_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "linked_at": {
-          "name": "linked_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "register_sale_link_message_idx": {
-          "name": "register_sale_link_message_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "message_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "register_sale_link_item_idx": {
-          "name": "register_sale_link_item_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "sale_note_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "item_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "linked_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "message_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "register_sale_link_tenant_id_company_tenant_id_fk": {
-          "name": "register_sale_link_tenant_id_company_tenant_id_fk",
-          "tableFrom": "register_sale_link",
-          "tableTo": "company",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "register_sale_link_product_fk": {
-          "name": "register_sale_link_product_fk",
-          "tableFrom": "register_sale_link",
-          "tableTo": "product",
-          "columnsFrom": [
-            "tenant_id",
-            "product_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "register_sale_link_tenant_id_key": {
-          "name": "register_sale_link_tenant_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "register_sale_link_source_check": {
-          "name": "register_sale_link_source_check",
-          "value": "\"register_sale_link\".\"source\" = 'erp' or (\"register_sale_link\".\"source\" in ('none', 'other') and \"register_sale_link\".\"product_id\" is null)"
         }
       },
       "isRLSEnabled": false

@@ -47,11 +47,24 @@ test("says what each line of a statement is", () => {
     "Cobro: Retención R001-9",
     "Paga B001-7, F001-12",
   ]);
+  const credit = (type: "factura_credit_note" | "factura"): Entry => ({
+    ...{ ...collection, kind: "credit", method: null, reference: null },
+    documents: [{ type, series: type === "factura" ? "F001" : "FC01", number: 3 }],
+  });
+  expect(describeEntry(credit("factura_credit_note"))).toBe("Nota de crédito FC01-3");
+  expect(describeEntry(credit("factura"))).toBe("Anulación: Factura F001-3");
+  expect(explainEntry(credit("factura"))).toBe("Baja la deuda");
   expect(describeEntry({ ...collection, method: "cash", reference: null })).toBe("Cobro: Efectivo");
 });
 
 test("exports each currency in its own sheet, with exact amounts", () => {
-  const account = { currency: "USD", opening: "50.00", charged: "100.00", collected: "30.50" } as const;
+  const account = {
+    currency: "USD",
+    opening: "50.00",
+    charged: "100.00",
+    collected: "30.50",
+    credited: "0.00",
+  } as const;
   const [sheet, ...others] = statementSheets({
     ...{ from: "2026-03-01", to: "2026-03-31" },
     accounts: [{ ...account, closing: "119.50", entries: [sale, collection] }],

@@ -1,16 +1,24 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
-import type { PgTable } from "drizzle-orm/pg-core";
+import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { conflicts, fail } from "../lib/errors";
 import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import { isServiceUnit } from "../schemas/product-catalogs";
 
-const { brand, product, productFamily, productGroup, unit } = schema;
-type CatalogTable = typeof productFamily | typeof productGroup | typeof brand | typeof unit;
+const { brand, carrier, driver, product, productFamily, productGroup, unit, vehicle } = schema;
+type CatalogTable =
+  | typeof productFamily
+  | typeof productGroup
+  | typeof brand
+  | typeof unit
+  | typeof carrier
+  | typeof driver
+  | typeof vehicle;
 
 interface Catalog<T extends CatalogTable> {
   table: T;
+  sortBy: PgColumn[];
   /** Name of the table, for the audit log. */
   entity: string;
   notFound: string;
@@ -22,8 +30,8 @@ interface Catalog<T extends CatalogTable> {
   isUsed: (tx: Transaction, tenantId: string, id: string) => Promise<boolean>;
 }
 
-/** The operations of a short list of the company: families, groups, brands and units. */
-function catalogOf<T extends CatalogTable>(options: Catalog<T>) {
+/** The operations of a short list of the company: families, brands, units, carriers... */
+export function catalogOf<T extends CatalogTable>(options: Catalog<T>) {
   const { entity, notFound, inUse, isUsed } = options;
   const table = options.table as CatalogTable;
   type Row = T["$inferSelect"];
@@ -50,7 +58,7 @@ function catalogOf<T extends CatalogTable>(options: Catalog<T>) {
         .select()
         .from(table as PgTable)
         .where(and(eq(table.tenantId, tenantId), isNull(table.deletedAt), filter))
-        .orderBy(sql`${table.name} collate "es-x-icu"`, table.id);
+        .orderBy(...options.sortBy.map((column) => sql`${column} collate "es-x-icu"`), table.id);
       return rows as Row[];
     },
 
@@ -95,6 +103,7 @@ const hasGroups = async (tx: Transaction, tenantId: string, familyId: string) =>
 
 export const families = catalogOf({
   table: productFamily,
+  sortBy: [productFamily.name],
   entity: "product_family",
   notFound: "Familia no encontrada.",
   duplicate: { product_family_name_idx: "Ya tienes una familia con ese nombre." },
@@ -104,6 +113,7 @@ export const families = catalogOf({
 
 export const groups = catalogOf({
   table: productGroup,
+  sortBy: [productGroup.name],
   entity: "product_group",
   notFound: "Grupo no encontrado.",
   duplicate: { product_group_name_idx: "Esta familia ya tiene un grupo con ese nombre." },
@@ -113,6 +123,7 @@ export const groups = catalogOf({
 
 export const brands = catalogOf({
   table: brand,
+  sortBy: [brand.name],
   entity: "brand",
   notFound: "Marca no encontrada.",
   duplicate: { brand_name_idx: "Ya tienes una marca con ese nombre." },
@@ -122,6 +133,7 @@ export const brands = catalogOf({
 
 const unitCatalog = catalogOf({
   table: unit,
+  sortBy: [unit.name],
   entity: "unit",
   notFound: "Unidad no encontrada.",
   duplicate: { unit_name_idx: "Ya tienes una unidad con ese nombre." },

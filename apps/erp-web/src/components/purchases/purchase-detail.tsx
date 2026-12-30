@@ -16,7 +16,9 @@ import { formatDate } from "@/lib/dates";
 import { CURRENCIES } from "@/lib/parties";
 import { formatPurchase, formatTerm, IGV_LABELS } from "@/lib/purchases";
 import { formatQuantity } from "@/lib/stock";
+import { returnable } from "@/lib/supplier-credit-note";
 import { cn } from "@/lib/utils";
+import { ChangeButton, Shortages } from "./purchase-changes";
 import { canBuyIn, canSeePurchases, NoPurchases } from "./purchase-list";
 import { PurchaseStatus } from "./purchase-status";
 
@@ -71,20 +73,41 @@ export function PurchaseDetail({ id }: { id: string }) {
 function PurchaseData({ purchase }: { purchase: Purchase }) {
   const { session } = useWorkspace();
   const { supplier, currency, payable } = purchase;
+  const canChange = canBuyIn(session, purchase.branchId) && !purchase.deletedAt;
+  const hasNotes = purchase.creditNotes.some(({ voidedAt }) => !voidedAt);
   return (
     <>
       <PageHeader
         title={formatPurchase(purchase)}
         description={supplier?.name ?? "Sin proveedor"}
         actions={
-          purchase.status === "draft" && !purchase.deletedAt && canBuyIn(session, purchase.branchId) ? (
-            <Link href={`/purchases/${purchase.id}/edit`} className={buttonVariants({ size: "lg" })}>
-              Continuar
-            </Link>
-          ) : null
+          !canChange || purchase.status === "void" ? null : (
+            <div className="flex flex-wrap gap-2">
+              {/* The API does not void it while it has credit notes: they say so below. */}
+              {hasNotes ? null : (
+                <ChangeButton purchase={purchase} label={purchase.status === "draft" ? "Eliminar" : "Anular"} />
+              )}
+              {purchase.status === "draft" ? (
+                <Link
+                  href={`/purchases/${purchase.id}/edit`}
+                  className={buttonVariants({ size: "lg", className: "h-11 lg:h-9" })}
+                >
+                  Continuar
+                </Link>
+              ) : returnable(purchase).length > 0 ? (
+                <Link
+                  href={`/purchases/${purchase.id}/credit-note`}
+                  className={buttonVariants({ variant: "outline", size: "lg", className: "h-11 lg:h-9" })}
+                >
+                  Registrar nota de crédito
+                </Link>
+              ) : null}
+            </div>
+          )
         }
       />
       <div className="grid gap-4">
+        <Shortages purchase={purchase} />
         {purchase.deletedAt ? (
           <Notice title="Este borrador está eliminado">
             Se eliminó el {formatLimaDateTime(purchase.deletedAt)}. Se conserva para el historial.
@@ -137,6 +160,7 @@ function PurchaseData({ purchase }: { purchase: Purchase }) {
           </ItemSection>
         </div>
         <Lines purchase={purchase} />
+        <CreditNotes purchase={purchase} canChange={canChange} />
       </div>
     </>
   );
@@ -190,11 +214,20 @@ function Lines({ purchase }: { purchase: Purchase }) {
             {lines.map((line) => (
               <TableRow key={line.id}>
                 <TableCell className="w-full max-w-0 min-w-48 pl-4">
-                  <span className="line-clamp-3 whitespace-normal font-medium">{line.productName}</span>
+                  {/* Its movements, those of this purchase among them. */}
+                  <Link
+                    href={`/inventory/stock/${line.productId}`}
+                    className="line-clamp-3 whitespace-normal font-medium underline-offset-4 hover:underline"
+                  >
+                    {line.productName}
+                  </Link>
                   <span className="block text-muted-foreground tabular-nums">{line.productCode}</span>
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {formatQuantity(line.quantity)} <span className="text-muted-foreground">{line.unitName}</span>
+                  {Number(line.returned) > 0 ? (
+                    <span className="block text-muted-foreground">Devuelto: {formatQuantity(line.returned)}</span>
+                  ) : null}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{line.unitCost ? cost(line.unitCost) : "—"}</TableCell>
                 {showsNet ? (
@@ -221,6 +254,62 @@ function Lines({ purchase }: { purchase: Purchase }) {
           ) : null,
         )}
       </dl>
+    </section>
+  );
+}
+
+/** What went back to the supplier, the void ones too. */
+function CreditNotes({ purchase, canChange }: { purchase: Purchase; canChange: boolean }) {
+  const { creditNotes, currency, lines } = purchase;
+  if (creditNotes.length === 0) return null;
+  return (
+    <section className="rounded-xl border bg-card p-4 shadow-sm" aria-labelledby="credit-notes">
+      <h2 id="credit-notes" className="font-medium">
+        Notas de crédito del proveedor
+      </h2>
+      {canChange && creditNotes.some(({ voidedAt }) => !voidedAt) ? (
+        <p className="mt-1 text-muted-foreground text-sm">Para anular la compra, primero anula sus notas.</p>
+      ) : null}
+      <ul className="mt-3 grid gap-4 text-sm">
+        {creditNotes.map((note) => {
+          const code = [note.series, note.number].filter(Boolean).join("-");
+          return (
+            <li key={note.id} aria-label={`Nota ${code}`} className="border-t pt-3">
+              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+                <div>
+                  <p className="font-medium tabular-nums">{code}</p>
+                  <p className="text-muted-foreground">
+                    Emitida el {formatDate(note.issueDate)} · Salió el {formatDate(note.returnedDate)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <p className={cn("font-medium tabular-nums", note.voidedAt && "text-muted-foreground line-through")}>
+                    {formatMoney(note.total, currency)}
+                  </p>
+                  {canChange && !note.voidedAt ? (
+                    <ChangeButton purchase={purchase} note={note} label="Anular nota" />
+                  ) : null}
+                </div>
+              </div>
+              <ul className="mt-1">
+                {note.lines.map(({ purchaseLineId, quantity }) => {
+                  const line = lines.find(({ id }) => id === purchaseLineId);
+                  return (
+                    <li key={purchaseLineId} className="wrap-anywhere">
+                      {formatQuantity(quantity)} {line?.unitName} · {line?.productName}
+                    </li>
+                  );
+                })}
+              </ul>
+              {note.voidedAt ? (
+                <p className="mt-1 text-muted-foreground">
+                  Anulada el {formatLimaDateTime(note.voidedAt)}: {note.voidReason}
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }
