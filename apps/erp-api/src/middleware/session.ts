@@ -1,10 +1,11 @@
 import { createMiddleware } from "hono/factory";
+import { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import { resolveSession } from "../lib/resolve-session";
-import { ACTING_AS_HEADER, actingAs, type Role } from "../lib/session";
+import { ACTING_AS_HEADER, actingAs, branchScope, type Role } from "../lib/session";
 import type { AppEnv } from "../types";
 
-/** Every `/api/v1` route: sets `session` and `tenantId`, or answers 401, or 403 without a role in the ERP. */
+/** Every `/api/v1` route: sets `session`, `tenantId` and `branches`, or answers 401, or 403 without a role in the ERP. */
 export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
   const session = await resolveSession(c);
   if (!session) fail(401, "Inicia sesión para continuar.");
@@ -14,6 +15,7 @@ export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
   }
   c.set("session", session);
   c.set("tenantId", session.tenantId);
+  c.set("branches", new BranchAccess(branchScope(session)));
   await next();
 });
 
