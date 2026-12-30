@@ -1,4 +1,5 @@
 import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
+import { CREDIT_NOTE_REASONS } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { formatDate } from "./dates";
 import { IGV_TYPES } from "./products";
@@ -18,6 +19,8 @@ export const ENTITIES: Record<string, string> = {
   party_address: "Dirección de entrega",
   purchase: "Compra",
   product: "Producto",
+  stock_adjustment: "Ajuste de stock",
+  stock_count: "Conteo",
   stock_transfer: "Traslado",
   product_family: "Familia",
   product_group: "Grupo",
@@ -44,6 +47,9 @@ const VERBS: Record<string, string> = {
   loaded: "Cargó",
   received: "Recibió",
   cancelled: "Anuló",
+  started: "Empezó",
+  counted: "Contó",
+  applied: "Aplicó",
   reloaded: "Volvió a cargar",
   sent: "Envió a SUNAT",
   "stock_transfer.sent": "Envió",
@@ -168,11 +174,20 @@ const FIELDS: Record<string, string> = {
   cancelledAt: "Anulado",
   cancelledBy: "Anuló",
   cancelReason: "Motivo de la anulación",
+  reason: "Motivo",
+  startedAt: "Empezado",
+  startedBy: "Empezó",
+  appliedAt: "Aplicado",
+  appliedBy: "Aplicó",
+  counted: "Productos contados",
+  different: "Con diferencias",
   paymentCondition: "Forma de pago",
   document: "Comprobante",
   amount: "Importe",
   paid: "Pagado",
   dueDate: "Vence",
+  affected: "Comprobante que modifica",
+  reasonCode: "Tipo de nota de crédito",
   customer: "Cliente",
   method: "Medio de pago",
   documents: "Comprobantes",
@@ -197,6 +212,7 @@ const VALUES: Record<string, Record<string, string>> = {
     boleta_credit_note: "Nota de crédito de boleta",
     despatch_guide: "Guía de remisión",
   },
+  reasonCode: Object.fromEntries(Object.entries(CREDIT_NOTE_REASONS).map(([code, { name }]) => [code, name])),
   documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },
   method: {
     cash: "Efectivo",
@@ -208,6 +224,8 @@ const VALUES: Record<string, Record<string, string>> = {
   },
   paymentCondition: { cash: "Al contado", credit: "Al crédito" },
   status: {
+    open: "Abierto",
+    applied: "Aplicado",
     sent: "En camino",
     received: "Recibido",
     pending: "Por enviar a SUNAT",
