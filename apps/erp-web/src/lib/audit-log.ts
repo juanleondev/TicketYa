@@ -2,6 +2,7 @@ import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
 import { CREDIT_NOTE_REASONS } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { formatDate } from "./dates";
+import { DOCUMENT_STATUSES } from "./document-status";
 import { IGV_TYPES } from "./products";
 import { describeRoles } from "./users";
 
@@ -214,6 +215,8 @@ const FIELDS: Record<string, string> = {
   originUbigeo: "Ubigeo de partida",
   destinationAddress: "Dirección de llegada",
   destinationUbigeo: "Ubigeo de llegada",
+  destinationEstablishmentCode: "Código de la sucursal de llegada",
+  transfer: "Traslado",
 };
 
 /** Spanish names of the values of a field. */
@@ -227,7 +230,7 @@ const VALUES: Record<string, Record<string, string>> = {
     despatch_guide: "Guía de remisión",
   },
   reasonCode: Object.fromEntries(Object.entries(CREDIT_NOTE_REASONS).map(([code, { name }]) => [code, name])),
-  reason: { sale: "Venta", other: "Otro" },
+  reason: { sale: "Venta", branch_transfer: "Traslado entre sucursales", other: "Otro" },
   weightUnit: { KGM: "Kilogramos", TNE: "Toneladas" },
   documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },
   method: {
@@ -244,18 +247,7 @@ const VALUES: Record<string, Record<string, string>> = {
     applied: "Aplicado",
     sent: "En camino",
     received: "Recibido",
-    pending: "Por enviar a SUNAT",
-    sending: "Enviando a SUNAT",
-    processing: "En proceso en SUNAT",
-    unknown: "Sin respuesta de SUNAT",
-    needs_fix: "Por corregir",
-    conflict: "En conflicto con SUNAT",
-    accepted: "Aceptado",
-    rejected: "Rechazado",
-    expired: "Fuera de plazo",
-    cancelled: "Cancelado",
-    superseded: "Reemplazado",
-    voided: "Anulado",
+    ...DOCUMENT_STATUSES,
     draft: "Borrador",
     registered: "Registrada",
     void: "Anulada",

@@ -1,6 +1,7 @@
 import { isoDateTimeSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
-import { countedProductIdsSchema, optionalText } from "./fields";
+import { despatchGuideSchema, transferGuideRequestSchema } from "./despatch-guides";
+import { countedAnswer, optionalText } from "./fields";
 
 const uuid = z.uuid().toLowerCase();
 /** In the unit of the product, 4 decimals at most, as text: `"2.5"`. */
@@ -20,6 +21,8 @@ export const sendTransferRequestSchema = z.strictObject({
     .max(500)
     // Each product once, so that what arrives is compared with one quantity.
     .refine((lines) => new Set(lines.map((line) => line.productId)).size === lines.length),
+  /** Issues its despatch guide too, all or nothing. Only between branches: SUNAT asks for one (R18). */
+  guide: transferGuideRequestSchema.optional(),
 });
 export type SendTransferRequest = z.infer<typeof sendTransferRequestSchema>;
 
@@ -31,13 +34,13 @@ export const receiveTransferRequestSchema = z.strictObject({
     .max(500),
   /** Required when something arrived in another quantity. */
   note: optionalText(500).optional(),
-  countedProductIds: countedProductIdsSchema,
+  ...countedAnswer,
 });
 export type ReceiveTransferRequest = z.infer<typeof receiveTransferRequestSchema>;
 
 export const cancelTransferRequestSchema = z.strictObject({
   reason: z.string().trim().min(1).max(500),
-  countedProductIds: countedProductIdsSchema,
+  ...countedAnswer,
 });
 export type CancelTransferRequest = z.infer<typeof cancelTransferRequestSchema>;
 
@@ -77,6 +80,8 @@ export const transferSchema = z.object({
 export type Transfer = z.infer<typeof transferSchema>;
 
 export const transferDetailSchema = transferSchema.extend({
+  /** The last despatch guide it had. */
+  guide: despatchGuideSchema.pick({ id: true, series: true, number: true, status: true }).nullable(),
   lines: z.array(
     z.object({
       id: z.uuid(),
