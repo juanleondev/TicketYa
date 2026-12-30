@@ -27,8 +27,7 @@ async function setUp(tenant: Tenant) {
   await customer({ docType: "dni", docNumber: "12345678", name: "Rosa Prueba" });
 }
 
-const documents = async (tenant: Tenant) =>
-  (await tenant.read<{ total: number }>("/api/v1/sales-documents")).total;
+const documents = async (tenant: Tenant) => (await tenant.read<{ total: number }>("/api/v1/sales-documents")).total;
 
 const line = (page: Page, number: number) => page.getByRole("listitem", { name: `Línea ${number}`, exact: true });
 const review = (page: Page) => page.getByRole("button", { name: "Revisar y emitir" });
