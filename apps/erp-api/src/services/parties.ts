@@ -1,4 +1,4 @@
-import { type Database, schema } from "@ticketya/erp-db";
+import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { decimal } from "@ticketya/erp-db/decimal";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { DocumentLookup } from "../lib/document-lookup";
@@ -21,8 +21,11 @@ import type {
   UpdatePartyRequest,
 } from "../schemas/parties";
 
-const { party, partyAddress } = schema;
+const { party, partyAddress, product } = schema;
 type PartyRow = typeof party.$inferSelect;
+
+/** Tables that point to a party without being an operation with it. */
+const NOT_OPERATIONS = [partyAddress, product];
 
 const NOT_FOUND = "No encontramos este cliente o proveedor.";
 const ADDRESS_NOT_FOUND = "No encontramos esta dirección.";
@@ -159,7 +162,7 @@ export async function updateParty(
   const before = await lockRow(tx, party, tenantId, id, NOT_FOUND);
   const newDocument =
     document && (document.docType !== before.docType || document.docNumber !== before.docNumber) ? document : undefined;
-  if (newDocument && (await isReferenced(tx, party, tenantId, id, { except: [partyAddress] }))) {
+  if (newDocument && (await isReferenced(tx, party, tenantId, id, { except: NOT_OPERATIONS }))) {
     fail(409, "No puedes cambiar el documento porque ya tiene operaciones. Registra uno nuevo.");
   }
   const next = {
@@ -171,6 +174,9 @@ export async function updateParty(
   } as PartyRow;
   if (!next.isCustomer && !next.isSupplier) fail(400, "Debe ser cliente, proveedor o ambos.");
   checkSupplier(next);
+  if (before.isSupplier && !next.isSupplier && (await suppliesProducts(tx, tenantId, id))) {
+    fail(409, "Es el proveedor habitual de uno o más productos: no puedes quitarlo de proveedores.");
+  }
   checkCredit(roles, before, next);
   if (newDocument) checkCredit(roles, NO_CREDIT, next);
   const { id: _id, createdAt: _c, updatedAt: _u, ...values } = next;
@@ -185,10 +191,19 @@ export async function updateParty(
   return { ...toParty(after), addresses: await listAddresses(tx, tenantId, id) };
 }
 
+const suppliesProducts = async (tx: Transaction, tenantId: string, id: string) =>
+  (await tx.$count(
+    product,
+    and(eq(product.tenantId, tenantId), eq(product.supplierId, id), isNull(product.deletedAt)),
+  )) > 0;
+
 export async function deleteParty({ tx, tenantId, userId, audit }: Write, id: string): Promise<void> {
   const before = await lockRow(tx, party, tenantId, id, NOT_FOUND);
-  if (await isReferenced(tx, party, tenantId, id, { except: [partyAddress] })) {
+  if (await isReferenced(tx, party, tenantId, id, { except: NOT_OPERATIONS })) {
     fail(409, "No puedes eliminarlo porque ya tiene operaciones registradas.");
+  }
+  if (await suppliesProducts(tx, tenantId, id)) {
+    fail(409, "No puedes eliminarlo porque es el proveedor habitual de uno o más productos.");
   }
   const [after] = await tx
     .update(party)

@@ -24,7 +24,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
         title="No pudimos completar tu ingreso"
         message={
           error === "expired"
-            ? "El ingreso venció o empezó en otro navegador. Vuelve a entrar, solo toma un momento."
+            ? "Vuelve a entrar. Si te sigue pasando, revisa que tu navegador acepte cookies de esta página."
             : "No pudimos conectarnos con TicketYa. Espera un momento y vuelve a entrar."
         }
       >

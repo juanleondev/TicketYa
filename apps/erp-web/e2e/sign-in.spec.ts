@@ -96,7 +96,7 @@ test("goes from TicketYa to the ERP without signing in again", async ({ page, ne
   const { owner } = await newBusiness();
   await page.goto(`${TICKETYA}/login`);
   await fillLogin(page, owner);
-  await page.getByRole("link", { name: "ERP" }).click();
+  await page.getByRole("link", { name: "Ir al ERP" }).click();
   await insideErp(page, "Rosa Peña");
 });
 
@@ -123,7 +123,7 @@ test("a business without the ERP sees why, and can use another account", async (
   await page.goto(`${TICKETYA}/login`);
   await fillLogin(page, owner);
   await expect(page.getByRole("heading", { level: 1, name: "Notas de venta" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "ERP" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Ir al ERP" })).toHaveCount(0);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Tu negocio no tiene el ERP" })).toBeVisible();
   await page.getByRole("link", { name: "Ir a TicketYa" }).click();
@@ -149,6 +149,7 @@ test("someone without a role sees why, and enters once they have one", async ({ 
   await fillLogin(page, person);
   await expect(page.getByRole("heading", { name: "Todavía no tienes acceso" })).toBeVisible();
   await expect(page.getByText("Pídeselo al dueño del negocio.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Ir a TicketYa" })).toBeVisible();
 
   const ownerPage = await page.context().browser()?.newPage();
   if (!ownerPage) throw new Error("No browser");
@@ -165,6 +166,16 @@ test("someone without a role sees why, and enters once they have one", async ({ 
 
   await page.getByRole("button", { name: "Reintentar" }).click();
   await insideErp(page, "Luis Soto");
+});
+
+test("signing in long after the page was opened still enters", async ({ page, newBusiness }) => {
+  const { owner } = await newBusiness();
+  await page.goto("/");
+  await expect(page).toHaveURL(/^http:\/\/localhost:3000\/login/);
+  // It lasts 15 minutes.
+  await page.context().clearCookies({ name: "ticketya_erp_state" });
+  await fillLogin(page, owner);
+  await insideErp(page, "Rosa Peña");
 });
 
 test("a refused sign-in offers to try again", async ({ page, newBusiness }) => {

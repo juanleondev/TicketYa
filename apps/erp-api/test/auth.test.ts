@@ -58,7 +58,7 @@ describe("sign-in cookies over HTTPS", () => {
 describe("when TicketYa does not answer", () => {
   it("explains it at the end of the sign-in", async () => {
     vi.spyOn(console, "error").mockImplementationOnce(() => {});
-    const state = "s".repeat(43);
+    const state = "f".repeat(43);
     const callback = await request(
       `/api/auth/callback?code=c&state=${state}`,
       { headers: { Cookie: `__Host-ticketya_erp_state=${state}` } },

@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type Api, apiErrorMessage, apiErrorStatus, createApi, parseResponse } from "@/lib/api";
 import { type Branch, currentBranch, fetchBranches, readSavedBranch, saveBranch } from "@/lib/branches";
-import { forgetSignIn, justSignedIn, SIGN_IN_URL } from "@/lib/sign-in";
+import { forgetSignIn, justSignedIn, SIGN_IN_URL, TICKETYA_URL } from "@/lib/sign-in";
 
 export interface Workspace {
   /** Client of the API for this session. It refuses to work for another one. */
@@ -129,6 +129,9 @@ function Refused({ error, onRetry }: { error: unknown; onRetry: () => void }) {
       <Button size="lg" className="h-11 w-full" onClick={onRetry}>
         Reintentar
       </Button>
+      <EntryLink href={TICKETYA_URL} variant="outline">
+        Ir a TicketYa
+      </EntryLink>
       <OtherAccountButton />
     </EntryScreen>
   );

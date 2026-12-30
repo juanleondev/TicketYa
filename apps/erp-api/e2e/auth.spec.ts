@@ -16,6 +16,7 @@ import {
 
 const ME = "/api/v1/me";
 const EXPIRED = `${ERP_APP}/login?error=expired`;
+const RETRY = `${ERP_APP}/api/auth/login?retry`;
 const NO_ERP = `${ERP_APP}/login?error=no-erp`;
 
 test("the owner signs in to the ERP with their TicketYa account", async ({ newBusiness }) => {
@@ -24,7 +25,12 @@ test("the owner signs in to the ERP with their TicketYa account", async ({ newBu
   await signIn(owner);
   const me = await owner.erp.get(ME);
   expect(me.status()).toBe(200);
-  expect(await me.json()).toEqual({ tenantId, user: { id: owner.id, name: "Rosa Peña" }, roles: ["owner"] });
+  expect(await me.json()).toEqual({
+    tenantId,
+    user: { id: owner.id, name: "Rosa Peña" },
+    roles: ["owner"],
+    branches: "all",
+  });
 });
 
 test("a screen opened with another account is refused", async ({ newBusiness }) => {
@@ -150,9 +156,9 @@ test.describe("callback", () => {
     const { pathname, search } = location(await authorize(attacker));
     // With no sign-in under way, and with one of their own.
     const steal = async () => location(await victim.erp.get(pathname + search, { maxRedirects: 0 })).href;
-    expect(await steal()).toBe(EXPIRED);
+    expect(await steal()).toBe(RETRY);
     await authorize(victim);
-    expect(await steal()).toBe(EXPIRED);
+    expect(await steal()).toBe(RETRY);
     expect((await victim.erp.get(ME)).status()).toBe(401);
   });
 
@@ -163,10 +169,32 @@ test.describe("callback", () => {
     const expired = await owner.erp.get(callback.pathname + callback.search, { maxRedirects: 0 });
     expect(location(expired).href).toBe(EXPIRED);
     const state = callback.searchParams.get("state");
-    for (const query of [`code=unknown&state=${state}`, `state=${state}`, "code=x", ""]) {
-      expect(location(await owner.erp.get(`/api/auth/callback?${query}`, { maxRedirects: 0 })).href).toBe(EXPIRED);
+    const queries = {
+      [`code=unknown&state=${state}`]: EXPIRED,
+      [`state=${state}`]: RETRY,
+      "code=x": EXPIRED,
+      "": EXPIRED,
+    };
+    for (const [query, end] of Object.entries(queries)) {
+      expect(location(await owner.erp.get(`/api/auth/callback?${query}`, { maxRedirects: 0 })).href).toBe(end);
     }
     expect((await owner.erp.get(ME)).status()).toBe(401);
+  });
+
+  test("starts over once when the browser lost its state", async ({ newBusiness }) => {
+    const { owner } = await newBusiness();
+    // Without cookies, as after the 15 minutes of the state one.
+    const get = async (url: URL) =>
+      location(await owner.erp.get(url.pathname + url.search, { headers: { Cookie: "" }, maxRedirects: 0 }));
+    const again = await get(location(await authorize(owner)));
+    expect(again.href).toBe(RETRY);
+    const target = await get(again);
+    const second = location(await owner.pos.get(target.pathname + target.search, { maxRedirects: 0 }));
+    // A browser that keeps none stops here; the others enter.
+    expect((await get(second)).href).toBe(EXPIRED);
+    const done = await owner.erp.get(second.pathname + second.search, { maxRedirects: 0 });
+    expect(location(done).href).toBe(`${ERP_APP}/?signed-in=1`);
+    expect((await owner.erp.get(ME)).status()).toBe(200);
   });
 
   test("two tabs can sign in at once", async ({ newBusiness }) => {

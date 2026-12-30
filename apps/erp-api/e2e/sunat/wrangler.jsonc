@@ -1,0 +1,9 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // Only for the e2e tests, never deployed: it lets them reach the SUNAT adapter inside workerd
+  // while no endpoint uses it. Keep the date and the flags of ../../wrangler.jsonc.
+  "name": "ticketya-erp-sunat-e2e",
+  "main": "worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"]
+}

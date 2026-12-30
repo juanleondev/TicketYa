@@ -217,7 +217,7 @@ These rules apply to every ERP pull request.
 - TicketYa code touched for the ERP does not add hard deletes of business data.
 - Our own daily backup, with a restore test, does not depend on the Neon plan.
 - **Restoring a backup is more than loading it**, also when Neon's own history is used to go
-  back in time. The backup task (A8) designs and tests the procedure, which must guarantee:
+  back in time. The procedure is in [erp/backups.md](erp/backups.md). It must guarantee:
   - Users get in only when it is finished.
   - No document number is used twice, and no sale gets a second document, debt or stock
     movement.
@@ -257,7 +257,7 @@ How it works (C), built in task A6:
    random code (one use, 60 seconds, tied to the user, the tenant and the TicketYa session) and
    redirects to the ERP's `/api/auth/callback`.
    **The callback URL comes from configuration (`ERP_APP_URL`), never from the request.**
-3. The callback checks `state` against the cookie. `erp-api` redeems the code through the
+3. The callback checks `state` against the cookie. If it does not match, it starts over once. `erp-api` redeems the code through the
    service binding, and TicketYa returns a new ERP session token, storing only its hash.
 4. The token goes in a host-only cookie: `HttpOnly`, `Secure`, `SameSite=Lax`. This cookie and the
    `state` one have the `__Host-` prefix, and writes check `Origin`. Otherwise another Worker of
@@ -275,7 +275,7 @@ How it works (C), built in task A6:
    own: it works while the TicketYa session it came from does. Only TicketYa's pages extend that one, so
    someone who works only in the ERP signs in again every 7 days.
 
-**Who may enter.** Three things are checked:
+**Who may enter.** Four things are checked:
 
 - The business has the ERP: `tenant_settings.erp_enabled_at` in D1. Off by default, and only set by
   hand (see the [README](../README.md#enable-the-erp-for-a-business)), because no screen of TicketYa
@@ -284,6 +284,8 @@ How it works (C), built in task A6:
 - The user has a role in the ERP: `user_access` in Postgres. The owner of the business in TicketYa
   is always an owner in the ERP, so nobody can be locked out. Everyone else, admins of TicketYa
   included, has no access until an owner gives it.
+- For anything kept per branch, the user works in that branch (`user_branch`), or has all of them. See
+  "Access per branch" in the [README of the API](../apps/erp-api/README.md#access-per-branch).
 
 **Credentials between the APIs.** What the ERP asks is a method of the `ErpService` entrypoint of
 `apps/api`, declared in `@ticketya/contracts`. It is not a route, so the Internet cannot reach it.

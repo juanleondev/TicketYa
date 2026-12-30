@@ -17,7 +17,12 @@ business of the seed:
 
 ```js
 document.cookie = `erp-dev-session=${encodeURIComponent(
-  JSON.stringify({ tenantId: "demo-ferreteria", user: { id: "demo-owner", name: "Ana Demo" }, roles: ["owner"] }),
+  JSON.stringify({
+    tenantId: "demo-ferreteria",
+    user: { id: "demo-owner", name: "Ana Demo" },
+    roles: ["owner"],
+    branches: "all",
+  }),
 )}; path=/`;
 ```
 
@@ -49,6 +54,11 @@ complete example. The endpoint takes `pageQuerySchema` plus `q`, the names of yo
 - Sort by something that never ties, ending with the id: otherwise a row can be missing between pages.
 - In `excel`, send amounts and quantities as `{ type: "decimal", value }`, with the exact text of the
   API, and dates as `{ type: "date", value: toLimaExcelSerial(date) }`.
+
+### Districts
+
+`@ticketya/shared/ubigeo` has the districts of Peru by INEI code, the one SUNAT asks for: `findDistrict`,
+`formatDistrict` and `searchDistricts`. Import it only in the screens that need it: it is 27 KB.
 
 ## Tests
 

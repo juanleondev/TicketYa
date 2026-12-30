@@ -26,6 +26,8 @@ export function forgetSignIn(): void {
  */
 export async function signOut(): Promise<void> {
   const { next } = await parseResponse(hc<AppType>("/").api.auth["sign-out"].$post());
+  // Back would show this page again from memory, with the data of whoever left.
+  window.addEventListener("pageshow", (event) => event.persisted && window.location.reload());
   const form = document.createElement("form");
   form.method = "post";
   form.action = next;

@@ -1,6 +1,7 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { systemBranches } from "../src/lib/branch-access";
 import { inTransaction } from "../src/lib/transaction";
 import type { DocumentType } from "../src/schemas/document-series";
 import { createBranch, updateBranch } from "../src/services/branches";
@@ -17,7 +18,7 @@ async function setUp() {
     writeAs(db, tenantId, (w) => createBranch(w, { name, establishmentCode }));
   const [first, second] = [await add("A", "0000"), await add("B", "0001")];
   const take = (branchId: string, type: DocumentType = "factura", on: Database = db) =>
-    inTransaction(on, (tx) => takeNumber(tx, tenantId, branchId, type));
+    inTransaction(on, (tx) => takeNumber({ tx, tenantId, branches: systemBranches() }, branchId, type));
   const row = async (series: string) => {
     const [found] = await db
       .select()
@@ -45,7 +46,7 @@ describe("takeNumber", () => {
   it("gives the number back when the document is not saved", async () => {
     const { tenantId, first, take, row } = await setUp();
     const failing = inTransaction(db, async (tx) => {
-      await takeNumber(tx, tenantId, first.id, "factura");
+      await takeNumber({ tx, tenantId, branches: systemBranches() }, first.id, "factura");
       throw new Error("not saved");
     });
     await expect(failing).rejects.toThrow("not saved");

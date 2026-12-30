@@ -143,11 +143,6 @@ export function AdminShell({ children }: { children: ReactNode }) {
             </p>
           </div>
           <div className="flex gap-1 md:hidden">
-            {profile.erpUrl ? (
-              <a href={profile.erpUrl} className={buttonVariants({ variant: "outline", size: "sm" })}>
-                <ArrowUpRightIcon aria-hidden /> ERP
-              </a>
-            ) : null}
             <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/pos" />}>
               <MonitorSmartphoneIcon /> Caja
             </Button>
@@ -178,6 +173,16 @@ export function AdminShell({ children }: { children: ReactNode }) {
               </Link>
             );
           })}
+          {/* The header has no room for it on phones. */}
+          {profile.erpUrl ? (
+            <a
+              href={profile.erpUrl}
+              className="flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground md:hidden"
+            >
+              <ArrowUpRightIcon className="size-4 shrink-0" aria-hidden />
+              Ir al ERP
+            </a>
+          ) : null}
         </nav>
         <div className="mt-auto hidden min-w-0 grid-cols-1 gap-2 border-t p-4 md:grid">
           <Button className="w-full" nativeButton={false} render={<Link href="/pos" />}>

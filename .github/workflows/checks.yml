@@ -20,7 +20,7 @@ env:
 jobs:
   checks:
     name: Lint, types and tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # it has the Postgres 16 tools that the backup tests need
     timeout-minutes: 30
     services: &postgres # Same version and credentials as packages/erp-db/compose.yaml.
       postgres:

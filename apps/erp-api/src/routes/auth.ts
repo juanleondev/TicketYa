@@ -3,12 +3,19 @@ import { sessionCookie, stateCookie } from "../lib/cookies";
 import { ticketya } from "../lib/ticketya";
 import type { AppEnv } from "../types";
 
-function randomState(): string {
-  return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
-}
+/** 43 characters, as TicketYa expects: the first one tells a first attempt from a second one. */
+const FIRST = "f";
+const RETRY = "r";
+const FIRST_STATE = /^f[\w-]{42}$/;
 
-/** What TicketYa accepts. */
-const STATE = /^[\w-]{43}$/;
+function randomState(attempt: typeof FIRST | typeof RETRY): string {
+  return (
+    attempt +
+    Buffer.from(crypto.getRandomValues(new Uint8Array(32)))
+      .toString("base64url")
+      .slice(0, 42)
+  );
+}
 
 /**
  * Why nobody entered. The browser is navigating, so it gets a page of the ERP instead of JSON.
@@ -25,19 +32,25 @@ export const authRoutes = new Hono<AppEnv>()
   .get("/login", (c) => {
     // Two tabs that sign in at once share the value, so the first to finish does not break the other.
     const current = stateCookie.get(c);
-    const state = current && STATE.test(current) ? current : randomState();
+    const retry = c.req.query("retry") !== undefined;
+    const state = !retry && current && FIRST_STATE.test(current) ? current : randomState(retry ? RETRY : FIRST);
     stateCookie.set(c, state);
     return c.redirect(`${c.env.TICKETYA_APP_URL}/api/v1/erp/authorize?${new URLSearchParams({ state })}`);
   })
   .get("/callback", async (c) => {
     const { code, state } = c.req.query();
     // Without this check, a link could sign someone in to the account of whoever made it.
-    if (!code || !state || state !== stateCookie.get(c)) return refused(c, "expired");
+    if (!code || !state || state !== stateCookie.get(c)) {
+      // Also someone who took longer than the cookie to sign in, or two tabs that asked at once.
+      // They are signed in to TicketYa by now, so starting over takes them in. Only once: a browser
+      // that keeps no cookies always ends here.
+      return state?.startsWith(FIRST) ? c.redirect("/api/auth/login?retry") : refused(c, "expired");
+    }
     let token: string | null;
     try {
       token = await ticketya(c.env).redeemCode(code);
-    } catch (error) {
-      console.error(error);
+    } catch {
+      // `ticketya` logged it.
       return refused(c, "unavailable");
     }
     if (!token) return refused(c, "expired");
