@@ -252,6 +252,20 @@ test("the panel shows the number and the state that the ERP gave each document",
   await paper.getByRole("button", { name: "Imprimir ahora" }).click();
   await expect.poll(() => printCalls(page)).toBe(2);
   expect(asked).toHaveLength(before);
+  // A link for the customer, only when someone asks for it.
+  const url = "http://localhost:3001/d/abc";
+  let shares = 0;
+  await page.route("**/api/v1/admin/sale-notes/*/document/share", async (route) => {
+    shares++;
+    await route.fulfill({ json: shares === 1 ? { status: "unavailable" } : { status: "ready", url } });
+  });
+  await paper.getByRole("button", { name: "Crear enlace" }).click();
+  await expect(page.getByText("El ERP no respondió.")).toBeVisible();
+  await paper.getByRole("button", { name: "Crear enlace" }).click();
+  await expect(paper.getByLabel("Enlace", { exact: true })).toHaveValue(url);
+  await expect(paper.getByRole("button", { name: "Copiar enlace" })).toBeVisible();
+  await expect(paper.getByRole("button", { name: "Crear enlace" })).toHaveCount(0);
+
   // Voided meanwhile in the ERP.
   answer = { status: "refused", reason: "Este comprobante tiene una anulación en curso, así que no se entrega." };
   await paper.getByRole("button", { name: "Imprimir" }).click();

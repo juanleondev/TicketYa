@@ -29,7 +29,12 @@ import {
   listHeldSaleNotes,
   recordHeldSaleNote,
 } from "../../services/held-sale-notes";
-import { printSaleDocument, type SaleDocumentPrintResponse } from "../../services/sale-document-print";
+import {
+  printSaleDocument,
+  type SaleDocumentPrintResponse,
+  type SaleDocumentShareResponse,
+  shareSaleDocument,
+} from "../../services/sale-document-print";
 import { getSaleNoteDetail, listSaleNotes, voidSaleNote } from "../../services/sale-notes";
 import { listUnlistedItems, reconcileItem } from "../../services/unlisted-items";
 import { getVoucherFile } from "../../services/vouchers";
@@ -52,6 +57,14 @@ export const adminSaleNoteRoutes = new Hono<AppEnv>()
       saleNoteId: c.req.param("id"),
       userId: c.get("userId"),
       preview: c.req.valid("json").preview,
+    });
+    return c.json(body);
+  })
+  .post("/:id/document/share", async (c) => {
+    const body: SaleDocumentShareResponse = await shareSaleDocument(c.env, c.get("db"), {
+      tenantId: c.get("tenantId"),
+      saleNoteId: c.req.param("id"),
+      userId: c.get("userId"),
     });
     return c.json(body);
   })

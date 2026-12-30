@@ -21,6 +21,7 @@ const document = {
 
 let asked: PrintDocumentRequest[];
 let previewed: PrintDocumentRequest[];
+let shared: PrintDocumentRequest[];
 let answer: () => unknown;
 const erp = {
   async printDocument(secret: string, request: PrintDocumentRequest) {
@@ -33,10 +34,16 @@ const erp = {
     previewed.push(request);
     return answer();
   },
+  async shareDocument(secret: string, request: PrintDocumentRequest) {
+    if (secret !== "erp-service-secret") throw new Error("Wrong ERP_SERVICE_SECRET");
+    shared.push(request);
+    return answer();
+  },
 };
 beforeEach(() => {
   asked = [];
   previewed = [];
+  shared = [];
   // A cost sent by mistake must not go further.
   answer = () => ({ status: "ready", document: { ...document, cost: 3 } });
   Object.assign(env, { ERP_CATALOG: erp });
@@ -211,5 +218,26 @@ describe("the document of a sale in the panel", () => {
     });
     expect(anonymous.status).toBe(401);
     expect([...asked, ...previewed]).toEqual([]);
+  });
+
+  it("gets a link for the customer, only of its own business and of a sale that stands", async () => {
+    const [mine, other] = [await setup(), await setup()];
+    const id = await mine.sell();
+    const share = `/v1/admin/sale-notes/${id}/document/share`;
+    answer = () => ({ status: "ready", url: "https://erp.test/d/abc", token: "abc" });
+    expect(await mine.client.json(share, { method: "POST" })).toEqual({
+      status: "ready",
+      url: "https://erp.test/d/abc",
+    });
+    expect(shared).toEqual([{ tenantId: mine.tenantId, saleNoteId: id, userId: mine.userId }]);
+    answer = () => ({ status: "ready", url: "not a link" });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await mine.client.json(share, { method: "POST" })).toEqual({ status: "unavailable" });
+    log.mockRestore();
+    shared = [];
+    await other.client.json(share, { method: "POST" }, 404);
+    await mine.client.json(`/v1/admin/sale-notes/${id}/void`, { method: "POST", json: { reason: "Error de prueba" } });
+    expect(await mine.client.json(share, { method: "POST" })).toMatchObject({ status: "refused" });
+    expect(shared).toEqual([]);
   });
 });

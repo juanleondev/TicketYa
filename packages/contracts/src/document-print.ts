@@ -76,3 +76,14 @@ export const printDocumentAnswerSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("refused"), reason: reasonSchema }),
 ]);
 export type PrintDocumentAnswer = z.infer<typeof printDocumentAnswerSchema>;
+
+/**
+ * A link with which the customer opens the document without an account. `ready` counts as given to them, as printing
+ * does. Asking again gives the same link, until someone turns it off in the ERP.
+ */
+export const shareDocumentAnswerSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("ready"), url: z.url() }),
+  z.object({ status: z.literal("pending") }),
+  z.object({ status: z.literal("refused"), reason: reasonSchema }),
+]);
+export type ShareDocumentAnswer = z.infer<typeof shareDocumentAnswerSchema>;
