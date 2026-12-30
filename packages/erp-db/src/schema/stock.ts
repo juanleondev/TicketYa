@@ -1,36 +1,12 @@
 import { sql } from "drizzle-orm";
 import { check, foreignKey, index, integer, pgTable, text, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { STOCK_REASONS, STOCK_SOURCES } from "../stock";
 import { warehouse } from "./branch";
 import { id, instant, quantity, timestamps, unitPrice } from "./columns";
 import { product } from "./product";
 import { tenantId } from "./tenant";
 
-/** Why stock moved. The first ones only go in, the next ones only go out, and the last ones may do both. */
-export const STOCK_REASONS = [
-  "purchase",
-  "sale_return",
-  "transfer_in",
-  "sale",
-  "purchase_return",
-  "transfer_out",
-  "adjustment",
-  "count",
-] as const;
-export type StockReason = (typeof STOCK_REASONS)[number];
-
-/** What moves stock, usually named like its table. An area that adds one adds it here. */
-export const STOCK_SOURCES = [
-  "purchase",
-  "supplier_credit_note",
-  "sales_document",
-  "credit_note",
-  "despatch_guide",
-  "sale_note",
-  "transfer",
-  "adjustment",
-  "stock_count",
-] as const;
-export type StockSourceType = (typeof STOCK_SOURCES)[number];
+export * from "../stock";
 
 /**
  * Everything that went in or out of a warehouse. Append-only: a mistake is corrected with the opposite
@@ -71,6 +47,8 @@ export const stockMovement = pgTable(
   (t) => [
     unique("stock_movement_tenant_id_key").on(t.tenantId, t.id),
     uniqueIndex("stock_movement_sequence_idx").on(t.tenantId, t.productId, t.warehouseId, t.sequence),
+    // The order of the list, which only grows.
+    index("stock_movement_created_idx").on(t.tenantId, t.createdAt, t.sequence, t.id),
     // A line moves stock once: again only to undo it, also once. A transfer line goes out and comes in.
     uniqueIndex("stock_movement_source_idx")
       .on(t.tenantId, t.sourceType, t.sourceId, t.sourceLine, t.reason)

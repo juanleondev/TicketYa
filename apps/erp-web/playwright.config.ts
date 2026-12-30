@@ -7,13 +7,13 @@ if (!databaseUrl) throw new Error("Run the e2e tests with `pnpm test:e2e`, which
 const PORT = 3001;
 const API_PORT = 8788;
 const API_DIR = "../erp-api";
-/** TicketYa's API, where the stores are. */
-const TICKETYA_PORT = 8795;
+const PERSIST_DIR = ".wrangler/e2e-web";
+const REGISTRY_DIR = `${PERSIST_DIR}/registry`;
+/** TicketYa's API, where the people of a business are. */
+const TICKETYA_PORT = 8797;
 const TICKETYA_DIR = "../api";
 const TICKETYA_STATE = ".wrangler/e2e-erp-web";
 const SERVICE_SECRET = "e2e";
-const PERSIST_DIR = ".wrangler/e2e-web";
-const REGISTRY_DIR = `${PERSIST_DIR}/registry`;
 
 const env = {
   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_ERP_DB: databaseUrl,
@@ -33,16 +33,17 @@ export default defineConfig({
   timeout: 90_000,
   expect: { timeout: 20_000 },
   use: { baseURL: `http://localhost:${PORT}` },
+  metadata: { ticketyaUrl: `http://127.0.0.1:${TICKETYA_PORT}` },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },
     { name: "tablet", use: { ...devices["Galaxy Tab S9"] } },
   ],
-  metadata: { ticketyaUrl: `http://127.0.0.1:${TICKETYA_PORT}` },
   webServer: [
     {
       name: "ticketya",
       cwd: TICKETYA_DIR,
       command: [
+        // The first server to start also clears the registry: a dead one of the last run would answer.
         `rm -rf ${TICKETYA_STATE} ${API_DIR}/${REGISTRY_DIR}`,
         `pnpm exec wrangler d1 migrations apply DB --local --persist-to ${TICKETYA_STATE}`,
         `pnpm exec wrangler dev --port ${TICKETYA_PORT} --inspector-port ${TICKETYA_PORT + 1000} --persist-to ${TICKETYA_STATE} --var ERP_SERVICE_SECRET:${SERVICE_SECRET} --var BETTER_AUTH_SECRET:e2e-secret-at-least-32-characters-long`,

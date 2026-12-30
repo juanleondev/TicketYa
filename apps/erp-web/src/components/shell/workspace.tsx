@@ -2,13 +2,22 @@
 
 import { useQuery } from "@tanstack/react-query";
 import type { CompanyResponse } from "@ticketya/erp-api/schemas/company";
-import { actingAs, type Session } from "@ticketya/erp-api/session";
+import { actingAs, branchScope, type Session } from "@ticketya/erp-api/session";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { ErrorState } from "@/components/common";
 import { Providers } from "@/components/providers";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type Api, apiErrorStatus, createApi, parseResponse } from "@/lib/api";
-import { type Branch, currentBranch, readSavedBranch, saveBranch } from "@/lib/branches";
+import {
+  ALL_BRANCHES,
+  type Branch,
+  canSeeAll,
+  currentBranch,
+  readableBranches,
+  readOnlyReason,
+  readSavedBranch,
+  saveBranch,
+} from "@/lib/branches";
 
 export interface Workspace {
   /** Client of the API for this session. It refuses to work for another one. */
@@ -18,11 +27,20 @@ export interface Workspace {
   signedOut: boolean;
   /** Null until the owner enters its data. */
   company: CompanyResponse["company"] | null;
+  /** The active ones the user may see. */
   branches: Branch[];
-  /** The branch the user works in; null when there are none, or when theirs was closed. */
+  /** The branch the user works in; null when there are none, when theirs was closed or in `allBranches`. */
   branch: Branch | null;
   /** The branch they were in, once it is no longer available: they must choose another. */
   closedBranch: Branch | null;
+  /** The user may see every branch at once, only to read. */
+  seesAll: boolean;
+  /** They are doing it. */
+  allBranches: boolean;
+  /** Filter for whatever is kept per branch; null when there is none to show. Put it in the query key too. */
+  branchFilter: { branchId?: string } | null;
+  /** Why nothing kept per branch can be created or changed now; null when it can. */
+  readOnly: string | null;
   selectBranch: (branch: Branch) => void;
 }
 
@@ -86,18 +104,26 @@ function SessionWorkspace({
   // Only the user changes it. A new list, a reload or another tab must not move them to another
   // branch, where their next documents would be issued.
   const [chosen, setChosen] = useState(() => readSavedBranch(session));
-  const { branch, closedBranch } = currentBranch(branches.data ?? [], chosen);
+  // With the latest session: a branch taken away disappears as soon as it is refreshed.
+  const scope = branchScope(latest);
+  const mine = readableBranches(branches.data ?? [], scope);
+  const seesAll = canSeeAll(mine, latest);
+  const workplace = currentBranch(mine, chosen, seesAll, scope.write);
+  const { branch, allBranches, closedBranch } = workplace;
+  const current = allBranches ? ALL_BRANCHES : branch;
+  const [currentId, currentName] = [current?.id, current?.name];
 
   // Remembers the branch they start in too, not only the one they select. Again on focus, so that a
   // link opened in a new tab starts in the branch of the tab in use.
   useEffect(() => {
-    if (!branch) return;
-    setChosen(branch);
-    const save = () => saveBranch(session, branch);
+    if (currentId === undefined || currentName === undefined) return;
+    const place = { id: currentId, name: currentName };
+    setChosen(place);
+    const save = () => saveBranch(session, place);
     save();
     window.addEventListener("focus", save);
     return () => window.removeEventListener("focus", save);
-  }, [session, branch]);
+  }, [session, currentId, currentName]);
 
   const failed = [company, branches].filter((query) => query.isError && query.data === undefined);
   if (failed[0]) {
@@ -110,9 +136,13 @@ function SessionWorkspace({
     session: latest,
     signedOut,
     company: company.data,
-    branches: branches.data,
+    branches: mine,
     branch,
     closedBranch,
+    seesAll,
+    allBranches,
+    branchFilter: allBranches ? {} : branch ? { branchId: branch.id } : null,
+    readOnly: readOnlyReason(workplace, latest),
     selectBranch: setChosen,
   };
   return <WorkspaceContext value={workspace}>{children}</WorkspaceContext>;

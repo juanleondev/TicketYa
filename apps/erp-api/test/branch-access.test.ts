@@ -38,6 +38,7 @@ const SHARED_BY_THE_COMPANY: Record<string, string> = {
   "product-families": "product catalog",
   "product-groups": "product catalog",
   products: "one catalog and one price list; what each branch has of them is stock",
+  "sunat-account": "one per business, owners only",
   stores: "owners only",
   units: "product catalog",
   users: "owners only",

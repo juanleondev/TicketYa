@@ -85,6 +85,27 @@
       "when": 1798611216492,
       "tag": "20261230061336_stock",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798613286867,
+      "tag": "20261230064806_sales_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798614663147,
+      "tag": "20261230071103_sunat_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798615168240,
+      "tag": "20261230071928_stock_movement_order",
+      "breakpoints": true
     }
   ]
 }
