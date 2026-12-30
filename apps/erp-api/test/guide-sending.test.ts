@@ -15,7 +15,8 @@ import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
 import { createProduct } from "../src/services/products";
-import { issueSalesDocument } from "../src/services/sales-documents";
+import { defaultWarehouse, issueSalesDocument } from "../src/services/sales-documents";
+import { saveCountLines, startCount } from "../src/services/stock-counts";
 import { saveSunatGuideAccount } from "../src/services/sunat-guide-account";
 import {
   dispatchJob,
@@ -100,7 +101,7 @@ async function setUp() {
     return row?.quantity;
   };
   const filesOf = (id: string) => db.select().from(sunatFile).where(eq(sunatFile.guideId, id));
-  return { tenantId, as, sunat, issue, sell, run, follow, sendingOf, pass, stock, filesOf, now };
+  return { tenantId, branchId, nail, as, sunat, issue, sell, run, follow, sendingOf, pass, stock, filesOf, now };
 }
 
 describe("each answer of SUNAT", () => {
@@ -358,6 +359,40 @@ describe("the owner closes one", () => {
     await close(id, "expired");
     expect(await sendingOf(id)).toMatchObject({ status: "expired", nextTryAt: null });
     expect((await follow(id)).calls).toEqual(["send:unknown"]);
+    expect(await refused(id, "cancelled")).toMatchObject({
+      status: 409,
+      message: "Esta guía ya se cerró y sus productos ya volvieron al stock.",
+    });
+  });
+
+  it("one whose ticket SUNAT has not finished waits a day more", async () => {
+    const { sunat, tenantId, issue, run, pass, close, refused, stock } = await setUpToClose();
+    const id = await issue();
+    pass(1);
+    sunat.next("processing");
+    await run({ tenantId, guideId: id });
+    pass(23 / 24);
+    expect(await refused(id, "superseded")).toMatchObject({
+      status: 409,
+      message: "SUNAT todavía puede aceptar esta guía. Si en una hora no aparece en su portal, intenta otra vez.",
+    });
+    pass(2 / 24);
+    await close(id, "superseded");
+    expect(await stock()).toBe("0.0000");
+  });
+
+  it("with a count typed late, its goods are counted again", async () => {
+    const { as, branchId, nail, issue, sunat, follow, close, stock } = await setUpToClose();
+    sunat.next("rejected");
+    const id = await issue();
+    await follow(id);
+    const warehouseId = await as((w) => defaultWarehouse(w, branchId));
+    const count = await as((w) => startCount(w, { warehouseId, familyId: null, note: null }));
+    const countedAt = new Date().toISOString();
+    await close(id, "cancelled", { goods: "never_left" });
+    expect(await stock()).toBe("0.0000");
+    const lines = [{ productId: nail, quantity: "0", countedAt }];
+    await expect(as((w) => saveCountLines(w, count.id, { lines }))).rejects.toMatchObject({ status: 409 });
   });
 
   it("a conflict is replaced, or confirmed as ours without moving stock", async () => {

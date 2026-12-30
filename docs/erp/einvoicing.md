@@ -301,6 +301,9 @@ A number belongs to one document forever. When a daily summary is rejected, its 
 | `accepted`                                                 | **SUNAT** accepted it                            | `voided`                                                                                                                     |
 | `rejected`, `expired`, `cancelled`, `superseded`, `voided` | Final. The number is never used again            | None, except `expired` or `cancelled` found accepted later, and `rejected` closed by a person as `cancelled` or `superseded` |
 
+- A guide that is `rejected` or `expired` is closed by a person as `cancelled` or `superseded`, which gives its goods
+  back. After its last day, one that SUNAT may have is closed as `expired`, `cancelled` or `superseded`, a day after the
+  last send that got a ticket.
 - `not_reported` leads to `pending` if retryable, to `needs_fix` if not. `account_blocked` leads to `pending` with the
   tenant paused. A lease that runs out leads to `unknown`.
 - **`expired` and `cancelled` need proof that nobody will send it later**: `getStatus` must have answered

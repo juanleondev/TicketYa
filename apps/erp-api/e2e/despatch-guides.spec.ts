@@ -747,10 +747,10 @@ test.describe("close by hand", () => {
   });
 
   test("not one that its factura already invoices, until that one is over", async ({ newClient }) => {
-    const { owner, main, business, guide } = await setUp(newClient);
+    const { owner, main, business, nail, guide, stockOf } = await setUp(newClient);
     const { id } = (await issued(owner, guide())).guide;
     await until(owner, id, "accepted");
-    await post(owner, "sales-documents", {
+    const factura = await post(owner, "sales-documents", {
       branchId: main.id,
       type: "factura",
       customerId: business.id,
@@ -761,6 +761,22 @@ test.describe("close by hand", () => {
       409,
       "La guía ya está en el comprobante F001-1, así que no se puede anular.",
     ]);
+    const path = `/api/v1/sales-documents/${factura.id}`;
+    const statusOf = async () => (await (await owner.get(path)).json()).document.status;
+    await expect.poll(statusOf, { timeout: 20_000 }).toBe("accepted");
+    await post(owner, `sales-documents/${factura.id}/void`, {
+      reason: "Se cobró dos veces",
+      notDelivered: true,
+      goodsLeft: false,
+    });
+    const voidOf = async () => (await (await owner.get(path)).json()).document.void.status;
+    await expect.poll(voidOf, { timeout: 20_000 }).toBe("processing");
+    // SUNAT is asked for its answer a minute later: this does not wait for it.
+    expect((await owner.post(`${path}/void/sending/retry`)).status()).toBe(202);
+    await expect.poll(statusOf, { timeout: 20_000 }).toBe("voided");
+    expect(await stockOf(nail.id)).toBe("-2.0000");
+    expect((await close(owner, id)).status()).toBe(200);
+    expect(await stockOf(nail.id)).toBe("0.0000");
   });
 
   test("only the owner, and only of their business", async ({ newClient, request }) => {

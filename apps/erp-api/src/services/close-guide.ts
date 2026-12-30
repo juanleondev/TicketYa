@@ -1,7 +1,7 @@
 import { schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, eq, inArray } from "drizzle-orm";
-import { guideMayBeThere, lastGuideDay } from "../einvoicing/guiding";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { guideInSunatUntil, guideMayBeThere, lastGuideDay } from "../einvoicing/guiding";
 import { IN_FLIGHT_MS, type PastAttempt } from "../einvoicing/sending";
 import { lockBranchRow } from "../lib/branch-access";
 import { fail } from "../lib/errors";
@@ -13,7 +13,7 @@ import { DESPATCH_GUIDE } from "./guide-sending";
 import { reverseStock } from "./stock";
 import { attemptsOf, isWaiting, toPast, update } from "./sunat-sending";
 
-const { despatchGuide, despatchGuideLine, salesDocument, salesDocumentLine } = schema;
+const { despatchGuide, despatchGuideLine, salesDocument, salesDocumentLine, stockMovement } = schema;
 type As = CloseGuideRequest["as"];
 
 /** The clock of whoever says when the goods came back may be ahead of ours. */
@@ -43,6 +43,8 @@ export async function closeGuide(
   const target = { kind: DESPATCH_GUIDE, tenantId: w.tenantId, id: guideId };
   const past = toPast(await attemptsOf(w.tx, target));
   await assertFits(w, row, { as, checkedInSunat }, past, now);
+  // Closed before as expired: the history would say something of its goods that did not happen.
+  if (undone && (await cameBack(w, guideId))) fail(409, "Esta guía ya se cerró y sus productos ya volvieron al stock.");
 
   await update(w.tx, target, { status: as, sendNextAt: null, sendTries: 0 });
   await w.audit({
@@ -112,6 +114,29 @@ async function assertFits(
   if (!guideMayBeThere(past)) return;
   if (inTime) fail(409, `SUNAT puede tener esta guía. Se podrá cerrar después del ${shown}, si no aparece.`);
   if (!checkedInSunat) fail(409, LOOK_IT_UP);
+  // It received this one in time, and nobody would ask for its ticket again.
+  const until = guideInSunatUntil(past);
+  if (until && now < until) {
+    const hours = Math.ceil((until.getTime() - now.getTime()) / 3_600_000);
+    const wait = hours === 1 ? "una hora" : `${hours} horas`;
+    fail(409, `SUNAT todavía puede aceptar esta guía. Si en ${wait} no aparece en su portal, intenta otra vez.`);
+  }
+}
+
+async function cameBack({ tx, tenantId }: Write, guideId: string): Promise<boolean> {
+  const [found] = await tx
+    .select({ id: stockMovement.id })
+    .from(stockMovement)
+    .where(
+      and(
+        eq(stockMovement.tenantId, tenantId),
+        eq(stockMovement.sourceType, "despatch_guide"),
+        eq(stockMovement.sourceId, guideId),
+        isNotNull(stockMovement.reversesId),
+      ),
+    )
+    .limit(1);
+  return found !== undefined;
 }
 
 const isGivenUp = (as: As) => as === "cancelled" || as === "superseded";
