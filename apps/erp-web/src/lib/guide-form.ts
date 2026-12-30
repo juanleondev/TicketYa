@@ -19,7 +19,8 @@ export const TRANSPORT_KINDS: Record<TransportKind, string> = {
   public: "Un transportista",
 };
 
-export const REASONS = { sale: "Venta", other: "Otro motivo" } as const;
+/** Which sale it is decides who takes the goods out of the stock: they must leave it once. */
+export const REASONS = { register: "Venta de la caja", other: "Otro motivo" } as const;
 export const YES_NO = { yes: "Sí, ahora", no: "No, ya salieron" } as const;
 
 /** A guide has goods, never services. */
@@ -43,7 +44,7 @@ export interface CarriageDraft {
 export const emptyCarriage = (today: string): CarriageDraft => ({
   transportDate: today,
   weight: "",
-  packages: "1",
+  packages: "",
   note: "",
   kind: "private",
   driver: "",
@@ -75,7 +76,7 @@ export interface Place {
 export interface GuideDraft {
   reason: keyof typeof REASONS;
   reasonText: string;
-  /** Whether the goods leave the stock with it. Always asked: guessing would count them twice or never. */
+  /** For another reason, whether the goods leave the stock with it. Guessing would count them twice or never. */
   leaves: keyof typeof YES_NO | "";
   recipient: Party | null;
   /** Null: nobody touched it, so it is the only address that the recipient has, if there is one. */
@@ -85,7 +86,7 @@ export interface GuideDraft {
 }
 
 export const emptyGuide = (today: string): GuideDraft => ({
-  reason: "sale",
+  reason: "register",
   reasonText: "",
   leaves: "",
   recipient: null,
@@ -158,8 +159,9 @@ type Branch = BranchesResponse["branches"][number];
 
 /** Where the goods of a branch leave from, as in the API: establishment 0000 is the address of the company. */
 export function originOf(company: Pick<Company, "address" | "ubigeo">, branch: Branch) {
-  const { address, ubigeo } = branch.establishmentCode === "0000" && company.address ? company : branch;
-  return { address, ubigeo };
+  const ofCompany = branch.establishmentCode === "0000" && Boolean(company.address);
+  const { address, ubigeo } = ofCompany ? company : branch;
+  return { address, ubigeo, ofCompany };
 }
 
 /** The addresses that are known of someone: the one of its RUC, and where it receives goods. */
@@ -179,6 +181,14 @@ const NOWHERE: Place = { address: "", ubigeo: null };
 export const destinationOf = ({ destination }: Pick<GuideDraft, "destination">, places: readonly Place[]): Place =>
   destination ??
   (places.length === 1 && places[0] ? { address: places[0].address, ubigeo: places[0].ubigeo } : NOWHERE);
+
+/** What is wrong with the quantity of a line, or with its product, which was found but cannot travel. */
+function wrongLine({ found, quantity }: GuideLine): string | null {
+  if (found && (found.product.deletedAt || !found.product.active)) return "Está desactivado: quítalo de la guía.";
+  // A guide takes fewer digits than a transfer.
+  if (/^\d{8}/.test(parseAmount(quantity, "quantity") ?? "")) return "Escribe una cantidad menor.";
+  return checkQuantity(quantity);
+}
 
 export interface CheckedGuide {
   errors: Errors;
@@ -201,27 +211,34 @@ export function checkGuide(
   const address = destination.address.trim();
   const { ubigeo } = destination;
   if (reason === "other" && reasonText.length < 3) errors.reasonText = "Escribe el motivo, con 3 letras o más.";
-  if (!draft.leaves) errors.leaves = "Elige una de las dos.";
+  if (reason === "other" && !draft.leaves) errors.leaves = "Elige una de las dos.";
   else if (reason === "other" && draft.leaves === "yes" && !canMoveStock(roles)) {
     errors.leaves = "Solo el almacén puede sacar productos sin una venta.";
   }
   if (!recipient) errors.recipient = "Elige a quién le llega.";
+  else if (reason === "register" && !recipient.isCustomer) {
+    errors.recipient = "No es uno de tus clientes: para una venta, elige a un cliente.";
+  }
   if (!address) errors.address = "Escribe la dirección.";
   if (!ubigeo) errors.ubigeo = "Elige el distrito.";
   if (lines.length === 0) errors.lines = "Agrega al menos un producto.";
+  // Codes that were read at once can go over it.
+  if (lines.length > MAX_LINES) errors.lines = `Son ${lines.length} líneas: una guía tiene como máximo ${MAX_LINES}.`;
   for (const line of lines) {
-    const quantity = checkQuantity(line.quantity);
+    const quantity = wrongLine(line);
     if (quantity) errors[`${line.key}.quantity`] = quantity;
     if (!line.found && !line.description.trim()) errors[`${line.key}.description`] = "Escribe qué es.";
   }
   if (Object.keys(errors).length > 0 || !carriage || !recipient || !ubigeo) return { errors, request: null };
-  const movesStock = draft.leaves === "yes";
   return {
     errors,
     request: {
       ...carriage,
       recipientId: recipient.id,
-      reason: reason === "sale" ? { kind: "sale", movesStock } : { kind: "other", description: reasonText, movesStock },
+      reason:
+        reason === "register"
+          ? { kind: "sale", movesStock: false }
+          : { kind: "other", description: reasonText, movesStock: draft.leaves === "yes" },
       destination: { address, ubigeo },
       lines: lines.map(({ found, description, unit, quantity }) => ({
         ...(found ? { productId: found.product.id } : { description: description.trim(), unit }),

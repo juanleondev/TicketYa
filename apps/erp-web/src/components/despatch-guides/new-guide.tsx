@@ -130,6 +130,8 @@ function GuideForm({
     });
   const errors = attempts > 0 ? check().errors : {};
 
+  // An answer was lost. It stays though the error goes: with another form, it could be a second guide.
+  const [unsure, setUnsure] = useState(false);
   const issue = useMutation({
     mutationFn: async (json: IssueDespatchGuideRequest) => {
       try {
@@ -141,6 +143,9 @@ function GuideForm({
       }
     },
     onSuccess: onIssued,
+    onError: (error) => {
+      if ((apiErrorStatus(error) ?? 500) >= 500) setUnsure(true);
+    },
     // Also after an error: it may be issued, with only the answer lost.
     onSettled: () => refreshStock(client),
   });
@@ -188,13 +193,7 @@ function GuideForm({
               name="guide-reason"
               options={REASONS}
               value={draft.reason}
-              onChange={(reason) =>
-                set({
-                  reason,
-                  // Only a customer can buy.
-                  ...(reason === "sale" && !draft.recipient?.isCustomer && { recipient: null, destination: null }),
-                })
-              }
+              onChange={(reason) => set({ reason })}
             />
             {draft.reason === "other" ? (
               <Field
@@ -213,24 +212,30 @@ function GuideForm({
                 />
               </Field>
             ) : null}
-            <div>
-              <Choice
-                legend="¿Los productos salen del stock con esta guía?"
-                name="leaves"
-                options={YES_NO}
-                value={draft.leaves || null}
-                invalid={Boolean(errors.leaves)}
-                describedBy="leaves-hint"
-                onChange={(leaves) => set({ leaves })}
-              />
-              <p
-                id="leaves-hint"
-                role={errors.leaves ? "alert" : undefined}
-                className={errors.leaves ? "mt-1.5 text-destructive text-xs" : "mt-1.5 text-muted-foreground text-xs"}
-              >
-                {errors.leaves ?? "Ya salieron si tienen factura o boleta, o si se vendieron en la caja."}
+            {draft.reason === "other" ? (
+              <div>
+                <Choice
+                  legend="¿Los productos salen del stock con esta guía?"
+                  name="leaves"
+                  options={YES_NO}
+                  value={draft.leaves || null}
+                  invalid={Boolean(errors.leaves)}
+                  describedBy="leaves-hint"
+                  onChange={(leaves) => set({ leaves })}
+                />
+                <p
+                  id="leaves-hint"
+                  role={errors.leaves ? "alert" : undefined}
+                  className={errors.leaves ? "mt-1.5 text-destructive text-xs" : "mt-1.5 text-muted-foreground text-xs"}
+                >
+                  {errors.leaves ?? "Elige que no si ya los descontaste, por ejemplo con un ajuste."}
+                </p>
+              </div>
+            ) : (
+              <p className="text-muted-foreground text-sm">
+                Sus productos ya salieron del stock con esa venta, así que esta guía no los descuenta.
               </p>
-            </div>
+            )}
           </div>
         </Section>
 
@@ -240,7 +245,8 @@ function GuideForm({
             optional={false}
             anyone={draft.reason === "other"}
             error={errors.recipient}
-            onChange={(party) => set({ recipient: party, destination: null })}
+            // Of someone else, the address goes too; one typed before choosing anybody stays.
+            onChange={(party) => set({ recipient: party, ...(draft.recipient && { destination: null }) })}
           />
         </Section>
 
@@ -253,7 +259,9 @@ function GuideForm({
               </p>
               {noOrigin ? (
                 <p role="alert" className="mt-1 text-destructive">
-                  Falta la dirección o el distrito de esta sucursal. El dueño los completa en Configuración.
+                  {origin?.ofCompany
+                    ? "Falta el ubigeo de tu empresa. El dueño lo completa en Configuración, Empresa."
+                    : "Falta la dirección o el ubigeo de esta sucursal. El dueño los completa en Configuración, Sucursales."}
                 </p>
               ) : null}
             </div>
@@ -308,7 +316,7 @@ function GuideForm({
           <GuideLines
             lines={draft.lines}
             errors={errors}
-            warehouseId={draft.leaves === "yes" ? (warehouse?.id ?? null) : null}
+            warehouseId={draft.reason === "other" && draft.leaves === "yes" ? (warehouse?.id ?? null) : null}
             onBusy={setSearching}
             onChange={(change) => {
               setDraft((current) => ({ ...current, lines: change(current.lines) }));
@@ -329,6 +337,12 @@ function GuideForm({
           }}
         />
       </fieldset>
+      {unsure && !issue.isPending ? (
+        <p role="alert" className="text-sm text-warning">
+          Puede que la guía sí se haya emitido. Vuelve a emitirla desde aquí: nunca saldrán dos. Si sales de esta
+          pantalla, búscala en Guías antes de hacer otra.
+        </p>
+      ) : null}
       {reviewing ? null : <FormError error={issue.error} />}
       {Object.keys(errors).length > 0 ? (
         <p role="alert" className="text-destructive text-sm">
@@ -359,7 +373,9 @@ function GuideForm({
           onSubmit={() => issue.mutate(reviewing)}
         >
           <dl className="grid gap-1.5 text-sm">
-            <Row label="Motivo">{reviewing.reason.kind === "other" ? reviewing.reason.description : REASONS.sale}</Row>
+            <Row label="Motivo">
+              {reviewing.reason.kind === "other" ? reviewing.reason.description : REASONS.register}
+            </Row>
             <Row label="Destinatario">{draft.recipient?.name}</Row>
             <Row label="Sale de">{branches.find(({ id }) => id === reviewing.branchId)?.name}</Row>
             <Row label="Llega a">{formatAddress(reviewing.destination)}</Row>

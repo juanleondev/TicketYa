@@ -27,11 +27,12 @@ const SAVED: SavedTransport = {
   vehicles: [{ id: "v1", plate: "ABC123", description: null }],
   carriers: [{ id: "c1", ruc: "20999999001", name: "Transportes Prueba S.A.", mtcNumber: null }],
 };
-const carriage = { ...emptyCarriage(TODAY), weight: "12.5", driver: "d1", vehicle: "v1" };
+const carriage = { ...emptyCarriage(TODAY), weight: "12.5", packages: "1", driver: "d1", vehicle: "v1" };
 
 const party = (address: string | null, ...addresses: string[]) =>
   ({
     id: "p1",
+    isCustomer: true,
     address,
     ubigeo: address && "150122",
     addresses: addresses.map((other, index) => ({
@@ -53,7 +54,6 @@ const line = (changes: Partial<GuideLine>): GuideLine => ({
 });
 const guide = (changes: Partial<GuideDraft>): GuideDraft => ({
   ...emptyGuide(TODAY),
-  leaves: "yes",
   recipient: party("Av. Uno 1"),
   lines: [line({})],
   carriage,
@@ -111,16 +111,16 @@ it("leaves from the address of the company only in its main branch", () => {
   const branch = { address: "Jr. Dos 2", ubigeo: "150122", establishmentCode: "0001" } as Parameters<
     typeof originOf
   >[1];
-  expect(originOf(company, branch).address).toBe("Jr. Dos 2");
+  expect(originOf(company, branch)).toEqual({ address: "Jr. Dos 2", ubigeo: "150122", ofCompany: false });
   expect(originOf(company, { ...branch, establishmentCode: "0000" }).address).toBe("Av. Fiscal 1");
   expect(originOf({ address: null, ubigeo: null }, { ...branch, establishmentCode: "0000" }).address).toBe("Jr. Dos 2");
 });
 
 it("builds the request of a guide", () => {
-  const found = { product: { id: "p9" } } as GuideLine["found"];
+  const found = { product: { id: "p9", active: true, deletedAt: null } } as GuideLine["found"];
   expect(check(guide({ lines: [line({ found }), line({ key: "l2" })] })).request).toMatchObject({
     recipientId: "p1",
-    reason: { kind: "sale", movesStock: true },
+    reason: { kind: "sale", movesStock: false },
     destination: { address: "Av. Uno 1", ubigeo: "150122" },
     lines: [
       { productId: "p9", quantity: "1250.5" },
@@ -135,8 +135,9 @@ it("builds the request of a guide", () => {
 });
 
 it("never guesses if the goods leave the stock, and only the warehouse takes them out without a sale", () => {
-  expect(check(guide({ leaves: "" })).errors).toEqual({ leaves: "Elige una de las dos." });
-  const other = guide({ reason: "other", reasonText: "Para reparar" });
+  const other = guide({ reason: "other", reasonText: "Para reparar", leaves: "yes" });
+  expect(check({ ...other, leaves: "" }).errors).toEqual({ leaves: "Elige una de las dos." });
+  expect(check(other).request?.reason).toMatchObject({ movesStock: true });
   expect(Object.keys(check(other, ["sales"]).errors)).toEqual(["leaves"]);
   expect(check({ ...other, leaves: "no" }, ["sales"]).errors).toEqual({});
   expect(check(guide({}), ["sales"]).errors).toEqual({});
@@ -146,8 +147,32 @@ it("says what is missing of a guide", () => {
   const empty = checkGuide(emptyGuide(TODAY), { places: [], transport: SAVED, today: TODAY, roles: ["owner"] });
   expect(empty.request).toBeNull();
   expect(Object.keys(empty.errors).sort()).toEqual(
-    ["address", "driver", "leaves", "lines", "recipient", "ubigeo", "vehicle", "weight"].sort(),
+    ["address", "driver", "lines", "packages", "recipient", "ubigeo", "vehicle", "weight"].sort(),
   );
   const wrong = check(guide({ lines: [line({ description: " ", quantity: "0" })] })).errors;
   expect(Object.keys(wrong).sort()).toEqual(["l1.description", "l1.quantity"]);
+});
+
+it("stops what the API would refuse without saying which line it is", () => {
+  const product = { id: "p9", active: true, deletedAt: null };
+  const wrong = (changes: object, quantity = "1") => {
+    const found = { product: { ...product, ...changes } } as GuideLine["found"];
+    return check(guide({ lines: [line({ found, quantity })] })).errors;
+  };
+  expect(wrong({})).toEqual({});
+  expect(wrong({}, "9999999")).toEqual({});
+  // Such as a code read into the quantity.
+  expect(Object.keys(wrong({}, "75012345"))).toEqual(["l1.quantity"]);
+  expect(Object.keys(wrong({ active: false }))).toEqual(["l1.quantity"]);
+  expect(Object.keys(wrong({ deletedAt: "2026-12-30T00:00:00.000Z" }))).toEqual(["l1.quantity"]);
+  const lines = Array.from({ length: 501 }, (_, index) => line({ key: `l${index}` }));
+  expect(Object.keys(check(guide({ lines })).errors)).toEqual(["lines"]);
+});
+
+it("sells only to customers, and sends anything else to anyone", () => {
+  const supplier = { ...party("Av. Uno 1"), isCustomer: false };
+  expect(Object.keys(check(guide({ recipient: supplier })).errors)).toEqual(["recipient"]);
+  expect(
+    check(guide({ recipient: supplier, reason: "other", reasonText: "Para reparar", leaves: "no" })).errors,
+  ).toEqual({});
 });

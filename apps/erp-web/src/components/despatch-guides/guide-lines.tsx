@@ -38,12 +38,19 @@ export function GuideLines({
     input?.focus();
     if (input instanceof HTMLInputElement) input.select();
   }, [focusOn, id]);
+  // For the answers of the codes, which may arrive after others changed the lines.
+  const latest = useRef(lines);
+  useEffect(() => {
+    latest.current = lines;
+  }, [lines]);
   const full = lines.length >= MAX_LINES;
 
   /** Each reading of a code is one more unit. Chosen from the list, its quantity is typed. */
   function add(found: ProductStock, scanned: boolean) {
-    const line = lines.find((other) => other.found?.product.id === found.product.id);
-    if (!line && full) return false;
+    const line = latest.current.find((other) => other.found?.product.id === found.product.id);
+    if (!line && latest.current.length >= MAX_LINES) return false;
+    // One more of what cannot be read is not known: the search says that it is missing.
+    if (scanned && line?.quantity.trim() && parseAmount(line.quantity, "quantity") === null) return false;
     const key = line?.key ?? crypto.randomUUID();
     onChange((current) => {
       const existing = current.find((other) => other.found?.product.id === found.product.id);

@@ -64,16 +64,19 @@ async function chooseTruck(page: Page) {
   await page.getByLabel("Peso total en kilos").fill("12.5");
 }
 
-test("issues the guide of a sale in a vehicle of the company, and the goods leave the stock", async ({
+test("sends goods out for another reason in a vehicle of the company, and they leave the stock", async ({
   page,
   tenant,
 }) => {
   const { center, quantityOf } = await ready(tenant);
-  await tenant.signInAt([center.id], "sales");
-  await page.goto(NEW);
+  await tenant.signInAt([center.id], "warehouse");
+  await page.goto("/despatch-guides");
+  await page.getByRole("link", { name: "Emitir guía" }).click();
   await expect(page.getByText("Centro · Av. Fiscal 100", { exact: false })).toBeVisible();
 
   // What is missing is marked, and the first of it gets the focus.
+  await answer(page, "Otro motivo");
+  await page.getByRole("textbox", { name: "Motivo" }).fill("Para una obra");
   await review(page);
   await expect(page.getByText("Elige una de las dos.")).toBeVisible();
   await expect(page.getByRole("radio", { name: "Sí, ahora" })).toBeFocused();
@@ -83,7 +86,7 @@ test("issues the guide of a sale in a vehicle of the company, and the goods leav
   await expect(dialogOf(page)).toHaveCount(0);
 
   await answer(page, "Sí, ahora");
-  await chooseCustomer(page);
+  await chooseCustomer(page, "Buscar cliente o proveedor");
   // Its only address is already there.
   await expect(page.getByLabel("Llega a")).toHaveValue("Av. Uno 1");
   await expect(page.getByLabel("Distrito")).toHaveValue(/Miraflores/);
@@ -109,7 +112,7 @@ test("issues the guide of a sale in a vehicle of the company, and the goods leav
   const [id] = await guidesOf(tenant);
   expect(await readGuide(tenant, id)).toMatchObject({
     branchId: center.id,
-    reason: { kind: "sale" },
+    reason: { kind: "other", description: "Para una obra" },
     transport: { kind: "private", plate: "ABC123", driver: { idNumber: "12345678", licence: "Q12345678" } },
     packages: 4,
     note: "Frágil",
@@ -126,7 +129,7 @@ test("issues the guide of a sale in a vehicle of the company, and the goods leav
   await expect(page.getByLabel("Peso total en kilos")).toHaveValue("");
 });
 
-test("another reason, with a carrier registered on the way and another address, without moving stock", async ({
+test("a sale of the register, with a carrier registered on the way and another address, moves no stock", async ({
   page,
   tenant,
 }) => {
@@ -136,11 +139,10 @@ test("another reason, with a carrier registered on the way and another address, 
     address: "Jr. Dos 2",
     ubigeo: "150101",
   });
+  await tenant.signIn("sales");
   await page.goto(NEW);
-  await answer(page, "Otro motivo");
-  await page.getByRole("textbox", { name: "Motivo" }).fill("Para reparar");
-  await answer(page, "No, ya salieron");
-  await chooseCustomer(page, "Buscar cliente o proveedor");
+  await expect(page.getByText("ya salieron del stock con esa venta")).toBeVisible();
+  await chooseCustomer(page);
   // Between two addresses, nobody guesses.
   await expect(page.getByLabel("Direcciones del destinatario")).toBeVisible();
   await expect(page.getByLabel("Llega a")).toHaveValue("");
@@ -160,6 +162,7 @@ test("another reason, with a carrier registered on the way and another address, 
   );
   await page.getByLabel("Fecha de entrega al transportista").fill(tomorrow().split("-").reverse().join("/"));
   await page.getByLabel("Peso total en kilos").fill("1,200");
+  await page.getByLabel("Bultos").fill("1");
   await review(page);
   await expect(dialogOf(page)).toContainText("No cambia: ya salió");
   await issue(page);
@@ -167,7 +170,7 @@ test("another reason, with a carrier registered on the way and another address, 
   expect(await quantityOf()).toBe("100.0000");
   const [id] = await guidesOf(tenant);
   expect(await readGuide(tenant, id)).toMatchObject({
-    reason: { kind: "other", description: "Para reparar" },
+    reason: { kind: "sale" },
     transport: { kind: "public", carrier: { ruc: "20999999001" } },
     transportDate: tomorrow(),
     grossWeight: { value: "1200.000" },
@@ -179,12 +182,15 @@ test("another reason, with a carrier registered on the way and another address, 
 test("after a lost answer, trying again shows the same guide instead of a second one", async ({ page, tenant }) => {
   const { quantityOf } = await ready(tenant);
   await page.goto(NEW);
+  await answer(page, "Otro motivo");
+  await page.getByRole("textbox", { name: "Motivo" }).fill("Para reparar");
   await answer(page, "Sí, ahora");
-  await chooseCustomer(page);
+  await chooseCustomer(page, "Buscar cliente o proveedor");
   await addNails(page, "10");
   await answer(page, "Tu auto o moto");
   await expect(page.getByLabel("Chofer", { exact: true })).toHaveCount(0);
   await page.getByLabel("Peso total en kilos").fill("8");
+  await page.getByLabel("Bultos").fill("1");
   await page.route(
     "**/api/v1/despatch-guides",
     async (route) => {
@@ -197,6 +203,7 @@ test("after a lost answer, trying again shows the same guide instead of a second
   await issue(page);
   await expect(dialogOf(page).getByRole("alert")).toContainText("No hay conexión con el servidor.");
 
+  await expect(page.getByText("Puede que la guía sí se haya emitido.")).toHaveCount(1);
   // With something else, it says that the first one exists.
   await dialogOf(page).getByRole("button", { name: "Cancelar" }).click();
   await page.getByLabel("Bultos").fill("2");
@@ -215,10 +222,24 @@ test("after a lost answer, trying again shows the same guide instead of a second
 test("what the API refuses is said, and leaving asks before losing it", async ({ page, tenant }) => {
   const { customer } = await ready(tenant);
   await page.goto(NEW);
-  await answer(page, "Sí, ahora");
+  // An address typed before choosing whom is not replaced by the one they have.
+  await page.getByLabel("Llega a").fill("Jr. Tres 3");
+  await page.getByLabel("Distrito").fill("miraflores lima");
+  await page.getByRole("option", { name: "Miraflores, Lima, Lima", exact: true }).click();
   await chooseCustomer(page);
+  await expect(page.getByLabel("Llega a")).toHaveValue("Jr. Tres 3");
   await addNails(page, "10");
+  // A reading that cannot be added to what is typed is said.
+  await page.getByLabel("Cantidad de Clavo de acero").fill("12,5");
+  await page.getByRole("combobox", { name: "Agregar producto" }).focus();
+  await page.keyboard.type("CLA-1");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Sin agregar: CLA-1")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Entendido" }).click();
+  await page.getByLabel("Cantidad de Clavo de acero").fill("10");
   await chooseTruck(page);
+  await page.getByLabel("Bultos").fill("1");
   // A district half typed is not the one that was there.
   await page.getByLabel("Distrito").fill("zzz");
   await page.keyboard.press("Tab");
@@ -239,17 +260,24 @@ test("what the API refuses is said, and leaving asks before losing it", async ({
 });
 
 test("only who may, where they may, and from a branch with an address", async ({ page, tenant }) => {
-  const shop = await openShop(tenant);
+  const { center } = await openShop(tenant);
   await page.goto(NEW);
-  await expect(page.getByText("Falta la dirección o el distrito de esta sucursal.")).toBeVisible();
+  await expect(page.getByText("Falta la dirección o el ubigeo de esta sucursal.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Revisar y emitir" })).toBeDisabled();
+  await tenant.write("PATCH", "/api/v1/company", { address: "Av. Fiscal 100" });
+  await page.reload();
+  await expect(page.getByText("Falta el ubigeo de tu empresa.")).toBeVisible();
+  await tenant.write("PATCH", "/api/v1/company", { ubigeo: "150101" });
   await tenant.signIn("accountant");
   await page.reload();
   await expect(page.getByText("Tu rol no emite guías")).toBeVisible();
   // Taking goods out without a sale is of the warehouse.
-  await tenant.signInAt([shop.center.id], "sales");
+  await tenant.signInAt([center.id], "sales");
   await page.reload();
   await answer(page, "Otro motivo");
   await answer(page, "Sí, ahora");
-  await expect(page.getByRole("button", { name: "Revisar y emitir" })).toBeDisabled();
+  await review(page);
+  await expect(page.getByText("Solo el almacén puede sacar productos sin una venta.")).toBeVisible();
+  await answer(page, "No, ya salieron");
+  await expect(page.getByText("Solo el almacén puede sacar productos sin una venta.")).toHaveCount(0);
 });
