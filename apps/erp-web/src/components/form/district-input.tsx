@@ -6,9 +6,10 @@ import { type ComponentProps, useMemo, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 
 interface DistrictInputProps extends Omit<ComponentProps<"input">, "value" | "onChange" | "onBlur" | "defaultValue"> {
-  /** The six digits of the INEI, or empty. */
-  value: string | null;
-  onChange: (code: string | null) => void;
+  /** The six digits of the INEI, or empty. Without it, the field keeps its own, starting with `defaultValue`. */
+  value?: string | null;
+  defaultValue?: string | null;
+  onChange?: (code: string | null) => void;
   onBlur?: () => void;
 }
 
@@ -18,15 +19,32 @@ const labelOf = (code: string) => {
   return district ? formatDistrict(district) : code;
 };
 
-/** A district, found by any of its names: "miraf lima". The form keeps its code (ubigeo). */
-export function DistrictInput({ value, onChange, onBlur, onKeyDown, disabled, readOnly, ...props }: DistrictInputProps) {
+/** A district, found by any of its names: "miraf lima". The form gets its code (ubigeo), also as `name` in a `FormData`. */
+export function DistrictInput({
+  value,
+  defaultValue = null,
+  onChange,
+  onBlur,
+  onKeyDown,
+  name,
+  disabled,
+  readOnly,
+  className,
+  ...props
+}: DistrictInputProps) {
+  const [own, setOwn] = useState(defaultValue);
+  const change = (code: string | null) => {
+    setOwn(code);
+    onChange?.(code);
+  };
   const [text, setText] = useState("");
   const highlighted = useRef<string | undefined>(undefined);
   const found = useMemo(() => searchDistricts(text, 30).map(({ code }) => code), [text]);
   return (
     <Combobox.Root<string>
-      value={value || null}
-      onValueChange={onChange}
+      name={name}
+      value={(value === undefined ? own : value) || null}
+      onValueChange={change}
       onInputValueChange={setText}
       items={found}
       filteredItems={found}
@@ -43,11 +61,11 @@ export function DistrictInput({ value, onChange, onBlur, onKeyDown, disabled, re
         placeholder="Escribe el distrito"
         autoComplete="off"
         {...props}
-        render={<Input />}
+        render={<Input className={className} />}
         onFocus={(event) => event.currentTarget.select()}
         onKeyDown={(event) => {
           // Leaving with Tab takes the highlighted one, as Enter does, instead of dropping what was typed.
-          if (event.key === "Tab" && !event.shiftKey && highlighted.current) onChange(highlighted.current);
+          if (event.key === "Tab" && !event.shiftKey && highlighted.current) change(highlighted.current);
           onKeyDown?.(event);
         }}
         onBlur={onBlur}

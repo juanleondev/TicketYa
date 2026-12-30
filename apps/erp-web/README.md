@@ -44,6 +44,12 @@ complete example. The endpoint takes `pageQuerySchema` plus `q`, the names of yo
 
 `@ticketya/shared/ubigeo` has the districts of Peru by INEI code, the one SUNAT asks for: `findDistrict`,
 `formatDistrict` and `searchDistricts`. Import it only in the screens that need it: it is 27 KB.
+`DistrictInput` (`src/components/form/district-input.tsx`) is the field, controlled or with a `name`.
+
+### Customers and suppliers from another screen
+
+`PartyDialog` (`src/components/parties/party-dialog.tsx`) registers one over the screen that needs it, such
+as a purchase: mount it to open it, and `onDone` gets the one that was saved or chosen.
 
 ## Tests
 

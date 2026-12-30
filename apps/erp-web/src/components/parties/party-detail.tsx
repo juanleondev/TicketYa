@@ -1,14 +1,15 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { PartyResponse } from "@ticketya/erp-api/schemas/parties";
+import type { Party, PartyResponse } from "@ticketya/erp-api/schemas/parties";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { ArrowLeftIcon, TriangleAlertIcon } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import {
@@ -22,6 +23,8 @@ import {
   type PartyKind,
 } from "@/lib/parties";
 import { DeleteParty } from "./delete-party";
+import { PartyAddresses } from "./party-addresses";
+import { PartyDialog } from "./party-dialog";
 import { TaxStatus } from "./tax-status";
 
 type PartyWithAddresses = PartyResponse["party"];
@@ -70,7 +73,14 @@ function PartyData({ party, kind }: { party: PartyWithAddresses; kind: PartyKind
       <PageHeader
         title={party.name}
         description={party.tradeName ?? undefined}
-        actions={party.deletedAt ? null : <DeleteParty party={party} kind={kind} />}
+        actions={
+          party.deletedAt ? null : (
+            <>
+              <DeleteParty party={party} kind={kind} />
+              <EditParty party={party} kind={kind} />
+            </>
+          )
+        }
       />
       <div className="grid gap-4">
         {party.deletedAt ? (
@@ -119,32 +129,23 @@ function PartyData({ party, kind }: { party: PartyWithAddresses; kind: PartyKind
             </Section>
           ) : null}
         </div>
-        {party.isCustomer || party.addresses.length > 0 ? <Addresses addresses={party.addresses} /> : null}
+        {party.isCustomer || party.addresses.length > 0 ? <PartyAddresses party={party} /> : null}
       </div>
     </>
   );
 }
 
-function Addresses({ addresses }: Pick<PartyWithAddresses, "addresses">) {
+/** Its own component: it keeps the form open while the page loads the data again. */
+function EditParty({ party, kind }: { party: Party; kind: PartyKind }) {
+  const [editing, setEditing] = useState(false);
+  const close = () => setEditing(false);
   return (
-    <section className="rounded-xl border bg-card p-4 shadow-sm" aria-labelledby="addresses">
-      <h2 id="addresses" className="font-medium">
-        Direcciones de entrega
-      </h2>
-      {addresses.length === 0 ? (
-        <p className="mt-2 text-muted-foreground text-sm">No tiene direcciones de entrega.</p>
-      ) : (
-        <ul className="mt-2 divide-y">
-          {addresses.map((address) => (
-            <li key={address.id} className="py-3 text-sm last:pb-0">
-              {address.label ? <p className="wrap-anywhere font-medium">{address.label}</p> : null}
-              <p className="wrap-anywhere">{formatAddress(address)}</p>
-              {address.reference ? <p className="wrap-anywhere text-muted-foreground">{address.reference}</p> : null}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+    <>
+      <Button size="lg" className="h-11 lg:h-9" onClick={() => setEditing(true)}>
+        Editar
+      </Button>
+      {editing ? <PartyDialog kind={kind} party={party} onDone={close} onClose={close} /> : null}
+    </>
   );
 }
 
