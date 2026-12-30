@@ -85,7 +85,9 @@ export function DocumentAfterSale({
               <p className="font-medium">
                 {documentLabel(note.requestedDocument)} {documentNumber(state.document)} lista
               </p>
-              {!state.printed && <p className="text-muted-foreground text-sm">Imprímela cuando quieras.</p>}
+              <p className="text-muted-foreground text-sm">
+                {state.printed ? "Enviada a la impresora." : "Imprímela cuando quieras."}
+              </p>
             </>
           )}
           {state.step === "late" && (

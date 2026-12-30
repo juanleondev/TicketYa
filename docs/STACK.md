@@ -187,7 +187,7 @@ same ingest Queue as above. Each external API is an adapter implementing
 2. Searches locally (instant), optionally enriched with semantic results.
 3. Adds catalog items or free-text items (name + price), sets quantities and discounts.
 4. Records one or more payment methods, optional customer.
-5. Note is written to Dexie with its series/number and appended to the outbox; ticket prints.
+5. Note is written to Dexie with its series/number and appended to the outbox; ticket prints. A boleta or factura prints instead when there is connection: the register waits a few seconds for the ERP, without stopping the next sale.
 6. Sync pushes the outbox (`POST /api/v1/pos/sale-notes`, idempotent by note id) when online.
 
 ### Reconciliation and export
