@@ -140,6 +140,47 @@ test("the login form keeps what is typed while the closed session is still being
   await expect(page.getByRole("heading", { level: 1, name: "Notas de venta" })).toBeVisible();
 });
 
+test("the login form stays put when the session check after signing out fails", async ({ page }) => {
+  const { email } = await signUpAndOnboard(page);
+  await page.route("**/api/auth/get-session*", (route) => route.fulfill({ status: 502, body: "" }));
+  await page.getByRole("button", { name: "Salir" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("Correo electrónico").fill(email);
+  // It used to go back and forth between /admin and an empty form.
+  await page.waitForTimeout(2_000);
+  await expect(page.getByLabel("Correo electrónico")).toHaveValue(email);
+});
+
+test("a failed sign-out is reported and keeps the panel open", async ({ page }) => {
+  await signUpAndOnboard(page);
+  await page.route("**/api/auth/sign-out", (route) => route.abort());
+  await page.getByRole("button", { name: "Salir" }).click();
+  await expect(page.getByText("No se pudo cerrar la sesión.", { exact: false })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin$/);
+});
+
+test("the next account never sees the data of a session closed in another tab", async ({ page, context, browser }) => {
+  const other = await browser.newContext();
+  const second = await signUpAndOnboard(await other.newPage());
+  await other.close();
+
+  const first = await signUpAndOnboard(page);
+  await expect(page.getByText(first.email).first()).toBeAttached();
+  const otherTab = await context.newPage();
+  await otherTab.goto("/admin");
+  await otherTab.getByRole("button", { name: "Salir" }).click();
+
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("Correo electrónico").fill(second.email);
+  await page.getByLabel("Contraseña").fill(second.password);
+  // The panel must wait for the new account's data instead of showing what it had.
+  const profile = page.waitForRequest("**/api/v1/admin/me", { timeout: 15_000 });
+  await page.getByRole("button", { name: "Ingresar" }).click();
+  await profile;
+  await expect(page.getByText(second.email).first()).toBeAttached();
+  await expect(page.getByText(first.email)).toHaveCount(0);
+});
+
 test("a note issued offline is kept pending and syncs when the connection returns", async ({ page, context }) => {
   const sellerName = "Luis Seller";
   await setupDevice(page, sellerName);
