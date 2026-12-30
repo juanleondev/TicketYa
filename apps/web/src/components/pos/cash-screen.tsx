@@ -35,6 +35,7 @@ import { OtherRegisterNotice } from "./other-register-notice";
 import { PinLock } from "./pin-lock";
 import { usePosSession } from "./pos-context";
 import { usePrintCashMovement } from "./print-provider";
+import { ResendButton } from "./resend-button";
 
 type Bootstrap = Omit<PosBootstrapResponse, "sellers" | "paymentMethods">;
 
@@ -347,11 +348,16 @@ function MovementRow({
           </p>
         )}
       </div>
-      <div className="col-start-2 flex items-center justify-between gap-2 sm:col-start-auto">
+      <div className="col-start-2 flex flex-wrap items-center justify-between gap-2 sm:col-start-auto sm:justify-end">
         <span className={cn("font-semibold text-lg tabular-nums", incoming && "text-success")}>
           {incoming ? "+ " : "− "}
           {formatPEN(movement.amount)}
         </span>
+        <ResendButton
+          type="cash_movement.push"
+          record={movement}
+          summary={`${CASH_MOVEMENT_REASON_LABELS[movement.reason]} · ${formatPEN(movement.amount)} · ${formatLimaDateTime(movement.occurredAt)}`}
+        />
         <Button
           variant="outline"
           size="icon-lg"
