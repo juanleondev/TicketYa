@@ -20,12 +20,13 @@ import type {
   UpdatePartyAddressRequest,
   UpdatePartyRequest,
 } from "../schemas/parties";
+import { inDraft } from "./purchase-drafts";
 
-const { party, partyAddress, product } = schema;
+const { party, partyAddress, product, purchase } = schema;
 type PartyRow = typeof party.$inferSelect;
 
-/** Tables that point to a party without being an operation with it. */
-const NOT_OPERATIONS = [partyAddress, product];
+/** Tables that point to a party without being an operation with it. A registered purchase also has a debt. */
+const NOT_OPERATIONS = [partyAddress, product, purchase];
 
 const NOT_FOUND = "No encontramos este cliente o proveedor.";
 const ADDRESS_NOT_FOUND = "No encontramos esta dirección.";
@@ -204,6 +205,9 @@ export async function deleteParty({ tx, tenantId, userId, audit }: Write, id: st
   }
   if (await suppliesProducts(tx, tenantId, id)) {
     fail(409, "No puedes eliminarlo porque es el proveedor habitual de uno o más productos.");
+  }
+  if (await inDraft(tx, tenantId, eq(purchase.supplierId, id))) {
+    fail(409, "No puedes eliminarlo porque está en un borrador de compra.");
   }
   const [after] = await tx
     .update(party)

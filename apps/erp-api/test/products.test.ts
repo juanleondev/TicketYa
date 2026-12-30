@@ -9,7 +9,7 @@ import {
   getProduct,
   holdProducts,
   listProducts,
-  recordLastCost,
+  recordLastCosts,
   updateProduct,
 } from "../src/services/products";
 import { createTenant, useDb, writeAs } from "./helpers";
@@ -108,7 +108,7 @@ describe("the last cost", () => {
     const { id } = await add("A");
     await writeAs(db, tenantId, async (w) => {
       await holdProducts(w.tx, tenantId, [id], { lock: "no key update" });
-      await recordLastCost(w, id, { pen: "12.34567891", usd: "3.3" });
+      await recordLastCosts(w, new Map([[id, { pen: "12.34567891", usd: "3.3" }]]));
     });
     const cost = { lastCostPen: "12.3456789", lastCostUsd: "3.3000000" };
     for (const role of ["owner", "accountant"] as const) {
@@ -133,7 +133,7 @@ describe("the last cost", () => {
     const buy = (ids: string[], pen: string) =>
       writeAs(db, tenantId, async (w) => {
         await holdProducts(w.tx, tenantId, ids, { lock: "no key update" });
-        for (const id of ids) await recordLastCost(w, id, { pen, usd: null });
+        await recordLastCosts(w, new Map(ids.map((id) => [id, { pen, usd: null }])));
       });
     await Promise.all(Array.from({ length: 10 }, (_, n) => buy(n % 2 ? [a.id, b.id] : [b.id, a.id], `${n + 1}`)));
     const [first, second] = await db.select().from(product).where(eq(product.tenantId, tenantId));
