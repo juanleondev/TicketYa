@@ -22,12 +22,22 @@ const {
 
 type EventRow = typeof schema.domainEvent.$inferSelect;
 
+export const ITEM_LINKED = "sale_note.item_linked";
+/** What `reconcileItem` saves in its event: the row of the item may have changed again since then. */
+const linkPayloadSchema = z.object({ itemId: z.string(), productId: z.string().nullable(), linkedAt: z.number() });
+const linkOf = (event: EventRow) => linkPayloadSchema.parse(event.payload);
+
 const voider = alias(user, "voider");
 const named = (id: string, name: string) => ({ id, name });
 
 /** Everything the messages about these sales say, read in a few queries for all of them. */
-export async function loadSales(db: Database, tenantId: string, saleIds: string[]) {
-  const [sales, items, payments, [settings]] = await Promise.all([
+export async function loadSales(db: Database, tenantId: string, events: EventRow[]) {
+  const saleIds = [...new Set(events.map((event) => event.aggregateId))];
+  // One that cannot be read fails later, on its own: `buildMessage`.
+  const linked = events.flatMap(({ type, payload }) =>
+    type === ITEM_LINKED ? (linkPayloadSchema.safeParse(payload).data?.productId ?? []) : [],
+  );
+  const [sales, items, payments, [settings], products] = await Promise.all([
     db
       .select({
         sale: saleNote,
@@ -58,6 +68,13 @@ export async function loadSales(db: Database, tenantId: string, saleIds: string[
       .select({ pricesIncludeIgv: tenantSettings.pricesIncludeIgv })
       .from(tenantSettings)
       .where(eq(tenantSettings.tenantId, tenantId)),
+    linked.length === 0
+      ? []
+      : db
+          .select({ id: product.id, externalId: product.externalId, config: connector.config })
+          .from(product)
+          .innerJoin(connector, eq(connector.id, product.connectorId))
+          .where(and(filterOnly(product.tenantId, tenantId), inArray(product.id, linked))),
   ]);
   return new Map(
     sales.map((row) => [
@@ -67,6 +84,7 @@ export async function loadSales(db: Database, tenantId: string, saleIds: string[
         items: items.filter(({ item }) => item.saleNoteId === row.sale.id),
         payments: payments.filter(({ payment }) => payment.saleNoteId === row.sale.id),
         pricesIncludeIgv: settings?.pricesIncludeIgv ?? true,
+        linkedProducts: products,
       },
     ]),
   );
@@ -75,11 +93,15 @@ export async function loadSales(db: Database, tenantId: string, saleIds: string[
 export type LoadedSales = Awaited<ReturnType<typeof loadSales>>;
 type LoadedSale = NonNullable<ReturnType<LoadedSales["get"]>>;
 
-/** What the seller chose. A later link of a free-text item does not change it. */
-function itemSource({ item, externalId, config }: LoadedSale["items"][number]): Pick<SaleItem, "source" | "productId"> {
-  if (item.productId === null) return { source: "free_text", productId: null };
+/** A product as the ERP knows it, if it is one of its own. */
+function productSource({ externalId, config }: Pick<LoadedSale["items"][number], "externalId" | "config">) {
   const fromErp = parseConfig({ config })?.provider === ERP_PROVIDER && z.uuid().safeParse(externalId).success;
-  return fromErp ? { source: "erp", productId: externalId } : { source: "other", productId: null };
+  return fromErp ? { source: "erp" as const, productId: externalId } : { source: "other" as const, productId: null };
+}
+
+/** What the seller chose. A later link of a free-text item does not change it. */
+function itemSource(row: LoadedSale["items"][number]): Pick<SaleItem, "source" | "productId"> {
+  return row.item.productId === null ? { source: "free_text", productId: null } : productSource(row);
 }
 
 /** Throws when the sale does not fit the contract. */
@@ -112,6 +134,23 @@ export function buildMessage(event: EventRow, sales: LoadedSales): Message {
         saleWasSent: true,
         voidedBy: sale.voidedBy ? named(sale.voidedBy, loaded.voiderName ?? "") : null,
         voidedAt: sale.voidedAt.toISOString(),
+      },
+    });
+  }
+
+  if (event.type === ITEM_LINKED) {
+    const { itemId, productId, linkedAt } = linkOf(event);
+    const linked = loaded.linkedProducts.find(({ id }) => id === productId);
+    if (productId && !linked) throw new Error("The product of a link does not exist");
+    return createMessage({
+      ...envelope,
+      type: ITEM_LINKED,
+      data: {
+        saleNoteId: common.saleNoteId,
+        store: common.store,
+        itemId,
+        ...(linked ? productSource(linked) : { source: "none", productId: null }),
+        linkedAt: new Date(linkedAt).toISOString(),
       },
     });
   }

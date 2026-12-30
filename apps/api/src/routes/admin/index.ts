@@ -7,7 +7,7 @@ import { adminConnectorRoutes, adminProductRoutes } from "./catalog";
 import { catalogShareRoutes } from "./catalog-shares";
 import { erpDeliveryRoutes } from "./erp-deliveries";
 import { registerRoutes, storeRoutes } from "./registers";
-import { adminSaleNoteRoutes, adminVoucherRoutes, exportRoutes, unlistedItemRoutes } from "./sales";
+import { adminSaleNoteRoutes, adminVoucherRoutes, exportRoutes, heldSaleNoteRoutes, unlistedItemRoutes } from "./sales";
 import { settingsRoutes } from "./settings";
 import { paymentMethodRoutes, sellerRoutes } from "./team";
 
@@ -24,6 +24,7 @@ export const adminRoutes = new Hono<AppEnv>()
   .route("/products", adminProductRoutes)
   .route("/catalog-shares", catalogShareRoutes)
   .route("/sale-notes", adminSaleNoteRoutes)
+  .route("/held-sale-notes", heldSaleNoteRoutes)
   .route("/cash-movements", adminCashMovementRoutes)
   .route("/unlisted-items", unlistedItemRoutes)
   .route("/erp-deliveries", erpDeliveryRoutes)

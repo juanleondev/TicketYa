@@ -115,6 +115,7 @@ for this machine.
 | POST   | `/api/v1/sales-documents/search`                  | all        | The same with everything in the body, plus `q`: a number, or the name or document of the customer.                                       |
 | GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments, payments and the guides it invoices.                                                                   |
 | POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta, also of the lines of a guide. Needs `Idempotency-Key`. Warns in `shortages`, `notice`.                     |
+| GET    | the same, `/:id/creditable`                       | owner      | What a new credit note of it could take of each line, and the stock where the goods would come back.                                     |
 | POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
 | POST   | the same, `/:id/void`                             | owner      | `{ reason, notDelivered, goodsLeft }`. Asks SUNAT to void it, within 7 days. Needs `Idempotency-Key`.                                    |
 | GET    | the same, `/:id/void/sending`                     | sales      | How its last void goes with SUNAT. Also for the accountant.                                                                              |
@@ -157,6 +158,7 @@ for this machine.
 | GET    | `/api/v1/sales-documents/:id/sending/xml`         | sales      | The signed file that SUNAT has, or else the last one sent. 404 before the first.                                                         |
 | GET    | `/api/v1/sales-documents/:id/sending/cdr`         | sales      | The answer with which SUNAT accepted or rejected it, the zip as it came. 404 without.                                                    |
 | POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
+| POST   | `/api/v1/sales-documents/:id/close`               | owner      | `{ as, reason, checkedInSunat, goods, returnedAt }`: settles what the sending cannot. Goods and debt come back.                          |
 | GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, the voids it did not take, and whether any is being sent.                     |
 | GET    | `/api/v1/sunat-attention/days`                    | all        | Issued against accepted, by day. `branchId`, `from`, `to`; `page` and `pageSize`.                                                        |
 | GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
@@ -363,7 +365,7 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
 or a boleta: stock, number, document, lines and receivable in one transaction. `readSalesDocument` loads all of it.
 
 - **It is born `pending`**, and that is the queue of the sending: nothing calls SUNAT inside the transaction.
-  After that, only the sending, the voids and the credit notes change `status`. The states are in
+  After that, only the sending, the voids, the credit notes and the owner who closes it change `status`. The states are in
   [einvoicing.md](../../docs/erp/einvoicing.md#4-provider-neutral-interface-d3-d4-d6).
 - **It is never edited or deleted.** A trigger refuses to change any other column, and its lines are a ledger.
   A new column that must not change goes in that trigger too.
@@ -430,8 +432,13 @@ types, `affected_id`, a reason and an explanation, so it is numbered, frozen, re
 - **What was already paid is not a debt**: it goes to `to_return`, money of the customer. `customer_refund` says when it was
   given back (`services/refunds.ts`), and `GET /refunds/pending` what is left. A collection of a document with money to return cannot be voided.
 - **A sale that was cancelled**, with a document that SUNAT never took or that was voided, goes through `undoSale`,
-  once, with its own row in `receivable_credit`. Refuse it before if the sale has credit notes. A rejected document is
-  not a cancelled sale: if the sale stands, another document replaces it and nothing comes back.
+  once, with its own row in `receivable_credit`. Refuse it before if the sale has credit notes. `closeDocument` calls it.
+- **A document that SUNAT will never accept is closed by hand** (`src/services/close-document.ts`), also when the sale
+  stands: its goods and its debt come back, and then the sale is issued again as a new one. The document that replaces
+  another without moving anything twice is not built. So what was paid for the first one stays as money to
+  give back, and until the second one exists the stock has goods that already left: issue it at once.
+  What left with a guide does not come back here. The document of a register sale cannot be closed yet, because the
+  sale would stay linked to it, and one that was given to the customer cannot be `cancelled`.
 - **It never credits more than the document has**, by line, counting its other notes that are accepted or not
   resolved yet. The document stays locked while it checks.
 - `CREDIT_NOTE_REASONS` has the codes that can be issued, what each one credits and if the goods may come back.
@@ -463,7 +470,7 @@ during the count, before or after reaching the product, is not a difference. Onl
 
 ### Register sales
 
-`src/queues/sales.ts` reads the queue of TicketYa's sales and voids, and `src/services/register-sales.ts` is the only code that
+`src/queues/sales.ts` reads the queue of TicketYa's sales, voids and links, and `src/services/register-sales.ts` is the only code that
 writes them: `register_sale` has one row per sale note, with its lines in `register_sale_item`.
 
 | `status`        | Means                                                                         |
@@ -478,6 +485,9 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
 - The first writer of a sale adds its row and everyone else locks it, so a sale and its void can come at once and in any order.
 - A line without a product of the ERP has a `problem`: `free_text`, `other_catalog` or `unknown_product`, and moves no stock. The
   others move anyway, except services, which have a product and no `problem` but no stock either.
+- A free-text line that someone links to a product later moves its stock then, from the branch and with the date of the sale.
+  Every link stays in the ledger `register_sale_link`, and the newest one counts, whatever the order they come in: another
+  product, or none, gives the previous one back. Nothing moves for a void sale. A document already issued does not change.
 - The whole message, with the customer and the payments, is in the ledger `ticketya_message`.
 - A sale without a branch is only for who reads every branch: nobody else knows if it is theirs. Linking its store gives it one,
   also when it was voided meanwhile.

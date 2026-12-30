@@ -24,7 +24,7 @@ import { EmptyState, ErrorState, Field, LoadingRows, limaToday, PageHeader, Spin
 import { CASH_SUMMARY_KEY, useSellers } from "./queries";
 import { StoreFilter, StoresError, useStoreOptions } from "./store-filter";
 
-const DOC_LABEL = { dni: "DNI", ruc: "RUC", ce: "CE", passport: "Pasaporte" } as const;
+export const DOC_LABEL = { dni: "DNI", ruc: "RUC", ce: "CE", passport: "Pasaporte" } as const;
 
 function StatusBadge({ status }: { status: SaleNoteStatus }) {
   return status === "voided" ? (
@@ -477,7 +477,7 @@ function SaleNoteDialog({ id, showStore, onClose }: { id: string | null; showSto
 }
 
 /** Photo of the payment proof taken at the register; it may still be on its way from an offline register. */
-function PaymentVoucher({ voucherId, uploaded }: { voucherId: string; uploaded: boolean }) {
+export function PaymentVoucher({ voucherId, uploaded }: { voucherId: string; uploaded: boolean }) {
   if (!uploaded) {
     return <p className="text-muted-foreground text-xs">Comprobante pendiente: la caja lo enviará al sincronizar.</p>;
   }

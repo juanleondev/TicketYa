@@ -140,8 +140,9 @@ const LOOKED_UP: Record<string, string> = {
 export function describeAttempt({ kind, outcome }: Attempt, status: string): { action: string; result: string } {
   const action = kind === "send" ? "Envío" : "Consulta";
   if (outcome === null) return { action, result: "Sin respuesta todavía" };
-  // What SUNAT said is about whoever has the number.
-  if (status === "conflict" && kind === "lookup" && ["accepted", "rejected", "voided"].includes(outcome)) {
+  // What SUNAT said is about whoever has the number. One replaced by hand may also have been rejected as ours.
+  const others = { conflict: ["accepted", "rejected", "voided"], superseded: ["accepted", "voided"] }[status];
+  if (kind === "lookup" && others?.includes(outcome)) {
     return { action, result: OTHER_DOCUMENT };
   }
   return { action, result: (kind === "send" ? SENT : LOOKED_UP)[outcome] ?? outcome };

@@ -358,11 +358,23 @@ function ActivateDialog({ register, onClose }: { register: AdminRegister | null;
           <DialogTitle>Activar este dispositivo</DialogTitle>
           <DialogDescription>
             Este navegador quedará vinculado a {register?.name} (serie {register?.series}) y abrirá la caja.
-            {register?.hasDevice
-              ? " La caja ya tenía un dispositivo: dejará de funcionar. Antes de seguir, revisa que ese equipo haya enviado todas sus ventas."
-              : ""}
           </DialogDescription>
         </DialogHeader>
+        {register?.hasDevice ? (
+          <div role="alert" className="grid gap-1 rounded-lg bg-warning/15 p-3 text-sm text-warning">
+            <p className="font-medium">
+              La caja ya tiene un equipo activado, que no podrá enviar nada más.{" "}
+              {register.lastSyncAt
+                ? `La última vez que lo había enviado todo fue el ${formatLimaDateTime(register.lastSyncAt)}.`
+                : "No se sabe si ya envió todas sus ventas."}
+            </p>
+            <p>
+              Antes de seguir, revisa en ese equipo que no queden ventas pendientes y deja de vender en él. Las que
+              queden seguirán guardadas allí y repetirán números con las de este equipo: llegarán a Ventas por revisar
+              cuando vuelvas a activar la caja en ese equipo.
+            </p>
+          </div>
+        ) : null}
         {otherRegisterUnsent ? (
           <p role="alert" className="rounded-lg bg-warning/15 p-3 text-sm text-warning">
             Este navegador tiene {otherRegisterUnsent} sin enviar de otra caja. Siguen guardados aquí: se enviarán

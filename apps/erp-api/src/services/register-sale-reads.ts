@@ -12,7 +12,7 @@ import type {
   RegisterSalesResponse,
 } from "../schemas/register-sales";
 
-const { registerSale, registerSaleItem, salesDocument, ticketyaMessage } = schema;
+const { registerSale, registerSaleItem, registerSaleLink, salesDocument, ticketyaMessage } = schema;
 type Reader = Pick<Database, "select">;
 type Row = typeof registerSale.$inferSelect;
 
@@ -20,7 +20,13 @@ export const SALE_NOT_FOUND = "Venta no encontrada.";
 
 const hasProblem = sql`(${registerSale.voidedAt} is null and exists (select 1 from ${registerSaleItem}
   where ${registerSaleItem.tenantId} = ${registerSale.tenantId}
-    and ${registerSaleItem.registerSaleId} = ${registerSale.id} and ${registerSaleItem.problem} is not null))`;
+    and ${registerSaleItem.registerSaleId} = ${registerSale.id} and ${registerSaleItem.problem} is not null
+    and not coalesce((select ${registerSaleLink.source} = 'none' or ${registerSaleLink.productId} is not null
+      from ${registerSaleLink}
+      where ${registerSaleLink.tenantId} = ${registerSale.tenantId}
+        and ${registerSaleLink.saleNoteId} = ${registerSale.saleNoteId}
+        and ${registerSaleLink.itemId} = ${registerSaleItem.itemId}
+      order by ${registerSaleLink.linkedAt} desc, ${registerSaleLink.messageId} desc limit 1), false)))`;
 /** Nested, because Drizzle drops the table of the columns it finds directly in a selected `sql`. */
 const needsReview = sql<boolean>`${hasProblem}`;
 
@@ -103,11 +109,7 @@ export async function getRegisterSale(
     .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.id, id), branches.where(registerSale.branchId)));
   if (!row) fail(404, SALE_NOT_FOUND);
   const { sale } = row;
-  const items = await db
-    .select()
-    .from(registerSaleItem)
-    .where(and(eq(registerSaleItem.tenantId, tenantId), eq(registerSaleItem.registerSaleId, id)))
-    .orderBy(asc(registerSaleItem.position));
+  const items = await readItems(db, tenantId, sale);
   const message = await findMessage(db, tenantId, sale.saleNoteId);
   return {
     ...toSummary(sale, row.document, row.review),
@@ -117,14 +119,47 @@ export async function getRegisterSale(
     seller: message?.seller.name ?? null,
     customer: message?.customer ?? null,
     note: message?.note ?? null,
-    items: items.map(({ itemId, productId, problem, description, quantity, unitPrice, discount, total }) => ({
-      ...{ id: itemId, productId, problem, description, quantity, unitPrice, discount, total },
-    })),
+    items: items.map(({ stockLine: _, ...item }) => item),
     payments: (message?.payments ?? []).map(({ kind, methodName, amount, reference }) => ({
       ...{ kind, methodName, reference },
       amount: centsToAmount(amount),
     })),
   };
+}
+
+export type SaleItem = RegisterSale["items"][number] & {
+  /** `source_line` of its stock movement. */
+  stockLine: string;
+};
+
+const LINK_PROBLEMS = { erp: "unknown_product", other: "other_catalog", none: null } as const;
+
+/** The lines of a sale, in order, with what the newest link of each says. A line sold as a product is never linked. */
+export async function readItems(
+  db: Reader,
+  tenantId: string,
+  { id, saleNoteId }: Pick<Row, "id" | "saleNoteId">,
+): Promise<SaleItem[]> {
+  const items = await db
+    .select()
+    .from(registerSaleItem)
+    .where(and(eq(registerSaleItem.tenantId, tenantId), eq(registerSaleItem.registerSaleId, id)))
+    .orderBy(asc(registerSaleItem.position));
+  const links = await db
+    .select()
+    .from(registerSaleLink)
+    .where(and(eq(registerSaleLink.tenantId, tenantId), eq(registerSaleLink.saleNoteId, saleNoteId)))
+    .orderBy(asc(registerSaleLink.linkedAt), asc(registerSaleLink.messageId));
+  // The last one stays.
+  const newest = new Map(links.map((link) => [link.itemId, link]));
+  return items.map(({ itemId, description, quantity, unitPrice, discount, total, ...item }) => {
+    const link = item.productId ? undefined : newest.get(itemId);
+    const { productId, problem } = link
+      ? { productId: link.productId, problem: link.productId ? null : LINK_PROBLEMS[link.source] }
+      : item;
+    const stockLine = link?.id ?? itemId;
+    return { id: itemId, productId, problem, description, quantity, unitPrice, discount, total, stockLine };
+  });
 }
 
 /** What TicketYa sent about the sale: the first message counts. Null while only its void has come. */
