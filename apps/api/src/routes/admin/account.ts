@@ -23,6 +23,8 @@ export const accountRoutes = new Hono<AppEnv>()
       organizationName: organization?.name ?? "",
       role: c.get("role"),
       onboarded: settings !== undefined,
+      // The sign-in, not the home page: a tab of the ERP may have been left open with another account.
+      erpUrl: settings?.erpEnabledAt ? `${c.env.ERP_APP_URL}/api/auth/login` : null,
     };
     return c.json(body);
   })

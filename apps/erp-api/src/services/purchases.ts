@@ -339,7 +339,7 @@ export async function savePurchase(
       {
         type: "purchase",
         id: row.id,
-        occurredAt: goodsMovedOn(receivedDate),
+        occurredAt: goodsMovedOn(receivedDate) ?? row.registeredAt ?? undefined,
       },
       lines.after
         // A service, such as the freight, has a cost but no stock.

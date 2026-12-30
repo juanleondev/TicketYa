@@ -1,5 +1,5 @@
 import { type Database, schema } from "@ticketya/erp-db";
-import { type DecimalInput, decimal, toAmount } from "@ticketya/erp-db/decimal";
+import { type DecimalInput, decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
 import { and, asc, count, eq, isNull, lte, ne } from "drizzle-orm";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
@@ -86,12 +86,34 @@ async function reversePayable(
   });
 }
 
-/** What a credit note takes off the debt of its purchase. Lock the purchase first. */
-export async function creditPayable(w: Write, purchaseId: string, noteId: string, total: string): Promise<void> {
-  await movePayable(w, await lockPayable(w, purchaseId), {
+/**
+ * What a credit note takes off the debt of its purchase: its total, but all the credits together never more than
+ * the purchase. The last one, when nothing that was paid for is left to return, clears the cents of the rounding
+ * too. Lock the purchase first.
+ */
+export async function creditPayable(
+  w: Write,
+  purchaseId: string,
+  { noteId, total, isLast }: { noteId: string; total: string; isLast: boolean },
+): Promise<void> {
+  const before = await lockPayable(w, purchaseId);
+  const credits = await w.tx
+    .select({ amount: payableMovement.amount })
+    .from(payableMovement)
+    .where(
+      and(
+        eq(payableMovement.tenantId, w.tenantId),
+        eq(payableMovement.payableId, before.id),
+        eq(payableMovement.reason, "supplier_credit_note"),
+      ),
+    );
+  // The voided ones add up to zero.
+  const rest = decimal(before.amount).plus(sum(credits.map((credit) => credit.amount)));
+  const amount = isLast || rest.lt(decimal(total)) ? rest : decimal(total);
+  await movePayable(w, before, {
     reason: "supplier_credit_note",
     sourceId: noteId,
-    amount: decimal(total).times("-1"),
+    amount: amount.times("-1"),
   });
 }
 

@@ -122,59 +122,59 @@ test.describe("register", () => {
     let purchase = bought;
     for (let part = 0; part < 3; part++) purchase = await returned(owner, bought, ["1", "1"]);
     expect(purchase.payable).toMatchObject({ amount: bought.total, balance: "0.00" });
-    const igv = purchase.creditNotes.reduce((all: number, row: { igv: string }) => all + Number(row.igv), 0);
-    expect(igv.toFixed(2)).toBe("1.83");
   });
 
-  test("the cents are those of the supplier", async ({ newClient }) => {
+  test("the note says what its paper says, and the last one clears the debt", async ({ newClient }) => {
     const { owner, nail, pipe, buy } = await setUp(newClient);
-    // An IGV printed on goods that pay none is given back with the last unit.
-    const exempt = await buy({
-      igv: "0.05",
-      lines: [{ productId: nail.id, quantity: "10", unitCost: "2", igvType: "exempt" }],
+    const nails = (quantity: string, unitCost: string, more: Data = {}) => ({
+      ...{ productId: nail.id, quantity, unitCost },
+      ...more,
     });
-    expect((await returned(owner, exempt, ["4"])).creditNotes[0].total).toBe("8.00");
+    const last = (purchase: { creditNotes: Data[] }) => purchase.creditNotes.at(-1);
+
+    // Printed amounts, the same in both halves although they add up to a cent more.
+    const halves = await buy({ lines: [nails("26", "22.52")] });
+    const paper = { base: "292.76", igv: "52.70" };
+    for (const balance of ["345.45", "0.00"]) {
+      const saved = await returned(owner, halves, ["13"], paper);
+      expect(last(saved)).toMatchObject({ ...paper, taxableBase: "292.76", total: "345.46" });
+      expect(saved.payable.balance).toBe(balance);
+    }
+
+    // They add up to less, and a free unit stays.
+    const units = await buy({ lines: [nails("2", "0.85"), nails("1", "0")] });
+    await returned(owner, units, ["1"], { base: "0.85", igv: "0.15" });
+    const paid = await returned(owner, units, ["1"], { base: "0.85", igv: "0.15" });
+    expect(paid.payable).toMatchObject({ amount: "2.01", balance: "0.00" });
+    expect((await returned(owner, units, [null, "1"])).payable.balance).toBe("0.00");
+
+    // An IGV printed on goods that pay none.
+    const exempt = await buy({ igv: "0.05", lines: [nails("10", "2", { igvType: "exempt" })] });
+    expect(last(await returned(owner, exempt, ["4"]))).toMatchObject({ igv: "0.00", total: "8.00" });
     expect((await returned(owner, exempt, ["6"])).payable).toMatchObject({ amount: "20.05", balance: "0.00" });
 
-    // Voiding a note leaves no IGV for goods that pay none.
+    // Goods without IGV never give any back, whatever the others left. Voiding one of them changes only its own.
     const mixed = await buy({
-      lines: [
-        { productId: nail.id, quantity: "4", unitCost: "1.01" },
-        { productId: pipe.id, quantity: "5", unitCost: "2", igvType: "exempt" },
-      ],
+      lines: [nails("4", "1.01"), { productId: pipe.id, quantity: "5", unitCost: "2", igvType: "exempt" }],
     });
     const [first] = (await returned(owner, mixed, ["2"])).creditNotes;
     await returned(owner, mixed, ["2"]);
-    await undo(owner, mixed.id, first.id);
-    expect((await returned(owner, mixed, [null, "1"])).creditNotes[2]).toMatchObject({ igv: "0.00", total: "2.00" });
-    expect((await returned(owner, mixed, ["2", "4"])).payable.balance).toBe("0.00");
+    const all = await returned(owner, mixed, [null, "5"]);
+    expect(last(all)).toMatchObject({ base: "10.00", taxableBase: "0.00", igv: "0.00", total: "10.00" });
+    expect(all.payable.balance).toBe("0.00");
+    const { purchase: open } = await (await undo(owner, mixed.id, first.id)).json();
+    expect(Number(open.payable.balance)).toBeGreaterThan(0);
+    expect((await returned(owner, mixed, ["2"])).payable.balance).toBe("0.00");
 
-    // Printed bases that add up to more than what pays IGV.
-    const both = await buy({
-      lines: [
-        { productId: nail.id, quantity: "4", unitCost: "1" },
-        { productId: pipe.id, quantity: "5", unitCost: "2", igvType: "exempt" },
-      ],
-    });
-    await returned(owner, both, ["3"], { base: "3.05" });
-    await returned(owner, both, ["0.9"], { base: "0.95" });
-    const last = await returned(owner, both, ["0.1", "5"]);
-    expect(last.creditNotes[2]).toMatchObject({ base: "10.00", taxableBase: "0.00" });
-    expect(last.payable.balance).toBe("0.00");
-
-    // The printed ones, when they are close and there is that much left.
     const bought = await buy();
-    const printed = await returned(owner, bought, ["3"], { base: "6.01", igv: "1.07" });
-    expect(printed.creditNotes[0]).toMatchObject({ base: "6.01", taxableBase: "6.01", igv: "1.07", total: "7.08" });
     expect(await errorOf(await giveBack(owner, bought.id, note(bought, ["3"], { base: "6.06" })))).toEqual([
       400,
       "El importe sin IGV de la nota no coincide con el calculado, 6.00. Revisa las cantidades.",
     ]);
-    expect(await errorOf(await giveBack(owner, bought.id, note(bought, ["7"], { igv: "2.55" })))).toEqual([
+    expect(await errorOf(await giveBack(owner, bought.id, note(bought, ["3"], { igv: "1.00" })))).toEqual([
       400,
-      "El IGV de la nota no coincide con el calculado, 2.53. Revisa las cantidades.",
+      "El IGV de la nota no coincide con el calculado, 1.08. Revisa las cantidades.",
     ]);
-    expect((await returned(owner, bought, ["7"])).payable.balance).toBe("0.00");
   });
 
   test("in dollars, services and free goods", async ({ newClient }) => {
@@ -231,7 +231,12 @@ test.describe("register", () => {
     const { owner, main, nail, buy, stockOf, debts } = await setUp(newClient);
     const bought = await buy();
     const sale = await owner.post("/api/v1/sales-documents", {
-      data: { branchId: main.id, type: "boleta", lines: [{ productId: nail.id, quantity: "8", unitPrice: "5" }] },
+      data: {
+        branchId: main.id,
+        type: "boleta",
+        payment: { condition: "cash", payments: [{ method: "cash" }] },
+        lines: [{ productId: nail.id, quantity: "8", unitPrice: "5" }],
+      },
       headers: { "Idempotency-Key": randomUUID() },
     });
     expect(sale.status(), await sale.text()).toBe(201);

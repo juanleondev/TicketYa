@@ -17,9 +17,13 @@ import {
   type Confirmation,
   ConfirmDialog,
   DOCUMENT_TYPES,
+  type ErpStore,
   NewSeriesDialog,
   type Series,
   SeriesNumberDialog,
+  storeName,
+  useBranches,
+  useStores,
   type Warehouse,
   WarehouseDialog,
 } from "./branch-dialogs";
@@ -37,11 +41,7 @@ export function BranchSettings() {
 
   const queryClient = useQueryClient();
   const enabled = company !== null;
-  const branches = useQuery({
-    enabled,
-    queryKey: ["branches", "all"],
-    queryFn: async () => (await parseResponse(api.branches.$get(ALL))).branches,
-  });
+  const branches = useBranches(enabled);
   const warehouses = useQuery({
     enabled,
     queryKey: ["warehouses", "all"],
@@ -52,6 +52,7 @@ export function BranchSettings() {
     queryKey: ["document-series", "all"],
     queryFn: async () => (await parseResponse(api["document-series"].$get(ALL))).series,
   });
+  const stores = useStores(enabled && canEdit);
   // Also when there is an older list: it may lack what was just saved.
   const failed = [branches, warehouses, series].filter((query) => query.isError);
 
@@ -91,6 +92,7 @@ export function BranchSettings() {
             <BranchSection
               key={branch.id}
               branch={branch}
+              store={stores.data?.find(({ id }) => id === branch.storeId)}
               warehouses={warehouses.data.filter(({ branchId }) => branchId === branch.id)}
               series={series.data.filter(({ branchId }) => branchId === branch.id)}
               canEdit={canEdit}
@@ -112,12 +114,15 @@ export function BranchSettings() {
 
 function BranchSection({
   branch,
+  store,
   warehouses,
   series,
   canEdit,
   open,
 }: {
   branch: Branch;
+  /** Its TicketYa store, when it is known. */
+  store: ErpStore | undefined;
   warehouses: Warehouse[];
   series: Series[];
   canEdit: boolean;
@@ -144,6 +149,7 @@ function BranchSection({
         branch.address,
         branch.ubigeo && `Ubigeo ${branch.ubigeo}`,
         branch.phone && `Tel. ${branch.phone}`,
+        store && `Tienda de TicketYa: ${storeName(store)}`,
       ]
         .filter(Boolean)
         .join(" · ")}

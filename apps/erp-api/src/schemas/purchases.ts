@@ -122,7 +122,6 @@ export function purchaseAmounts(lines: readonly AmountLine[], discount: DecimalI
   return { base, taxableBase, igv, total: toAmount(decimal(base).plus(decimal(igv))), gross, less };
 }
 
-export const highest = (a: DecimalInput, b: DecimalInput) => toAmount(decimal(a).gt(decimal(b)) ? a : b);
 export const lowest = (a: DecimalInput, b: DecimalInput) => toAmount(decimal(a).lt(decimal(b)) ? a : b);
 
 /**

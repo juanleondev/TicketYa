@@ -96,15 +96,25 @@ export const salesDocument = pgTable(
     /** What the customer pays. */
     total: amount("total").notNull(),
 
+    /** Its instalments, when it is on credit, are in `receivable_instalment`. */
+    paymentCondition: text("payment_condition", { enum: ["cash", "credit"] })
+      .notNull()
+      .default("cash"),
     /** False when the goods left with something else, such as a despatch guide. */
     movesStock: boolean("moves_stock").notNull(),
     status: text("status", { enum: SALES_DOCUMENT_STATUSES }).notNull().default("pending"),
+    /** When the sending looks at it next, or until when a worker holds it. Null once there is nothing left to do. */
+    sendNextAt: instant("send_next_at").defaultNow(),
+    /** Times in a row that it could not be settled: each one waits longer. */
+    sendTries: integer("send_tries").notNull().default(0),
     ...timestamps,
   },
   (t) => [
     unique("sales_document_tenant_id_key").on(t.tenantId, t.id),
     uniqueIndex("sales_document_number_idx").on(t.tenantId, t.series, t.number),
+    index("sales_document_issued_idx").on(t.tenantId, t.issuedAt, t.id),
     index("sales_document_customer_idx").on(t.tenantId, t.customerId),
+    index("sales_document_send_idx").on(t.sendNextAt).where(sql`${t.sendNextAt} is not null`),
     index("sales_document_unresolved_idx")
       .on(t.tenantId, t.status, t.branchId)
       .where(
@@ -146,6 +156,10 @@ export const salesDocument = pgTable(
       "sales_document_total_check",
       sql`least(${t.taxed}, ${t.exempt}, ${t.unaffected}, ${t.igv}) >= 0 and ${t.total} > 0
         and ${t.taxed} + ${t.exempt} + ${t.unaffected} + ${t.igv} = ${t.total}`,
+    ),
+    check(
+      "sales_document_payment_check",
+      sql`${t.paymentCondition} = 'cash' or (${t.paymentCondition} = 'credit' and ${t.customerId} is not null)`,
     ),
     check(
       "sales_document_status_check",

@@ -38,9 +38,10 @@ answer is 409 and nothing is read or saved.
 | Method | Path                                              | Roles      | Notes                                                                                                                                    |
 | ------ | ------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/health`                                     | —          | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails).                           |
-| GET    | `/api/auth/login`                                 | —          | The browser navigates here to sign in; it ends at `/`.                                                                                   |
-| GET    | `/api/auth/callback`                              | —          | Where TicketYa sends the browser back. 400 when the sign-in expired or was started in another browser.                                   |
-| POST   | `/api/auth/sign-out`                              | —          | Ends the TicketYa session too. Can be repeated.                                                                                          |
+| GET    | `/api/auth/login`                                 | —          | The browser navigates here to sign in; it ends at `/?signed-in=1`.                                                                       |
+| GET    | `/api/auth/callback`                              | —          | Where TicketYa sends the browser back. To `/login?error=` `expired` or `unavailable` when it fails.                                      |
+| GET    | `/api/auth/ticketya`                              | —          | To the admin panel of TicketYa.                                                                                                          |
+| POST   | `/api/auth/sign-out`                              | —          | Ends the TicketYa session too. Can be repeated. The browser then posts a form to `next`.                                                 |
 | GET    | `/api/v1/me`                                      | all        | The session: tenant, user, roles and branches (`"all"` or their ids).                                                                    |
 | GET    | `/api/v1/company`                                 | all        | 404 before it is created.                                                                                                                |
 | POST   | `/api/v1/company`                                 | owner      | 201, or 409 when it exists. Also creates its first branch, warehouse, series, IGV rate and units.                                        |
@@ -53,7 +54,7 @@ answer is 409 and nothing is read or saved.
 | DELETE | `/api/v1/sunat-account`                           | owner      | Soft delete. Nothing can be sent until there is a new one.                                                                               |
 | GET    | `/api/v1/branches`                                | all        | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                                                      |
 | POST   | `/api/v1/branches`                                | owner      | Also creates its default warehouse and series.                                                                                           |
-| PATCH  | `/api/v1/branches/:id`                            | owner      | Partial. `storeId` links the TicketYa store. `active: false` answers 409 for the last active one.                                        |
+| PATCH  | `/api/v1/branches/:id`                            | owner      | Partial. `storeId` links a TicketYa store, only one branch each. `active: false` answers 409 for the last active one.                    |
 | GET    | `/api/v1/warehouses`                              | all        | Filter `branchId`; `includeInactive` as above.                                                                                           |
 | POST   | `/api/v1/warehouses`                              | owner      | The branch never changes afterwards.                                                                                                     |
 | PATCH  | `/api/v1/warehouses/:id`                          | owner      | `isDefault: true` replaces the default of the branch, which cannot be deactivated.                                                       |
@@ -91,9 +92,19 @@ answer is 409 and nothing is read or saved.
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
 | GET    | `/api/v1/payables`                                | warehouse  | What is owed, the first due first. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. Also for the accountant. |
+| GET    | `/api/v1/sales-documents`                         | all        | Facturas and boletas, newest first. Filters: branch, type, status, customer, number, dates, `unpaid`.                                    |
+| GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments and payments.                                                                                           |
 | POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                                |
+| GET    | `/api/v1/stock`                                   | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                        |
+| GET    | `/api/v1/stock/:id`                               | all        | The same of one product, by its id, also if it was deleted.                                                                              |
+| GET    | `/api/v1/stock/movements`                         | all        | Newest first. `productId`, `branchId`, `warehouseId`, `from`, `to`. Only of the branches they read.                                      |
+| GET    | `/api/v1/sales-documents/:id/sending`             | sales      | Where it is with SUNAT: every attempt, what it answered and when it is tried again.                                                      |
+| POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
+| GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
+| POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
 | GET    | `/api/v1/audit-log`                               | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.                                     |
 | POST   | `/api/v1/audit-log/search`                        | owner      | The same with everything in the body, plus `q`: text in the values before or after.                                                      |
+| GET    | `/api/v1/stores`                                  | owner      | TicketYa stores of the business, `active: false` ones too, to link each one to a branch.                                                 |
 | GET    | `/api/v1/users`                                   | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.                               |
 | PUT    | `/api/v1/users/:userId/roles`                     | owner      | Replaces roles and, if sent, `branches` (ids or `"all"`). No roles: no access. 404 before the company exists.                            |
 
@@ -246,8 +257,12 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
   transferred, adjusted and counted.
 - A sale takes stock from the default warehouse of its own branch, never from another branch.
 - A movement keeps a copy of the unit and the cost. The cost only goes to `COST_ROLES`.
-- A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/schema/stock.ts`); it needs
+- A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/stock.ts`); it needs
   no migration.
+- **Read** it with `src/services/stock-reads.ts`. The movements of a product in a warehouse are its kardex:
+  `balance` is what was left after each one.
+- Every day at 12:00 in Lima `checkStock` compares the balances with the movements. If they differ, the run
+  fails and the log names the business, the product and the warehouse. Nothing is corrected by itself.
 
 ### Purchases
 
@@ -269,8 +284,9 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
   `payable_movement`, a ledger. Lock the purchase first and then its debt.
 - **A supplier credit note** (`src/services/supplier-credit-notes.ts`) returns goods of one purchase: out of its
   warehouse with the net cost they had, and off its debt. Never more than what was bought and not returned yet. Its
-  amounts are the share of what it returns, or the ones printed on it (`base`, `igv`) up to 0.05 away. The note that
-  returns the last units takes all that is left, so returning a purchase in parts gives exactly its total. It does not change the last cost. A purchase with notes that are not void cannot be
+  amounts are the share of what it returns, or the ones printed on it (`base`, `igv`) up to 0.05 away. What it
+  takes off the debt is its total, except for the cents of the rounding: the note that returns the last units that
+  were paid for clears them. It does not change the last cost. A purchase with notes that are not void cannot be
   voided: goods that already left would leave again. Notes that only lower the price are not supported.
 - Series and numbers of suppliers are saved always the same way (`f001-00012` is `F001-12`), so a repeated
   document is refused in every branch, drafts included.
@@ -278,14 +294,14 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
 ### Sales documents
 
 `issueSalesDocument(w, input, options)` (`src/services/sales-documents.ts`) is the only way to issue a factura
-or a boleta: stock, number, document and lines in one transaction.
+or a boleta: stock, number, document, lines and receivable in one transaction. `readSalesDocument` loads all of it.
 
 - **It is born `pending`**, and that is the queue of the sending: nothing calls SUNAT inside the transaction.
   After that, only the sending, the voids and the credit notes change `status`. The states are in
   [einvoicing.md](../../docs/erp/einvoicing.md#4-provider-neutral-interface-d3-d4-d6).
 - **It is never edited or deleted.** A trigger refuses to change any other column, and its lines are a ledger.
   A new column that must not change goes in that trigger too.
-- **It always can be sent.** `toIssueRequest(document, lines)` builds the request from the copies saved, never
+- **It always can be sent.** `toIssueRequest(saved)` builds the request from the copies saved, never
   from the customer or products of today, and issuing checks it with `issueRequestSchema` before the commit.
 - **Amounts** come from the price with IGV. The base of the document is its total without IGV, and each line gets
   its part of it: see `src/lib/igv.ts`. Do not round lines on their own.
@@ -294,6 +310,11 @@ or a boleta: stock, number, document and lines in one transaction.
 - A line without a product is free text: with IGV, no stock, `needsReview` in the answer. A product in the unit
   `ZZ`, `HUR` or `DAY` is a service (`isServiceUnit`) and moves no stock either.
 - A branch with documents that are not resolved cannot be deactivated.
+- **Each document has one `receivable`.** A cash sale is born paid, by payments that add up to its total. A credit
+  one has instalments that add up to it, within the days the customer has. `paid` is the sum of
+  `receivable_payment`: whoever adds a payment locks the customer first and changes both.
+- **The credit limit is of the whole company**, in soles: what the customer owes in every branch, each debt at the
+  rate of its document. The customer stays locked until the commit, so two sales at once cannot both fit in it.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
@@ -310,6 +331,21 @@ Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOn
 
 Set that secret by hand the day the first business goes live, and nowhere else. The rules and what is
 still not proven are in [`docs/erp/einvoicing.md`](../../docs/erp/einvoicing.md).
+
+### The queue
+
+Issuing leaves the document `pending` and a message in the queue `ERP_SENDS`. `dispatchDocument`
+(`src/services/sunat-sending.ts`) takes it from there, and `src/einvoicing/sending.ts` has the rules, without database.
+
+- **Postgres knows the state**, not the queue: a message only says "look at this document", so a repeated, late or lost one
+  does no harm. `sales_document.send_next_at` is when to look again, or until when a worker holds it.
+- **Nothing is sent without a trace**: the signed file (`sunat_file`) and the attempt (`sunat_attempt`) are saved before the
+  call, and what came back, with SUNAT's receipt, in `sunat_answer`. The three are ledgers.
+- Retries come after 1, 5, 15 and 60 minutes, then hourly from 7:00 to 22:00 in Lima. Each leaves a message with a delay, so
+  nothing polls Neon. The scheduled run looks for documents whose message was lost.
+- A problem of the account **pauses the whole business** (`sunat_pause`) until its owner resumes it.
+- Whoever changes `status` from somewhere else locks the document, and sets `send_next_at` if it has to be sent.
+- To see each answer in development, write its tag in a line: `[sunat:rejected]`. The list is `FAKE_SCENARIOS`.
 
 ### Secrets of each business
 
@@ -340,8 +376,9 @@ API on 8797 and a Worker made for the tests (`e2e/sunat`) on 8796; all must be f
 
 ## Scheduled work
 
-`scheduled` in `src/index.ts` loads the exchange rate. `wrangler dev` does not run it by itself:
-`curl localhost:8788/cdn-cgi/local/scheduled`.
+`scheduled` in `src/index.ts` loads the exchange rate, sends the documents that were left behind and, at 12:00 in Lima, checks the stock. `wrangler dev` does not
+run it by itself: `curl localhost:8788/cdn-cgi/local/scheduled`. Add `?time=<milliseconds>`, at 17:00 UTC of
+any day, to also check the stock.
 
 ## Staging and production
 
@@ -357,6 +394,8 @@ npx wrangler hyperdrive create ticketya-erp --caching-disabled --connection-stri
 Replace `__ERP_STAGING_HYPERDRIVE_ID__` and `__ERP_PRODUCTION_HYPERDRIVE_ID__` in `wrangler.jsonc`
 with the ids it prints (they are not secret). Caching must stay disabled: with it, stock and
 numbering could be read up to a minute late. The connection string is stored only in Hyperdrive.
+
+The deploy creates the queue `ticketya-erp-sends` (or `-staging`) if it is missing.
 
 Both environments also need the `ERP_SERVICE_SECRET` of their TicketYa API (see
 [the main README](../../README.md#enable-the-erp-for-a-business)), and that API deployed first.

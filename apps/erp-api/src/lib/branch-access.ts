@@ -52,6 +52,14 @@ export class BranchAccess {
   }
 
   /**
+   * For the only thing of a branch that everyone may read: how much stock it has, to ask for a transfer.
+   * Never for its movements, documents or costs.
+   */
+  readStockOfEveryBranch(): void {
+    this.#checked = true;
+  }
+
+  /**
    * Before changing anything of a branch. `notFound` is for a row they asked for by its id: it must
    * look as if it did not exist when they cannot even read it.
    */

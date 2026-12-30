@@ -76,6 +76,8 @@ jobs:
         run: pnpm --filter @ticketya/api run db:migrate:${TARGET_ENV}
       - name: Create missing queues
         run: .github/scripts/ensure-queues.sh "$TARGET_ENV"
+      - name: Bind to the ERP, where there is one
+        run: .github/scripts/bind-erp.sh "ticketya-erp-api$([ "$TARGET_ENV" = production ] || echo "-$TARGET_ENV")"
       # The API goes first: the web Worker's service binding points at it.
       - name: Deploy API Worker
         run: pnpm --filter @ticketya/api run deploy:${TARGET_ENV}

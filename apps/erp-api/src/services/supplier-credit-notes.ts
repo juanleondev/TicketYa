@@ -1,5 +1,5 @@
 import { type Database, schema } from "@ticketya/erp-db";
-import { type Decimal, decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
+import { type Decimal, decimal, toAmount } from "@ticketya/erp-db/decimal";
 import { toLimaDateString } from "@ticketya/shared";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { lockBranchRow } from "../lib/branch-access";
@@ -7,7 +7,6 @@ import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import { isServiceUnit } from "../schemas/product-catalogs";
 import {
-  highest,
   IGV_TOLERANCE,
   lowest,
   returnedAmounts,
@@ -110,8 +109,7 @@ export async function registerSupplierCreditNote(
       and(eq(purchaseLine.tenantId, tenantId), eq(purchaseLine.purchaseId, purchaseId), isNull(purchaseLine.deletedAt)),
     )
     .orderBy(asc(purchaseLine.position));
-  const active = activeNotes(await creditNotesOf(tx, tenantId, purchaseId));
-  const returned = returnedByLine(active);
+  const returned = returnedByLine(await creditNotesOf(tx, tenantId, purchaseId));
   const returning = input.lines.map(({ purchaseLineId, quantity }) => {
     const line = lines.find(({ id }) => id === purchaseLineId);
     if (!line) fail(404, "Ese producto no es de esta compra.");
@@ -123,14 +121,6 @@ export async function registerSupplierCreditNote(
     returned.set(line.id, before.plus(decimal(quantity)));
     return { line, quantity };
   });
-  const left = (field: "base" | "taxableBase" | "igv", bought: string) =>
-    toAmount(decimal(bought).minus(sum(active.map((note) => note[field]))));
-  const rest = {
-    base: left("base", base),
-    // The bases that were printed may add up to some cents more.
-    taxableBase: highest(left("taxableBase", taxableBase), "0"),
-    igv: left("igv", igv),
-  };
   const share = returnedAmounts(
     { base, taxableBase, igv },
     lines.map((line) => ({
@@ -140,33 +130,26 @@ export async function registerSupplierCreditNote(
       returned: returning.find((one) => one.line.id === line.id)?.quantity ?? "0",
     })),
   );
-  // The last one gives back all that is left, so no cents stay owed. The others never more than that.
-  const isLast = lines.every((line) => decimal(line.quantity).eq(returned.get(line.id) ?? "0"));
-  const calculated = isLast
-    ? rest
-    : {
-        base: lowest(share.base, rest.base),
-        taxableBase: lowest(share.taxableBase, rest.taxableBase),
-        igv: lowest(share.igv, rest.igv),
-      };
   const printed = (field: "base" | "igv", name: string) => {
-    const amount = decimal(input[field] ?? calculated[field]);
-    const isClose = amount.minus(decimal(calculated[field])).abs().lte(decimal(IGV_TOLERANCE));
-    if (!isClose || amount.gt(decimal(rest[field]))) {
-      fail(400, `${name} de la nota no coincide con el calculado, ${calculated[field]}. Revisa las cantidades.`);
+    const amount = decimal(input[field] ?? share[field]);
+    if (amount.minus(decimal(share[field])).abs().gt(decimal(IGV_TOLERANCE))) {
+      fail(400, `${name} de la nota no coincide con el calculado, ${share[field]}. Revisa las cantidades.`);
     }
     return toAmount(amount);
   };
   const amounts = { base: printed("base", "El importe sin IGV"), igv: printed("igv", "El IGV") };
   const onlyTaxed = returning.every(({ line }) => line.igvType === "taxed");
   const total = toAmount(decimal(amounts.base).plus(decimal(amounts.igv)));
+  const isLast = lines.every(
+    (line) => decimal(line.unitCost ?? "0").eq("0") || decimal(line.quantity).eq(returned.get(line.id) ?? "0"),
+  );
 
   const [note] = await tx
     .insert(supplierCreditNote)
     .values({
       ...{ tenantId, purchaseId, supplierId, returnedDate, total, createdBy: userId },
       ...amounts,
-      taxableBase: onlyTaxed ? amounts.base : lowest(calculated.taxableBase, amounts.base),
+      taxableBase: onlyTaxed ? amounts.base : lowest(share.taxableBase, amounts.base),
       series: input.series,
       number: input.number,
       issueDate: input.issueDate,
@@ -179,7 +162,7 @@ export async function registerSupplierCreditNote(
     .values(
       returning.map(({ line, quantity }) => ({ tenantId, creditNoteId: note.id, purchaseLineId: line.id, quantity })),
     );
-  await creditPayable(w, purchaseId, note.id, total);
+  await creditPayable(w, purchaseId, { noteId: note.id, total, isLast });
   const products = await holdProducts(
     tx,
     tenantId,

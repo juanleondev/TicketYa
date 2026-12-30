@@ -1,7 +1,7 @@
 import { schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, sum, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { limaDayRange, toLimaDateString } from "@ticketya/shared";
-import { and, asc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import { holdActiveWarehouse } from "./branches";
@@ -150,7 +150,7 @@ async function save(
   onShortage?: (entry: Entry, before: Decimal, wanted: Decimal) => Promise<void>,
 ): Promise<StockResult> {
   const changed = new Map<string, { before: Decimal; quantity: Decimal; sequence: number; entry: Entry }>();
-  const values: (typeof stockMovement.$inferInsert)[] = [];
+  const values: (Omit<typeof stockMovement.$inferInsert, "createdAt"> & { createdAt: SQL })[] = [];
   const occurredAt = source.occurredAt ?? new Date();
   for (const entry of entries) {
     const key = keyOf(entry);
@@ -170,6 +170,8 @@ async function save(
       sourceType: source.type,
       sourceId: source.id,
       occurredAt,
+      // Not when the transaction began, but now that the balances are locked: in the order they changed.
+      createdAt: sql`clock_timestamp()`,
       userId,
     });
   }
