@@ -16,7 +16,7 @@ import type {
 } from "../schemas/stock";
 import { paddedCode, searchProducts } from "./products";
 
-const { product, salesDocument, stockBalance, stockMovement, unit, warehouse } = schema;
+const { product, salesDocument, stockBalance, stockMovement, stockTransfer, unit, warehouse } = schema;
 
 type Reader = Pick<Database, "select">;
 type Place = Pick<StockQuery, "branchId" | "warehouseId">;
@@ -169,6 +169,14 @@ const DOCUMENTS: Partial<
       .from(salesDocument)
       .where(and(eq(salesDocument.tenantId, tenantId), inArray(id, ids)));
     return rows.map((row) => ({ ...row, number: String(row.number) }));
+  },
+  transfer: async (db, tenantId, ids) => {
+    const { id, number } = stockTransfer;
+    const rows = await db
+      .select({ id, number })
+      .from(stockTransfer)
+      .where(and(eq(stockTransfer.tenantId, tenantId), inArray(id, ids)));
+    return rows.map((row) => ({ id: row.id, type: "transfer", series: null, number: String(row.number) }));
   },
 };
 

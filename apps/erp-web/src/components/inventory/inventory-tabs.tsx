@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 const TABS = [
   { href: "/inventory", label: "Productos" },
   { href: "/inventory/stock", label: "Stock" },
+  { href: "/inventory/transfers", label: "Traslados" },
 ] as const;
 
 /** The screens of Inventario. */
