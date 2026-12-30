@@ -276,7 +276,7 @@ const VALUES: Record<string, Record<string, string>> = {
     despatch_guide: "Guía de remisión",
   },
   reasonCode: Object.fromEntries(Object.entries(CREDIT_NOTE_REASONS).map(([code, { name }]) => [code, name])),
-  goods: { never_left: "No llegaron a salir", returned: "Volvieron" },
+  goods: { never_left: "No llegaron a salir", returned: "Salieron, y volvieron al stock" },
   reason: { sale: "Venta", branch_transfer: "Traslado entre sucursales", other: "Otro" },
   weightUnit: { KGM: "Kilogramos", TNE: "Toneladas" },
   documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },

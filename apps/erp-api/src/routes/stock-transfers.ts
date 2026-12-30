@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { trySendSoon } from "../lib/send-queue";
 import { inSnapshot } from "../lib/transaction";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
@@ -52,6 +53,8 @@ export const stockTransferRoutes = new Hono<AppEnv>()
     const body = await write<SendTransferResponse>(c, (w) => sendTransfer(w, c.req.valid("json")), {
       requireKey: true,
     });
+    const { guide } = body.transfer;
+    if (guide) await trySendSoon(c.env, [{ tenantId: c.get("tenantId"), guideId: guide.id }]);
     return c.json(body, 201);
   })
   .post("/:id/guide", canWrite, idParam, validate("json", transferGuideRequestSchema), async (c) => {
@@ -60,6 +63,7 @@ export const stockTransferRoutes = new Hono<AppEnv>()
       async (w) => ({ guide: await issueTransferGuide(w, c.req.valid("param").id, c.req.valid("json")) }),
       { requireKey: true },
     );
+    await trySendSoon(c.env, [{ tenantId: c.get("tenantId"), guideId: body.guide.id }]);
     return c.json(body, 201);
   })
   .post("/:id/receive", canWrite, idParam, validate("json", receiveTransferRequestSchema), async (c) => {

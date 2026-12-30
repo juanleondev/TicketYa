@@ -251,9 +251,9 @@ What this asks of the code:
 > The guide's XML and its checks are built too (`guide.ts`, `sunat/guide-ubl.ts`), and checked only against the UBL 2.1
 > schema: no test environment was found for guides, so SUNAT has not seen one.
 > The client of SUNAT's service of guides (`sunat/guide-provider.ts`, `sunat/guide-rest.ts`) is tested only with answers
-> written by us from its manual. Nothing uses it yet, and it has its own switch, `ERP_SUNAT_GUIDES_PRODUCTION`.
-> Guides of a sale, of a transfer between branches or of another reason can be issued (`services/despatch-guides.ts`),
-> and stay `pending`.
+> written by us from its manual. It has its own switch, `ERP_SUNAT_GUIDES_PRODUCTION`, which is off everywhere.
+> The queue sends the guides (`guiding.ts`), and has only been tested with the fake: see "Sending a guide" below.
+> Guides of a sale, of a transfer between branches or of another reason can be issued (`services/despatch-guides.ts`).
 > What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`), and saved once for each
 > reason in `sunat_alert` (`services/sunat-alerts.ts`), after each answer and in every scheduled run. Nobody is told outside
 > the ERP yet: that is what a provider of emails would read.
@@ -261,7 +261,7 @@ What this asks of the code:
 > Voids of facturas and boletas are built (`voiding.ts`), and accepted by the test service when sent by the adapter alone.
 > Closing by hand is built too, for a document (`services/close-document.ts`): it gives back the goods and the debt, and then the
 > sale can be issued again; and for a void (`services/close-void.ts`).
-> Still a design: the queue of guides, the document that replaces another without moving stock again (below), and checking
+> Still a design: closing a guide by hand and the alerts of guides, the document that replaces another without moving stock again (below), and checking
 > a closed one again during the 7 days after.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
@@ -429,6 +429,20 @@ once, because the goods are waiting. These times and the 30 seconds are our prop
 
 A void follows the same steps with `getVoidStatus`. SUNAT answers voids and summaries with a ticket
 ([official][man]), so expect `processing` first, and save the ticket.
+
+#### Sending a guide
+
+- SUNAT gives a ticket, saved with the attempt. It is asked for at once, and then at the usual times.
+- There is no lookup by number. When a send got no ticket, or SUNAT still does not know the ticket after 5 minutes, the
+  same file goes again. If SUNAT then says that it already has the guide, it is ours, and it is `accepted` without its CDR.
+  "Already registered" without an earlier send that may have arrived is a `conflict`.
+- **Nothing is sent after the last day** (R17) unless an earlier send may have arrived. It ends as `expired`, and a
+  person issues another one.
+- A login refused for a ticket pauses the guides, because it is the same one of the sends. A ticket that ended
+  with a problem of the account pauses them too, and after resuming the file is sent again.
+- Guides pause and resume apart from the other documents.
+- **SUNAT's answer moves no stock.** The goods of a guide that was refused stay out until a person says what became of
+  them. That action is not built yet, nor the void of a guide, its alerts and the contingency guide.
 
 ### Void or credit note? (D4, E6)
 

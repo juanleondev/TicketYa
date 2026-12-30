@@ -1,4 +1,4 @@
-/** Headers of a file that is saved, never opened or kept by a cache. */
+/** Headers of a private file that the browser saves. */
 export const download = (contentType: string, fileName: string) => ({
   "Content-Type": contentType,
   "Content-Disposition": `attachment; filename="${fileName}"`,

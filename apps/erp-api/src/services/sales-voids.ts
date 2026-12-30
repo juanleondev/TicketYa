@@ -30,7 +30,7 @@ const NOT_FOUND = "Comprobante no encontrado.";
 /** The current system of a business may number its own notices of the same day: ours start far from them. */
 const FIRST_NOTICE = 50_001;
 
-export const SALES_VOID: Kind = { table: salesVoid, entity: "sales_void", owner: "voidId" };
+export const SALES_VOID: Kind = { table: salesVoid, entity: "sales_void", owner: "voidId", pausedBy: "documentId" };
 
 /**
  * Asks to void a factura or a boleta that the customer never got. The document stays valid, with its stock and
@@ -138,7 +138,7 @@ export function salesVoids(
       const saved = await readSalesDocument(tx, tenantId, systemBranches(), row.documentId);
       return {
         issuerRuc: saved.document.issuerRuc,
-        documentId: row.documentId,
+        pausedBy: { documentId: row.documentId },
         saved,
         reason: row.reason,
         goodsLeft: row.goodsLeft,
@@ -176,7 +176,7 @@ export function salesVoids(
     },
     decide: (step, outcome, on) => afterVoid(step, outcome as VoidStepOutcome, situationOf(on)),
     async settled(w, { facts }, status) {
-      if (status === "done") await voidDocument(w, facts);
+      if (status === "done") await voidDocument(w, { ...facts, documentId: facts.saved.document.id });
     },
   };
 }
@@ -189,7 +189,7 @@ export async function voidDocument(
     reason,
     goodsLeft,
     requestedAt,
-  }: Pick<On["facts"], "documentId" | "reason" | "goodsLeft" | "requestedAt">,
+  }: Pick<On["facts"], "reason" | "goodsLeft" | "requestedAt"> & { documentId: string },
 ): Promise<void> {
   const { tx, tenantId, audit } = w;
   const document = await lockRow(tx, salesDocument, tenantId, documentId);

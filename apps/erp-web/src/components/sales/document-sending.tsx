@@ -71,7 +71,7 @@ function History({ document, sending, mayRetry }: { document: SalesDocument; sen
     Date.now() - Date.parse(document.issuedAt) < FIRST_SEND_MS &&
     !attempts.some(({ outcome }) => outcome !== null);
   const open = isUnsettled(status) && state && !busy && !firstSend ? { status, state } : null;
-  const situation = open ? describeSituation({ status: open.status, reason }, open.state, mayRetry) : null;
+  const situation = open ? describeSituation({ status: open.status, reason }, open.state, mayRetry, "unknown") : null;
   const deadline = isUnsettled(status) ? describeDeadline({ status, lastDay }) : null;
   return (
     <div className="grid gap-4 text-sm">
