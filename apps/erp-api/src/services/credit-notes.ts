@@ -21,7 +21,7 @@ import { holdActiveBranch } from "./branches";
 import { takeAgain, takeNumber } from "./document-series";
 import { holdProducts } from "./products";
 import { creditReceivable, isCredited } from "./receivables";
-import { recoveredNoteFor, takeRecovered } from "./recovered-documents";
+import { recoveredNotesFor, takeRecovered } from "./recovered-documents";
 import { isRegisterMoney } from "./register-sale-money";
 import {
   assertSunatTakesIt,
@@ -162,7 +162,13 @@ export async function issueCreditNote(
   const type = `${affectedType}_credit_note` as const;
   const amounts = priceCredits(credits, affected.igvPercentage);
   const totals = totalsOf(amounts);
-  const given = await recoveredNoteFor(w, affectedId, totals.total);
+  const had = await recoveredNotesFor(w, affectedId);
+  const given = had.find(({ total }) => total === totals.total);
+  const missing = sum([totals.total, ...had.map(({ total }) => total)]);
+  if (had.length > 0 && !given && missing.gt(sum(left.map(({ total }) => total)))) {
+    const names = had.map(({ series, number, total }) => `${series}-${number} por S/ ${total}`).join(" y ");
+    fail(409, `Esta venta ya tenía notas de crédito hechas en el ERP: ${names}. Emítelas otra vez antes de otra.`);
+  }
   const { ruc, seriesId, series, number } = given
     ? await takeAgain(w, type, given)
     : await takeNumber(w, affected.branchId, type, { includeInactive: true });

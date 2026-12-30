@@ -1,5 +1,5 @@
 {
-  "id": "3a4c8856-43c7-4bf1-a493-4a5b89ae95d9",
+  "id": "69644b9c-a1b9-48d6-bc44-ec00dcefcffc",
   "prevId": "a2f308b1-6495-48c1-aa8c-685a6894bacd",
   "version": "7",
   "dialect": "postgresql",
@@ -5742,6 +5742,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "in_conflict": {
+          "name": "in_conflict",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "document_id": {
           "name": "document_id",

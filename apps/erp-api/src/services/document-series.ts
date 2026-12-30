@@ -1,5 +1,6 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
+import { recordAudit } from "../lib/audit";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
@@ -118,10 +119,10 @@ export async function takeAgain(
   if (number >= row.nextNumber) fail(409, `La serie ${series} todavía no pasa del número ${number}, que ya se usó.`);
   // One created again by hand: it has been used, so nobody can move it back.
   if (row.lastNumber === null) {
-    await tx
-      .update(documentSeries)
-      .set({ lastNumber: row.nextNumber - 1 })
-      .where(eq(documentSeries.id, row.id));
+    const after = { lastNumber: row.nextNumber - 1 };
+    await tx.update(documentSeries).set(after).where(eq(documentSeries.id, row.id));
+    const entry = { action: "document_series.updated", entity: "document_series", entityId: row.id, before: row };
+    await recordAudit(tx, { tenantId, userId: null }, { ...entry, after: { ...row, ...after } });
   }
   return { ruc: issuer.ruc, seriesId: row.id, series, number };
 }

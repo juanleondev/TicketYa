@@ -196,7 +196,8 @@ opens, and before anyone issues with them:
 1. If its branch is missing too, create it **without its TicketYa store**. The ERP gives it its series by itself, from 1.
 2. With "Cambiar número", put each series of that branch at the number that the command gave, and the ones it did not name at 1001 or more.
    Create the ones that are still missing with that number.
-3. If its whole business was missing, run [Get the documents again](#get-the-documents-again) once more: it skipped them.
+3. If its whole business was missing, run `after-restore documents --apply` once more right after creating it,
+   **with the same file**: it skipped them. Never ask TicketYa again once the ERP is open, because the sales that came back already changed its answer.
 4. Only then link the store: from that moment its sales get their documents by themselves.
 
 #### Get the documents again
@@ -217,8 +218,10 @@ pnpm --filter @ticketya/erp-api after-restore documents --sales ~/erp-restore/do
 The list says what happens with each one, and ends with an error if any has to be looked at before the ERP opens:
 
 - `NOT LOADED`: its business is not in the copy. Follow "Series created after the copy".
-- `CHECK: in the copy its sale has another document`: the one in the copy was voided or closed, and replaced. Look at both in SUNAT's portal,
-  and close the old one by hand in the ERP. The sale then waits in "Ventas de caja", and whoever issues it gives it the number that it had.
+- `CHECK: in the copy its sale has another document`: the one in the copy was voided or closed, and replaced. Look at both in SUNAT's portal
+  and, as soon as the ERP opens, void the old one if the ERP has it as accepted (it has 7 days), or close it by hand if not. Until then the void of
+  the sale waits. The sale then waits in "Ventas de caja", and whoever issues it gives it the number that it had.
+- `CHECK: its sale is already void here`: the document is valid at SUNAT, or was credited, and the ERP will not have it. Look at it in SUNAT's portal.
 - `CHECK: the copy has it as valid`: it was voided after the copy. Record it in the ERP before anyone credits it.
 
 It saves them in `recovered_document` and issues nothing yet. Each sale takes its own from there when it comes again, or in the next scheduled run if the
@@ -228,6 +231,7 @@ copy has it without one:
   SUNAT's portal.
 - **A void waits for the document of its sale**, and its credit note has the same number too. While the document cannot be issued, for example without
   its series, TicketYa keeps the void and sends it again.
+- One that was in `conflict` comes back in `conflict`: somebody still has to look at it in SUNAT's portal.
 - One that was rejected, closed or voided is not issued again. Its sale waits for a person in "Ventas de caja", unless its void comes.
 - One that a person had issued with another customer comes back with the customer of the sale, or waits in "Ventas de caja" if it was a
   factura and the sale had no RUC. TicketYa does not know who it was for: look at the printed one.

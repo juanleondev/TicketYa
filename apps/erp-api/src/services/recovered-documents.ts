@@ -1,5 +1,6 @@
 import { type Database, newId, schema, type Transaction } from "@ticketya/erp-db";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { recordAudit } from "../lib/audit";
 import type { GivenNumber } from "./document-series";
 import type { Kind } from "./sendable";
 
@@ -40,41 +41,55 @@ export async function recoveredOf(
   return row ? { given: row as Recovered & { type: "factura" | "boleta" } } : {};
 }
 
-/** The credit notes of a sale that were not issued again yet. */
-export async function recoveredNotesOf({ tx, tenantId }: Reader, saleNoteId: string): Promise<Recovered[]> {
-  const rows = await tx
-    .select()
-    .from(recoveredDocument)
-    .where(and(waiting(tenantId, saleNoteId), inArray(recoveredDocument.type, NOTES)))
-    .orderBy(asc(recoveredDocument.number));
-  return rows as Recovered[];
-}
-
-/** The one of a document with that total, whoever issues it now: SUNAT would credit the sale twice with another number. */
-export async function recoveredNoteFor(
-  { tx, tenantId }: Reader,
-  affectedId: string,
-  total: string,
-): Promise<Recovered | undefined> {
+/** The credit notes that a document had and were not issued again yet. SUNAT may have them, whoever issues them now. */
+export async function recoveredNotesFor({ tx, tenantId }: Reader, affectedId: string): Promise<Recovered[]> {
   const [sale] = await tx
     .select({ saleNoteId: registerSale.saleNoteId })
     .from(registerSale)
     .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.documentId, affectedId)));
-  return sale && (await recoveredNotesOf({ tx, tenantId }, sale.saleNoteId)).find((note) => note.total === total);
+  if (!sale) return [];
+  const rows = await tx
+    .select()
+    .from(recoveredDocument)
+    .where(and(waiting(tenantId, sale.saleNoteId), inArray(recoveredDocument.type, NOTES)))
+    .orderBy(asc(recoveredDocument.number));
+  return rows as Recovered[];
 }
 
 /** The document that was just issued has the number again, and SUNAT may have it. */
-export async function takeRecovered({ tx, tenantId }: Writer, { id }: Row, documentId: string): Promise<void> {
+export async function takeRecovered({ tx, tenantId }: Writer, row: Row, documentId: string): Promise<void> {
+  const { id, inConflict } = row;
   await tx
     .update(recoveredDocument)
     .set({ documentId })
     .where(and(eq(recoveredDocument.tenantId, tenantId), eq(recoveredDocument.id, id)));
   await markAsSent({ tx, tenantId }, { table: salesDocument, owner: "documentId" }, documentId);
+  if (inConflict) {
+    await tx
+      .update(salesDocument)
+      .set({ status: "conflict", sendNextAt: null })
+      .where(and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, documentId)));
+  }
+  await recordAudit(
+    tx,
+    { tenantId, userId: null },
+    {
+      action: "sales_document.recovered",
+      entity: "sales_document",
+      entityId: documentId,
+      before: { status: "pending" },
+      after: { status: inConflict ? "conflict" : "unknown", document: `${row.series}-${row.number}` },
+    },
+  );
 }
 
-export async function isRecovered({ tx, tenantId }: Reader, documentId: string): Promise<boolean> {
-  const own = and(eq(recoveredDocument.tenantId, tenantId), eq(recoveredDocument.documentId, documentId));
-  return (await tx.$count(recoveredDocument, and(own, isNotNull(recoveredDocument.number)))) > 0;
+/** What was known of a document that was issued again. */
+export async function findRecovered({ tx, tenantId }: Reader, documentId: string): Promise<Row | undefined> {
+  const [row] = await tx
+    .select()
+    .from(recoveredDocument)
+    .where(and(eq(recoveredDocument.tenantId, tenantId), eq(recoveredDocument.documentId, documentId)));
+  return row;
 }
 
 /**

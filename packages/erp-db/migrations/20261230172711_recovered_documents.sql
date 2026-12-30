@@ -8,6 +8,7 @@ CREATE TABLE "recovered_document" (
 	"issued_at" timestamp (3) with time zone,
 	"total" numeric(14, 2) NOT NULL,
 	"problem" text,
+	"in_conflict" boolean DEFAULT false NOT NULL,
 	"document_id" uuid,
 	"created_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp (3) with time zone DEFAULT now() NOT NULL,

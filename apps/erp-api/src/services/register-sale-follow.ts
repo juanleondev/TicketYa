@@ -2,14 +2,13 @@ import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toQuantity } from "@ticketya/erp-db/decimal";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { describeError, fail, refusalOf } from "../lib/errors";
+import { describeError, refusalOf } from "../lib/errors";
 import { type SendJob, trySendSoon } from "../lib/send-queue";
 import type { Write } from "../lib/write";
 import { INVALID_STATUSES, type IssueCreditNoteRequest } from "../schemas/sales-documents";
 import type { Bindings } from "../types";
 import { hasOpenVoid, issueCreditNote, whatIsLeft } from "./credit-notes";
 import { holdProducts } from "./products";
-import { recoveredNotesOf } from "./recovered-documents";
 import { readItems } from "./register-sale-reads";
 import { asSystem, changeSale, type Hold, lockSale, notInTheFuture, type Sale } from "./register-sales";
 import { nameOf } from "./sales-documents";
@@ -41,6 +40,9 @@ const ENDINGS: Partial<Record<DocumentRow["status"], string>> = {
   rejected: "SUNAT rechazó",
   voided: "Se anuló",
 };
+/** How the problem of a sale that lost its document starts: see `issueAgain` and `after-restore documents`. */
+export const LOST_DOCUMENT =
+  /^((SUNAT rechazó|Se anuló|Se cerró) la (factura|boleta)|Antes de restaurar el respaldo tenía) [FB][0-9A-Z]{3}-\d+[.,]/;
 
 /**
  * Brings the register sales up to date with what happened to their documents, each one in its own transaction:
@@ -227,16 +229,7 @@ async function creditRest(hold: Hold, sale: Sale, document: DocumentRow): Promis
         lines: rest.map(({ line: { position }, quantity }) => ({ position, quantity: toQuantity(quantity) })),
       };
   // The user of the system is nobody, as in the documents of the registers.
-  const had = await recoveredNotesOf(hold, sale.saleNoteId);
   const issued = await issueCreditNote(hold as Write, document.id, input);
-  // It took the number of one of them, or the rest was credited by hand before the backup that was restored.
-  if (had.length > 0 && !had.some((note) => nameOf(note) === nameOf(issued.document))) {
-    const names = had.map((note) => `${nameOf(note)} por S/ ${note.total}`).join(" y ");
-    fail(
-      409,
-      `Esta venta ya tenía notas de crédito hechas en el ERP: ${names}. Emítelas otra vez desde el comprobante.`,
-    );
-  }
   await changeSale(hold, sale, { documentProblem: null, documentProblemDetail: null, documentTriedAt: new Date() });
   return { status: sale.status, job: { tenantId, documentId: issued.document.id } };
 }

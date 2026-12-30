@@ -10,12 +10,13 @@ import { handleSales } from "../src/queues/sales";
 import { issueCreditNote } from "../src/services/credit-notes";
 import { invoiceSale, issueRequestedDocuments } from "../src/services/register-sale-documents";
 import { followDocuments } from "../src/services/register-sale-follow";
+import { IN_REVIEW_REASONS } from "../src/services/register-sale-reports";
 import type { SaleMessage } from "../src/services/register-sales";
 import { dispatchJob } from "../src/services/sunat-sending";
 import { env, useDb } from "./helpers";
 import { type NoteMessage, setUpSales } from "./register-sale-data";
 
-const { documentSeries, receivable, recoveredDocument, salesDocument } = schema;
+const { documentSeries, product, receivable, recoveredDocument, salesDocument } = schema;
 const db = useDb();
 afterEach(() => void vi.restoreAllMocks());
 
@@ -205,7 +206,7 @@ describe("what the copy has in another way", () => {
     await load(statusOf(message));
     await deliver(message);
     const row = await saved(message);
-    expect(row).toMatchObject({ status: "to_invoice", documentProblem: "amounts" });
+    expect(row).toMatchObject({ status: "to_invoice", documentProblem: "document" });
     expect(row?.documentProblemDetail).toContain("no está en el respaldo");
     await as((w) => invoiceSale(w, row?.id ?? "", {}));
     expect(await names()).toEqual(["B001-7"]);
@@ -228,8 +229,37 @@ describe("what the copy has in another way", () => {
     expect(await names()).toEqual(["B001-9"]);
   });
 
+  it("one in conflict still waits for whoever looks at it in SUNAT's portal", async () => {
+    const { newSale, statusOf, load, deliver, documents, saved } = await setUp();
+    const message = newSale();
+    const reason = IN_REVIEW_REASONS.conflict ?? "";
+    await load(statusOf(message, { state: "in_review", reason }));
+    await deliver(message);
+    expect(await documents()).toMatchObject([{ series: "B001", number: 7, status: "conflict" }]);
+    expect(await saved(message)).toMatchObject({ status: "invoiced" });
+  });
+
+  it("one that was only waiting for its number is issued as any other", async () => {
+    const { newSale, statusOf, load, deliver, names } = await setUp();
+    const message = newSale();
+    const reason = 'La sucursal "Centro" no tiene una serie activa de boletas.';
+    expect(await load(statusOf(message, { series: null, number: null, state: "in_review", reason }))).toEqual([]);
+    await deliver(message);
+    expect(await names()).toEqual(["B001-1001"]);
+  });
+
+  it("a line that was linked after its document is still free text in it", async () => {
+    const { sale, linkOf, statusOf, load, deliver, documents, drill, tenantId, left } = await setUp();
+    const message = sale([{ quantity: 2, unitPrice: 5900 }], { requestedDocument: "boleta" });
+    await db.update(product).set({ igvType: "exempt" }).where(eq(product.tenantId, tenantId));
+    await load(statusOf(message, { issuedAt: new Date(Date.UTC(2026, 11, 20, 9)).toISOString() }));
+    await deliver(message, linkOf(message, 0, drill));
+    expect(await documents()).toMatchObject([{ number: 7, total: "118.00", igv: "18.00" }]);
+    expect(await left(drill)).toBe(-2);
+  });
+
   it("says when the sale has another document, or SUNAT voided the one it has", async () => {
-    const { newSale, statusOf, load, receive, documents, tenantId, send, as, saved } = await setUp();
+    const { newSale, voidOf, statusOf, load, receive, deliver, documents, tenantId, send, as, saved } = await setUp();
     const [message, blocked] = [newSale(), newSale({ requestedDocument: "factura", customer: null })];
     await receive(message);
     await receive(blocked);
@@ -241,6 +271,10 @@ describe("what the copy has in another way", () => {
     expect(await load(statusOf(message, { number: 1001, state: "voided" }, { void: VOID }))).toMatchObject([
       { name: "B001-1001", what: "invalid" },
     ]);
+    // The void of the sale would leave the other one valid, and without anybody knowing.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await deliver(voidOf(message))).toEqual(["sale_note.voided"]);
+    expect(await saved(message)).toMatchObject({ status: "invoiced" });
     // In the copy it waits for a person, who had corrected it.
     const corrected = { type: "boleta" as const, number: 20 };
     expect(await load(statusOf(blocked, corrected, { creditNotes: [creditNote()] }))).toMatchObject([
@@ -320,6 +354,9 @@ describe("a sale that was void", () => {
     await send(document?.id ?? "");
     await followDocuments(db, tenantId);
     expect((await saved(message))?.documentProblemDetail).toContain("BC01-3 por S/ 59.00 y BC01-4 por S/ 59.00");
+    // Nor can the owner credit it whole.
+    const whole = { reasonCode: "01", reason: "Se anuló la venta", returnsGoods: false } as const;
+    await expect(as((w) => issueCreditNote(w, document?.id ?? "", whole))).rejects.toThrow("Emítelas otra vez");
     const lines = [{ position: 1, quantity: "1" }];
     const reason = "Devolvió una unidad";
     const issued = await as((w) =>

@@ -1,7 +1,8 @@
 import type { SaleIssuedV1 } from "@ticketya/contracts";
 import { type Database, schema } from "@ticketya/erp-db";
 import { centsToAmount, decimal, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
-import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { systemBranches } from "../lib/branch-access";
 import { AmountError, describeError, fail, refusalOf } from "../lib/errors";
 import type { SendJob } from "../lib/send-queue";
 import type { Write } from "../lib/write";
@@ -19,7 +20,7 @@ import { findMessage, getRegisterSale, readItems, SALE_NOT_FOUND } from "./regis
 import { asSystem, changeSale, type Hold, lockSale, notInTheFuture, type Sale } from "./register-sales";
 import { holdCustomer, issueSalesDocument } from "./sales-documents";
 
-const { party, registerSale, registerSaleDocument } = schema;
+const { party, registerSale, registerSaleDocument, registerSaleLink } = schema;
 type Problem = NonNullable<Sale["documentProblem"]>;
 type DocumentType = NonNullable<Sale["requestedDocument"]>;
 
@@ -127,7 +128,7 @@ async function assertSameTaxes(hold: Hold, sale: Sale): Promise<void> {
   const unknown = items.find(({ problem }) => problem === "unknown_product");
   if (!unknown) return;
   throw new SaleProblem(
-    "amounts",
+    "document",
     `"${unknown.description}" no está en el respaldo que se restauró. Si se vendió con IGV, emite el comprobante desde aquí y conserva su número. Si no, saldría distinto al que tiene SUNAT: revísalo antes con tu contador.`,
   );
 }
@@ -143,8 +144,9 @@ export async function recoverBeforeVoid(db: Database, tenantId: string, saleNote
     .select()
     .from(registerSale)
     .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.saleNoteId, saleNoteId)));
-  if (sale?.voidedAt || sale?.documentId) return [];
-  const documentId = sale ? await tryToIssue(db, sale) : null;
+  if (sale?.voidedAt) return [];
+  // Another document in the copy, which is over: the sale gets this one when someone closes it.
+  const documentId = sale && !sale.documentId ? await tryToIssue(db, sale) : null;
   if (!documentId) throw new Error(`The void of sale ${saleNoteId} waits for ${given.series}-${given.number}`);
   return [{ tenantId, documentId }];
 }
@@ -193,13 +195,15 @@ async function issueFor(
       `Esta venta ya tiene la ${given.type} ${given.series}-${given.number}. Emítela así.`,
     );
   }
+  // Whoever issues it may write in the branch of the sale. The one of the series is another if its store changed since then.
+  const branches = given ? systemBranches() : hold.branches;
   const data = await findMessage(hold.tx, hold.tenantId, before.saleNoteId);
   if (!data || !before.branchId || !before.soldAt || !before.total) throw new Error("The sale is not complete");
   const input = issueSalesDocumentRequestSchema.safeParse({
     branchId: (given && (await branchOfSeries(hold, given.series))) ?? before.branchId,
     type,
     customerId: customerId === undefined ? await findOrAddCustomer(hold, type, data) : customerId,
-    lines: await linesOf(hold, before, data),
+    lines: await linesOf(hold, before, data, given?.issuedAt),
     payment: {
       condition: "cash",
       payments: data.payments
@@ -219,7 +223,7 @@ async function issueFor(
     throw new SaleProblem("amounts", "Los datos de esta venta no sirven para un comprobante. Revisa sus ítems.");
   }
   // The user of the system is nobody: `issued_by` and the audit log keep it empty.
-  const { document } = await issueSalesDocument(hold as Write, input.data, {
+  const { document } = await issueSalesDocument({ ...hold, branches } as Write, input.data, {
     soldAt: notInTheFuture(before.soldAt),
     movesStock: false,
     ...(given && { given }),
@@ -309,7 +313,12 @@ async function findOrAddCustomer(hold: Hold, type: DocumentType, data: SaleIssue
  * The lines at the price that was really paid for each unit: a document has no discounts yet, so those of the line
  * and its part of the one of the sale are taken off. Quantity by price gives back the exact amount of the line.
  */
-async function linesOf(hold: Hold, sale: Sale, data: SaleIssuedV1): Promise<IssueSalesDocumentRequest["lines"]> {
+async function linesOf(
+  hold: Hold,
+  sale: Sale,
+  data: SaleIssuedV1,
+  issuedAt?: Date | null,
+): Promise<IssueSalesDocumentRequest["lines"]> {
   if (!data.pricesIncludeIgv) {
     throw new SaleProblem(
       "amounts",
@@ -318,6 +327,15 @@ async function linesOf(hold: Hold, sale: Sale, data: SaleIssuedV1): Promise<Issu
   }
   const items = await readItems(hold.tx, hold.tenantId, sale);
   const products = new Map(items.map(({ id, productId }) => [id, productId]));
+  // One that already had its document when someone linked a line: there it was free text, with IGV.
+  if (issuedAt) {
+    const { itemId, linkedAt, saleNoteId, tenantId } = registerSaleLink;
+    const later = await hold.tx
+      .select({ itemId })
+      .from(registerSaleLink)
+      .where(and(eq(tenantId, hold.tenantId), eq(saleNoteId, sale.saleNoteId), gt(linkedAt, issuedAt)));
+    for (const link of later) products.delete(link.itemId);
+  }
   const totals = spreadDiscount(
     data.items.map(({ total }) => total),
     data.discount,

@@ -225,6 +225,8 @@ export const recoveredDocument = pgTable(
     total: amount("total").notNull(),
     /** Why it does not stand, in Spanish: the sale waits for a person, who gives it another one. Null when it stands. */
     problem: text("problem"),
+    /** SUNAT had something under its number that nobody had checked. It is issued again to wait for that person, as before. */
+    inConflict: boolean("in_conflict").notNull().default(false),
     /** The one that has the number again. Null until it is issued. */
     documentId: uuid("document_id"),
     ...timestamps,

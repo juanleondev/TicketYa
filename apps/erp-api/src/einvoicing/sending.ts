@@ -52,7 +52,7 @@ export type Situation = {
   /** Number of the customer's document. Null in a boleta without customer. */
   customerId: string | null;
   /** Issued again after restoring a backup, with the number that TicketYa knew: the file that SUNAT has is another one. */
-  recovered?: boolean;
+  recovered?: { knowsDate: boolean };
   now: Date;
 };
 
@@ -210,8 +210,8 @@ function isOurs({ hash, total, issueDate, customerId }: Registered, situation: S
   if (hash && !situation.recovered) return situation.hashes.includes(hash);
   if (customerId !== null && customerId.toUpperCase() !== situation.customerId?.toUpperCase()) return false;
   if (total !== null && Number(total) !== Number(situation.total)) return false;
-  // TicketYa does not know the date of a credit note.
-  if (issueDate !== null && issueDate !== situation.issueDate && !situation.recovered) return false;
+  const knowsDate = situation.recovered?.knowsDate ?? true;
+  if (issueDate !== null && issueDate !== situation.issueDate && knowsDate) return false;
   return (total !== null && issueDate !== null) || mayBeOurs(situation.past);
 }
 
