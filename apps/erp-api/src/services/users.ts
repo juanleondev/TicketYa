@@ -31,14 +31,11 @@ export async function listUsers(db: Database, tenantId: string, members: ErpMemb
 }
 
 /** `member` comes from TicketYa, asked before the transaction. */
-export async function setUserRoles(
-  { tx, tenantId, userId: actorId, audit }: Write,
-  member: ErpMember,
-  roles: Role[],
-): Promise<User> {
+export async function setUserRoles(w: Write, member: ErpMember, roles: Role[]): Promise<User> {
+  const { tx, tenantId, userId: actorId, audit } = w;
   if (member.isOwner) fail(409, "El dueño del negocio siempre tiene acceso a todo.");
   // Two changes for the same user may both find no row to lock, so they take turns on the company.
-  await lockCompany(tx, tenantId);
+  await lockCompany(w);
   const [before] = await tx
     .select()
     .from(userAccess)

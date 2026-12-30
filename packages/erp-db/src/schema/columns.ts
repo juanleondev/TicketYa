@@ -28,5 +28,8 @@ export const amount = (name: string) => numeric(name, { precision: 14, scale: 2 
 /** Unit price or unit cost, 7 decimals (SUNAT documents need them in the price without IGV). */
 export const unitPrice = (name: string) => numeric(name, { precision: 18, scale: 7 });
 
+/** Soles per dollar, 3 decimals. Operations in dollars keep a copy of the rate they used. */
+export const exchangeRateValue = (name: string) => numeric(name, { precision: 6, scale: 3 });
+
 /** Quantity, 4 decimals. */
 export const quantity = (name: string) => numeric(name, { precision: 14, scale: 4 });

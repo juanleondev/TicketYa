@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { fail } from "../lib/errors";
-import { resolveSession } from "../lib/session";
+import { resolveSession } from "../lib/resolve-session";
 import type { AppEnv } from "../types";
 
 /**

@@ -1,4 +1,5 @@
-import { expect, newTenantId, sessionHeaders, test } from "./helpers";
+import { ACTING_AS_HEADER, actingAs, type Role } from "../src/lib/session";
+import { createCompany, expect, newTenantId, sessionHeaders, test } from "./helpers";
 
 test.describe("health", () => {
   test("answers without the database", async ({ request }) => {
@@ -27,7 +28,17 @@ test.describe("sessions", () => {
     });
   });
 
-  for (const path of ["me", "company", "audit-log", "unknown"]) {
+  for (const path of [
+    "me",
+    "company",
+    "company/logo",
+    "branches",
+    "warehouses",
+    "igv-rates",
+    "document-series",
+    "audit-log",
+    "unknown",
+  ]) {
     test(`/v1/${path} needs a session`, async ({ request }) => {
       const response = await request.get(`/api/v1/${path}`);
       expect(response.status()).toBe(401);
@@ -41,6 +52,27 @@ test.describe("sessions", () => {
       expect(response.status()).toBe(401);
     });
   }
+
+  test("a screen opened by another user or in another business is refused, and saves nothing", async ({
+    newClient,
+  }) => {
+    const { tenantId, owner, company } = await createCompany(newClient);
+    const roles: Role[] = ["owner"];
+    const header = (tenant: string, id: string) => ({
+      [ACTING_AS_HEADER]: actingAs({ tenantId: tenant, user: { id, name: "" }, roles }),
+    });
+    for (const headers of [
+      header(newTenantId(), "user-owner"),
+      header(tenantId, "user-sales"),
+      { [ACTING_AS_HEADER]: "x" },
+    ]) {
+      const response = await owner.patch("/api/v1/company", { headers, data: { legalName: "Otra" } });
+      expect(response.status()).toBe(409);
+      expect((await owner.get("/api/v1/company", { headers })).status()).toBe(409);
+    }
+    const same = await owner.get("/api/v1/company", { headers: header(tenantId, "user-owner") });
+    expect(await same.json()).toEqual({ company });
+  });
 
   test("the production configuration ignores development sessions", async ({ playwright }, info) => {
     const production = await playwright.request.newContext({

@@ -29,15 +29,29 @@ export function isUniqueViolation(error: unknown, constraint: string): boolean {
   return found?.code === "23505" && found.constraint === constraint;
 }
 
+/** For `.catch()` of a query: answers 409 with the message of the unique index that rejected the row. */
+export function conflicts(messages: Record<string, string>): (error: unknown) => never {
+  return (error) => {
+    for (const [constraint, message] of Object.entries(messages)) {
+      if (isUniqueViolation(error, constraint)) fail(409, message);
+    }
+    throw error;
+  };
+}
+
 /** Another transaction holds the rows: deadlock, failed serialization, lock timeout. */
 export const BUSY_CODES = new Set(["40P01", "40001", "55P03"]);
-/** Values that passed the schema but do not fit the column: too long, out of range, bad UUID, NUL. */
-const BAD_VALUE_CODES = new Set(["22001", "22003", "22P02", "22021", "22P05"]);
+/** Values that passed the schema but do not fit the column: too long, out of range, bad UUID, NUL, bad date. */
+const BAD_VALUE_CODES = new Set(["22001", "22003", "22P02", "22021", "22P05", "22007", "22008", "22009"]);
 
 export function handleError(error: Error, c: Context): Response {
   if (error instanceof ApiError) return c.json({ error: error.message }, error.status);
   if (error instanceof HTTPException) return c.json({ error: "Datos inválidos." }, error.status);
   const postgres = postgresError(error);
+  // The first write of a tenant without a company: every table references it.
+  if (postgres?.code === "23503" && postgres.constraint?.endsWith("_tenant_id_company_tenant_id_fk")) {
+    return c.json({ error: "Primero registra los datos de tu empresa." }, 409);
+  }
   // Not the whole error: Drizzle's message has the query parameters and Postgres' detail has the
   // row, so customers and prices would end up in the logs.
   if (postgres) console.error(`Postgres ${postgres.code} ${postgres.constraint ?? ""}\n${postgres.stack}`);

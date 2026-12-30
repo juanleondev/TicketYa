@@ -6,10 +6,16 @@ import { requireSameOrigin } from "./middleware/origin";
 import { requireSession } from "./middleware/session";
 import { auditLogRoutes } from "./routes/audit-log";
 import { authRoutes } from "./routes/auth";
+import { branchRoutes } from "./routes/branches";
 import { companyRoutes } from "./routes/company";
+import { documentSeriesRoutes } from "./routes/document-series";
+import { exchangeRateRoutes } from "./routes/exchange-rates";
 import { healthRoutes } from "./routes/health";
+import { igvRateRoutes } from "./routes/igv-rates";
 import { meRoutes } from "./routes/me";
+import { partyRoutes } from "./routes/parties";
 import { userRoutes } from "./routes/users";
+import { warehouseRoutes } from "./routes/warehouses";
 import type { AppEnv } from "./types";
 
 // One line per area under `/v1`, in alphabetical order. All of them need a session.
@@ -22,9 +28,15 @@ const app = new Hono<AppEnv>()
   .route("/health", healthRoutes)
   .use("/v1/*", requireSession)
   .route("/v1/audit-log", auditLogRoutes)
+  .route("/v1/branches", branchRoutes)
   .route("/v1/company", companyRoutes)
+  .route("/v1/document-series", documentSeriesRoutes)
+  .route("/v1/exchange-rates", exchangeRateRoutes)
+  .route("/v1/igv-rates", igvRateRoutes)
   .route("/v1/me", meRoutes)
-  .route("/v1/users", userRoutes);
+  .route("/v1/parties", partyRoutes)
+  .route("/v1/users", userRoutes)
+  .route("/v1/warehouses", warehouseRoutes);
 
 app.notFound((c) => c.json({ error: "Recurso no encontrado." }, 404));
 app.onError(handleError);

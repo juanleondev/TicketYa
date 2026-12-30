@@ -33,34 +33,39 @@ export function PrintProvider({ children }: { children: ReactNode }) {
   const [job, setJob] = useState<PrintJob | null>(null);
   const areaRef = useRef<HTMLDivElement>(null);
 
-  const context = useCallback(() => {
-    if (!bootstrap) {
-      toast.error("Aún no hay datos del negocio para imprimir.");
-      return null;
-    }
-    return { settings: bootstrap.settings, storeAddress: bootstrap.store.address, logoDataUrl };
-  }, [bootstrap, logoDataUrl]);
+  const contextFor = useCallback(
+    (record: { storeId: string }) => {
+      if (!bootstrap) {
+        toast.error("Aún no hay datos del negocio para imprimir.");
+        return null;
+      }
+      // Reprints of a register activated here before, in another store, must not show this store's address.
+      const store = record.storeId === bootstrap.store.id ? bootstrap.store : null;
+      return { settings: bootstrap.settings, store, logoDataUrl };
+    },
+    [bootstrap, logoDataUrl],
+  );
 
   const printNote = useCallback<PrintNote>(
     (note) => {
-      const ticketContext = context();
+      const ticketContext = contextFor(note);
       if (!ticketContext) return;
       const ticket = buildTicketData(note, ticketContext);
       setJob((previous) => ({ id: (previous?.id ?? 0) + 1, kind: "note", ticket }));
     },
-    [context],
+    [contextFor],
   );
 
   const printCashMovement = useCallback<PrintCashMovement>(
     (movement) => {
-      const ticketContext = context();
+      const ticketContext = contextFor(movement);
       if (!ticketContext) return;
       // Movements recorded while activated for another register keep that register out of the voucher.
       const registerName = bootstrap?.register.id === movement.registerId ? bootstrap.register.name : null;
       const voucher = buildCashVoucherData(movement, { ...ticketContext, registerName });
       setJob((previous) => ({ id: (previous?.id ?? 0) + 1, kind: "cash", voucher }));
     },
-    [context, bootstrap],
+    [contextFor, bootstrap],
   );
 
   useEffect(() => {

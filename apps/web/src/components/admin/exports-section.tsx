@@ -14,13 +14,19 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { adminApi, apiErrorMessage, apiErrorStatus, parseResponse } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, Field, LoadingRows, limaToday, PageHeader, Spinner } from "./common";
-import { useSellers } from "./queries";
+import { useSellers, useStores } from "./queries";
+import { StoreFilter, StoresError, storeLabel, useStoreOptions } from "./store-filter";
 
 export function ExportsSection() {
   const queryClient = useQueryClient();
   const sellers = useSellers();
+  const stores = useStoreOptions();
+  const manyStores = stores.length > 0;
+  // Before the stores are known, an export could take the notes of a store nobody chose.
+  const storesLoaded = useStores().data !== undefined;
   const [from, setFrom] = useState(() => limaToday(-6));
   const [to, setTo] = useState(() => limaToday());
+  const [storeId, setStoreId] = useState("");
   const [sellerId, setSellerId] = useState("");
   const [status, setStatus] = useState<"" | SaleNoteStatus>("");
   const [onlyNotExported, setOnlyNotExported] = useState(true);
@@ -34,7 +40,14 @@ export function ExportsSection() {
     mutationFn: () =>
       parseResponse(
         adminApi.api.v1.admin.exports.$post({
-          json: { from, to, onlyNotExported, ...(sellerId ? { sellerId } : {}), ...(status ? { status } : {}) },
+          json: {
+            from,
+            to,
+            onlyNotExported,
+            ...(storeId ? { storeId } : {}),
+            ...(sellerId ? { sellerId } : {}),
+            ...(status ? { status } : {}),
+          },
         }),
       ),
     onSuccess: (data) => {
@@ -45,6 +58,10 @@ export function ExportsSection() {
     onError: (error) => toast.error(apiErrorMessage(error, "No se pudo generar la exportación.")),
   });
 
+  const exportedStore = (id: string | null | undefined) => {
+    const store = stores.find((s) => s.id === id);
+    return store ? storeLabel(store) : id ? "—" : "Todas";
+  };
   const rangeInvalid = !from || !to || from > to;
 
   return (
@@ -54,6 +71,7 @@ export function ExportsSection() {
         description="Genera un archivo de Excel con notas, ítems y pagos para tu contabilidad."
       />
 
+      <StoresError />
       <Card className="mb-6">
         <CardHeader>
           <CardTitle>Nueva exportación</CardTitle>
@@ -87,6 +105,7 @@ export function ExportsSection() {
                 onChange={(e) => setTo(e.target.value)}
               />
             </Field>
+            {manyStores ? <StoreFilter id="x-store" stores={stores} value={storeId} onChange={setStoreId} /> : null}
             <Field label="Vendedor" htmlFor="x-seller">
               <NativeSelect
                 id="x-seller"
@@ -124,7 +143,7 @@ export function ExportsSection() {
               Solo notas que aún no se han exportado
             </label>
             <div className="sm:col-span-2 lg:col-span-4">
-              <Button type="submit" disabled={rangeInvalid || create.isPending}>
+              <Button type="submit" disabled={rangeInvalid || create.isPending || !storesLoaded}>
                 {create.isPending ? <Spinner /> : null}
                 Generar Excel
               </Button>
@@ -151,6 +170,7 @@ export function ExportsSection() {
               <TableRow>
                 <TableHead>Creada</TableHead>
                 <TableHead>Rango</TableHead>
+                {manyStores ? <TableHead>Tienda</TableHead> : null}
                 <TableHead className="text-right">Notas</TableHead>
                 <TableHead>Solicitada por</TableHead>
                 <TableHead>Estado</TableHead>
@@ -164,6 +184,7 @@ export function ExportsSection() {
                   <TableCell>
                     {batch.filters.from} a {batch.filters.to}
                   </TableCell>
+                  {manyStores ? <TableCell>{exportedStore(batch.filters.storeId)}</TableCell> : null}
                   <TableCell className="text-right tabular-nums">{batch.noteCount}</TableCell>
                   <TableCell>{batch.requestedByName ?? "—"}</TableCell>
                   <TableCell>

@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { organization, user } from "./auth";
 import { id, tenantId, timestamps } from "./columns";
@@ -23,14 +24,25 @@ export const tenantSettings = sqliteTable("tenant_settings", {
   ...timestamps,
 });
 
-export const store = sqliteTable("store", {
-  id: id(),
-  tenantId: tenantId().references(() => organization.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  address: text("address"),
-  ...timestamps,
-  deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
-});
+export const store = sqliteTable(
+  "store",
+  {
+    id: id(),
+    tenantId: tenantId().references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** Printed on the tickets of its registers; null prints the business address. */
+    address: text("address"),
+    /** Printed like `address`; null prints the business phone. */
+    phone: text("phone"),
+    ...timestamps,
+    /** Set while the store is deactivated; stores are never deleted, and clearing it reactivates them. */
+    deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
+  },
+  // Two active stores with the same name could not be told apart in the panel.
+  (t) => [
+    uniqueIndex("store_active_name_idx").on(t.tenantId, sql`lower(${t.name})`).where(sql`${t.deletedAt} is null`),
+  ],
+);
 
 /** A registered device that issues sale notes with its own series. */
 export const register = sqliteTable(

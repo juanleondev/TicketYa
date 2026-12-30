@@ -1,11 +1,6 @@
 import { ROLES, type Role } from "@ticketya/erp-db/roles";
-import type { Context } from "hono";
 import { z } from "zod";
-import { findUserRoles } from "../services/users";
-import type { AppEnv, Bindings } from "../types";
-import { sessionCookie } from "./cookies";
-import { fail } from "./errors";
-import { ticketya } from "./ticketya";
+import type { Bindings } from "../types";
 
 export const sessionSchema = z.object({
   /** Organization id in TicketYa. */
@@ -17,6 +12,15 @@ export const sessionSchema = z.object({
 
 export type { Role };
 export type Session = z.infer<typeof sessionSchema>;
+
+/**
+ * Header with the session a screen was opened with. The cookie is shared by all tabs, so signing in
+ * as someone else in one of them would make the others save their work in the wrong business, or
+ * under another user's name. With this header, the API refuses instead.
+ */
+export const ACTING_AS_HEADER = "x-erp-acting-as";
+
+export const actingAs = ({ tenantId, user }: Session) => encodeURIComponent(JSON.stringify([tenantId, user.id]));
 
 /** Header of a development session: URI-encoded JSON of a `Session`. */
 export const DEV_SESSION_HEADER = "x-erp-dev-session";
@@ -31,28 +35,10 @@ export function devSessionsEnabled(env: Bindings): boolean {
   return env.ERP_ENV === "development" && env.ERP_DEV_SESSIONS === "on";
 }
 
-function readDevSession(header: string): Session | null {
+export function readDevSession(header: string): Session | null {
   try {
     return sessionSchema.parse(JSON.parse(decodeURIComponent(header)));
   } catch {
     return null;
   }
-}
-
-/**
- * The one place that decides how a request is authenticated. Null without a valid session. Nothing
- * is cached: signing out, leaving the business or losing a role counts from the next request.
- */
-export async function resolveSession(c: Context<AppEnv>): Promise<Session | null> {
-  const devSession = devSessionsEnabled(c.env) ? c.req.header(DEV_SESSION_HEADER) : undefined;
-  if (devSession !== undefined) return readDevSession(devSession);
-
-  const token = sessionCookie.get(c);
-  if (!token) return null;
-  const identity = await ticketya(c.env).getIdentity(token);
-  if (!identity) return null;
-  const { tenantId, user, isOwner } = identity;
-  const roles: Role[] = isOwner ? ["owner"] : await findUserRoles(c.get("db"), tenantId, user.id);
-  if (roles.length === 0) fail(403, "Todavía no tienes acceso al ERP. Pídeselo al dueño del negocio.");
-  return { tenantId, user, roles };
 }

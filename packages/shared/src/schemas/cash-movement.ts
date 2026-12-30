@@ -124,6 +124,7 @@ export const cashMovementsQuerySchema = pageQuerySchema
     /** Lima days, inclusive; filter on `occurredAt`. */
     from: limaDateSchema.optional(),
     to: limaDateSchema.optional(),
+    storeId: z.string().min(1).optional(),
     registerId: z.string().min(1).optional(),
     userId: z.string().min(1).optional(),
     direction: cashMovementDirectionSchema.optional(),
@@ -138,6 +139,8 @@ export type CashMovementsQuery = z.infer<typeof cashMovementsQuerySchema>;
 export const cashMovementSchema = z.object({
   id: z.string(),
   storeId: z.string(),
+  /** Ends in " (desactivada)" if the store is: its name may be in use again. */
+  storeName: z.string(),
   registerId: z.string(),
   registerName: z.string(),
   userId: z.string(),
@@ -177,6 +180,7 @@ export const cashSummaryQuerySchema = z
     /** Lima days, inclusive. */
     from: limaDateSchema,
     to: limaDateSchema,
+    storeId: z.string().min(1).optional(),
     registerId: z.string().min(1).optional(),
   })
   .refine(fromToRefinement.check, fromToRefinement.params);
@@ -184,6 +188,9 @@ export type CashSummaryQuery = z.infer<typeof cashSummaryQuerySchema>;
 
 /** Expected cash of one register on one Lima day. */
 export const cashSummaryRowSchema = z.object({
+  storeId: z.string(),
+  /** Ends in " (desactivada)" if the store is: its name may be in use again. */
+  storeName: z.string(),
   registerId: z.string(),
   registerName: z.string(),
   series: z.string(),
@@ -203,6 +210,6 @@ export const cashSummaryRowSchema = z.object({
 });
 export type CashSummaryRow = z.infer<typeof cashSummaryRowSchema>;
 
-/** Only registers and days with sales or movements; newest day first, then register name. */
+/** Only registers and days with sales or movements; newest day first, then store and register name. */
 export const cashSummaryResponseSchema = z.object({ rows: z.array(cashSummaryRowSchema) });
 export type CashSummaryResponse = z.infer<typeof cashSummaryResponseSchema>;
