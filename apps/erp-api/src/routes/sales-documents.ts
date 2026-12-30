@@ -14,8 +14,15 @@ import {
 } from "../schemas/sales-documents";
 import type { DocumentSendingResponse } from "../schemas/sunat-sending";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
-import { getDocumentSending, retryDocument } from "../services/sunat-sending";
+import { getDocumentSending, getReceipt, getSentFile, retryDocument } from "../services/sunat-sending";
 import type { AppEnv } from "../types";
+
+const download = (contentType: string, fileName: string) => ({
+  "Content-Type": contentType,
+  "Content-Disposition": `attachment; filename="${fileName}"`,
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+});
 
 export const salesDocumentRoutes = new Hono<AppEnv>()
   .use(requireBranch)
@@ -49,11 +56,21 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     await trySendSoon(c.env, [{ tenantId: c.get("tenantId"), documentId: body.document.id }]);
     return c.json(body, 201);
   })
-  .get("/:id/sending", requireRole("sales"), validate("param", idParamSchema), async (c) => {
+  .get("/:id/sending", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
     const body: DocumentSendingResponse = { sending };
     return c.json(body);
+  })
+  .get("/:id/sending/xml", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const { fileName, data } = await getSentFile(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    return c.body(data, 200, download("application/xml", fileName));
+  })
+  .get("/:id/sending/cdr", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const { fileName, data } = await getReceipt(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    return c.body(data, 200, download("application/zip", fileName));
   })
   .post("/:id/sending/retry", requireRole("sales"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");

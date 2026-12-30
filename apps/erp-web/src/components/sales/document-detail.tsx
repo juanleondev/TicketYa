@@ -22,6 +22,7 @@ import { DOC_TYPES } from "@/lib/parties";
 import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { DOCUMENT_TYPES } from "@/lib/sales-document";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
+import { DocumentSending } from "./document-sending";
 import { StatusBadge } from "./status-badge";
 import { nameOfUser, useUserNames } from "./user-names";
 
@@ -84,6 +85,7 @@ function Detail({ document }: { document: SalesDocument }) {
           <Section title="Productos" description="Los precios incluyen IGV.">
             <Lines document={document} money={money} />
           </Section>
+          <DocumentSending document={document} />
           <StockMoves document={document} />
         </div>
         <div className="grid gap-4">

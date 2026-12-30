@@ -5,6 +5,9 @@
  */
 import type { Registered, SendOutcome, StatusOutcome } from "./provider";
 
+/** Days after the issue date to send each type by itself: R1 and R2 in docs/erp/einvoicing.md. */
+export const DAYS_TO_SEND = { factura: 3, boleta: 5 };
+
 /** States the sending works on. In the others there is nothing to do, or a person must act. */
 export const WAITING_STATUSES = ["pending", "sending", "processing", "unknown"] as const;
 export type WaitingStatus = (typeof WAITING_STATUSES)[number];

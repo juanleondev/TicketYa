@@ -2,6 +2,7 @@ import { type Database, schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Issue } from "../einvoicing/provider";
+import { DAYS_TO_SEND } from "../einvoicing/sending";
 import type { BranchAccess } from "../lib/branch-access";
 import {
   ATTENTION_REASONS,
@@ -15,8 +16,6 @@ import { sendingState } from "./sunat-sending";
 
 const { salesDocument, sunatAnswer, sunatAttempt, UNRESOLVED_STATUSES } = schema;
 
-/** Days after the issue date to send each type by itself: R1 and R2 in docs/erp/einvoicing.md. */
-const DAYS_TO_SEND = { factura: 3, boleta: 5 };
 /** The retries of the first hour are normal. */
 const NORMAL_WAIT_MS = 60 * 60_000;
 

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { canRetry, describeCounts, describeDeadline, describeIssues, describeSituation } from "./sunat-attention";
+import {
+  canRetry,
+  describeAttempt,
+  describeCounts,
+  describeDeadline,
+  describeIssues,
+  describeSituation,
+} from "./sunat-attention";
 
 describe("describeCounts", () => {
   it("leaves out what has none, and joins the rest", () => {
@@ -53,5 +60,16 @@ describe("what to do", () => {
       "Respuesta de SUNAT: Dato no válido (código 2017)",
     );
     expect(describeIssues([{ code: "NO_ANSWER", message: "SUNAT no respondió" }])).toBe("SUNAT no respondió");
+  });
+});
+
+describe("describeAttempt", () => {
+  it("tells sending from asking, and shows what it does not know as it comes", () => {
+    const result = (kind: "send" | "lookup", outcome: string | null) => describeAttempt({ kind, outcome });
+    expect(result("send", "accepted")).toEqual({ action: "Envío", result: "SUNAT lo aceptó" });
+    expect(result("lookup", "accepted")).toEqual({ action: "Consulta", result: "SUNAT lo tiene aceptado" });
+    expect(result("lookup", "unknown").result).toBe("SUNAT no respondió");
+    expect(result("send", null).result).toBe("Sin respuesta todavía");
+    expect(result("send", "new_one").result).toBe("new_one");
   });
 });

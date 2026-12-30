@@ -91,6 +91,56 @@ test("a document with its lines, payment and stock, as SUNAT accepts it", async 
   await expect(page.getByRole("list", { name: "Pagos" })).toContainText("Billetera digital · N.º 0099");
 });
 
+test("what happened with SUNAT, its files, and sending it again", async ({ page, tenant }) => {
+  await setUp(tenant);
+  const { branches } = await tenant.read<{ branches: { id: string }[] }>("/api/v1/branches");
+  const issue = async (scenario: string) => {
+    const lines = [{ description: `Taladro [sunat:${scenario}]`, quantity: "1", unitPrice: "118" }];
+    const payment = { condition: "cash", payments: [{ method: "cash" }] };
+    const body = { branchId: branches[0]?.id, type: "boleta", customerId: null, lines, payment };
+    return (await tenant.write<{ document: { id: string } }>("POST", "/api/v1/sales-documents", body)).document.id;
+  };
+  const history = page.getByRole("list", { name: "Historial de envíos" });
+  const again = page.getByRole("button", { name: /otra vez/ });
+
+  const rejected = await issue("rejected");
+  await page.goto(`/sales/${rejected}`);
+  await expect(history).toContainText("SUNAT lo rechazó");
+  await expect(history).toContainText("Respuesta de SUNAT");
+  await expect(page.getByText("Emite otro comprobante")).toBeVisible();
+  await expect(again).toHaveCount(0);
+  for (const [button, file] of [
+    ["Descargar XML", /^\d{11}-03-B001-1\.xml$/],
+    ["Descargar CDR", /^R-\d{11}-03-B001-1\.zip$/],
+  ] as const) {
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: button }).click();
+    expect((await download).suggestedFilename()).toMatch(file);
+  }
+  await page.route("**/sending/xml", (route) => route.abort());
+  await page.getByRole("button", { name: "Descargar XML" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "No hay conexión" })).toBeVisible();
+
+  const waiting = await issue("unavailable");
+  await page.goto(`/sales/${waiting}`);
+  await expect(history.getByRole("listitem")).toHaveCount(1, { timeout: 20_000 });
+  await expect(history).toContainText("SUNAT no lo recibió");
+  await expect(page.getByText("Próximo intento")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Descargar CDR" })).toHaveCount(0);
+  await again.click();
+  await expect(history.getByRole("listitem")).toHaveCount(2, { timeout: 20_000 });
+
+  await tenant.signIn("accountant");
+  await page.reload();
+  await expect(history.getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Descargar XML" })).toBeVisible();
+  await expect(again).toHaveCount(0);
+  await tenant.signIn("warehouse");
+  await page.reload();
+  await expect(page.getByText("Movimientos de stock")).toBeVisible();
+  await expect(page.getByText("Envío a SUNAT")).toHaveCount(0);
+});
+
 test("what is not there, or not theirs, and a list that fails", async ({ page, tenant }) => {
   const { onCredit } = await setUp(tenant);
   await page.goto("/sales/x");

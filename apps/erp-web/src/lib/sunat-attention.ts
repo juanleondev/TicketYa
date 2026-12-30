@@ -3,6 +3,7 @@ import type {
   AttentionReason,
   SunatAttentionResponse,
 } from "@ticketya/erp-api/schemas/sunat-attention";
+import type { DocumentSending } from "@ticketya/erp-api/schemas/sunat-sending";
 import { toLimaDateString } from "@ticketya/shared";
 import { formatDate } from "./dates";
 
@@ -70,6 +71,33 @@ export function describeSituation(
 /** Sending it again can help, and the API allows it. */
 export const canRetry = ({ status, reason }: Pick<AttentionDocument, "status" | "reason">, sending: Sending) =>
   sending === "on" && reason !== "late" && !["rejected", "conflict", "needs_fix"].includes(status);
+
+type Attempt = Pick<DocumentSending["attempts"][number], "kind" | "outcome">;
+
+const SENT: Record<string, string> = {
+  accepted: "SUNAT lo aceptó",
+  rejected: "SUNAT lo rechazó",
+  processing: "SUNAT lo recibió y lo está revisando",
+  not_reported: "SUNAT no lo recibió",
+  account_blocked: "SUNAT no aceptó el usuario SOL o el certificado",
+  already_registered: "SUNAT ya tenía este número",
+  unknown: "SUNAT no respondió",
+};
+const LOOKED_UP: Record<string, string> = {
+  ...SENT,
+  accepted: "SUNAT lo tiene aceptado",
+  rejected: "SUNAT lo tiene rechazado",
+  voided: "SUNAT lo tiene anulado",
+  not_found: "SUNAT no lo tiene",
+  processing: "SUNAT todavía lo está revisando",
+};
+
+/** What was done and what came back. */
+export function describeAttempt({ kind, outcome }: Attempt): { action: string; result: string } {
+  const action = kind === "send" ? "Envío" : "Consulta";
+  if (outcome === null) return { action, result: "Sin respuesta todavía" };
+  return { action, result: (kind === "send" ? SENT : LOOKED_UP)[outcome] ?? outcome };
+}
 
 /** Codes with letters are ours: SUNAT did not say that. */
 export const describeIssues = (issues: AttentionDocument["issues"]) =>
