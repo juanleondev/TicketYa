@@ -16,10 +16,36 @@ const sentSchema = z.object({
     branchName: z.string(),
     sentAt: z.string(),
   }),
+  /** Id of the closed document it takes the place of. */
+  replaces: z.string().optional(),
 });
 export type SentDocument = z.infer<typeof sentSchema>;
 
 const prefix = ({ tenantId, user }: Session) => `erp.issuing.${tenantId}.${user.id}.`;
+
+const closedSchema = z.array(z.object({ id: z.string(), name: z.string() }));
+/** One that was closed by hand, whose sale may need another. */
+export type ClosedDocument = z.infer<typeof closedSchema>[number];
+const closedKey = ({ tenantId, user }: Session) => `erp.closed.${tenantId}.${user.id}`;
+
+/** Kept in the browser: after a reload, nothing else would say that those sales have no document. */
+export function readClosed(session: Session): ClosedDocument[] | null {
+  try {
+    const saved = closedSchema.safeParse(JSON.parse(localStorage.getItem(closedKey(session)) ?? "[]"));
+    return saved.success ? saved.data : [];
+  } catch {
+    return null;
+  }
+}
+
+export function saveClosed(session: Session, closed: ClosedDocument[]): void {
+  try {
+    if (closed.length > 0) localStorage.setItem(closedKey(session), JSON.stringify(closed));
+    else localStorage.removeItem(closedKey(session));
+  } catch {
+    // It is still known until the page is closed.
+  }
+}
 
 /** Before sending it, so that closing the page or losing the answer never hides that it may exist. False: it could not. */
 export function rememberSent(session: Session, sent: SentDocument): boolean {

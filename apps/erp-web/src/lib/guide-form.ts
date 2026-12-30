@@ -1,13 +1,19 @@
 import type { BranchesResponse } from "@ticketya/erp-api/schemas/branches";
 import type { CompanyResponse } from "@ticketya/erp-api/schemas/company";
-import type { IssueDespatchGuideRequest, TransferGuideRequest } from "@ticketya/erp-api/schemas/despatch-guides";
+import type {
+  IssueDespatchGuideRequest,
+  ToSendResponse,
+  TransferGuideRequest,
+} from "@ticketya/erp-api/schemas/despatch-guides";
 import type { Party, PartyResponse } from "@ticketya/erp-api/schemas/parties";
 import { isServiceUnit, SUNAT_UNITS } from "@ticketya/erp-api/schemas/product-catalogs";
+import type { SalesDocument } from "@ticketya/erp-api/schemas/sales-documents";
 import type { ProductStock } from "@ticketya/erp-api/schemas/stock";
 import type { CarrierResponse, DriverResponse, VehicleResponse } from "@ticketya/erp-api/schemas/transport";
 import type { Role } from "@ticketya/erp-api/session";
 import { parseAmount } from "./amounts";
 import { formatDate, isIsoDate } from "./dates";
+import { formatQuantity, isNegative, subtract } from "./stock";
 import { canMoveStock, checkQuantity } from "./transfers";
 
 export type TransportKind = TransferGuideRequest["transport"]["kind"];
@@ -58,10 +64,14 @@ export interface SavedTransport {
   carriers: readonly CarrierResponse["carrier"][];
 }
 
+export type SoldLine = ToSendResponse["lines"][number];
+
 export interface GuideLine {
   key: string;
   /** Null: free text, which moves no stock. */
   found: ProductStock | null;
+  /** What a factura or a boleta sold of it, with what is left to send. */
+  sold?: SoldLine;
   description: string;
   unit: UnitCode;
   /** As typed. */
@@ -75,6 +85,8 @@ export interface Place {
 
 export interface GuideDraft {
   reason: keyof typeof REASONS;
+  /** The factura or boleta that it is for, instead of a reason. */
+  salesDocumentId?: string;
   reasonText: string;
   /** For another reason, whether the goods leave the stock with it. Guessing would count them twice or never. */
   leaves: keyof typeof YES_NO | "";
@@ -94,6 +106,40 @@ export const emptyGuide = (today: string): GuideDraft => ({
   lines: [],
   carriage: emptyCarriage(today),
 });
+
+/** Empty when it is not known for sure how much is left: they must say it. */
+export const soldLine = (sold: SoldLine): GuideLine => ({
+  key: sold.productId,
+  found: null,
+  sold,
+  description: "",
+  unit: "NIU",
+  quantity: Number(sold.certain) > 0 ? (parseAmount(sold.certain, "quantity") ?? "") : "",
+});
+
+/** The one of what a factura or a boleta has left to send. */
+export const guideOf = (
+  { id }: Pick<SalesDocument, "id">,
+  lines: readonly SoldLine[],
+  recipient: Party | null,
+  today: string,
+): GuideDraft => ({
+  ...emptyGuide(today),
+  salesDocumentId: id,
+  recipient,
+  lines: lines.map(soldLine),
+});
+
+/** With what is left now, which may be less than when they were added. */
+export const withLeft = (lines: readonly GuideLine[], left: readonly SoldLine[]): GuideLine[] =>
+  lines.map((line) => {
+    if (!line.sold) return line;
+    const { productId } = line.sold;
+    return {
+      ...line,
+      sold: left.find((other) => other.productId === productId) ?? { ...line.sold, quantity: "0", certain: "0" },
+    };
+  });
 
 /** By the name of its field. */
 export type Errors = Record<string, string>;
@@ -183,11 +229,15 @@ export const destinationOf = ({ destination }: Pick<GuideDraft, "destination">, 
   (places.length === 1 && places[0] ? { address: places[0].address, ubigeo: places[0].ubigeo } : NOWHERE);
 
 /** What is wrong with the quantity of a line, or with its product, which was found but cannot travel. */
-function wrongLine({ found, quantity }: GuideLine): string | null {
+function wrongLine({ found, sold, quantity }: GuideLine): string | null {
   if (found && (found.product.deletedAt || !found.product.active)) return "Está desactivado: quítalo de la guía.";
   // A guide takes fewer digits than a transfer.
   if (/^\d{8}/.test(parseAmount(quantity, "quantity") ?? "")) return "Escribe una cantidad menor.";
-  return checkQuantity(quantity);
+  const wrong = checkQuantity(quantity);
+  if (wrong || !sold) return wrong;
+  return isNegative(subtract(sold.quantity, parseAmount(quantity, "quantity") ?? "0"))
+    ? `Quedan ${formatQuantity(sold.quantity)} por enviar.`
+    : null;
 }
 
 export interface CheckedGuide {
@@ -216,7 +266,7 @@ export function checkGuide(
     errors.leaves = "Solo el almacén puede sacar productos sin una venta.";
   }
   if (!recipient) errors.recipient = "Elige a quién le llega.";
-  else if (reason === "register" && !recipient.isCustomer) {
+  else if (reason === "register" && !draft.salesDocumentId && !recipient.isCustomer) {
     errors.recipient = "No es uno de tus clientes: para una venta, elige a un cliente.";
   }
   if (!address) errors.address = "Escribe la dirección.";
@@ -227,7 +277,7 @@ export function checkGuide(
   for (const line of lines) {
     const quantity = wrongLine(line);
     if (quantity) errors[`${line.key}.quantity`] = quantity;
-    if (!line.found && !line.description.trim()) errors[`${line.key}.description`] = "Escribe qué es.";
+    if (!line.found && !line.sold && !line.description.trim()) errors[`${line.key}.description`] = "Escribe qué es.";
   }
   if (Object.keys(errors).length > 0 || !carriage || !recipient || !ubigeo) return { errors, request: null };
   return {
@@ -235,13 +285,17 @@ export function checkGuide(
     request: {
       ...carriage,
       recipientId: recipient.id,
+      ...(draft.salesDocumentId && { salesDocumentId: draft.salesDocumentId }),
       reason:
         reason === "register"
           ? { kind: "sale", movesStock: false }
           : { kind: "other", description: reasonText, movesStock: draft.leaves === "yes" },
       destination: { address, ubigeo },
-      lines: lines.map(({ found, description, unit, quantity }) => ({
-        ...(found ? { productId: found.product.id } : { description: description.trim(), unit }),
+      // What was sold keeps the name that the document gives it.
+      lines: lines.map(({ found, sold, description, unit, quantity }) => ({
+        ...(sold && { productId: sold.productId, description: sold.description }),
+        ...(found && { productId: found.product.id }),
+        ...(!sold && !found && { description: description.trim(), unit }),
         quantity: parseAmount(quantity, "quantity") ?? quantity,
       })),
     },
