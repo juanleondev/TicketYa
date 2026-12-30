@@ -76,6 +76,8 @@ export const saleNote = sqliteTable(
     customerDocType: text("customer_doc_type"),
     customerDocNumber: text("customer_doc_number"),
     customerName: text("customer_name"),
+    /** Tax document the customer asked for; the ERP issues it. Null: only the sale note. */
+    requestedDocument: text("requested_document", { enum: ["boleta", "factura"] }),
     subtotal: cents("subtotal"),
     itemsDiscount: cents("items_discount"),
     discount: cents("discount"),
