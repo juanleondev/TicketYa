@@ -31,7 +31,14 @@ export function moveWithKeys(event: KeyboardEvent<HTMLFormElement>) {
   if (event.repeat) return event.preventDefault();
   if (event.shiftKey || event.altKey || !target.matches("input:not([type=file]), select")) return;
 
-  const stops = [...form.querySelectorAll<HTMLElement>(STOPS)].filter((stop) => stop === target || canStop(stop));
+  // The other answers of the same question are not the next field, as with Tab.
+  const isSibling = (stop: HTMLElement) =>
+    target.matches("[type=radio]") &&
+    stop.matches("[type=radio]") &&
+    stop.getAttribute("name") === target.getAttribute("name");
+  const stops = [...form.querySelectorAll<HTMLElement>(STOPS)].filter(
+    (stop) => stop === target || (canStop(stop) && !isSibling(stop)),
+  );
   if (stops.filter((stop) => stop !== submit).length === 1) return;
   event.preventDefault();
   const next = stops[stops.indexOf(target) + 1];
