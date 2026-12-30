@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import type { PosDocumentsResponse, SaleDocument } from "@ticketya/shared";
-import { parseResponse, posApi } from "../api";
-import type { LocalSaleNote } from "../local-db";
+import type { SaleDocument } from "@ticketya/shared";
+import { useLiveQuery } from "dexie-react-hooks";
+import { apiErrorStatus, parseResponse, posApi } from "../api";
+import { type LocalSaleNote, localDb, type LocalNoteDocument as NoteDocument } from "../local-db";
 
-export type NoteDocument = PosDocumentsResponse["documents"][number];
+export type { NoteDocument };
 
 /** The most sales that the server answers in one request. */
 const BATCH = 100;
@@ -21,7 +22,8 @@ const isMoving = (entry: NoteDocument) => {
   const { document, voided } = entry;
   if (!document) return !voided;
   return (
-    ["pending", "in_review", "rejected"].includes(document.state) ||
+    document.state === "pending" ||
+    (!voided && ["in_review", "rejected"].includes(document.state)) ||
     voidOf(entry) === "pending" ||
     document.creditNotes.some(({ state }) => state === "pending")
   );
@@ -31,38 +33,42 @@ const isMoving = (entry: NoteDocument) => {
 export const canPrint = (entry: NoteDocument | undefined) =>
   !entry || (!entry.voided && (!entry.document || ["pending", "accepted"].includes(entry.document.state)));
 
-/** The last that is known of each sale: it stays on screen while a request waits or fails, also with another list. */
-const known = new Map<string, NoteDocument>();
-
 /**
- * What the server knows of these sales, by sale note: whether they are void, and how their documents are going. There is
- * nothing to say of a sale that was not sent, or of another register.
+ * What the server knows of these sales, by sale note: whether they are void, and how their documents are going. The last
+ * answer is kept in the device, so a void sale does not look like a good one without connection. It only asks for the
+ * sales of this register that were sent.
  */
 export function useNoteDocuments(notes: LocalSaleNote[], registerId: string | undefined) {
-  const sent = notes.filter((note) => note.syncStatus === "synced" && note.registerId === registerId);
-  const ids = sent.map(({ id }) => id);
+  const sent = notes.filter((note) => note.syncStatus === "synced");
+  const asked = sent.filter((note) => note.registerId === registerId);
+  const ids = asked.map(({ id }) => id);
   useQuery({
     queryKey: ["pos", "documents", registerId, ids],
+    // Whether something can still change.
     queryFn: async ({ signal }) => {
+      const entries: NoteDocument[] = [];
       for (let start = 0; start < ids.length; start += BATCH) {
         const json = { saleNoteIds: ids.slice(start, start + BATCH) };
         const { documents } = await parseResponse(posApi().api.v1.pos.documents.$post({ json }, { init: { signal } }));
-        for (const entry of documents) known.set(entry.saleNoteId, entry);
+        entries.push(...documents);
       }
-      // Only to draw again.
-      return Date.now();
+      await localDb.noteDocuments.bulkPut(entries);
+      const requested = new Set(asked.filter((note) => note.requestedDocument).map(({ id }) => id));
+      return entries.some((entry) => requested.has(entry.saleNoteId) && isMoving(entry));
     },
     enabled: ids.length > 0,
     // They come back to the history to see what changed.
     staleTime: 0,
+    retry: (failures, error) => failures < 3 && !isUnauthorized(error),
     refetchInterval: ({ state }) => {
-      if (state.dataUpdateCount + state.errorUpdateCount >= MAX_POLLS) return false;
-      const moving = sent.some(({ id, requestedDocument }) => {
-        const entry = known.get(id);
-        return requestedDocument && entry && isMoving(entry);
-      });
-      return moving || state.status === "error" ? POLL_MS : false;
+      if (state.dataUpdateCount + state.errorUpdateCount >= MAX_POLLS || isUnauthorized(state.error)) return false;
+      return state.data || state.status === "error" ? POLL_MS : false;
     },
   });
-  return new Map(ids.flatMap((id) => (known.has(id) ? [[id, known.get(id) as NoteDocument]] : [])));
+  const sentIds = sent.map(({ id }) => id);
+  const known = useLiveQuery(() => localDb.noteDocuments.bulkGet(sentIds), [sentIds.join()]);
+  return new Map(known?.flatMap((entry) => (entry ? [[entry.saleNoteId, entry]] : [])));
 }
+
+/** The register has to be activated again: asking more changes nothing. */
+const isUnauthorized = (error: unknown) => apiErrorStatus(error) === 401;

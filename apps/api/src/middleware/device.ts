@@ -10,9 +10,9 @@ import { authenticateAdmin } from "./admin";
 
 /**
  * What a device may still do once its register is deactivated: send what it already recorded, so
- * no sale stays stuck in a tablet. Everything else answers 403 and the POS stops selling.
+ * no sale stays stuck in a tablet, and see in its history which of them are void. Everything else answers 403 and the POS stops selling.
  */
-const PUSH_PATHS = /^\/api\/v1\/pos\/(sale-notes|cash-movements|vouchers\/[^/]+)$/;
+const INACTIVE_PATHS = /^\/api\/v1\/pos\/(sale-notes|documents|cash-movements|vouchers\/[^/]+)$/;
 
 /** Looks the register up by the SHA-256 of its device token. Sets `tenantId`, `registerId`, `storeId`. */
 async function authenticateDevice(c: Context<AppEnv>, token: string): Promise<void> {
@@ -21,7 +21,7 @@ async function authenticateDevice(c: Context<AppEnv>, token: string): Promise<vo
     columns: { id: true, tenantId: true, storeId: true, active: true },
   });
   if (!reg) fail(401, "Dispositivo no autorizado. Actívalo desde Cajas en el panel de administración.");
-  if (!reg.active && !(c.req.method !== "GET" && PUSH_PATHS.test(c.req.path))) {
+  if (!reg.active && !(c.req.method !== "GET" && INACTIVE_PATHS.test(c.req.path))) {
     fail(403, "Esta caja está desactivada. Un administrador puede reactivarla desde Cajas.");
   }
   c.set("tenantId", reg.tenantId);
@@ -29,7 +29,7 @@ async function authenticateDevice(c: Context<AppEnv>, token: string): Promise<vo
   c.set("storeId", reg.storeId);
 }
 
-/** POS routes: `Authorization: Bearer <deviceToken>`; an inactive register can only push (see `PUSH_PATHS`). */
+/** POS routes: `Authorization: Bearer <deviceToken>`; an inactive register can do little more than push (see `INACTIVE_PATHS`). */
 export const requireDevice = createMiddleware<AppEnv>(async (c, next) => {
   const token = bearerToken(c.req.header("authorization"));
   if (!token) fail(401, "Dispositivo no autorizado. Actívalo desde Cajas en el panel de administración.");

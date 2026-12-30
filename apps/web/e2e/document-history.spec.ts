@@ -110,7 +110,9 @@ test("the history shows how each boleta is going, and prints only those that can
   await expect(note(4)).toContainText("Sincronizada");
   await expect(note(1)).toContainText("Aceptada");
   await expect(note(3)).toContainText("Nota anulada");
-  await page.waitForTimeout(8000);
+  // Opened again too: a void sale must not look like a good one.
+  await page.reload();
+  await expect(note(1)).toContainText("Aceptada");
   await expect(note(3)).toContainText("Nota anulada");
   await sql(page, `UPDATE sale_note SET status = 'voided' WHERE tenant_id = '${tenantId}' AND number = 4`);
   await page.unroute("**/api/v1/pos/documents");

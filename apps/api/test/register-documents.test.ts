@@ -47,7 +47,14 @@ async function setup() {
     saveDocumentStatuses(db, tenantId, [
       { ...samples.documentAccepted, id: newId(), tenantId, data: { ...sample.data, saleNoteId } },
     ]);
-  return { client, bootstrapStore: onboarding.storeId, main: await open(onboarding.registerId), open, report };
+  return {
+    client,
+    registerId: onboarding.registerId,
+    bootstrapStore: onboarding.storeId,
+    main: await open(onboarding.registerId),
+    open,
+    report,
+  };
 }
 
 it("says how the document of each sale is going, and which sales are void", async () => {
@@ -64,7 +71,16 @@ it("says how the document of each sale is going, and which sales are void", asyn
       { saleNoteId: asked, voided: false, document: null },
       {
         ...{ saleNoteId: accepted, voided: false },
-        document: { type, series, number, state: "accepted", reason: null, void: null, creditNotes: [] },
+        document: {
+          type,
+          series,
+          number,
+          state: "accepted",
+          reason: null,
+          void: null,
+          voidReason: null,
+          creditNotes: [],
+        },
       },
       { saleNoteId: voided, voided: true, document: expect.objectContaining({ state: "voided", void: "accepted" }) },
     ]),
@@ -85,8 +101,8 @@ it("leaves out the sales of another register, of another business, and those it 
   expect((await second.documentsOf(...wanted)).map(({ saleNoteId }) => saleNoteId)).toEqual([next]);
 });
 
-it("needs an active register and a list that makes sense", async () => {
-  const { main } = await setup();
+it("needs a register and a list that makes sense", async () => {
+  const { client, registerId, main } = await setup();
   const id = await main.sell();
   for (const json of [
     {},
@@ -98,4 +114,7 @@ it("needs an active register and a list that makes sense", async () => {
     expect((await main.ask(json)).status).toBe(400);
   }
   expect((await main.ask({ saleNoteIds: [id] }, "wrong")).status).toBe(401);
+  // A deactivated one still shows its history.
+  await client.json(`/v1/admin/registers/${registerId}`, { method: "PATCH", json: { active: false } });
+  expect(await main.documentsOf(id)).toEqual([{ saleNoteId: id, voided: false, document: null }]);
 });
