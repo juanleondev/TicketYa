@@ -77,7 +77,7 @@ test("a price changed in the ERP reaches the register", async ({ newBusiness }, 
   // The notice arrives after the answer to whoever saved it.
   const noticed = `SELECT json_extract(config, '$.erp.changedAt') > json_extract(config, '$.erp.startedAt') AS noticed
     FROM connector WHERE id = 'erp_${tenantId}'`;
-  await expect.poll(() => ticketyaSql(info.config, noticed)).toContain("[[1]]");
+  await expect.poll(() => ticketyaSql(info.config, noticed)).toEqual([[1]]);
 
   const { id } = await erpConnector(business);
   await expect
