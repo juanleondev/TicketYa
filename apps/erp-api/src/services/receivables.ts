@@ -1,6 +1,6 @@
 import { schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
-import { and, eq, lt } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import type { PaymentRequest } from "../schemas/sales-documents";
@@ -13,8 +13,16 @@ export type InstalmentRow = typeof receivableInstalment.$inferSelect;
 export type PaymentRow = typeof receivablePayment.$inferSelect;
 type Instalment = Pick<InstalmentRow, "amount" | "dueDate">;
 
-const SYMBOLS = { PEN: "S/", USD: "US$" };
+export const SYMBOLS = { PEN: "S/", USD: "US$" };
 const addDays = (day: string, days: number) => new Date(Date.parse(day) + days * 86_400_000).toISOString().slice(0, 10);
+
+/** What is still owed. */
+export const balanceOf = ({ amount, paid }: Pick<ReceivableRow, "amount" | "paid">) =>
+  toAmount(decimal(amount).minus(decimal(paid)));
+/** For a query: the part of its amount that does not have to be paid any more. */
+export const settled = sql`${receivable.paid}`;
+/** Condition for the ones that still owe something. */
+export const isOwed = lt(receivable.paid, receivable.amount);
 
 const inSoles = (amount: Decimal, exchangeRate: string | null) => amount.times(decimal(exchangeRate ?? "1"));
 
@@ -23,13 +31,7 @@ async function debtOf({ tx, tenantId }: Write, customerId: string): Promise<Deci
   const rows = await tx
     .select({ amount: receivable.amount, paid: receivable.paid, exchangeRate: receivable.exchangeRate })
     .from(receivable)
-    .where(
-      and(
-        eq(receivable.tenantId, tenantId),
-        eq(receivable.customerId, customerId),
-        lt(receivable.paid, receivable.amount),
-      ),
-    );
+    .where(and(eq(receivable.tenantId, tenantId), eq(receivable.customerId, customerId), isOwed));
   return sum(rows.map((row) => inSoles(decimal(row.amount).minus(decimal(row.paid)), row.exchangeRate)));
 }
 
@@ -133,4 +135,28 @@ export async function createReceivable(
   const after = { document: `${document.series}-${document.number}`, ...row };
   await audit({ action: "receivable.created", entity: "receivable", entityId: row.id, after });
   return { receivable: row, instalments, payments };
+}
+
+/**
+ * Saves payments, or what undoes them, and sets what their debts have been paid again from all of them.
+ * The debts must be locked.
+ */
+export async function recordPayments(
+  { tx, tenantId, userId }: Write,
+  payments: Omit<typeof receivablePayment.$inferInsert, "tenantId" | "userId">[],
+): Promise<ReceivableRow[]> {
+  const rows = await tx
+    .insert(receivablePayment)
+    .values(payments.map((payment) => ({ ...payment, tenantId, userId })))
+    .returning({ receivableId: receivablePayment.receivableId });
+  const ids = rows.map(({ receivableId }) => receivableId);
+  return tx
+    .update(receivable)
+    .set({
+      paid: sql`(select sum(${receivablePayment.amount}) from ${receivablePayment}
+        where ${receivablePayment.tenantId} = ${receivable.tenantId}
+          and ${receivablePayment.receivableId} = ${receivable.id})`,
+    })
+    .where(and(eq(receivable.tenantId, tenantId), inArray(receivable.id, ids)))
+    .returning();
 }

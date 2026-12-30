@@ -155,3 +155,20 @@ export async function expectNoteSynced(page: Page, noteNumber: string) {
   // The sync engine pushes right after issuing and then every 60 s.
   await expect(row.getByText("Sincronizada")).toBeVisible({ timeout: 70_000 });
 }
+
+/** `database_id` of the local D1 in apps/api/wrangler.jsonc. */
+const DATABASE = "00000000-0000-0000-0000-000000000000";
+
+/** For what no screen does on purpose, such as turning the ERP on: changes the local D1. */
+export async function sql(page: Page, statement: string) {
+  const url = `http://localhost:8787/cdn-cgi/local/explorer/api/d1/database/${DATABASE}/raw`;
+  const response = await page.request.post(url, { data: { sql: statement } });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+export function setErp(page: Page, tenantId: string, enabledAt: number | null) {
+  return sql(
+    page,
+    `UPDATE tenant_settings SET erp_enabled_at = ${enabledAt ?? "NULL"} WHERE tenant_id = '${tenantId}'`,
+  );
+}

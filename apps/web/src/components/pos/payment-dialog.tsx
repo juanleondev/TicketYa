@@ -16,6 +16,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import type { CartCustomer } from "@/lib/pos/cart";
+import { checkDocument, type DocumentRequest } from "@/lib/pos/document";
 import { centsToInput } from "@/lib/pos/money";
 import {
   checkPayments,
@@ -26,6 +28,7 @@ import {
 } from "@/lib/pos/payments";
 import { acceptsVoucher, discardUnattachedVouchers } from "@/lib/pos/vouchers";
 import { cn } from "@/lib/utils";
+import { DocumentField } from "./document-field";
 import { VoucherField } from "./voucher-field";
 
 interface PaymentDialogProps {
@@ -33,23 +36,27 @@ interface PaymentDialogProps {
   onOpenChange: (open: boolean) => void;
   total: Cents;
   methods: readonly PaymentMethod[];
+  /** Null in a business without the ERP: nothing to choose. */
+  request: DocumentRequest | null;
+  onRequestChange: (request: DocumentRequest) => void;
+  /** Customer of the sale, offered again when the document changes. */
+  customer: CartCustomer | null;
+  hasFreeLine: boolean;
   /** Issues the note; resolves once it is stored (the dialog then closes). */
   onConfirm: (check: PaymentCheck) => Promise<void>;
 }
 
-export function PaymentDialog({ open, onOpenChange, total, methods, onConfirm }: PaymentDialogProps) {
+export function PaymentDialog({ open, onOpenChange, ...form }: PaymentDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="text-lg">Cobrar</DialogTitle>
           <DialogDescription>
-            Total a cobrar: <strong className="text-foreground text-base tabular-nums">{formatPEN(total)}</strong>
+            Total a cobrar: <strong className="text-foreground text-base tabular-nums">{formatPEN(form.total)}</strong>
           </DialogDescription>
         </DialogHeader>
-        {open && (
-          <PaymentForm total={total} methods={methods} onConfirm={onConfirm} onCancel={() => onOpenChange(false)} />
-        )}
+        {open && <PaymentForm {...form} onCancel={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
   );
@@ -58,6 +65,10 @@ export function PaymentDialog({ open, onOpenChange, total, methods, onConfirm }:
 function PaymentForm({
   total,
   methods,
+  request,
+  onRequestChange,
+  customer,
+  hasFreeLine,
   onConfirm,
   onCancel,
 }: Omit<PaymentDialogProps, "open" | "onOpenChange"> & { onCancel: () => void }) {
@@ -71,11 +82,14 @@ function PaymentForm({
   const [showErrors, setShowErrors] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  const documentRef = useRef<HTMLFieldSetElement>(null);
+
   // Photos taken on this register while the dialog is open; the ones no issued note uses are dropped on close.
   const localPhotos = useRef<string[]>([]);
   useEffect(() => () => void discardUnattachedVouchers(localPhotos.current), []);
 
   const check = useMemo(() => checkPayments(total, lines, methods, tendered), [total, lines, methods, tendered]);
+  const documentCheck = request && checkDocument(request, total);
   const methodById = useMemo(() => new Map(methods.map((method) => [method.id, method])), [methods]);
 
   function updateLine(id: string, patch: Partial<PaymentLine>) {
@@ -92,8 +106,11 @@ function PaymentForm({
 
   async function confirm(event: FormEvent) {
     event.preventDefault();
-    if (!check.ok) {
+    if (!check.ok || documentCheck) {
       setShowErrors(true);
+      // It is at the top, and may be out of sight from the button.
+      if (documentCheck)
+        requestAnimationFrame(() => documentRef.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
       return;
     }
     setSubmitting(true);
@@ -117,6 +134,18 @@ function PaymentForm({
 
   return (
     <form onSubmit={confirm} className="grid gap-4" noValidate>
+      {request && (
+        <DocumentField
+          ref={documentRef}
+          request={request}
+          onChange={onRequestChange}
+          customer={customer}
+          total={total}
+          check={documentCheck}
+          showErrors={showErrors}
+          hasFreeLine={hasFreeLine}
+        />
+      )}
       {total === 0 && lines.length === 0 && (
         <p className="text-muted-foreground text-sm">El total es S/ 0.00: no se requiere pago.</p>
       )}

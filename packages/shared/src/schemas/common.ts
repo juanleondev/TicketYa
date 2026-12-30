@@ -44,6 +44,13 @@ export type PaymentMethodKind = z.infer<typeof paymentMethodKindSchema>;
 export const saleNoteStatusSchema = z.enum(["issued", "voided"]);
 export type SaleNoteStatus = z.infer<typeof saleNoteStatusSchema>;
 
+/** Tax document a customer can ask for at the register. The ERP issues it from the sale note. */
+export const requestedDocumentSchema = z.enum(["boleta", "factura"]);
+export type RequestedDocument = z.infer<typeof requestedDocumentSchema>;
+
+/** A boleta above this total must identify the customer (docs/erp/einvoicing.md, R8). Exactly S/ 700.00 does not. */
+export const BOLETA_ANONYMOUS_MAX = 70_000;
+
 /** Register note series, e.g. `NV01`. Unique per tenant. */
 export const seriesSchema = z.string().regex(/^[A-Z0-9]{2,8}$/, "Series must be 2-8 uppercase letters or digits");
 

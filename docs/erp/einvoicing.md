@@ -68,7 +68,8 @@ document or per month.
 ### What we take on without a provider
 
 - **Secrets.** The certificate, its password, the SOL password and the guide credentials are stored
-  encrypted per company, never in the repository, logs or error messages, and never returned by the API.
+  encrypted per company, never in the repository, logs or error messages, and never returned by the API (only the ID of
+  the guide credentials, which opens nothing alone).
 - **Certificate expiry.** Alert 60, 30, 15 and 7 days before (D5). An expired one stops every document.
 - **Retries** when SUNAT is down, with the rules of section 4. Nobody queues for us.
 - **Files.** We keep the signed XML and the CDR (R21), draw the PDF ourselves and serve the download page (R22).
@@ -234,7 +235,8 @@ What this asks of the code:
 > schema: no test environment was found for guides, so SUNAT has not seen one.
 > The client of SUNAT's service of guides (`sunat/guide-provider.ts`, `sunat/guide-rest.ts`) is tested only with answers
 > written by us from its manual. Nothing uses it yet, and it has its own switch, `ERP_SUNAT_GUIDES_PRODUCTION`.
-> Voids, credit notes, the queue of guides, alerts and closing a document as `expired`, `cancelled` or `superseded` are still a design.
+> What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`).
+> Voids, credit notes, the queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs. Development and tests use a

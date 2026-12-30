@@ -34,6 +34,10 @@ export async function inTransaction<T>(db: Database, run: (tx: Transaction) => P
   }
 }
 
+/** For an answer read with several queries that must agree: all of them see the same moment. */
+export const inSnapshot = <T>(db: Database, run: (tx: Transaction) => Promise<T>): Promise<T> =>
+  db.transaction(run, { isolationLevel: "repeatable read", accessMode: "read only" });
+
 type Lockable = PgTable & { id: PgColumn; tenantId: PgColumn; deletedAt?: PgColumn };
 
 /**
