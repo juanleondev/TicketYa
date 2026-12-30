@@ -26,6 +26,20 @@ of the API. A deployed ERP answers 401 until A6.
    branch reloads the screen.
 4. `src/components/common.tsx` has the page header and the empty and error states.
 
+### Lists
+
+`DataList` (`src/components/list/data-list.tsx`) has the search, filters, pages, Excel export and all
+the states. Give it the columns and a function that calls the endpoint; `audit-log-list.tsx` is a
+complete example. The endpoint takes `pageQuerySchema` plus `q`, the names of your `selects`, and
+`from` and `to` as Lima days, and answers `total`.
+
+- The search never goes in an address, because names and documents are personal data: `DataList` keeps
+  it in memory, and a list with `search` calls its endpoint with a `POST`.
+- Put whatever else decides the rows in `queryKey`, such as `branch.id`.
+- Sort by something that never ties, ending with the id: otherwise a row can be missing between pages.
+- In `excel`, send amounts and quantities as `{ type: "decimal", value }`, with the exact text of the
+  API, and dates as `{ type: "date", value: toLimaExcelSerial(date) }`.
+
 ## Tests
 
 ```sh

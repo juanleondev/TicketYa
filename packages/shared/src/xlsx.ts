@@ -3,7 +3,8 @@ import { strToU8, zipSync } from "fflate";
 /**
  * Minimal .xlsx (SpreadsheetML) writer: inline strings, numbers, money with
  * format `#,##0.00` and dates as Excel serials with `yyyy-mm-dd hh:mm`.
- * Enough for the sale note exports without pulling a full spreadsheet library.
+ * Enough for our exports without pulling a full spreadsheet library. Not part of the index, so
+ * that pages without exports do not load it.
  */
 
 export type XlsxCell =
@@ -12,6 +13,8 @@ export type XlsxCell =
   | null
   | undefined
   | { type: "money"; value: number }
+  /** An exact number, such as a Postgres `numeric`: written as it is, never as a float. */
+  | { type: "decimal"; value: string }
   /** Excel serial date (see `toLimaExcelSerial`). */
   | { type: "date"; value: number };
 
@@ -67,6 +70,10 @@ function cellXml(ref: string, cell: XlsxCell, headerStyle = false): string {
   }
   if (typeof cell === "number") {
     return Number.isFinite(cell) ? `<c r="${ref}"><v>${cell}</v></c>` : "";
+  }
+  if (cell.type === "decimal") {
+    if (!/^-?\d+(\.\d+)?$/.test(cell.value)) throw new RangeError(`Not a decimal number: ${cell.value}`);
+    return `<c r="${ref}"><v>${cell.value}</v></c>`;
   }
   const style = cell.type === "money" ? STYLE_MONEY : STYLE_DATE;
   return Number.isFinite(cell.value) ? `<c r="${ref}" s="${style}"><v>${cell.value}</v></c>` : "";
