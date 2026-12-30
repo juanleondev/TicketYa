@@ -25,7 +25,7 @@ import type { AppEnv } from "../types";
 
 const idParam = validate("param", idParamSchema);
 /** Whoever looks after the products looks after these lists too. Everyone reads them. */
-const canWrite = requireRole("warehouse", "accountant");
+const canWrite = requireRole("warehouse");
 const OK: OkResponse = { ok: true };
 
 const toFamily = ({ id, name }: FamilyResponse["family"]) => ({ id, name });

@@ -8,5 +8,6 @@ export * from "./exchange-rate";
 export * from "./idempotency";
 export * from "./igv-rate";
 export * from "./party";
+export * from "./product";
 export * from "./product-catalogs";
 export * from "./user-access";

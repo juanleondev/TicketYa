@@ -12,6 +12,7 @@ export const ENTITIES: Record<string, string> = {
   exchange_rate: "Tipo de cambio",
   party: "Cliente o proveedor",
   party_address: "Dirección de entrega",
+  product: "Producto",
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
@@ -70,6 +71,19 @@ const FIELDS: Record<string, string> = {
   userId: "Usuario",
   roles: "Roles",
   branches: "Sucursales",
+  code: "Código interno",
+  sku: "Código comercial",
+  previousCode: "Código anterior",
+  barcode: "Código de barras",
+  groupId: "Grupo",
+  brandId: "Marca",
+  unitId: "Unidad",
+  supplierId: "Proveedor",
+  igvType: "Tipo de IGV",
+  listPrice: "Precio de lista",
+  minPrice: "Precio mínimo",
+  lastCostPen: "Último costo en soles",
+  lastCostUsd: "Último costo en dólares",
 };
 
 /** `allBranches` says the same as `branches`. */
