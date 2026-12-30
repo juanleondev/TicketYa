@@ -10,7 +10,12 @@ export const exchangeRateValueSchema = z
   .refine((value) => decimal(value).gte("1") && decimal(value).lte("20"));
 
 export const saveExchangeRateRequestSchema = z
-  .object({ buy: exchangeRateValueSchema, sell: exchangeRateValueSchema })
+  .object({
+    buy: exchangeRateValueSchema,
+    sell: exchangeRateValueSchema,
+    /** The rate the user saw for that day, or null for none. With another one in its place, a 409. */
+    replaces: z.object({ buy: exchangeRateValueSchema, sell: exchangeRateValueSchema }).nullable().optional(),
+  })
   .refine(({ buy, sell }) => decimal(sell).gte(decimal(buy)), { path: ["sell"] });
 export type SaveExchangeRateRequest = z.infer<typeof saveExchangeRateRequestSchema>;
 

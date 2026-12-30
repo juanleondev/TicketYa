@@ -75,6 +75,16 @@ describe("loading the rate", () => {
     expect(entries.at(-1)).toMatchObject({ action: "exchange_rate.reloaded", before: { sell: "3.498" } });
   });
 
+  it("stays SUNAT's when someone types the same numbers", async () => {
+    const { tenantId } = await createTenant(connection.db);
+    const load = (sell: string) =>
+      loadExchangeRate(connection.db, async () => ({ date: "2026-03-20", buy: "3.4", sell }));
+    await load("3.453");
+    await type(tenantId, "2026-03-20", "3.453");
+    await load("3.460");
+    expect(await ratesOf(tenantId)).toMatchObject([{ sell: "3.460", source: "sunat", enteredBy: null }]);
+  });
+
   it("does not bring back a rate that someone deleted, even if it was corrected before", async () => {
     const { tenantId } = await createTenant(connection.db);
     const load = () => loadExchangeRate(connection.db, published("2026-03-19"));

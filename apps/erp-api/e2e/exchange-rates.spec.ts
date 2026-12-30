@@ -35,6 +35,33 @@ test("the accountant types a rate and corrects it, and both leave a trace", asyn
   ]);
 });
 
+test("replaces only the rate that the user saw", async ({ newClient }) => {
+  const { owner } = await createCompany(newClient);
+  const put = async (data: object) => {
+    const response = await owner.put(`${PATH}/${SATURDAY}`, { data });
+    return { status: response.status(), body: await response.json() };
+  };
+  const NEW = { buy: "3.5", sell: "3.6" };
+  // They saw one that is no longer there: nothing is written.
+  expect(await put({ ...NEW, replaces: RATE })).toEqual({
+    status: 409,
+    body: { error: "Alguien eliminó el tipo de cambio del 14/03/2026. Revisa y guarda otra vez." },
+  });
+  expect((await owner.get(`${PATH}/${SATURDAY}`)).status()).toBe(404);
+  expect((await put({ ...RATE, replaces: null })).status).toBe(200);
+  for (const replaces of [null, { buy: "3.446", sell: "3.454" }]) {
+    expect(await put({ ...NEW, replaces })).toEqual({
+      status: 409,
+      body: {
+        error: "El 14/03/2026 ya tiene otro tipo de cambio: compra 3.446, venta 3.453. Revisa y guarda otra vez.",
+      },
+    });
+  }
+  // Again, after losing the answer: it is what they wanted.
+  expect((await put({ ...RATE, replaces: null })).status).toBe(200);
+  expect(await put({ ...NEW, replaces: RATE })).toMatchObject({ status: 200, body: { rate: { sell: "3.600" } } });
+});
+
 test("a day without a rate uses the last one published and says so", async ({ newClient }) => {
   const { owner } = await createCompany(newClient);
   const rate = await save(owner, SATURDAY);
