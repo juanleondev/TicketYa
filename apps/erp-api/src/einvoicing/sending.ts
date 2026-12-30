@@ -1,0 +1,175 @@
+/**
+ * What to do with a document after each thing SUNAT says. Only rules, without database or calls: the
+ * worker that follows them is `services/sunat-sending.ts`. They are explained in "Sending, errors and
+ * timeouts" of docs/erp/einvoicing.md.
+ */
+import type { Registered, SendOutcome, StatusOutcome } from "./provider";
+
+/** States the sending works on. In the others there is nothing to do, or a person must act. */
+export const WAITING_STATUSES = ["pending", "sending", "processing", "unknown"] as const;
+export type WaitingStatus = (typeof WAITING_STATUSES)[number];
+type SettledStatus = "accepted" | "rejected" | "voided" | "conflict" | "needs_fix";
+
+/** An earlier call. `outcome` is null when its answer was never saved. */
+export type PastAttempt = {
+  kind: "send" | "lookup";
+  at: Date;
+  outcome: (SendOutcome | StatusOutcome)["kind"] | null;
+  /** Of `not_reported`. */
+  retryable?: boolean;
+  /** Of `already_registered`. */
+  invalid?: boolean;
+};
+
+/** A send that got no answer may still be on its way for this long. */
+export const IN_FLIGHT_MS = 5 * 60_000;
+
+export type Situation = {
+  status: WaitingStatus;
+  /** Oldest first, without the one being decided. */
+  past: PastAttempt[];
+  /** SUNAT can be asked about it. */
+  canLookUp: boolean;
+  /** Of every file we signed for it. */
+  hashes: string[];
+  total: string;
+  issueDate: string;
+  now: Date;
+};
+
+export type Step = { do: "send" | "lookup" } | { do: "wait"; until: Date };
+
+export type Decision = {
+  status: SettledStatus | Exclude<WaitingStatus, "sending">;
+  /** `send` and `lookup`: at once. `later`: try again after a while. `stop`: it is settled, or a person must act. */
+  next: "send" | "lookup" | "later" | "stop";
+  /** Stop the sending of the whole business: the next documents would fail too. */
+  pause?: true;
+};
+
+const mayArrive = ({ kind, outcome }: PastAttempt) =>
+  kind === "send" && (outcome === null || outcome === "unknown" || outcome === "processing");
+const lastSend = (past: PastAttempt[]) => past.findLast(({ kind }) => kind === "send");
+
+/** One of our files may be what SUNAT has under the number. */
+const mayBeOurs = (past: PastAttempt[]) => past.some(mayArrive);
+
+/** Whether one that may have arrived has not been ruled out by asking SUNAT once it had the time to arrive. */
+function mayStillBeThere(past: PastAttempt[]): boolean {
+  let sentAt: Date | null = null;
+  for (const attempt of past) {
+    if (mayArrive(attempt)) sentAt = attempt.at;
+    if (sentAt && attempt.outcome === "not_found" && hadTime(sentAt, attempt.at)) sentAt = null;
+  }
+  return sentAt !== null;
+}
+
+const hadTime = (sentAt: Date, now: Date) => now.getTime() - sentAt.getTime() >= IN_FLIGHT_MS;
+
+/** How a run starts. */
+export function firstStep({ status, past, canLookUp, now }: Situation): Step {
+  const sent = lastSend(past);
+  if (!sent) return { do: "send" };
+  if (canLookUp) return { do: "lookup" };
+  if (status === "pending" || hadTime(sent.at, now)) return { do: "send" };
+  return { do: "wait", until: new Date(sent.at.getTime() + IN_FLIGHT_MS) };
+}
+
+/**
+ * A new file is signed only while SUNAT has none: for the first send, after a correction, or with a new
+ * certificate. Any other time the same one is sent again, because two could be two documents.
+ */
+export function needsNewFile({ status, past }: Situation, signedWithCurrentAccount: boolean): boolean {
+  const sent = lastSend(past);
+  if (!sent) return true;
+  if (status !== "pending" || mayStillBeThere(past)) return false;
+  return !signedWithCurrentAccount || (sent.outcome === "not_reported" && sent.retryable === false);
+}
+
+export function afterSend(outcome: SendOutcome, { past, canLookUp, hashes }: Situation): Decision {
+  // An earlier send may have arrived, and this answer says nothing about that one.
+  const notNow = mayStillBeThere(past) ? "unknown" : "pending";
+  switch (outcome.kind) {
+    case "accepted": {
+      const { hash } = outcome.registered;
+      return settled(hash && !hashes.includes(hash) ? "conflict" : "accepted");
+    }
+    case "rejected":
+      return { ...settled("rejected"), ...(outcome.accountProblem && { pause: true }) };
+    case "processing":
+      return { status: "processing", next: "later" };
+    case "not_reported":
+      return outcome.retryable ? { status: notNow, next: "later" } : settled("needs_fix");
+    case "account_blocked":
+      return { status: notNow, next: "stop", pause: true };
+    case "already_registered":
+      // Ask whose it is. Where that is not possible, it can only be told by what we had sent.
+      return canLookUp ? { status: "unknown", next: "lookup" } : registeredAs(outcome.invalid, past);
+    case "unknown":
+      return { status: "unknown", next: "later" };
+  }
+}
+
+export function afterLookup(outcome: StatusOutcome, situation: Situation): Decision {
+  const { past, now } = situation;
+  const status = situation.status === "sending" ? "unknown" : situation.status;
+  const sent = lastSend(past);
+  switch (outcome.kind) {
+    case "accepted":
+      return settled(isOurs(outcome.registered, situation) ? "accepted" : "conflict");
+    case "rejected": {
+      if (!mayBeOurs(past)) return settled("conflict");
+      return { ...settled("rejected"), ...(outcome.accountProblem && { pause: true }) };
+    }
+    case "voided":
+      return settled(mayBeOurs(past) ? "voided" : "conflict");
+    case "processing":
+      return { status: "processing", next: "later" };
+    case "account_blocked":
+      return { status, next: "stop", pause: true };
+    case "already_registered":
+      return registeredAs(outcome.invalid, past);
+    case "unknown":
+      // In `pending`, SUNAT already said that it does not have it.
+      return status === "pending" ? { status, next: "send" } : { status, next: "later" };
+    case "not_found":
+    case "not_reported": {
+      // The send said that SUNAT has one, and the lookup does not show it.
+      if (sent?.outcome === "already_registered") return registeredAs(sent.invalid ?? false, past);
+      if (status === "pending") return { status, next: "send" };
+      if (outcome.kind === "not_reported" && !outcome.retryable) return settled("needs_fix");
+      return { status, next: !sent || hadTime(sent.at, now) ? "send" : "later" };
+    }
+  }
+}
+
+const settled = (status: SettledStatus): Decision => ({ status, next: "stop" });
+
+/** Never taken as a new number to issue: that is how a sale ends up with two facturas. */
+const registeredAs = (invalid: boolean, past: PastAttempt[]) =>
+  settled(mayBeOurs(past) && !invalid ? "accepted" : "conflict");
+
+function isOurs({ hash, total, issueDate }: Registered, situation: Situation): boolean {
+  if (hash) return situation.hashes.includes(hash);
+  if (total !== null && Number(total) !== Number(situation.total)) return false;
+  if (issueDate !== null && issueDate !== situation.issueDate) return false;
+  return (total !== null && issueDate !== null) || mayBeOurs(situation.past);
+}
+
+const RETRY_MINUTES = [1, 5, 15, 60];
+const OPENS = 7;
+const CLOSES = 22;
+
+/** After the first hour, once an hour and only by day, so that the database can sleep. */
+export function nextTry(now: Date, tries: number): Date {
+  const minutes = RETRY_MINUTES[Math.min(tries, RETRY_MINUTES.length - 1)] as number;
+  const next = new Date(now.getTime() + minutes * 60_000);
+  if (tries < RETRY_MINUTES.length) return next;
+  // Lima is always UTC-5: see `toLimaDateString`.
+  const lima = new Date(next.getTime() - 5 * 3_600_000);
+  const hour = lima.getUTCHours();
+  if (hour >= OPENS && hour < CLOSES) return next;
+  if (hour >= CLOSES) lima.setUTCDate(lima.getUTCDate() + 1);
+  lima.setUTCHours(OPENS, 0, 0, 0);
+  return new Date(lima.getTime() + 5 * 3_600_000);
+}

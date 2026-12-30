@@ -346,8 +346,8 @@ says what is missing, without failing. Setup, once:
 
 1. Create the Neon projects and the secrets `ERP_DATABASE_URL_STAGING` and
    `ERP_DATABASE_URL_PRODUCTION` ([packages/erp-db](packages/erp-db/README.md)).
-2. Create the Hyperdrive configurations and put their ids in
-   `apps/erp-api/wrangler.jsonc` ([apps/erp-api](apps/erp-api/README.md)).
+2. Create the queues, and the Hyperdrive configurations with their ids in
+   `apps/erp-api/wrangler.jsonc` ([apps/erp-api](apps/erp-api/README.md#staging-and-production)).
 3. In the GitHub environment `production`, allow the tags `erp-v*` too
    (Settings › Environments › production › Deployment branches and tags).
 4. For previews, add to the GitHub environment `preview` the secrets
@@ -422,7 +422,7 @@ resources, fills the placeholders of the `preview` env in both
 
 A pull request that touches the ERP or `packages/contracts` also gets an ERP
 (the same workflow, after TicketYa's): Workers `ticketya-erp-*-pr-<n>`, a
-Hyperdrive configuration `ticketya-erp-pr-<n>` and a Neon branch `pr-<n>` of the
+Hyperdrive configuration `ticketya-erp-pr-<n>`, a queue `ticketya-erp-sends-pr-<n>` and a Neon branch `pr-<n>` of the
 staging database, with its data. Every push copies staging again, so the preview
 always shows what the merge will do to it and never keeps what was entered
 before. All are deleted when the pull request is closed. Neon Free allows 10

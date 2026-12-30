@@ -182,10 +182,10 @@ say the 10th ([credit notes][nc]), so warn from the 10th and block **after** the
 
 ### Keeping files
 
-| #   | Rule                                                                                                                                                                           | Source                                                           |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
-| R21 | The company must keep its documents, CDRs, summaries and voids. The PSE does not take over that responsibility. We store XML, CDR and PDF in our own R2 as soon as they exist. | [official] [RS 199-2015, art. 3][rs199], [Operations page][oper] |
-| R22 | The customer must be able to download the document from a web page, behind some identification, for **at least one year**.                                                     | [official] [Operations page][oper], [Boleta page][bol]           |
+| #   | Rule                                                                                                                                                                                                                   | Source                                                           |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| R21 | The company must keep its documents, CDRs, summaries and voids. The PSE does not take over that responsibility. We store the XML and the CDR in Postgres as soon as they exist, so they are in the nightly backup too. | [official] [RS 199-2015, art. 3][rs199], [Operations page][oper] |
+| R22 | The customer must be able to download the document from a web page, behind some identification, for **at least one year**.                                                                                             | [official] [Operations page][oper], [Boleta page][bol]           |
 
 ### The 2027 changes, settled
 
@@ -228,8 +228,9 @@ What this asks of the code:
 
 ## 4. Provider-neutral interface (D3, D4, D6)
 
-> This is a design, not tested yet. "Provider" below means whoever is on the other side: today, SUNAT itself. D3 turns each table into tests with the fake adapter, and corrects it
-> with what SUNAT's beta service really answers.
+> "Provider" below means whoever is on the other side: today, SUNAT itself. Sending facturas and boletas is built
+> (`apps/erp-api/src/einvoicing/sending.ts` has the rules) and tested with the fake adapter, not against SUNAT.
+> Voids, credit notes, guides, alerts and closing a document as `expired`, `cancelled` or `superseded` are still a design.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs. Development and tests use a
@@ -329,7 +330,7 @@ alert: a person says whether the sale stands and needs a new document. Reversals
 
 | Result                                                                                                                                                                           | Outcome                                                                                                                                                                                                                                                |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Accepted, with or without observations (4000 and above)                                                                                                                          | `accepted`. Check `registered`, then store the files in R2, as for `rejected` and voids. If a download fails, retry only the download.                                                                                                                 |
+| Accepted, with or without observations (4000 and above)                                                                                                                          | `accepted`. Check `registered`, then store the CDR, as for `rejected` and voids.                                                                                                                                                                       |
 | Timeout, cut connection, 5xx or unreadable answer                                                                                                                                | `unknown`                                                                                                                                                                                                                                              |
 | "Already registered": 0402, 1032, 1033, 1084, 2109, 2223, 2282, 2403, 2657, 2987. For voids: 2106, 2323, 2324                                                                    | `already_registered`. **Not a failure**: ask. If the lookup only repeats the same code: `conflict`, or for a void, a person marks it `done` after checking.                                                                                            |
 | Already being processed: 0140                                                                                                                                                    | `processing`                                                                                                                                                                                                                                           |
@@ -364,6 +365,18 @@ forever.
 total and the date (for guides, the recipient and the date) were given, or we had already sent that number. A boleta without a customer matches one without a customer. A different hash
 is always another document. Two equal anonymous boletas, or two guides of one day, would
 still match, so "already registered" on a number **we never sent before** is always a `conflict`.
+
+How it is built, where the tables leave room:
+
+- **"We had already sent it"** means that an earlier send has no answer, or got `unknown` or `processing`. One that SUNAT
+  refused does not count: if it then says that the number is taken, it is somebody else's.
+- A new file for the same number is signed only from `pending`: after a correction, or with a new certificate.
+- A lookup is also a row of the history. For a factura, `already_registered` asks at once whose it is.
+- `unknown` for a factura in SUNAT's test service, which has no lookups, follows the rule of the boletas.
+- A rejection caused by the certificate or the company (`accountProblem`) stands, and pauses the business.
+- A person can ask for a try now, or after fixing a `needs_fix`. It never skips the lookup nor the five minutes.
+- A business that cannot send yet (no certificate, or production without `ERP_SUNAT_PRODUCTION`) keeps its documents `pending`.
+  Saving a certificate tries them at once; the scheduled run, three times a day.
 
 **Never take a new number automatically**: that is how a sale ends up with two facturas. Only a person does it, from
 `rejected`, `expired` or `conflict`.

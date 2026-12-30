@@ -47,7 +47,10 @@ async function setUp(newClient: NewClient) {
 }
 
 const documentsOf = async (owner: APIRequestContext) =>
-  (await (await owner.get("/api/v1/audit-log?entity=sales_document&pageSize=100")).json()).entries;
+  (await (await owner.get("/api/v1/audit-log?entity=sales_document&pageSize=100")).json()).entries.filter(
+    // What the sending does later is in sunat-sending.spec.ts.
+    ({ action }: { action: string }) => action === "sales_document.created",
+  );
 /** Last number given by each series of a branch. */
 async function lastNumber(owner: APIRequestContext, branchId: string, type: string) {
   const { series } = await (await owner.get(`/api/v1/document-series?branchId=${branchId}`)).json();
