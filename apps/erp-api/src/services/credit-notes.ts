@@ -94,7 +94,10 @@ export const getCreditable = (
     );
     const sold = goods.length > 0 ? await soldGoods(w, id) : [];
     // The same as when SUNAT accepts the note: see `applyCreditNote`.
-    const fallback = sold.length < goods.length ? await defaultWarehouse(w, affected.branchId) : "";
+    const originalOf = (position: number) => sold.find(({ sourceLine }) => sourceLine === String(position));
+    const fallback = goods.every(({ position }) => originalOf(position))
+      ? ""
+      : await defaultWarehouse(w, affected.branchId);
     const balances =
       goods.length > 0
         ? await tx
@@ -113,7 +116,7 @@ export const getCreditable = (
     const stockOf = (position: number) => {
       const productId = goods.find((line) => line.position === position)?.productId;
       if (!productId) return null;
-      const warehouseId = sold.find(({ sourceLine }) => sourceLine === String(position))?.warehouseId ?? fallback;
+      const warehouseId = originalOf(position)?.warehouseId ?? fallback;
       const balance = balances.find((row) => row.productId === productId && row.warehouseId === warehouseId);
       return { warehouseId, quantity: balance?.quantity ?? "0.0000" };
     };
@@ -250,14 +253,15 @@ export async function applyCreditNote(w: SystemWrite, note: SalesDocumentRow): P
   if (goods.length === 0) return;
 
   const sold = await soldGoods(w, affectedId);
+  const originalOf = (soldLine: number | null) => sold.find(({ sourceLine }) => sourceLine === String(soldLine));
   // Those that left with something else, such as a guide, come back to where the branch sells from.
-  const fallback = sold.length < goods.length ? await defaultWarehouse(w, note.branchId) : "";
+  const fallback = goods.every(({ soldLine }) => originalOf(soldLine)) ? "" : await defaultWarehouse(w, note.branchId);
   await moveStock(
     w,
     // Whoever issued it had the goods, and somebody may have counted them before SUNAT answered.
     { type: "credit_note", id: note.id, occurredAt: note.issuedAt },
     goods.map(({ position, productId, quantity, soldLine }) => {
-      const original = sold.find(({ sourceLine }) => sourceLine === String(soldLine));
+      const original = originalOf(soldLine);
       return {
         line: String(position),
         productId,
