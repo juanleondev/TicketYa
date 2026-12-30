@@ -1,3 +1,4 @@
+import type { GuideRequestInput } from "../../src/einvoicing/guide";
 import type { IssueRequestInput, VoidRequestInput } from "../../src/einvoicing/request";
 
 type Factura = Extract<IssueRequestInput, { type: "factura" }>;
@@ -141,3 +142,62 @@ export const voidBoletas = (): VoidRequestInput => ({
     },
   ],
 });
+
+/** The company, as the recipient of a transfer between its branches. */
+export const itself = { idType: "ruc", idNumber: RUC, name: issuer.legalName, address: null } as const;
+
+export const publicTransport = {
+  kind: "public",
+  handoverDate: "2026-12-31",
+  carrier: { ruc: "20000000003", name: "TRANSPORTES DE PRUEBA S.A.", mtcNumber: "151234CNG" },
+} as const;
+
+export const guideLine: GuideRequestInput["lines"][number] = {
+  code: "TAL-1",
+  sunatCode: "27112700",
+  description: "Taladro",
+  unit: "NIU",
+  quantity: "2.0000",
+};
+
+/** Two drills to a customer, in our own truck. */
+export const guide = (changes: Partial<GuideRequestInput> = {}): GuideRequestInput => ({
+  issuer,
+  series: "T001",
+  number: 1,
+  issueDate: "2026-12-30",
+  issueTime: "10:15:00",
+  recipient: company,
+  reason: { kind: "sale" },
+  transport: {
+    kind: "private",
+    startDate: "2026-12-30",
+    plate: "ABC123",
+    driver: {
+      idType: "dni",
+      idNumber: "00000001",
+      firstNames: "PERSONA",
+      lastNames: "DE PRUEBA",
+      licence: "Q00000001",
+    },
+  },
+  grossWeight: { value: "12.500", unit: "KGM" },
+  packages: 2,
+  origin: { ubigeo: "150101", address: "AV. DE PRUEBA 123", establishmentCode: null },
+  destination: { ubigeo: "150122", address: "CALLE DEL CLIENTE 456", establishmentCode: null },
+  lines: [guideLine],
+  relatedDocuments: [{ type: "factura", series: "F001", number: 1 }],
+  note: "Entregar en la puerta 2",
+  ...changes,
+});
+
+export const transferGuide = (changes: Partial<GuideRequestInput> = {}): GuideRequestInput =>
+  guide({
+    recipient: itself,
+    reason: { kind: "branch_transfer" },
+    origin: { ubigeo: "150101", address: "AV. DE PRUEBA 123", establishmentCode: "0000" },
+    destination: { ubigeo: "150122", address: "AV. DE LA SUCURSAL 789", establishmentCode: "0001" },
+    relatedDocuments: [],
+    note: null,
+    ...changes,
+  });
