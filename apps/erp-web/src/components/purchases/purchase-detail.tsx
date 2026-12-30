@@ -17,6 +17,7 @@ import { formatDate } from "@/lib/dates";
 import { CURRENCIES } from "@/lib/parties";
 import { formatMoney, formatPurchase, formatTerm, IGV_LABELS } from "@/lib/purchases";
 import { formatQuantity } from "@/lib/stock";
+import { cn } from "@/lib/utils";
 import { canSeePurchases, NoPurchases } from "./purchase-list";
 import { PurchaseStatus } from "./purchase-status";
 
@@ -202,10 +203,13 @@ function Lines({ purchase }: { purchase: Purchase }) {
           </TableBody>
         </Table>
       )}
-      <dl className="ml-auto grid w-full max-w-xs gap-1 p-4 text-sm">
+      <dl className="ml-auto grid w-full max-w-xs gap-1 p-4 text-sm empty:hidden">
         {totals.map(([label, value]) =>
           value ? (
-            <div key={label} className="flex justify-between gap-4 last:border-t last:pt-1 last:font-medium">
+            <div
+              key={label}
+              className={cn("flex justify-between gap-4", label === "Total" && "border-t pt-1 font-medium")}
+            >
               <dt>{label}</dt>
               <dd className="tabular-nums">{value}</dd>
             </div>

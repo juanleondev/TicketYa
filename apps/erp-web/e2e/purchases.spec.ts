@@ -58,6 +58,8 @@ test("finds by document, supplier, state, currency and date", async ({ page, ten
   await search.fill("f001-00123");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toContainText("F001-123");
+  await search.fill("E001-123");
+  await expect(page.getByText("No hay resultados")).toBeVisible();
   await search.fill("ñandú");
   await expect(page.getByText("No hay resultados")).toBeVisible();
   await page.getByRole("button", { name: "Quitar filtros" }).click();
@@ -116,6 +118,29 @@ test("a supplier that is not in the list is not taken as a filter", async ({ pag
   await expect(page.getByRole("option")).toHaveText(/Fábrica/);
   await page.keyboard.press("Enter");
   await expect(rows(page)).toHaveCount(1);
+
+  // Other text, left without choosing: the box says again what the list is filtered by.
+  await supplier.fill("importadora");
+  await expect(page.getByRole("option")).toHaveText(/Importadora/);
+  await page.getByText("Lo que compras a tus proveedores.").click();
+  await expect(supplier).toHaveValue("Fábrica de Clavos E.I.R.L.");
+  await expect(rows(page)).toHaveCount(1);
+});
+
+test("Enter takes the first supplier when nothing is highlighted", async ({ page, tenant }) => {
+  await bought(tenant);
+  await page.goto("/purchases");
+  const supplier = page.getByLabel("Proveedor", { exact: true });
+  await supplier.click();
+  await page.keyboard.type("prueba");
+  const option = page.getByRole("option");
+  await expect(option).toHaveText(/Importadora/);
+  await option.hover();
+  await page.mouse.move(1, 1);
+  await page.keyboard.press("Enter");
+  await expect(supplier).toHaveValue("Importadora Prueba S.A.");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText("F001-123");
 });
 
 test("exports everything of the document to Excel", async ({ page, tenant }) => {

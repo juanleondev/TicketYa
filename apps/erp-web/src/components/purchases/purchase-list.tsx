@@ -15,7 +15,7 @@ import { branchColumn, NO_BRANCH } from "@/lib/branches";
 import { formatDate } from "@/lib/dates";
 import type { Column, ListQuery } from "@/lib/list";
 import { CURRENCIES } from "@/lib/parties";
-import { DOCUMENT_TYPES, formatMoney, formatPurchase, formatTerm, numberToFind, STATUSES } from "@/lib/purchases";
+import { DOCUMENT_TYPES, formatMoney, formatPurchase, formatTerm, isDocumentText, STATUSES } from "@/lib/purchases";
 import { PurchaseStatus } from "./purchase-status";
 import { type Supplier, SupplierInput } from "./supplier-input";
 
@@ -103,15 +103,19 @@ export function PurchaseList() {
   const client = useQueryClient();
   const fetchPage = useCallback(
     async ({ q, ...query }: ListQuery) => {
-      const number = q ? numberToFind(q) : undefined;
-      if (number === null) return { rows: [], total: 0 };
+      if (q && !isDocumentText(q)) return { rows: [], total: 0 };
       // The filters of the screen are the ones of the API.
       const filters = query as Pick<PurchaseListQuery, "status" | "currency"> & ListQuery;
       const { purchases, total } = await parseResponse(
-        api.purchases.$get({ query: { ...filters, ...branchFilter, ...(number && { number }) } }),
+        api.purchases.$get({ query: { ...filters, ...branchFilter, ...(q && { number: q }) } }),
       );
       // Also the closed ones, which keep their purchases.
-      const places = allBranches ? (await client.ensureQueryData(placesQuery(api))).branches : [];
+      let places = allBranches ? (await client.fetchQuery(placesQuery(api))).branches : [];
+      const isKnown = ({ branchId }: { branchId: string }) => places.some(({ id }) => id === branchId);
+      if (allBranches && !purchases.every(isKnown)) {
+        // A branch opened with the screen on.
+        places = (await client.fetchQuery({ ...placesQuery(api), staleTime: 0 })).branches;
+      }
       const nameOf = (id: string) => places.find((place) => place.id === id)?.name ?? "—";
       return { rows: purchases.map((row): Row => ({ ...row, branchName: nameOf(row.branchId) })), total };
     },
@@ -177,6 +181,7 @@ function SupplierFilter({ id, onChange }: { id: string; onChange: (id: string) =
         id={field}
         className="w-48"
         value={id ? supplier : null}
+        dropOnLeave
         onChange={(next) => {
           setChosen(next);
           onChange(next?.id ?? "");

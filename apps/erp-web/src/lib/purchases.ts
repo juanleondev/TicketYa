@@ -1,10 +1,4 @@
-import {
-  type Purchase,
-  type PurchaseListQuery,
-  type PurchaseSummary,
-  supplierNumberSchema,
-  supplierSeriesSchema,
-} from "@ticketya/erp-api/schemas/purchases";
+import { documentSearchSchema, type Purchase, type PurchaseSummary } from "@ticketya/erp-api/schemas/purchases";
 
 export const DOCUMENT_TYPES: Record<PurchaseSummary["documentType"], string> = {
   factura: "Factura",
@@ -45,13 +39,5 @@ export function formatPurchase({
 
 export const formatTerm = (days: number) => (days === 0 ? "Al contado" : days === 1 ? "1 día" : `${days} días`);
 
-/**
- * What the API looks for when someone types a document as it is printed, `F001-00012`, or only its
- * number. Null when no document can be called like that.
- */
-export function numberToFind(text: string): PurchaseListQuery["number"] | null {
-  const typed = text.replace(/\s/g, "");
-  const [, series = "", rest = ""] = /^([^-]+)-(\d+)$/.exec(typed) ?? [];
-  const number = supplierSeriesSchema.safeParse(series).success ? rest : typed;
-  return supplierNumberSchema.safeParse(number).data ?? null;
-}
+/** Whether a document can be called like that. The API refuses to look for anything else. */
+export const isDocumentText = (text: string) => documentSearchSchema.safeParse(text).success;

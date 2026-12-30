@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMoney, formatPurchase, formatTerm, numberToFind } from "./purchases";
+import { formatMoney, formatPurchase, formatTerm, isDocumentText } from "./purchases";
 
 describe("purchases", () => {
   it("writes the amounts in their currency", () => {
@@ -14,14 +14,8 @@ describe("purchases", () => {
     expect([0, 1, 30].map(formatTerm)).toEqual(["Al contado", "1 día", "30 días"]);
   });
 
-  it.each([
-    ["F001-00012", "12"],
-    ["f001 - 12", "12"],
-    ["00012", "12"],
-    ["guia-a7", "GUIA-A7"],
-    ["ñ", null],
-    ["", null],
-  ])("looks for %s as %s", (text, number) => {
-    expect(numberToFind(text)).toBe(number);
+  it("tells the text that may be a document", () => {
+    const texts = ["F001-00012", "f001 - 12", "12", "A-7", "001-000123", "ñ", "", "-"];
+    expect(texts.map(isDocumentText)).toEqual([true, true, true, true, true, false, false, false]);
   });
 });

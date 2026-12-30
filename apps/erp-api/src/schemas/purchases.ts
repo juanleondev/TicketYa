@@ -34,6 +34,23 @@ export const supplierNumberSchema = z
   .regex(/^[A-Z0-9]([A-Z0-9-]{0,18}[A-Z0-9])?$/)
   .transform((value) => (/^\d+$/.test(value) ? value.replace(/^0+(?=\d)/, "") : value));
 
+/**
+ * What someone types to find a document, read in every way it can be: `F001-00012` is series and number,
+ * but another supplier may number its own `001-00012` without a series.
+ */
+export const documentSearchSchema = z.string().transform((text, ctx) => {
+  const typed = text.replace(/\s/g, "");
+  const found: { series?: string; number: string }[] = [];
+  const whole = supplierNumberSchema.safeParse(typed);
+  if (whole.success) found.push({ number: whole.data });
+  const [, before, after] = /^([^-]+)-(.+)$/.exec(typed) ?? [];
+  const series = supplierSeriesSchema.safeParse(before);
+  const number = supplierNumberSchema.safeParse(after);
+  if (series.success && number.success) found.push({ series: series.data, number: number.data });
+  if (found.length === 0) ctx.addIssue({ code: "custom", message: "No document has this number" });
+  return found;
+});
+
 /** Suppliers round in other ways, such as taking the IGV out of prices that include it. */
 export const IGV_TOLERANCE = "0.05";
 
@@ -128,8 +145,8 @@ export const purchaseListQuerySchema = pageQuerySchema
     supplierId: uuid.optional(),
     status: purchaseStatusSchema.optional(),
     currency: currencySchema.optional(),
-    /** Of the supplier's document, exactly. */
-    number: supplierNumberSchema.optional(),
+    /** Of the supplier's document, exactly: with its series, `F001-12`, or without it. */
+    number: documentSearchSchema.optional(),
     /** Issue date, Lima days, both included. */
     from: limaDateSchema.optional(),
     to: limaDateSchema.optional(),

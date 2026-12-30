@@ -24,6 +24,8 @@ interface SearchInputProps<Item extends SearchItem>
   children?: (item: Item) => ReactNode;
   /** When nothing matches. */
   empty: string;
+  /** In a filter: text that was not chosen puts back the one that filters. In a form it is an error. */
+  dropOnLeave?: boolean;
 }
 
 const NOT_CHOSEN = "Elige una opción de la lista.";
@@ -40,6 +42,7 @@ export function SearchInput<Item extends SearchItem>({
   search,
   children = ({ name }) => name,
   empty,
+  dropOnLeave,
   className,
   onKeyDown,
   disabled,
@@ -99,8 +102,10 @@ export function SearchInput<Item extends SearchItem>({
           if (reason !== "input-change") return;
           setLeft(false);
           setOpen(true);
-          if (next.trim()) setTyped(next);
-          else choose(null);
+          // Typed and deleted: it is the chosen one again.
+          if (next.trim()) setTyped(next === value?.name ? null : next);
+          else if (value) choose(null);
+          else setTyped(null);
         }}
         open={open && text !== ""}
         onOpenChange={setOpen}
@@ -128,7 +133,12 @@ export function SearchInput<Item extends SearchItem>({
             if (event.key === "Tab" && !event.shiftKey && typed !== null && items.length > 0 && highlighted.current) {
               choose(highlighted.current);
             }
-            if (event.key === "Enter" && typed !== null && !(open && items.length > 0)) {
+            if (event.key === "Enter" && typed !== null && open && items[0] && !highlighted.current) {
+              // The pointer went over the list and took the highlight with it.
+              event.preventDefault();
+              event.preventBaseUIHandler();
+              choose(items[0]);
+            } else if (event.key === "Enter" && typed !== null && !(open && items.length > 0)) {
               // Still searching, or nothing to take: the form must not go on, nor the list close, without it.
               event.preventDefault();
               event.preventBaseUIHandler();
@@ -142,7 +152,10 @@ export function SearchInput<Item extends SearchItem>({
             event.stopPropagation();
             setTyped(null);
           }}
-          onBlur={() => setLeft(true)}
+          onBlur={() => {
+            if (dropOnLeave) setTyped(null);
+            else setLeft(true);
+          }}
         />
         <Combobox.Portal>
           <Combobox.Positioner sideOffset={4} className="z-50 w-(--anchor-width) min-w-72">
