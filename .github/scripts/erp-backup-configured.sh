@@ -4,6 +4,11 @@
 # that stops must never look like one not set up yet.
 set -euo pipefail
 
+case "${ERP_BACKUPS_EXPECTED:-false}" in
+  true | false) ;;
+  *) echo "::error title=ERP backups::ERP_BACKUPS_EXPECTED must be true or false." >&2; exit 1 ;;
+esac
+
 names=(ERP_BACKUP_DATABASE_URL BACKUP_AGE_RECIPIENT BACKUP_S3_ENDPOINT BACKUP_BUCKET AWS_ACCESS_KEY_ID
   AWS_SECRET_ACCESS_KEY NEON_API_KEY NEON_PROJECT_ID)
 missing=()

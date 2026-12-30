@@ -65,11 +65,20 @@ async function appliedMigrations(client: Client): Promise<Map<number, string>> {
  * Applies the pending migrations in one transaction and returns their names. Needs a direct
  * connection: the lock belongs to the session, which a transaction pooler does not keep.
  */
-export async function applyMigrations(connectionString: string, dir = MIGRATIONS_DIR): Promise<string[]> {
-  const client = new Client({ connectionString });
+export async function applyMigrations(
+  connectionString: string,
+  dir = MIGRATIONS_DIR,
+  lockTimeout = "15min",
+): Promise<string[]> {
+  const client = new Client({ connectionString, keepAlive: true, keepAliveInitialDelayMillis: 60_000 });
   await client.connect();
   try {
-    await client.query("select pg_advisory_lock($1)", [MIGRATION_LOCK]);
+    await client.query("select set_config('lock_timeout', $1, false)", [lockTimeout]);
+    await client.query("select pg_advisory_lock($1)", [MIGRATION_LOCK]).catch((error) => {
+      if (error.code !== "55P03") throw error;
+      throw new Error("Migrations not applied: a backup or another migration is still running. Try again later.");
+    });
+    await client.query("reset lock_timeout");
     const journal = readJournal(dir);
     const before = await appliedMigrations(client);
     const problems = findProblems(journal, before, dir);

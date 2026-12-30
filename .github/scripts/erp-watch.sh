@@ -25,7 +25,7 @@ neon() {
   printf 'header = "Authorization: Bearer %s"\n' "$NEON_API_KEY" |
     curl -sS --fail --max-time 60 --retry 3 -K - "${NEON_API_URL:-https://console.neon.tech/api/v2}/projects/$NEON_PROJECT_ID$1"
 }
-if ! project=$(neon "") || ! branches=$(neon /branches); then
+if ! project=$(neon ""); then
   echo "Neon did not say how much of the plan is used: check NEON_API_KEY and NEON_PROJECT_ID."
   exit 0
 fi
@@ -42,7 +42,12 @@ usage() {
 }
 field() { jq ".project.$1" <<<"$project"; }
 usage "compute hours of this month" "$(field compute_time_seconds)" "${NEON_LIMIT_CU_HOURS:-100}" 3600
-# An empty database already takes some MB, so a zero is a field that Neon no longer fills.
-storage=$(jq '[.branches[].logical_size] | if length == 0 or any(. == null or . == 0) then null else add end' <<<"$branches")
-usage "storage" "$storage" "${NEON_LIMIT_STORAGE_GB:-1}" 1000000000
 usage "network transfer of this month" "$(field data_transfer_bytes)" "${NEON_LIMIT_TRANSFER_GB:-5}" 1000000000
+# The limit is for each branch, and only the default one has the data of the ERP. An empty database
+# already takes some MB, so a zero is a field that Neon no longer fills.
+if branches=$(neon /branches); then
+  storage=$(jq '[.branches[] | select(.default)][0].logical_size | if . == 0 then null else . end' <<<"$branches")
+  usage "storage" "$storage" "${NEON_LIMIT_STORAGE_GB:-1}" 1000000000
+else
+  echo "Neon did not say how much storage is used."
+fi

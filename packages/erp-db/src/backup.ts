@@ -57,7 +57,7 @@ async function run(command: string, args: string[], connectionString: string) {
     PGDATABASE: database,
     ...(sslmode && { PGSSLMODE: sslmode }),
     // Verify with the certificates of the system, like Node; by default libpq wants a file.
-    ...(sslmode === "verify-full" && { PGSSLROOTCERT: "system" }),
+    ...(sslmode === "verify-full" && { PGSSLROOTCERT: process.env.PGSSLROOTCERT ?? "system" }),
     ...(channelBinding && { PGCHANNELBINDING: channelBinding }),
   };
   const child = spawn(command, args, { env, stdio: ["ignore", "inherit", "pipe"] });
@@ -77,7 +77,7 @@ export function withoutData(output: string): string {
     .filter((line) => /^pg_(dump|restore): /.test(line))
     .map((line) =>
       line
-        .replace(/ at "[^"]*" \([^)]*\)/, "")
+        .replace(/ (at|host name) "[^"]*"( \([^)]*\))?/, "")
         .replace(/(ERROR|FATAL): .*/, "$1 (run it outside CI to see the details)"),
     )
     .join("\n");
@@ -85,11 +85,14 @@ export function withoutData(output: string): string {
 
 async function withClient<T>(connectionString: string, use: (client: Client) => Promise<T>): Promise<T> {
   // Nothing travels on the connection of the snapshot while pg_dump works.
-  const client = new Client({ connectionString, keepAlive: true });
+  const client = new Client({ connectionString, keepAlive: true, keepAliveInitialDelayMillis: 60_000 });
+  // Without this a lost connection ends the process; with it, the next query fails.
+  client.on("error", () => {});
   await client.connect();
   try {
     // Neon closes a transaction that waits 5 minutes, and the one of the snapshot waits for pg_dump.
-    await client.query("set idle_in_transaction_session_timeout = 0");
+    // Not forever: if this computer disappears, its lock would block the migrations.
+    await client.query("set idle_in_transaction_session_timeout = '45min'");
     // The text of a row depends on these; make it the same on both servers.
     await client.query("set timezone = 'UTC'; set datestyle = 'ISO, YMD'; set extra_float_digits = 1");
     return await use(client);

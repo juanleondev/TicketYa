@@ -74,7 +74,11 @@ describe.skipIf(!hasTools)("backup", () => {
     const files = path.join(dir, "copy");
     const finished: string[] = [];
     const running = backup(source.url, files).then(() => finished.push("backup"));
-    while (!existsSync(path.join(files, "erp.dump"))) await new Promise((resolve) => setTimeout(resolve, 5));
+    const dumping = async () => {
+      while (!existsSync(path.join(files, "erp.dump"))) await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    await Promise.race([dumping(), running]);
+    await expect(applyMigrations(source.url, migrations, "10ms")).rejects.toThrow("a backup");
     await query(source.url, "select nextval('drizzle.__drizzle_migrations_id_seq')");
     await query(source.url, "update company set legal_name = 'Later'");
     const migrating = applyMigrations(source.url, migrations).then(() => finished.push("migration"));
@@ -167,9 +171,11 @@ it("prints nothing of the rows that Postgres rejects", () => {
     'pg_restore: error: COPY failed for table "party": ERROR:  new row violates check constraint "party_check"',
     "DETAIL:  Failing row contains (Made-up Name, 45678912).",
     'CONTEXT:  COPY party, line 1: "Made-up Name"',
+    'pg_dump: error: could not translate host name "ep-x.neon.tech" to address',
+    'pg_dump: error: connection to server at "ep-x.neon.tech" (10.0.0.1), port 5432 failed: timeout',
   ].join("\n");
   expect(withoutData(output)).toContain('COPY failed for table "party"');
-  expect(withoutData(output)).not.toMatch(/Made-up|45678912/);
+  expect(withoutData(output)).not.toMatch(/Made-up|45678912|neon|10\.0/);
 });
 
 it("compares tables, rows and sequences", () => {
