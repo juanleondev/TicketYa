@@ -98,6 +98,8 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/collections`                             | sales      | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
 | POST   | `/api/v1/collections`                             | sales      | For one or several documents of a customer, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
 | POST   | `/api/v1/collections/:id/void`                    | owner      | `{ reason }`. The documents owe again. Nothing is erased.                                                                                |
+| GET    | `/api/v1/receivables/statement`                   | sales      | What a customer owed and what changed it, by currency. `customerId`, `branchId`, `from`, `to` (a year at most). Also for the accountant. |
+| GET    | `/api/v1/receivables/aging`                       | sales      | What each customer owes today by days overdue, by currency. `status`, `branchId`, `customerId`, `currency`. Also for the accountant.     |
 | GET    | `/api/v1/stock`                                   | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                        |
 | GET    | `/api/v1/stock/:id`                               | all        | The same of one product, by its id, also if it was deleted.                                                                              |
 | GET    | `/api/v1/stock/movements`                         | all        | Newest first. `productId`, `branchId`, `warehouseId`, `from`, `to`. Only of the branches they read.                                      |
@@ -110,6 +112,7 @@ answer is 409 and nothing is read or saved.
 | POST   | `…/:id/cancel`                                    | warehouse  | Of the branch it left, with a `reason`: the goods go back. 409 if it is not on the road.                                                 |
 | GET    | `/api/v1/sales-documents/:id/sending`             | sales      | Where it is with SUNAT: every attempt, what it answered and when it is tried again.                                                      |
 | POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
+| GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, how many of each reason, and whether any is being sent.                       |
 | GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
 | POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
 | GET    | `/api/v1/audit-log`                               | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.                                     |
