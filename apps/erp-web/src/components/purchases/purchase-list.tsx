@@ -2,20 +2,24 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PurchaseListQuery, PurchaseSummary } from "@ticketya/erp-api/schemas/purchases";
+import { branchScope, type Session } from "@ticketya/erp-api/session";
 import { toLimaExcelSerial } from "@ticketya/shared";
 import type { XlsxCell } from "@ticketya/shared/xlsx";
+import { PlusIcon } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useId, useMemo, useState } from "react";
 import { EmptyState } from "@/components/common";
 import { placesQuery } from "@/components/inventory/places";
 import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
+import { buttonVariants } from "@/components/ui/button";
+import { formatMoney } from "@/lib/amounts";
 import { parseResponse } from "@/lib/api";
 import { branchColumn, NO_BRANCH } from "@/lib/branches";
 import { formatDate } from "@/lib/dates";
 import type { Column, ListQuery } from "@/lib/list";
 import { CURRENCIES } from "@/lib/parties";
-import { DOCUMENT_TYPES, formatMoney, formatPurchase, formatTerm, isDocumentText, STATUSES } from "@/lib/purchases";
+import { DOCUMENT_TYPES, formatPurchase, formatTerm, isDocumentText, STATUSES } from "@/lib/purchases";
 import { PurchaseStatus } from "./purchase-status";
 import { type Supplier, SupplierInput } from "./supplier-input";
 
@@ -96,6 +100,25 @@ const COLUMNS: Column<Row>[] = [
 export const canSeePurchases = (roles: readonly string[]) =>
   roles.some((role) => role === "owner" || role === "accountant" || role === "warehouse");
 
+/** Who may register them, as in the API. */
+export const canBuy = (roles: readonly string[]) => roles.some((role) => role === "owner" || role === "warehouse");
+
+/** Whether they may save it: also in its branch, where some only look. */
+export function canBuyIn(session: Session, branchId: string): boolean {
+  const { write } = branchScope(session);
+  return canBuy(session.roles) && (write === "all" || write.includes(branchId));
+}
+
+export function NewPurchaseLink() {
+  const { session } = useWorkspace();
+  if (!canBuy(session.roles)) return null;
+  return (
+    <Link href="/purchases/new" className={buttonVariants({ size: "lg" })}>
+      <PlusIcon /> Registrar compra
+    </Link>
+  );
+}
+
 export const NoPurchases = () => (
   <EmptyState title="No tienes acceso a las compras" description="Muestran lo que cuesta cada producto." />
 );
@@ -173,7 +196,10 @@ function SupplierFilter({ id, onChange }: { id: string; onChange: (id: string) =
     queryFn: async () => (await parseResponse(api.parties[":id"].$get({ param: { id } }))).party,
     enabled: id !== "" && !known,
   });
-  const supplier = known ? chosen : (data ?? { id, name: isError ? "Proveedor desconocido" : "", docNumber: "" });
+  const supplier = useMemo(
+    () => (known ? chosen : (data ?? { id, name: isError ? "Proveedor desconocido" : "", docNumber: "" })),
+    [known, chosen, data, id, isError],
+  );
   return (
     <div className="flex items-center gap-2">
       <label htmlFor={field} className="text-muted-foreground text-sm">

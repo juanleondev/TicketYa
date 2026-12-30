@@ -6,7 +6,8 @@ import { ChoiceInput } from "@/components/form/choice-input";
 import { useWorkspace } from "@/components/shell/workspace";
 import { parseResponse } from "@/lib/api";
 
-export type Supplier = Pick<Party, "id" | "name" | "docNumber">;
+/** `supplierCurrency`: the one it invoices in, when it is known. */
+export type Supplier = Pick<Party, "id" | "name" | "docNumber"> & Partial<Pick<Party, "supplierCurrency">>;
 
 /** A supplier, found by name or RUC. */
 export function SupplierInput(

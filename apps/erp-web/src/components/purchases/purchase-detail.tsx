@@ -7,16 +7,17 @@ import Link from "next/link";
 import { BackLink, EmptyState, ErrorState, Item, ItemSection, Notice, PageHeader } from "@/components/common";
 import { placesQuery } from "@/components/inventory/places";
 import { useWorkspace } from "@/components/shell/workspace";
+import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatAmount } from "@/lib/amounts";
+import { formatAmount, formatMoney } from "@/lib/amounts";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import { CURRENCIES } from "@/lib/parties";
-import { formatMoney, formatPurchase, formatTerm, IGV_LABELS } from "@/lib/purchases";
+import { formatPurchase, formatTerm, IGV_LABELS } from "@/lib/purchases";
 import { formatQuantity } from "@/lib/stock";
 import { cn } from "@/lib/utils";
-import { canSeePurchases, NoPurchases } from "./purchase-list";
+import { canBuyIn, canSeePurchases, NoPurchases } from "./purchase-list";
 import { PurchaseStatus } from "./purchase-status";
 
 export function PurchaseDetail({ id }: { id: string }) {
@@ -68,10 +69,21 @@ export function PurchaseDetail({ id }: { id: string }) {
 }
 
 function PurchaseData({ purchase }: { purchase: Purchase }) {
+  const { session } = useWorkspace();
   const { supplier, currency, payable } = purchase;
   return (
     <>
-      <PageHeader title={formatPurchase(purchase)} description={supplier?.name ?? "Sin proveedor"} />
+      <PageHeader
+        title={formatPurchase(purchase)}
+        description={supplier?.name ?? "Sin proveedor"}
+        actions={
+          purchase.status === "draft" && !purchase.deletedAt && canBuyIn(session, purchase.branchId) ? (
+            <Link href={`/purchases/${purchase.id}/edit`} className={buttonVariants({ size: "lg" })}>
+              Continuar
+            </Link>
+          ) : null
+        }
+      />
       <div className="grid gap-4">
         {purchase.deletedAt ? (
           <Notice title="Este borrador está eliminado">

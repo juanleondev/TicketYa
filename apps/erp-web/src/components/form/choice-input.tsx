@@ -6,6 +6,7 @@ import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from
 import { Input } from "@/components/ui/input";
 import { apiErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { CreateOption } from "./create-option";
 
 export interface Choice {
   id: string;
@@ -14,6 +15,7 @@ export interface Choice {
 
 interface ChoiceInputProps<Item extends Choice>
   extends Omit<ComponentProps<"input">, "value" | "onChange" | "onBlur" | "defaultValue" | "children"> {
+  /** The same object while it is the same choice: another one takes away what is being typed. */
   value: Item | null;
   onChange: (item: Item | null) => void;
   /** Identifies what is searched in the cache. */
@@ -24,6 +26,8 @@ interface ChoiceInputProps<Item extends Choice>
   children?: (item: Item) => ReactNode;
   /** When nothing matches. */
   empty: string;
+  /** Registers the one that is missing, with what was typed. Enter does it when nothing matches. */
+  onCreate?: (text: string) => void;
   /** In a filter: text that was not chosen puts back the one that filters. In a form it is an error. */
   dropOnLeave?: boolean;
 }
@@ -42,6 +46,7 @@ export function ChoiceInput<Item extends Choice>({
   search,
   children = ({ name }) => name,
   empty,
+  onCreate,
   dropOnLeave,
   className,
   onKeyDown,
@@ -57,9 +62,9 @@ export function ChoiceInput<Item extends Choice>({
   const input = useRef<HTMLInputElement>(null);
   const highlighted = useRef<Item | undefined>(undefined);
   // Someone else chose another one, such as the one that was just registered.
-  const [last, setLast] = useState(value?.id);
-  if (value?.id !== last) {
-    setLast(value?.id);
+  const [last, setLast] = useState(value);
+  if (value !== last) {
+    setLast(value);
     setTyped(null);
   }
 
@@ -75,14 +80,21 @@ export function ChoiceInput<Item extends Choice>({
     placeholderData: keepPreviousData,
     // Someone may have just registered it.
     staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
   });
-  const ready = wanted === text && !results.isPlaceholderData && results.data !== undefined;
+  const ready = wanted === text && results.isSuccess && !results.isFetching;
   const items = ready && text ? results.data : [];
 
   const choose = (item: Item | null) => {
     setTyped(null);
     setOpen(false);
     onChange(item);
+  };
+  const create = () => {
+    // The text stays until one is chosen: they may close the dialog and go on searching.
+    setOpen(false);
+    onCreate?.(text);
   };
   useEffect(() => {
     input.current?.setCustomValidity(typed === null ? "" : NOT_CHOSEN);
@@ -142,8 +154,10 @@ export function ChoiceInput<Item extends Choice>({
               // Still searching, or nothing to take: the form must not go on, nor the list close, without it.
               event.preventDefault();
               event.preventBaseUIHandler();
+              if (ready && open && onCreate) return create();
               setOpen(true);
               if (ready) setLeft(true);
+              if (wanted === text && results.isError) void results.refetch();
             }
             if (event.key !== "Escape") return;
             // Base UI would delete the value. First back to it, then the key is for the dialog.
@@ -168,6 +182,7 @@ export function ChoiceInput<Item extends Choice>({
                   {ready ? empty : results.isError ? apiErrorMessage(results.error) : "Buscando…"}
                 </p>
               ) : null}
+              {ready && items.length === 0 && onCreate ? <CreateOption onCreate={create} /> : null}
               <Combobox.List>
                 {(item: Item) => (
                   <Combobox.Item
