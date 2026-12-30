@@ -144,7 +144,13 @@ function AddressDialog({
         maxLength={300}
       />
       <Field label="Distrito" htmlFor="ubigeo" hint="Lo necesitas para las guías de remisión.">
-        <DistrictInput id="ubigeo" name="ubigeo" className="h-11 lg:h-9" defaultValue={opened?.ubigeo} />
+        <DistrictInput
+          id="ubigeo"
+          name="ubigeo"
+          className="h-11 lg:h-9"
+          defaultValue={opened?.ubigeo}
+          readOnly={save.isPending}
+        />
       </Field>
       <TextField
         name="reference"

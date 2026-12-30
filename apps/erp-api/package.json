@@ -23,6 +23,7 @@
     "@hono/zod-validator": "^0.9.1",
     "@ticketya/contracts": "workspace:*",
     "@ticketya/erp-db": "workspace:*",
+    "@ticketya/search": "workspace:*",
     "@ticketya/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "fflate": "^0.8.4",

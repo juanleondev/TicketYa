@@ -8,7 +8,7 @@ import { ErrorState } from "@/components/common";
 import { Providers } from "@/components/providers";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type Api, apiErrorStatus, createApi, parseResponse } from "@/lib/api";
-import { type Branch, currentBranch, fetchBranches, readSavedBranch, saveBranch } from "@/lib/branches";
+import { type Branch, currentBranch, readSavedBranch, saveBranch } from "@/lib/branches";
 
 export interface Workspace {
   /** Client of the API for this session. It refuses to work for another one. */
@@ -79,7 +79,10 @@ function SessionWorkspace({
   const [session] = useState(latest);
   const [api] = useState(() => createApi(session));
   const company = useQuery({ queryKey: companyQueryKey, queryFn: () => fetchCompany(api) });
-  const branches = useQuery({ queryKey: ["branches"], queryFn: () => fetchBranches(session) });
+  const branches = useQuery({
+    queryKey: ["branches"],
+    queryFn: async (): Promise<Branch[]> => (await parseResponse(api.branches.$get({ query: {} }))).branches,
+  });
   // Only the user changes it. A new list, a reload or another tab must not move them to another
   // branch, where their next documents would be issued.
   const [chosen, setChosen] = useState(() => readSavedBranch(session));

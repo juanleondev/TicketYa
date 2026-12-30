@@ -2,6 +2,7 @@ import type { Transaction } from "@ticketya/erp-db";
 import type { Context } from "hono";
 import type { AppEnv } from "../types";
 import { type AuditEntry, recordAudit } from "./audit";
+import type { BranchAccess } from "./branch-access";
 import { fail } from "./errors";
 import { runOnce, sha256 } from "./idempotency";
 import { inTransaction } from "./transaction";
@@ -10,6 +11,8 @@ export interface Write {
   tx: Transaction;
   tenantId: string;
   userId: string;
+  /** Where the user may write. */
+  branches: BranchAccess;
   audit: (entry: AuditEntry) => Promise<void>;
 }
 
@@ -29,6 +32,7 @@ export async function write<T>(
 ): Promise<T> {
   const tenantId = c.get("tenantId");
   const userId = c.get("session").user.id;
+  const branches = c.get("branches");
   const key = c.req.header("Idempotency-Key");
   if (key === undefined && options.requireKey) fail(400, "Falta la clave de operación (Idempotency-Key).");
   if (key !== undefined && !/^[\w-]{8,100}$/.test(key))
@@ -40,12 +44,14 @@ export async function write<T>(
       tx,
       tenantId,
       userId,
+      branches,
       audit: async (entry) => {
         await recordAudit(tx, { tenantId, userId }, entry);
         entries++;
       },
     });
     if (entries === 0) throw new Error(`${c.req.method} ${c.req.path} wrote without an audit row`);
+    branches.assertChecked();
     return result;
   };
 
@@ -55,6 +61,9 @@ export async function write<T>(
   const { result, replayed } = await inTransaction(c.get("db"), (tx) =>
     runOnce(tx, { tenantId, key, requestHash }, () => audited(tx)),
   );
-  if (replayed) c.header("Idempotency-Replayed", "true");
+  if (replayed) {
+    branches.markChecked();
+    c.header("Idempotency-Replayed", "true");
+  }
   return result;
 }

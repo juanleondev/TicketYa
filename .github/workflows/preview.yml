@@ -1,7 +1,7 @@
 name: Preview
 
 # Every pull request from this repository gets an isolated stack on workers.dev (API and web
-# Workers, D1 database and ingest queue named after the PR number), redeployed on each push
+# Workers, D1 database and queues named after the PR number), redeployed on each push
 # and deleted when the PR is closed. A PR that touches the ERP or the contracts also gets an ERP: its
 # own Workers, a Neon branch of the staging database and a Hyperdrive configuration.
 # Fork PRs are skipped: they get no secrets.

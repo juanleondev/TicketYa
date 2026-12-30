@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type Database, schema } from "@ticketya/erp-db";
 import { afterAll, inject } from "vitest";
 import { type AuditEntry, recordAudit } from "../src/lib/audit";
+import { systemBranches } from "../src/lib/branch-access";
 import { openDb } from "../src/lib/db";
 import { inTransaction } from "../src/lib/transaction";
 import type { Write } from "../src/lib/write";
@@ -45,6 +46,6 @@ export async function createTenant(db: Database) {
 export function writeAs<T>(db: Database, tenantId: string, run: (w: Write) => Promise<T>) {
   return inTransaction(db, (tx) => {
     const audit = (entry: AuditEntry) => recordAudit(tx, { tenantId, userId: "u" }, entry);
-    return run({ tx, tenantId, userId: "u", audit });
+    return run({ tx, tenantId, userId: "u", branches: systemBranches(), audit });
   });
 }

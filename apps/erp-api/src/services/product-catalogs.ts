@@ -5,7 +5,7 @@ import { conflicts, fail } from "../lib/errors";
 import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 
-const { brand, productFamily, productGroup, unit } = schema;
+const { brand, product, productFamily, productGroup, unit } = schema;
 type CatalogTable = typeof productFamily | typeof productGroup | typeof brand | typeof unit;
 
 interface Catalog<T extends CatalogTable> {
@@ -17,7 +17,7 @@ interface Catalog<T extends CatalogTable> {
   duplicate: Record<string, string>;
   /** Why it cannot be deleted while `isUsed`. */
   inUse: string;
-  /** Rows that are not deleted and point to it. Whoever adds one locks this row first, with `lockRow`. */
+  /** Rows that are not deleted and point to it. Whoever adds one locks this row first. */
   isUsed: (tx: Transaction, tenantId: string, id: string) => Promise<boolean>;
 }
 
@@ -81,6 +81,11 @@ function catalogOf<T extends CatalogTable>(options: Catalog<T>) {
   };
 }
 
+const hasProducts =
+  (column: typeof product.familyId | typeof product.groupId | typeof product.brandId | typeof product.unitId) =>
+  async (tx: Transaction, tenantId: string, id: string) =>
+    (await tx.$count(product, and(eq(product.tenantId, tenantId), eq(column, id), isNull(product.deletedAt)))) > 0;
+
 const hasGroups = async (tx: Transaction, tenantId: string, familyId: string) =>
   (await tx.$count(
     productGroup,
@@ -92,8 +97,8 @@ export const families = catalogOf({
   entity: "product_family",
   notFound: "Familia no encontrada.",
   duplicate: { product_family_name_idx: "Ya tienes una familia con ese nombre." },
-  inUse: "No puedes eliminar la familia porque tiene grupos.",
-  isUsed: hasGroups,
+  inUse: "No puedes eliminar la familia porque tiene grupos o productos.",
+  isUsed: async (...args) => (await hasGroups(...args)) || (await hasProducts(product.familyId)(...args)),
 });
 
 export const groups = catalogOf({
@@ -102,7 +107,7 @@ export const groups = catalogOf({
   notFound: "Grupo no encontrado.",
   duplicate: { product_group_name_idx: "Esta familia ya tiene un grupo con ese nombre." },
   inUse: "No puedes eliminar el grupo porque tiene productos.",
-  isUsed: async () => false,
+  isUsed: hasProducts(product.groupId),
 });
 
 export const brands = catalogOf({
@@ -111,7 +116,7 @@ export const brands = catalogOf({
   notFound: "Marca no encontrada.",
   duplicate: { brand_name_idx: "Ya tienes una marca con ese nombre." },
   inUse: "No puedes eliminar la marca porque tiene productos.",
-  isUsed: async () => false,
+  isUsed: hasProducts(product.brandId),
 });
 
 export const units = catalogOf({
@@ -120,7 +125,7 @@ export const units = catalogOf({
   notFound: "Unidad no encontrada.",
   duplicate: { unit_name_idx: "Ya tienes una unidad con ese nombre." },
   inUse: "No puedes eliminar la unidad porque tiene productos.",
-  isUsed: async () => false,
+  isUsed: hasProducts(product.unitId),
 });
 
 export const listGroups = (db: Database, tenantId: string, familyId?: string) =>
