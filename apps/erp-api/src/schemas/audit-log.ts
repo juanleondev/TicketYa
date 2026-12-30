@@ -47,6 +47,11 @@ export const searchAuditLogRequestSchema = filtersSchema
 export type AuditLogQuery = z.infer<typeof searchAuditLogRequestSchema>;
 
 export const auditLogResponseSchema = pageInfoSchema.extend({
+  /**
+   * The current name, by id, of what the rows of this page point to: families, suppliers, branches...
+   * Also of the deleted ones.
+   */
+  names: z.record(z.string(), z.string()),
   entries: z.array(
     z.object({
       id: z.uuid(),
