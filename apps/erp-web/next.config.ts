@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   transpilePackages: ["@ticketya/erp-api", "@ticketya/shared"],
+  redirects: async () => [{ source: "/", destination: "/sales", permanent: false }],
 };
 
 export default nextConfig;

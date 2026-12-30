@@ -48,7 +48,7 @@ function Sidebar() {
   return (
     <aside className="border-b bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:border-r lg:border-b-0">
       <div className="flex items-center justify-between gap-3 px-4 py-3 lg:px-5 lg:pt-6 lg:pb-4">
-        <Link href="/" aria-label="TicketYa ERP, inicio" className="flex items-center gap-2">
+        <Link href="/sales" aria-label="TicketYa ERP, inicio" className="flex items-center gap-2">
           <Logo />
           <span className="rounded-md bg-secondary px-1.5 py-0.5 font-medium text-secondary-foreground text-xs">
             ERP
