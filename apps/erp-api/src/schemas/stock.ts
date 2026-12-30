@@ -66,7 +66,13 @@ export const stockMovementsResponseSchema = pageInfoSchema.extend({
       unit: z.object({ name: z.string(), sunatCode: z.string() }),
       reason: z.enum(STOCK_REASONS),
       /** The document that moved it. */
-      source: z.object({ type: z.enum(STOCK_SOURCES), id: z.string(), line: z.string() }),
+      source: z.object({
+        type: z.enum(STOCK_SOURCES),
+        id: z.string(),
+        line: z.string(),
+        /** What people call it, for those that have a number. */
+        document: z.object({ type: z.string(), series: z.string().nullable(), number: z.string() }).nullable(),
+      }),
       /** The movement this one undoes. */
       reversesId: z.uuid().nullable(),
       /** When the goods moved, which may be before `createdAt`. */
