@@ -141,6 +141,8 @@ Every write goes through `write` (`src/lib/write.ts`):
   with `lockRow` in the same transaction, or it could end up pointing to a row just deleted.
 - **Personal data never goes in a URL**, which Cloudflare logs: search with a `POST`. See
   [lookups.md](../../docs/erp/lookups.md).
+- A request with a **password** passes `hashKey: c.env.ERP_SECRETS_KEY` to `write`: a plain hash of it would let
+  whoever has the database guess the password.
 - **`Idempotency-Key`** (8 to 100 letters, digits, `-` or `_`; a UUID is fine): repeating the
   request returns the first answer, with `Idempotency-Replayed: true`, and changes nothing. Use
   `requireKey` when a retry would duplicate something.
@@ -223,7 +225,7 @@ environment and set it by hand:
 openssl rand -base64 32 | npx wrangler secret put ERP_SECRETS_KEY --env <env>
 ```
 
-**Keep a copy somewhere safe**: if it is lost or changed, every business must upload its certificate again. Without it, saving
+**Keep a copy somewhere safe**: if it is lost or changed, every business must save its certificate and SOL login again (`problem: "unreadable"`). Without it, saving
 answers 503. `pnpm dev`, the tests and the previews pass their own.
 
 ## Tests

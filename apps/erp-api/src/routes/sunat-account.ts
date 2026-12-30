@@ -10,15 +10,17 @@ import type { AppEnv } from "../types";
 export const sunatAccountRoutes = new Hono<AppEnv>()
   .use(requireRole("owner"))
   .get("/", async (c) => {
-    const body: SunatAccountResponse = { sunatAccount: await getSunatAccount(c.get("db"), c.get("tenantId")) };
+    const body: SunatAccountResponse = { sunatAccount: await getSunatAccount(c.get("db"), c.env, c.get("tenantId")) };
     return c.json(body);
   })
   .put("/", validate("json", saveSunatAccountRequestSchema), async (c) => {
     const request = c.req.valid("json");
     const opened = openCertificate(request);
-    const body = await write<SunatAccountResponse>(c, async (w) => ({
-      sunatAccount: await saveSunatAccount(w, c.env, request, opened),
-    }));
+    const body = await write<SunatAccountResponse>(
+      c,
+      async (w) => ({ sunatAccount: await saveSunatAccount(w, c.env, request, opened) }),
+      { hashKey: c.env.ERP_SECRETS_KEY },
+    );
     return c.json(body);
   })
   .delete("/", async (c) => {

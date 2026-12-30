@@ -85,6 +85,7 @@ test("rejects invalid data", async ({ newClient }) => {
     { certificate, sol: { user: "MAL USUARIO", password: "x" } },
     { certificate, sol: { user: "USUARIO1", password: "" } },
     { certificate, sol: { user: "USUARIO1", password: "con\nsalto" } },
+    { certificate, sol: { user: `${RUC}USUARIO1`, password: "x" } },
     { certificate, sol, other: 1 },
   ]) {
     expect((await owner.put(PATH, { data })).status()).toBe(400);

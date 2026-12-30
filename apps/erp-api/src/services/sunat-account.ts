@@ -34,22 +34,34 @@ async function findAccount(db: Reader, tenantId: string): Promise<Account | unde
   return row;
 }
 
-function problemOf({ validFrom, validTo, ruc }: Account, companyRuc: string) {
-  const now = new Date();
-  if (ruc !== companyRuc) return "ruc_changed";
-  if (now < validFrom) return "not_yet_valid";
-  return now > validTo ? "expired" : null;
+type Problem = SunatAccountResponse["sunatAccount"]["problem"];
+
+/** Null when it was encrypted with another key: the key was lost, or the database is a copy of another environment. */
+async function readSecrets(env: Env, { tenantId, secrets }: Account): Promise<Secrets | null> {
+  try {
+    return await unseal<Secrets>(env, tenantId, USE, secrets);
+  } catch {
+    console.error("The secrets of a SUNAT account do not open with ERP_SECRETS_KEY");
+    return null;
+  }
 }
 
-function toResponse(row: Account, companyRuc: string): SunatAccountResponse["sunatAccount"] {
+function problemOf({ validTo, ruc }: Account, companyRuc: string, secrets: Secrets | null): Problem {
+  if (ruc !== companyRuc) return "ruc_changed";
+  if (!secrets) return "unreadable";
+  return validTo < new Date() ? "expired" : null;
+}
+
+function toResponse(row: Account, problem: Problem): SunatAccountResponse["sunatAccount"] {
   const { solUser, validFrom, validTo, namesRuc } = row;
   const certificate = { validFrom: validFrom.toISOString(), validTo: validTo.toISOString(), namesRuc };
-  return { solUser, certificate, problem: problemOf(row, companyRuc) };
+  return { solUser, certificate, problem };
 }
 
-export async function getSunatAccount(db: Database, tenantId: string) {
+export async function getSunatAccount(db: Database, env: Env, tenantId: string) {
   const { ruc } = await getCompany(db, tenantId);
-  return toResponse((await findAccount(db, tenantId)) ?? fail(404, NOT_FOUND), ruc);
+  const row = (await findAccount(db, tenantId)) ?? fail(404, NOT_FOUND);
+  return toResponse(row, problemOf(row, ruc, await readSecrets(env, row)));
 }
 
 /** Opens the uploaded file. Slow, so do it once and before the transaction. */
@@ -63,6 +75,8 @@ export function openCertificate({ certificate }: SaveSunatAccountRequest): Signi
     throw error;
   }
   if (opened.validTo < new Date()) fail(400, "El certificado ya venció.");
+  // It would replace one that may still work.
+  if (opened.validFrom > new Date()) fail(400, "El certificado todavía no empieza a valer. Súbelo cuando empiece.");
   return opened;
 }
 
@@ -78,9 +92,13 @@ export async function saveSunatAccount(
   const before = await findAccount(tx, tenantId);
   if (!before && !(sol && opened)) fail(400, "Registra tu certificado y tu usuario SOL.");
   if (opened?.rucs.length && !opened.rucs.includes(ruc)) fail(400, "El certificado es de otro RUC.");
-  if (!opened && before && before.ruc !== ruc) fail(400, "Cambiaste el RUC de tu empresa: sube su certificado.");
-
-  const old = before && (!sol || !opened) ? await unseal<Secrets>(env, tenantId, USE, before.secrets) : undefined;
+  if (sol?.user.startsWith(ruc)) fail(400, "Escribe el usuario SOL sin el RUC.");
+  let old: Secrets | null = null;
+  if (before && !(sol && opened)) {
+    if (before.ruc !== ruc) fail(400, "Cambiaste el RUC de tu empresa: registra su certificado y su usuario SOL.");
+    old = await readSecrets(env, before);
+    if (!old) fail(400, "No se pueden leer los datos guardados: registra otra vez tu certificado y tu usuario SOL.");
+  }
   const secrets = {
     ...old,
     ...(sol && { solPassword: sol.password }),
@@ -111,7 +129,7 @@ export async function saveSunatAccount(
     before: before && forAudit(before),
     after: { ...forAudit(row), newPassword: !!sol, newCertificate: !!opened },
   });
-  return toResponse(row, ruc);
+  return toResponse(row, problemOf(row, ruc, secrets));
 }
 
 export async function deleteSunatAccount(w: Write): Promise<void> {
@@ -132,8 +150,10 @@ async function retire({ tx, tenantId, userId }: Write): Promise<Account | undefi
 /** For the queue, to sign and send. Null when there is none, or it has a `problem`. */
 export async function openSunatAccount(db: Database, env: Env, tenantId: string): Promise<SunatAccount | null> {
   const row = await findAccount(db, tenantId);
-  if (!row || problemOf(row, (await getCompany(db, tenantId)).ruc)) return null;
-  const { solPassword, privateKey, certificate } = await unseal<Secrets>(env, tenantId, USE, row.secrets);
+  if (!row) return null;
+  const secrets = await readSecrets(env, row);
+  if (!secrets || problemOf(row, (await getCompany(db, tenantId)).ruc, secrets)) return null;
+  const { solPassword, privateKey, certificate } = secrets;
   const { ruc, solUser, validFrom, validTo } = row;
   return {
     login: { ruc, user: solUser, password: solPassword },

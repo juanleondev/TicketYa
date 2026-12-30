@@ -44,8 +44,8 @@ export const sunatAccountResponseSchema = z.object({
       /** False: the certificate does not show whose it is, and SUNAT may refuse it. */
       namesRuc: z.boolean(),
     }),
-    /** Why documents cannot be sent with it. */
-    problem: z.enum(["not_yet_valid", "expired", "ruc_changed"]).nullable(),
+    /** Why documents cannot be sent with it. `unreadable`: save the certificate and the SOL login again. */
+    problem: z.enum(["expired", "ruc_changed", "unreadable"]).nullable(),
   }),
 });
 export type SunatAccountResponse = z.infer<typeof sunatAccountResponseSchema>;
