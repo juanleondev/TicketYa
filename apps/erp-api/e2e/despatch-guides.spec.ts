@@ -198,14 +198,12 @@ test.describe("issue", () => {
       { productId: nail.id, quantity: "3" },
       { productId: bolt.id, quantity: "1" },
     ];
-    const { guide: sent } = await issued(owner, guide({ salesDocumentId: factura.id, lines }));
+    await issued(owner, guide({ salesDocumentId: factura.id, lines }));
     expect(await left()).toEqual([[nail.id, "4.0000"]]);
     // One that SUNAT refused sent nothing.
-    await answer(sent.id, "rejected");
-    expect(await left()).toEqual([
-      [nail.id, "7.0000"],
-      [bolt.id, "1.0000"],
-    ]);
+    const refused = guide({ salesDocumentId: factura.id, note: "[sunat:rejected]" });
+    await until(owner, (await issued(owner, refused)).guide.id, "rejected");
+    expect(await left()).toEqual([[nail.id, "4.0000"]]);
 
     expect((await read(await newClient(tenantId, "warehouse"))).status()).toBe(200);
     expect((await read(await newClient(tenantId, "accountant"))).status()).toBe(403);
