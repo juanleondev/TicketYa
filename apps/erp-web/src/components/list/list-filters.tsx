@@ -1,7 +1,7 @@
 "use client";
 
 import { SearchIcon } from "lucide-react";
-import { type KeyboardEvent, useEffect, useId, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { DateInput } from "@/components/form/date-input";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -10,6 +10,8 @@ import { isIsoDate } from "@/lib/dates";
 const onEnter = (run: () => void) => (event: KeyboardEvent) => {
   if (event.key === "Enter") run();
 };
+
+// The fields own their text: `value` is only where they start. See `resetKey` in `useListState`.
 
 /** Searches a moment after the last key, or at once with Enter. */
 export function SearchFilter({
@@ -22,14 +24,11 @@ export function SearchFilter({
   onChange: (value: string) => void;
 }) {
   const [text, setText] = useState(value);
-  // The filter also changes from outside, with "Quitar filtros" or going back.
-  const [applied, setApplied] = useState(value);
-  if (value !== applied) {
-    setApplied(value);
-    if (value !== text.trim()) setText(value);
-  }
+  const sent = useRef(value);
   const search = () => {
-    if (text.trim() !== value) onChange(text.trim());
+    if (text.trim() === sent.current) return;
+    sent.current = text.trim();
+    onChange(sent.current);
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: only typing starts the wait.
   useEffect(() => {
@@ -98,16 +97,17 @@ export function DateFilter({
 }) {
   const id = useId();
   const [draft, setDraft] = useState(value);
-  const [applied, setApplied] = useState(value);
-  if (value !== applied) {
-    setApplied(value);
-    setDraft(value);
-  }
+  const sent = useRef(value);
   const valid = draft === "" || isIsoDate(draft);
   const [touched, setTouched] = useState(false);
+  const send = (day: string) => {
+    if (day === sent.current) return;
+    sent.current = day;
+    onChange(day);
+  };
   const apply = () => {
     setTouched(true);
-    if (valid && draft !== value) onChange(draft);
+    if (valid) send(draft);
   };
   const failed = touched && !valid;
   return (
@@ -122,7 +122,7 @@ export function DateFilter({
           setDraft(next);
           setTouched(false);
         }}
-        onPick={onChange}
+        onPick={send}
         onBlur={apply}
         onKeyDown={onEnter(apply)}
         aria-invalid={failed}

@@ -1,17 +1,18 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { limaDayRange } from "@ticketya/shared";
 import { and, desc, eq, gte, lt, or, sql } from "drizzle-orm";
-import type { AuditLogQuery, AuditLogResponse } from "../schemas/audit-log";
+import { AUDIT_HIDDEN_FIELDS, type AuditLogQuery, type AuditLogResponse } from "../schemas/audit-log";
 
 const { auditLog } = schema;
 
-/** Matches the text anywhere in a JSON value, without case. */
+/** Matches the text in any value of a row, without case. Never in the names of its fields. */
 function contains(column: typeof auditLog.before | typeof auditLog.after, text: string) {
-  // As JSON writes it (`"` is `\"` there), and without the wildcards of `like`.
-  const pattern = JSON.stringify(text)
-    .slice(1, -1)
-    .replace(/[\\%_]/g, "\\$&");
-  return sql`${column}::text ilike ${`%${pattern}%`}`;
+  // Without the wildcards of `like`.
+  const pattern = `%${text.replace(/[\\%_]/g, "\\$&")}%`;
+  return sql`exists (
+    select from jsonb_each_text(case jsonb_typeof(${column}) when 'object' then ${column} else '{}' end) as field
+    where field.value ilike ${pattern} and field.key not in ${AUDIT_HIDDEN_FIELDS}
+  )`;
 }
 
 /** Newest first. Ids are UUIDv7, so they sort by the time of each change. */

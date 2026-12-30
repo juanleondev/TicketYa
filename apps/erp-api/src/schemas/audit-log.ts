@@ -1,6 +1,9 @@
 import { isoDateTimeSchema, limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
 
+/** Fields that say nothing to the user: the screen does not show them, nor does `q` look in them. */
+export const AUDIT_HIDDEN_FIELDS = ["id", "tenantId", "createdAt", "updatedAt", "deletedAt", "deletedBy"];
+
 export const auditLogQuerySchema = pageQuerySchema
   .extend({
     entity: z.string().min(1).optional(),

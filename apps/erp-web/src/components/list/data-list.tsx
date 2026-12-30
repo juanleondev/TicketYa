@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { type ReactNode, Suspense } from "react";
+import { Fragment, type ReactNode, Suspense } from "react";
 import { EmptyState, ErrorState } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -56,10 +56,10 @@ function DataListContent<Row>({
   empty,
 }: DataListProps<Row>) {
   const names = [...(search ? ["q"] : []), ...Object.keys(selects), ...(dates ? ["from", "to"] : [])];
-  const { filters, page, setPage, setFilters } = useListState(names);
+  const source = JSON.stringify(queryKey);
+  const { filters, page, resetKey, setPage, setFilters, clearFilters } = useListState(names, source);
   const filtered = Object.keys(filters).length > 0;
   const wrongDates = Boolean(filters.from && filters.to && filters.from > filters.to);
-  const source = JSON.stringify(queryKey);
 
   const list = useQuery({
     queryKey: ["list", source, filters, page],
@@ -73,28 +73,29 @@ function DataListContent<Row>({
     placeholderData: (previous, query) => (query?.queryKey[1] === source ? previous : undefined),
   });
   const total = list.data?.total ?? 0;
-  const clear = () => setFilters(Object.fromEntries(names.map((name) => [name, undefined])));
 
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {search ? <SearchFilter label={search} value={filters.q ?? ""} onChange={(q) => setFilters({ q })} /> : null}
-        {Object.entries(selects).map(([name, select]) => (
-          <SelectFilter
-            key={name}
-            {...select}
-            value={filters[name] ?? ""}
-            onChange={(value) => setFilters({ [name]: value })}
-          />
-        ))}
-        {dates ? (
-          <>
-            <DateFilter label="Desde" value={filters.from ?? ""} onChange={(from) => setFilters({ from })} />
-            <DateFilter label="Hasta" value={filters.to ?? ""} onChange={(to) => setFilters({ to })} />
-          </>
-        ) : null}
+        <Fragment key={resetKey}>
+          {search ? <SearchFilter label={search} value={filters.q ?? ""} onChange={(q) => setFilters({ q })} /> : null}
+          {Object.entries(selects).map(([name, select]) => (
+            <SelectFilter
+              key={name}
+              {...select}
+              value={filters[name] ?? ""}
+              onChange={(value) => setFilters({ [name]: value })}
+            />
+          ))}
+          {dates ? (
+            <>
+              <DateFilter label="Desde" value={filters.from ?? ""} onChange={(from) => setFilters({ from })} />
+              <DateFilter label="Hasta" value={filters.to ?? ""} onChange={(to) => setFilters({ to })} />
+            </>
+          ) : null}
+        </Fragment>
         {filtered ? (
-          <Button variant="ghost" onClick={clear}>
+          <Button variant="ghost" onClick={clearFilters}>
             Quitar filtros
           </Button>
         ) : null}

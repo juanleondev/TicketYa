@@ -40,6 +40,9 @@ test("searches in the values before and after", async ({ newClient }) => {
   // Set by one change and replaced by the next one.
   for (const q of ["clavos", 'S "100%" \\', "ñandú_1", " 100% "]) expect((await search(q)).total).toBe(2);
   expect((await search("final")).total).toBe(1);
+  // Nor the names of the fields, the ids and the times of the row.
+  for (const q of ["legal", "at", "e2e-", "-7", String(new Date().getUTCFullYear())])
+    expect((await search(q)).total).toBe(0);
   // Not wildcards.
   for (const q of ["1%0", "Clavos_", "cl%s", "no está"]) expect((await search(q)).total).toBe(0);
   for (const q of ["", "  ", "x".repeat(101)]) expect((await owner.get(PATH, { params: { q } })).status()).toBe(400);

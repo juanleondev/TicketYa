@@ -21,13 +21,13 @@ import type { Column, ListQuery } from "@/lib/list";
 
 type Entry = AuditLogResponse["entries"][number];
 
-/** Saved again with the same data. */
-const NO_CHANGES = "Sin cambios";
+/** A deletion changes nothing else. Any other: saved again with the same data. */
+const noChanges = ({ action }: Entry) => (action.endsWith(".deleted") ? "Se eliminó" : "Sin cambios");
 
-const summary = ({ before, after }: Entry) =>
-  describeChanges(before, after)
-    .map((change) => `${change.field}: ${before === null ? "" : `${change.before} → `}${change.after}`)
-    .join("; ") || NO_CHANGES;
+const summary = (entry: Entry) =>
+  describeChanges(entry.before, entry.after)
+    .map((change) => `${change.field}: ${entry.before === null ? "" : `${change.before} → `}${change.after}`)
+    .join("; ") || noChanges(entry);
 
 export function AuditLogList() {
   const { api, session } = useWorkspace();
@@ -95,7 +95,7 @@ function ChangesDialog({ entry, user }: { entry: Entry; user: string }) {
           </DialogDescription>
         </DialogHeader>
         {changes.length === 0 ? (
-          <p>{NO_CHANGES}</p>
+          <p>{noChanges(entry)}</p>
         ) : (
           <Table>
             <TableHeader>

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { ParsedInput, type ParsedInputProps } from "./parsed-input";
 
 interface DateInputProps extends ParsedInputProps {
-  /** A day chosen in the calendar, which is a finished answer, unlike each key. */
+  /** A day chosen in the calendar, or `""` with its "Borrar", which is a finished answer, unlike each key. */
   onPick?: (value: string) => void;
 }
 
@@ -37,7 +37,6 @@ export function DateInput({ className, onPick, ...props }: DateInputProps) {
         className="pointer-events-none absolute inset-0 -z-10 opacity-0"
         value={isIsoDate(props.value) ? props.value : ""}
         onChange={(event) => {
-          if (!event.target.value) return;
           props.onChange(event.target.value);
           onPick?.(event.target.value);
         }}

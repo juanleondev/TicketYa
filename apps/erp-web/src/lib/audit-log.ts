@@ -1,3 +1,5 @@
+import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
+
 /** Spanish names of what the audit log records. Whatever is missing here is shown as it comes. */
 export const ENTITIES: Record<string, string> = { company: "Empresa" };
 
@@ -5,8 +7,7 @@ const VERBS: Record<string, string> = { created: "Registró", updated: "Cambió"
 
 const FIELDS: Record<string, string> = { ruc: "RUC", legalName: "Razón social" };
 
-/** Columns that say nothing to the user, or that the list already shows. */
-const HIDDEN = new Set(["id", "tenantId", "createdAt", "updatedAt", "deletedAt", "deletedBy"]);
+const HIDDEN = new Set(AUDIT_HIDDEN_FIELDS);
 
 /** `company.updated`: "Cambió · Empresa". */
 export function describeAction(action: string, entity: string): string {

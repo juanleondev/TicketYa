@@ -92,6 +92,39 @@ test("filters by day, typed in any usual way", async ({ page, tenant }) => {
   await expect(page.getByText("No hay resultados")).toBeVisible();
 });
 
+test("keeps the letters typed while the list is loading", async ({ page, tenant }) => {
+  await changes(tenant, 2);
+  await page.route("**/api/v1/audit-log?*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await route.continue();
+  });
+  await page.goto(PATH);
+  const search = page.getByRole("searchbox");
+  // Each letter arrives right after the previous ones were searched.
+  await search.pressSequentially("cambio 2", { delay: 360 });
+  await expect(search).toHaveValue("cambio 2");
+  await expect(rows(page)).toHaveCount(1);
+  // The menu goes to the list without filters, and its fields follow.
+  await page.evaluate(() => window.history.pushState(null, "", window.location.pathname));
+  await expect(search).toHaveValue("");
+  await expect(rows(page)).toHaveCount(3);
+  await page.goBack();
+  await expect(search).toHaveValue("cambio 2");
+});
+
+test("Quitar filtros also clears what was not applied", async ({ page, tenant }) => {
+  await changes(tenant, 1);
+  await page.goto(`${PATH}?entity=company`);
+  const from = page.getByLabel("Desde");
+  await from.fill("31/2/2026");
+  await from.press("Tab");
+  await expect(page.getByText("Usa dd/mm/aaaa")).toBeVisible();
+  await page.getByRole("button", { name: "Quitar filtros" }).click();
+  await expect(from).toHaveValue("");
+  await expect(page.getByText("Usa dd/mm/aaaa")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`${PATH}$`));
+});
+
 test("pages and exports every row, not only the page", async ({ page, tenant }) => {
   await changes(tenant, 119);
   await page.goto(PATH);
