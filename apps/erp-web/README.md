@@ -90,6 +90,12 @@ rejections are explained in `src/lib/sunat-errors.ts`, by code; `/sales/attentio
 with what was accepted. The owner closes from there what the sending cannot settle: `src/lib/close-document.ts` offers only
 what fits each state, as `closeDocument` in the API does, and the API has the last word.
 
+### Register sales against TicketYa
+
+`/sales/registers/differences` compares each sale of the registers with the one of the ERP, by day
+(`GET /register-sales/differences`). What each difference means and what to do is in
+`src/lib/register-sale-differences.ts`. The list of register sales shows a notice when there is any in the last 7 days.
+
 ### Issuing documents
 
 `/sales/new` keeps what is being written and what was sent in `useIssuing` (`src/components/sales/use-issuing.ts`), outside
