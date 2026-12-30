@@ -250,6 +250,13 @@ describe("voids", () => {
     ["voided boleta", ticket("99", noticeCdr("2987")), { kind: "already_registered", what: "document" }],
     ["certificate", ticket("99", noticeCdr("2325")), { kind: "not_reported", accountProblem: true }],
     ["an error as its state", ticket("0306"), { kind: "not_reported", retryable: false }],
+    ["SUNAT is not working", ticket("0304", "No existe el archivo de schema"), { kind: "unknown" }],
+    ["no permission", ticket("0154"), { kind: "account_blocked" }],
+    [
+      "errors, written as text",
+      ticket("99", "Error en el proceso"),
+      { kind: "unknown", issues: [{ code: "99", message: "Error en el proceso" }, { code: "UNREADABLE" }] },
+    ],
     ["errors, but a CDR that accepts", ticket("99", noticeCdr("0")), { kind: "unknown", receipt: {} }],
     ["errors without a CDR", ticket("99"), { kind: "unknown" }],
     ["unknown ticket", fault("0127"), { kind: "unknown" }],

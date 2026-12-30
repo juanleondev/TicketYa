@@ -98,8 +98,13 @@ export function voidFailure(failure: Failure): VoidOutcome {
 }
 
 /** The ticket brought an error code instead of a CDR. */
-export const ticketFailure = (issue: Issue): VoidOutcome =>
-  /^\d{1,4}$/.test(issue.code) ? voidCode(Number(issue.code), [issue], null) : { kind: "unknown", issues: [issue] };
+export function ticketFailure(issue: Issue): VoidOutcome {
+  const code = /^\d{1,4}$/.test(issue.code) ? Number(issue.code) : -1;
+  if (isAccount(code)) return { kind: "account_blocked", issues: [issue] };
+  // SUNAT could not answer now, which says nothing about the notice.
+  if (isUnavailable(code)) return { kind: "unknown", issues: [issue] };
+  return voidCode(code, [issue], null);
+}
 
 /** The CDR of a notice. `done`: the ticket says that it was processed without errors. */
 export function voidCdrOutcome({ code, issue, observations, receipt }: Cdr, done: boolean): VoidOutcome {

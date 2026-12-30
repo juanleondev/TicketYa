@@ -39,7 +39,9 @@ What it taught us, with its answers in `apps/erp-api/test/einvoicing/answers`:
 - **Its CDR does not bring `DocumentHash`.** A document found by a lookup is ours if we had sent that number.
 - **The notice that voids a boleta** needs the IGV rate (2992), also without IGV, and refuses the total of free goods (2256).
 - **With about 5 calls at once, its gateway answers some with a bare HTTP 401**, without SOAP. It is not about the login: calls one
-  after the other never get it. `callSunat` tries those again for some seconds.
+  after the other never get it. `callSunat` tries those again for some seconds, and the queue sends two at a time.
+- **Amounts may differ by up to 1.00** from what SUNAT works out, in the total and in the IGV of a line (3279, 3103), as
+  `request.ts` says. A customer's name of 2 characters is rejected (2022).
 
 ## Not proven
 
@@ -128,7 +130,7 @@ if SUNAT had accepted the first one, it answers that the number is already regis
 - **Boletas go one by one** (`boletaChannel: "individual"`), so their deadline is 5 days (R2). The daily summary is
   only for voiding them, or as a last resort on days 6 and 7 (not built).
 - The adapter saves the signed XML **before** sending, and a resend uses that same file. So here we do know the hash
-  beforehand, and compare it with the one in the CDR to know if a document is ours.
+  beforehand, and compare it with the one in the CDR, if it brings one, to know if a document is ours.
 - **Boletas cannot be looked up**: the manual limits the service to series that start with F ([official][man], annex 2).
   Section 4 says what to do instead.
 
@@ -271,8 +273,8 @@ fake adapter that can produce every outcome.
   ([official][man], annex 2). `getStatus` says `unknown` for a boleta, never `not_found`. After a timeout, **send the same
   file again**: SUNAT accepts it, or answers `already_registered`, which for a file we had already sent means that it
   arrived. If it is also `invalid`, SUNAT has it as rejected or voided and a person must look.
-- **`registered` often carries only the hash**, or nothing: SUNAT's receipt does not repeat the total. When it is empty,
-  the proof that the document is ours is that we had already sent that number.
+- **`registered` often carries only the customer**: SUNAT's receipt does not repeat the total, and that of its test
+  service has no hash. Then the proof that the document is ours is that we had already sent that number.
 - **SUNAT accepts or refuses a void notice as a whole**, up to 500 documents of one day. One document per notice keeps a
   wrong one from stopping the others. A void's `already_registered` says `what` SUNAT had: a void of the document, or just a
   notice with that number, which may be another system's and proves nothing.

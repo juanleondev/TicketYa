@@ -136,11 +136,11 @@ export class SunatProvider implements EInvoicingProvider {
     const cdr = readCdr(content);
     if (cdr) return voidCdrOutcome(cdr, code === 0);
     // An error may come as plain text in the place of the CDR: "El ticket no existe".
-    if (content && code !== 0 && code !== 99 && !isZip(content)) {
-      return ticketFailure({ ...issue, message: issue.message || content.slice(0, 500) });
-    }
-    if (!content && code !== 0 && code !== 99) return ticketFailure(issue);
-    return { kind: "unknown", issues: [issue, UNREADABLE], ...unreadReceipt(content, `ticket-${ticket}`) };
+    const text = content && !isZip(content) ? content : null;
+    const problem = { ...issue, message: issue.message || (text?.slice(0, 500) ?? "") };
+    if ((!content || text) && code !== 0 && code !== 99) return ticketFailure(problem);
+    const receipt = text ? {} : unreadReceipt(content, `ticket-${ticket}`);
+    return { kind: "unknown", issues: [problem, UNREADABLE], ...receipt };
   }
 
   private send(method: "sendBill" | "sendSummary", payload: Payload): Promise<Answer> {
