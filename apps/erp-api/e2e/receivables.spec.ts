@@ -50,7 +50,7 @@ const buckets = (total: string, change: object = {}) => ({
   ...change,
 });
 
-test("the statement adds up: sales, payments, voids, and what is owed", async ({ newClient }) => {
+test("the statement adds up: sales, payments and what is owed, without what was voided", async ({ newClient }) => {
   const { customer, sell, collect, cancel, statement, aging } = await setUp(newClient);
   expect(await statement()).toEqual({
     customer: { id: customer.id, name: "Constructora Prueba S.A.", docNumber: "20999999027" },
@@ -85,14 +85,6 @@ test("the statement adds up: sales, payments, voids, and what is owed", async ({
         {
           ...{ ...money, kind: "collection", id: paid.id, documents, method: "transfer", reference: "BCP 1" },
           ...{ amount: "-120.25", balance: "30.25" },
-        },
-        {
-          ...{ ...money, kind: "collection", id: wrong.id, documents: [documents[1]], method: "cash" },
-          ...{ amount: "-30.25", balance: "0.00" },
-        },
-        {
-          ...{ ...money, kind: "collection_void", id: wrong.id, documents: [documents[1]], method: "cash" },
-          ...{ amount: "30.25", balance: "30.25" },
         },
       ],
     },

@@ -1,7 +1,7 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, between, eq, inArray, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
+import { and, asc, between, eq, inArray, isNull, lt, type SQL, sql } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
 import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
@@ -34,18 +34,14 @@ function periodOf({ from, to }: Pick<StatementQuery, "from" | "to">) {
 
 /** Everything that changed what a customer owes, with its sign. A new kind of change adds itself here. */
 function movementsOf(tx: Transaction, tenantId: string, customerId: string, ofBranch: (column: BranchColumn) => Where) {
-  const ofCollections = [
-    eq(collection.tenantId, tenantId),
-    eq(collection.customerId, customerId),
-    ofBranch(collection.branchId),
-  ];
   const sales = tx
     .select({
       kind: sql<Entry["kind"]>`'sale'`.as("kind"),
       // In a day, what was sold goes before what was paid.
       rank: sql<number>`1`.as("rank"),
       id: sql<string>`${salesDocument.id}`.as("id"),
-      date: sql<string>`${salesDocument.issueDate}`.as("date"),
+      // Not the day it was issued: a register without internet issues days after the sale, maybe already paid.
+      date: sql<string>`(${salesDocument.soldAt} at time zone 'America/Lima')::date`.as("date"),
       currency: sql<Account["currency"]>`${receivable.currency}`.as("currency"),
       amount: sql<string>`${receivable.amount}`.as("amount"),
       dueDate: sql<string | null>`${receivable.dueDate}`.as("due_date"),
@@ -61,38 +57,36 @@ function movementsOf(tx: Transaction, tenantId: string, customerId: string, ofBr
       and(
         eq(receivable.tenantId, tenantId),
         eq(receivable.customerId, customerId),
+        // The same, but this one has an index that also covers what is paid.
+        eq(salesDocument.customerId, customerId),
         ofBranch(receivable.branchId),
         // A cash sale never owed anything.
         eq(salesDocument.paymentCondition, "credit"),
       ),
     );
-  const collectionRow = (kind: Entry["kind"], rank: number, date: SQL, amount: SQL) => ({
-    kind: sql<Entry["kind"]>`${sql.raw(`'${kind}'`)}`.as("kind"),
-    rank: sql<number>`${sql.raw(String(rank))}`.as("rank"),
-    id: sql<string>`${collection.id}`.as("id"),
-    date: sql<string>`${date}`.as("date"),
-    currency: sql<Account["currency"]>`${collection.currency}`.as("currency"),
-    amount: sql<string>`${amount}`.as("amount"),
-    dueDate: sql<string | null>`null::date`.as("due_date"),
-    method: sql<Entry["method"]>`${collection.method}`.as("method"),
-    reference: sql<string | null>`${collection.reference}`.as("reference"),
-  });
   const collected = tx
-    .select(collectionRow("collection", 2, sql`${collection.receivedDate}`, sql`-${collection.total}`))
+    .select({
+      kind: sql<Entry["kind"]>`'collection'`.as("kind"),
+      rank: sql<number>`2`.as("rank"),
+      id: sql<string>`${collection.id}`.as("id"),
+      date: sql<string>`${collection.receivedDate}`.as("date"),
+      currency: sql<Account["currency"]>`${collection.currency}`.as("currency"),
+      amount: sql<string>`-${collection.total}`.as("amount"),
+      dueDate: sql<string | null>`null::date`.as("due_date"),
+      method: sql<Entry["method"]>`${collection.method}`.as("method"),
+      reference: sql<string | null>`${collection.reference}`.as("reference"),
+    })
     .from(collection)
-    .where(and(...ofCollections));
-  const voided = tx
-    .select(
-      collectionRow(
-        "collection_void",
-        3,
-        sql`(${collection.voidedAt} at time zone 'America/Lima')::date`,
-        sql`${collection.total}`,
+    .where(
+      and(
+        eq(collection.tenantId, tenantId),
+        eq(collection.customerId, customerId),
+        ofBranch(collection.branchId),
+        // A voided one was a mistake: with it and its replacement, the customer would seem to have paid twice.
+        isNull(collection.voidedAt),
       ),
-    )
-    .from(collection)
-    .where(and(...ofCollections, isNotNull(collection.voidedAt)));
-  return unionAll(sales, collected, voided).as("movement");
+    );
+  return unionAll(sales, collected).as("movement");
 }
 type BranchColumn = typeof receivable.branchId | typeof collection.branchId;
 type Where = SQL | undefined;
@@ -274,7 +268,7 @@ export async function listAging(
       })
       .from(debtor)
       .innerJoin(party, and(eq(party.tenantId, tenantId), eq(party.id, debtor.customerId)))
-      .orderBy(asc(debtor.oldestDueDate), asc(party.name), asc(party.id), asc(debtor.currency))
+      .orderBy(asc(debtor.oldestDueDate), sql`${party.name} collate "es-x-icu"`, asc(party.id), asc(debtor.currency))
       .limit(pageSize)
       .offset((page - 1) * pageSize);
     return {

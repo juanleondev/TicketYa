@@ -17,14 +17,15 @@ export const statementQuerySchema = z.object({
 });
 export type StatementQuery = z.infer<typeof statementQuerySchema>;
 
-/** `collection_void` gives the debt back on the day it was voided, so past statements do not change. */
-export const STATEMENT_KINDS = ["sale", "collection", "collection_void"] as const;
+/** Voided collections are left out: they were a mistake, and `/collections` has them. */
+export const STATEMENT_KINDS = ["sale", "collection"] as const;
 const documentSchema = z.object({ type: z.enum(SALES_DOCUMENT_TYPES), series: z.string(), number: z.number() });
 
 export const statementEntrySchema = z.object({
   kind: z.enum(STATEMENT_KINDS),
   /** Of the document or the collection. */
   id: z.uuid(),
+  /** When it was sold, or the money came in. */
   date: limaDateSchema,
   /** The sale, or what the collection paid. */
   documents: z.array(documentSchema),
@@ -51,7 +52,7 @@ export const statementResponseSchema = z.object({
       opening: z.string(),
       /** Sales on credit of the period. */
       charged: z.string(),
-      /** Collected in the period, without what was voided in it. */
+      /** Collected in the period. */
       collected: z.string(),
       /** `opening + charged - collected`. */
       closing: z.string(),

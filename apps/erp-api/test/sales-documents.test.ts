@@ -360,7 +360,7 @@ describe("reports of debts", () => {
     expect(await on("2026-05-30")).toMatchObject({ ...zero, ...oldest, over90: "45.00", overdue: "45.00" });
   });
 
-  it("a statement is always the total less the payments, and a void does not change the days before it", async () => {
+  it("a statement is always the total less the payments, whatever was voided, and never below zero", async () => {
     const { tenantId, as, customer, issue } = await setUp();
     await db.update(party).set({ creditLimit: "100000" }).where(eq(party.id, customer.id));
     const statement = async (from: string, to: string) =>
@@ -369,7 +369,6 @@ describe("reports of debts", () => {
       const { totals } = await listAging(db, tenantId, systemBranches(), { status: "all", page: 1, pageSize: 50 });
       return totals[0]?.total ?? "0.00";
     };
-    const closings: [string, string][] = [];
     const active: string[] = [];
     for (let n = 1; n <= 20; n++) {
       const day = `2026-03-${String(n).padStart(2, "0")}`;
@@ -379,26 +378,52 @@ describe("reports of debts", () => {
         lines: [{ description: "Servicio", quantity: "1", unitPrice: `${n * 7}.${10 + n}` }],
         payment: { condition: "credit" },
       });
-      const { collection: paid } = await as((w) =>
-        recordCollection(w, {
-          customerId: customer.id,
-          method: "cash",
-          documents: [{ documentId: document.id, amount: `${n}.0${n % 10}` }],
-        }),
-      );
-      active.push(paid.id);
-      if (n % 3 === 0)
-        await as((w) => voidCollection(w, active.splice(n % active.length, 1)[0] as string, { reason: "Error" }));
-      const closing = (await statement("2026-03-01", day))?.closing as string;
-      expect(closing).toBe(await owed());
-      closings.push([day, closing]);
+      const collect = (method: "cash" | "transfer") =>
+        as((w) =>
+          recordCollection(w, {
+            ...{ customerId: customer.id, method, receivedDate: day },
+            documents: [{ documentId: document.id, amount: document.total }],
+          }),
+        );
+      const { collection: paid } = await collect("cash");
+      const undo = (id: string) => as((w) => voidCollection(w, id, { reason: "Error" }));
+      // Typed again later, with the day the money came in.
+      if (n % 4 === 0) {
+        travel(`2026-03-${n + 1}`.replace(/-(\d)$/, "-0$1"));
+        await undo(paid.id);
+        await collect("transfer");
+      } else active.push(paid.id);
+      if (n % 3 === 0) await undo(active.splice(n % active.length, 1)[0] as string);
+      const closing = (await statement("2026-03-01", "2026-03-31"))?.closing;
+      expect(closing ?? "0.00").toBe(await owed());
     }
-    for (const [day, closing] of closings) {
-      const account = await statement(day, "2026-03-31");
-      expect((await statement("2026-03-01", day))?.closing).toBe(closing);
-      expect(account?.closing).toBe(closings.at(-1)?.[1]);
-      expect(account?.entries.at(-1)?.balance).toBe(account?.closing);
+    const whole = await statement("2026-03-01", "2026-03-31");
+    expect(whole?.entries.every(({ balance }) => !balance.startsWith("-"))).toBe(true);
+    for (let n = 2; n <= 20; n++) {
+      const day = `2026-03-${String(n).padStart(2, "0")}`;
+      const rest = await statement(day, "2026-03-31");
+      const before = whole?.entries.filter(({ date }) => date < day).at(-1);
+      expect(rest).toMatchObject({ opening: before?.balance, closing: whole?.closing });
     }
+  });
+
+  it("a sale that was paid before its document was issued is never below zero", async () => {
+    const { tenantId, as, customer, issue } = await setUp();
+    travel("2026-03-10");
+    const { document } = await issue(
+      { customerId: customer.id, payment: { condition: "credit" } },
+      { soldAt: new Date("2026-03-05T15:00:00.000Z") },
+    );
+    const documents = [{ documentId: document.id, amount: "3" }];
+    await as((w) =>
+      recordCollection(w, { customerId: customer.id, method: "cash", receivedDate: "2026-03-06", documents }),
+    );
+    const query = { customerId: customer.id, from: "2026-03-01", to: "2026-03-08" };
+    const { accounts } = await getStatement(db, tenantId, systemBranches(), query);
+    expect(accounts[0]?.entries.map(({ date, balance }) => [date, balance])).toEqual([
+      ["2026-03-05", "3.00"],
+      ["2026-03-06", "0.00"],
+    ]);
   });
 });
 
