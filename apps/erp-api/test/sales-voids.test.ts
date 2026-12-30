@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { FakeProvider, type FakeScenario } from "../src/einvoicing/fake";
 import { systemBranches } from "../src/lib/branch-access";
 import type { IssueCreditNoteRequest } from "../src/schemas/sales-documents";
-import { createBranch, updateBranch } from "../src/services/branches";
+import { branchBlockers, createBranch } from "../src/services/branches";
 import { closeVoid } from "../src/services/close-void";
 import { issueCreditNote } from "../src/services/credit-notes";
 import { addInitialIgvRate } from "../src/services/igv-rates";
@@ -548,14 +548,18 @@ describe("what its owner must look at", () => {
   });
 
   it("its branch stays open until it is over", async () => {
-    const { as, branchId, voidWith, close } = await watch();
-    await as((w) => createBranch(w, { name: "Norte", establishmentCode: "0001" }));
-    await as((w) => w.tx.update(schema.stockBalance).set({ quantity: "0" }).where(eq(stockBalance.tenantId, w.tenantId)));
+    const { as, tenantId, branchId, voidWith, close } = await watch();
+    const blockers = () =>
+      as(async ({ tx }) => {
+        const found = [];
+        for (const check of branchBlockers) found.push(await check(tx, tenantId, branchId));
+        return found.join("");
+      });
+    expect(await blockers()).toBe("");
     await voidWith("invalid");
-    const shut = () => as((w) => updateBranch(w, branchId, { active: false }));
-    await expect(shut()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("anulaciones") });
+    expect(await blockers()).toContain("anulaciones que SUNAT todavía no confirmó");
     await close("late");
-    expect((await shut()).active).toBe(false);
+    expect(await blockers()).toBe("");
   });
 
   it("nothing of one that SUNAT voided", async () => {

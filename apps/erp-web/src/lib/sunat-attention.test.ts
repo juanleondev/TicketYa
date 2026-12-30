@@ -58,8 +58,12 @@ describe("what to do", () => {
   });
   it("of a void: what is true now, and what this user can do", () => {
     const help = (...[row, sending = "on", isOwner = true]: Partial<Parameters<typeof describeVoid>>) =>
-      describeVoid({ status: "pending", lastDay: "2026-12-30", ...row }, sending, isOwner, new Date("2026-12-31T12:00:00Z"))
-        .help;
+      describeVoid(
+        { status: "pending", lastDay: "2026-12-30", ...row },
+        sending,
+        isOwner,
+        new Date("2026-12-31T12:00:00Z"),
+      ).help;
     expect(help()).toContain("intentando");
     for (const status of ["pending", "unknown"] as const) {
       expect(help({ status, lastDay: "2026-12-30" }, "paused")).toBe("Seguirá cuando se reanude el envío.");

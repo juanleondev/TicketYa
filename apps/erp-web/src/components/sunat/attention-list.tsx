@@ -170,7 +170,15 @@ export function AttentionList() {
           Hay {elsewhere} más en otras sucursales. Elige otra arriba, en «Sucursal», para verlos.
         </p>
       ) : null}
-      {here && here.voidTotal > 0 ? <AttentionVoids voids={here.voids} total={here.voidTotal} sending={sending} isOwner={isOwner} branchName={allBranches ? nameOf : undefined} /> : null}
+      {here && here.voidTotal > 0 ? (
+        <AttentionVoids
+          voids={here.voids}
+          total={here.voidTotal}
+          sending={sending}
+          isOwner={isOwner}
+          branchName={allBranches ? nameOf : undefined}
+        />
+      ) : null}
       <DataList
         queryKey={["sunat-attention", branchId ?? "all"]}
         fetchPage={fetchPage}
@@ -178,7 +186,12 @@ export function AttentionList() {
         rowKey={({ id }) => id}
         exportName="comprobantes por revisar"
         empty={{
-          title: sending === "on" ? (here?.voidTotal === 0 ? "Todo está en orden" : "Los comprobantes están en orden") : "Todavía no hay comprobantes demorados",
+          title:
+            sending === "on"
+              ? here?.voidTotal === 0
+                ? "Todo está en orden"
+                : "Los comprobantes están en orden"
+              : "Todavía no hay comprobantes demorados",
           description: "Aquí verás los comprobantes que SUNAT rechace, los demorados y los que estén por vencer.",
         }}
       />
