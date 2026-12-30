@@ -52,6 +52,8 @@ const FIELDS: Record<string, string> = {
   date: "Fecha",
   buy: "Compra",
   sell: "Venta",
+  source: "Origen",
+  enteredBy: "Registrado por",
   docType: "Tipo de documento",
   docNumber: "Número de documento",
   taxStatus: "Estado en SUNAT",

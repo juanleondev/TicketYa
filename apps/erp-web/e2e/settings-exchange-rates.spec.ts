@@ -99,23 +99,55 @@ test("never replaces a rate that was not shown", async ({ page, tenant }) => {
   // SUNAT, or someone else, with the form open.
   await register(tenant, dayAgo(0), "3.401", "3.409");
   await save(page);
-  await expect(dialog.getByRole("alert")).toContainText("ahora tiene compra 3.401, venta 3.409");
+  await expect(dialog.getByRole("alert")).toContainText("ya tiene otro tipo de cambio: compra 3.401, venta 3.409");
+  await expect(dialog.getByRole("status")).toContainText("Si guardas, lo reemplazas.");
   expect(await saved(tenant)).toMatchObject([{ buy: "3.401" }]);
+  // Behind the dialog, the screen already shows it.
+  await expect(page.locator("table")).toContainText("3.401");
   await save(page);
   await expect(row(page, dayAgo(0))).toContainText("3.453");
-  // The same while correcting, with a list that is out of date.
-  await page.route("**/api/v1/exchange-rates/*", (route) =>
-    route.request().method() === "GET" ? route.abort() : route.continue(),
-  );
-  await row(page, dayAgo(0)).getByRole("button", { name: "Corregir" }).click();
-  await dialog.getByLabel("Venta").fill("3.46");
-  await register(tenant, dayAgo(0), "3.45", "3.457");
+});
+
+test("correcting a row that is out of date does not undo the newer rate", async ({ page, tenant }) => {
+  await register(tenant, dayAgo(0), "3.401", "3.409");
+  await page.goto(PATH);
+  const edit = row(page, dayAgo(0)).getByRole("button", { name: "Corregir" });
+  await expect(edit).toBeVisible();
+  await register(tenant, dayAgo(0), "3.450", "3.457");
+  const dialog = dialogOf(page);
+  // Without touching anything.
+  await edit.click();
   await save(page);
-  await expect(dialog.getByRole("alert")).toContainText("No hay conexión");
-  await page.unroute("**/api/v1/exchange-rates/*");
-  await save(page);
-  await expect(dialog.getByRole("alert")).toContainText("ahora tiene compra 3.450, venta 3.457");
+  await expect(dialog).toHaveCount(0);
   expect(await saved(tenant)).toMatchObject([{ buy: "3.450", sell: "3.457" }]);
+  await expect(row(page, dayAgo(0))).toContainText("3.457");
+  // With a change.
+  await register(tenant, dayAgo(0), "3.460", "3.467");
+  await edit.click();
+  await dialog.getByLabel("Venta").fill("3.459");
+  await save(page);
+  await expect(dialog.getByRole("alert")).toContainText("compra 3.460, venta 3.467");
+  await expect(dialog.getByRole("status")).toContainText(
+    "ya tiene compra 3.460, venta 3.467. Si guardas, lo reemplazas.",
+  );
+  expect(await saved(tenant)).toMatchObject([{ buy: "3.460", sell: "3.467" }]);
+  await save(page);
+  await expect(dialog).toHaveCount(0);
+  expect(await saved(tenant)).toMatchObject([{ buy: "3.450", sell: "3.459" }]);
+});
+
+test("a mistake does not hide that the day already has a rate", async ({ page, tenant }) => {
+  await register(tenant, dayAgo(3), "3.401", "3.409");
+  await page.goto(PATH);
+  await openNew(page);
+  const dialog = dialogOf(page);
+  await dialog.getByLabel("Compra").fill("3.446");
+  await dialog.getByLabel("Venta").fill("3.453");
+  await dialog.getByLabel("Fecha").fill(display(dayAgo(-1)));
+  await save(page);
+  await expect(dialog.getByRole("alert")).toContainText("hasta hoy");
+  await dialog.getByLabel("Fecha").fill(display(dayAgo(3)));
+  await expect(dialog.getByRole("status")).toContainText("ya tiene compra 3.401, venta 3.409.");
 });
 
 test("a day that was deleted no longer counts as registered", async ({ page, tenant }) => {
@@ -145,6 +177,15 @@ test("a screen left open overnight asks for the new day", async ({ page, tenant 
   await expect(today(page).getByRole("status")).toContainText("Se usa el último");
 });
 
+test("a screen in view at midnight moves to the new day by itself", async ({ page, tenant }) => {
+  await register(tenant, dayAgo(1), "3.401", "3.409");
+  await page.clock.install({ time: Date.parse(`${dayAgo(1)}T23:58:00-05:00`) });
+  await page.goto(PATH);
+  await expect(today(page)).toContainText(display(dayAgo(1)));
+  await page.clock.fastForward(180_000);
+  await expect(today(page)).toContainText(display(dayAgo(0)));
+});
+
 test("corrects a day, and the history keeps both", async ({ page, tenant }) => {
   await register(tenant, dayAgo(1), "3.401", "3.409");
   await page.goto(PATH);
@@ -158,19 +199,30 @@ test("corrects a day, and the history keeps both", async ({ page, tenant }) => {
   await expect(page.getByRole("row").filter({ hasText: "Cambió · Tipo de cambio" })).toContainText("3.409 → 3.419");
 });
 
-test("typing the numbers it already has changes nothing", async ({ page, tenant }) => {
+test("typing the numbers it already has does not change them, and a repeated save leaves one trace", async ({
+  page,
+  tenant,
+}) => {
   await register(tenant, dayAgo(0), "3.401", "3.409");
-  let sent = 0;
-  page.on("request", (request) => {
-    if (request.method() === "PUT") sent++;
-  });
   await page.goto(PATH);
   await openNew(page);
   await dialogOf(page).getByLabel("Compra").fill("3,401");
   await dialogOf(page).getByLabel("Venta").fill("3.409");
+  // Saved, but the answer is lost.
+  await page.route(`**/api/v1/exchange-rates/${dayAgo(0)}`, async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  await save(page);
+  await expect(dialogOf(page).getByRole("alert")).toContainText("No hay conexión");
+  await page.unroute(`**/api/v1/exchange-rates/${dayAgo(0)}`);
   await save(page);
   await expect(dialogOf(page)).toHaveCount(0);
-  expect(sent).toBe(0);
+  await page.goto("/settings/audit-log");
+  const changes = page.getByRole("row").filter({ hasText: "Cambió · Tipo de cambio" });
+  await expect(changes).toHaveCount(1);
+  await expect(changes).toContainText("Sin cambios");
 });
 
 test("saving without changes keeps the rate as SUNAT's", async ({ page, tenant }) => {

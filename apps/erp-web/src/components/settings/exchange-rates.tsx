@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import type { ExchangeRate } from "@ticketya/erp-api/schemas/exchange-rates";
 import { toLimaDateString, toLimaExcelSerial } from "@ticketya/shared";
 import { PlusIcon } from "lucide-react";
@@ -18,6 +18,7 @@ import { formatDate, isIsoDate } from "@/lib/dates";
 import { parseRates } from "@/lib/exchange-rates";
 import { text } from "@/lib/forms";
 import type { Column, ListQuery } from "@/lib/list";
+import { useSaveKey } from "@/lib/save-key";
 import { type Confirmation, ConfirmDialog, useSave } from "./branch-dialogs";
 
 const SOURCES: Record<ExchangeRate["source"], string> = { sunat: "SUNAT", manual: "A mano" };
@@ -53,8 +54,7 @@ export function ExchangeRates() {
       const headers = { "Idempotency-Key": crypto.randomUUID() };
       return {
         title: `¿Eliminar el tipo de cambio del ${formatDate(rate.date)}?`,
-        description:
-          "Ese día se usará el último de los 7 días anteriores, si hay uno, y no volveremos a cargar el de SUNAT. Lo que ya registraste no cambia.",
+        description: `Tiene ${both(rate)}. Ese día se usará el último de los 7 días anteriores, si hay uno, y no volveremos a cargar el de SUNAT. Lo que ya registraste no cambia.`,
         label: "Eliminar",
         destructive: true,
         run: () => parseResponse(api["exchange-rates"][":date"].$delete({ param: { date: rate.date } }, { headers })),
@@ -160,9 +160,10 @@ export function ExchangeRates() {
 function Today() {
   const { api } = useWorkspace();
   const { data, error, refetch } = useQuery({
-    // Asks which day it is each time: the screen may stay open overnight.
+    // Asks which day it is each time, and again when it ends: the screen may stay open overnight.
     queryKey: ["exchange-rate", "today"],
     queryFn: () => fetchRateOf(api, toLimaDateString(new Date())),
+    refetchInterval: () => Date.parse(`${toLimaDateString(new Date())}T23:59:59-05:00`) + 2_000 - Date.now(),
   });
   if (error) {
     return (
@@ -198,39 +199,40 @@ function Today() {
   );
 }
 
-type Values = Pick<ExchangeRate, "buy" | "sell">;
-const same = (a: Values | null, b: Values | null) =>
-  a === b || (a !== null && b !== null && Number(a.buy) === Number(b.buy) && Number(a.sell) === Number(b.sell));
-
 /** Without `rate`, for any day: also one that already has it, and then it says so before replacing it. */
 function RateDialog({ rate, onClose }: { rate: ExchangeRate | null; onClose: () => void }) {
   const { api } = useWorkspace();
-  const client = useQueryClient();
   const today = toLimaDateString(new Date());
   const [date, setDate] = useState(rate?.date ?? today);
-  const valid = isIsoDate(date) && date <= today;
-  const queryKey = ["exchange-rate", date];
-  const lookup = useQuery({ queryKey, queryFn: () => fetchRateOf(api, date), enabled: valid });
-  const ownOf = (found: Awaited<ReturnType<typeof fetchRateOf>>) => (found.rate?.date === date ? found.rate : null);
-  // The one that saving replaces, as far as the user can see.
-  const shown = lookup.data ? ownOf(lookup.data) : rate;
+  // The API says if it is in the future for one that exists: the clock of this computer may be behind.
+  const valid = rate !== null || (isIsoDate(date) && date <= today);
+  const lookup = useQuery({
+    queryKey: ["exchange-rate", date],
+    queryFn: () => fetchRateOf(api, date),
+    enabled: !rate && valid,
+  });
+  // What another person, or SUNAT, saved meanwhile. Found out on saving.
+  const [newer, setNewer] = useState<{ date: string; rate: ExchangeRate | null } | null>(null);
+  const loaded = lookup.data?.rate?.date === date ? lookup.data.rate : null;
+  // Always what the user sees, and the API refuses to replace any other: nobody undoes what they did not see.
+  const seen = newer?.date === date ? newer.rate : (rate ?? loaded);
+  const keyOf = useSaveKey();
   const save = useSave(async (data) => {
     if (!valid) throw new InputError("Escribe la fecha como dd/mm/aaaa, hasta hoy.");
-    const json = parseRates(text(data, "buy"), text(data, "sell"));
-    const found = await fetchRateOf(api, date);
-    const current = ownOf(found);
-    // Nothing to do. Saved again, one of SUNAT would become typed by hand and not follow its corrections.
-    if (current && same(current, json)) return null;
-    // SUNAT or someone else changed it meanwhile: nobody replaces what they have not seen.
-    if (!same(current, shown)) {
-      client.setQueryData(queryKey, found);
-      throw new InputError(
-        current
-          ? `El ${formatDate(date)} ahora tiene ${both(current)}. Revisa y guarda otra vez si quieres reemplazarlo.`
-          : `Alguien eliminó el tipo de cambio del ${formatDate(date)}. Guarda otra vez si quieres registrarlo.`,
-      );
+    const values = parseRates(text(data, "buy"), text(data, "sell"));
+    // Nothing was corrected: what the day has now, whatever it is, stays.
+    if (rate && !newer && Number(values.buy) === Number(rate.buy) && Number(values.sell) === Number(rate.sell)) return;
+    const replaces = seen && { buy: seen.buy, sell: seen.sell };
+    try {
+      const json = { ...values, replaces };
+      await parseResponse(api["exchange-rates"][":date"].$put({ param: { date }, json }, keyOf({ date, ...json })));
+    } catch (error) {
+      if (apiErrorStatus(error) === 409) {
+        const found = await fetchRateOf(api, date);
+        setNewer({ date, rate: found.rate?.date === date ? found.rate : null });
+      }
+      throw error;
     }
-    return parseResponse(api["exchange-rates"][":date"].$put({ param: { date }, json }));
   }, onClose);
   const input = { required: true, inputMode: "decimal", maxLength: 7, placeholder: "0.000" } as const;
   return (
@@ -245,10 +247,10 @@ function RateDialog({ rate, onClose }: { rate: ExchangeRate | null; onClose: () 
           <DateInput id="date" required readOnly={save.pending} value={date} onChange={setDate} />
         </Field>
       )}
-      {/* Not while saving, nor over the error that already says it. */}
-      {!rate && shown && !save.pending && !save.error ? (
+      {/* Not while saving, when the day already has the new one. */}
+      {seen && seen !== rate && !save.pending ? (
         <p role="status" className="rounded-lg bg-warning/15 px-3 py-2 text-sm text-warning">
-          El {formatDate(date)} ya tiene {both(shown)}. Si guardas, lo reemplazas.
+          El {formatDate(date)} ya tiene {both(seen)}. Si guardas, lo reemplazas.
         </p>
       ) : null}
       <div className="grid grid-cols-2 gap-4">
