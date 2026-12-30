@@ -281,8 +281,11 @@ export async function holdStock(hold: Hold, wanted: Pick<StockLine, "productId" 
   return (row: Pick<StockLine, "productId" | "warehouseId">) => balances.get(keyOf(row))?.quantity ?? "0";
 }
 
-/** The last time someone counted each product there between two moments. Not in cancelled counts. */
-async function lastCounted(
+/**
+ * The counts of each product there between two moments that still decide its balance, oldest first: the last one that
+ * was applied, and the open one, which may be cancelled.
+ */
+async function countsBetween(
   { tx, tenantId }: Hold,
   { warehouseId, productIds, since, until }: { warehouseId: string; productIds: string[]; since: Date; until: Date },
 ) {
@@ -292,6 +295,7 @@ async function lastCounted(
       code: product.code,
       name: stockCountLine.productName,
       countNumber: stockCount.number,
+      status: stockCount.status,
       countedAt: sql<Date>`${stockCountLine.countedAt}`.mapWith(stockCountLine.countedAt),
     })
     .from(stockCountLine)
@@ -308,12 +312,15 @@ async function lastCounted(
       ),
     )
     .orderBy(asc(stockCountLine.countedAt));
-  return new Map(rows.map((row) => [row.id, { ...row, code: paddedCode(row.code) }]));
+  const applied = new Map(rows.filter(({ status }) => status === "applied").map((row) => [row.id, row]));
+  return rows
+    .filter((row) => row.status === "open" || applied.get(row.id) === row)
+    .map(({ status: _, code, ...row }) => ({ ...row, code: paddedCode(code) }));
 }
 
 /**
  * The `occurredAt` of goods that moved at some moment between `since` and `until` (now by default) that nobody wrote
- * down. It only matters for the products someone counted in between, and only the user knows whether the last of
+ * down. It only matters for the products someone counted in between, and only the user knows which of
  * those counts already saw it: that is `answer`. Without it, 409. Hold the products before with "no key update":
  * a count of them that is being saved would not be seen.
  */
@@ -324,25 +331,37 @@ export async function movedBetween(
   /** For the other products. */
   otherwise?: Date,
 ): Promise<(productId: string) => Date> {
-  const { countedProductIds } = answer;
+  const { seenIn, countedProductIds, countsSeen } = answer;
   const now = new Date();
   const until = range.until && range.until < now ? range.until : now;
-  const counts = await lastCounted(hold, { ...range, until });
-  const [first] = counts.values();
+  const counts = await countsBetween(hold, { ...range, until });
+  const countsOf = Map.groupBy(counts, ({ id }) => id);
+  const isAnswered =
+    seenIn || (countedProductIds && !countedProductIds.some((id) => (countsOf.get(id)?.length ?? 0) > 1));
+  const [first] = counts;
   if (first) {
-    const last = [...counts.values()].map(({ countedAt, ...row }) => ({ ...row, countedAt: countedAt.toISOString() }));
-    const countsSeen = await sha256(JSON.stringify(last.map((row) => [row.id, row.countNumber, row.countedAt]).sort()));
+    const asked = counts.map(({ countedAt, ...row }) => ({ ...row, countedAt: countedAt.toISOString() }));
+    const current = await sha256(JSON.stringify(asked.map((row) => [row.id, row.countNumber, row.countedAt]).sort()));
     // Counted again while they were answering: the answer was about another count.
-    if (!countedProductIds || (answer.countsSeen && answer.countsSeen !== countsSeen)) {
+    if (!isAnswered || (countsSeen && countsSeen !== current)) {
       fail(
         409,
         `"${first.name}" se contó en el conteo ${first.countNumber} por esas fechas. Indica si ese conteo ya incluía este movimiento.`,
-        { countsSeen, countedProducts: last } satisfies CountedProducts,
+        { countsSeen: current, countedProducts: asked } satisfies CountedProducts,
       );
     }
   }
-  return (productId) =>
-    counts.has(productId) ? (countedProductIds?.includes(productId) ? range.since : until) : (otherwise ?? until);
+  const saw = ({ id, countNumber }: (typeof counts)[number]) =>
+    seenIn
+      ? seenIn.some((row) => row.productId === id && row.countNumber === countNumber)
+      : countedProductIds?.includes(id);
+  return (productId) => {
+    const mine = countsOf.get(productId);
+    if (!mine) return otherwise ?? until;
+    const index = mine.findIndex(saw);
+    // After the count that did not see it. Before that one, its difference would cancel it out.
+    return index > 0 ? (mine[index]?.countedAt ?? until) : index === 0 ? range.since : until;
+  };
 }
 
 /** What users may adjust or count: not a service nor a deleted product, unless a late sale left stock of it there. */
@@ -534,8 +553,8 @@ export async function reverseStock(
   if (neverMoved) {
     for (const { id, productId, warehouseId, occurredAt, createdAt } of pending) {
       const since = new Date(Math.min(occurredAt.getTime(), createdAt.getTime()));
-      const counts = await lastCounted(hold, { warehouseId, productIds: [productId], since, until: new Date() });
-      if (counts.size > 0) mistakes.set(id, since);
+      const counts = await countsBetween(hold, { warehouseId, productIds: [productId], since, until: new Date() });
+      if (counts.length > 0) mistakes.set(id, since);
     }
   }
   const entries = pending.map(

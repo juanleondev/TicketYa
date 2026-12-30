@@ -42,14 +42,19 @@ export function changesOf<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {
  * time, and without it the answer is a 409 with `countedProductsSchema`.
  */
 export const countedAnswer = {
-  /** The products whose last count already included it, `[]` for none. */
+  /** Which of the counts of the 409 already included it, `[]` for none. */
+  seenIn: z
+    .array(z.strictObject({ productId: z.uuid().toLowerCase(), countNumber: z.number().int().positive() }))
+    .max(1000)
+    .optional(),
+  /** The same, by product. Not enough for one that is there with two counts. */
   countedProductIds: z.array(z.uuid().toLowerCase()).max(500).optional(),
   /** The one of the 409 that asked. If there are other counts since then, it asks again. */
   countsSeen: z.string().max(100).optional(),
 };
 export type CountedAnswer = z.infer<z.ZodObject<typeof countedAnswer>>;
 
-/** Beside the `error` of that 409: the last count of each product, to ask about it. */
+/** Beside the `error` of that 409: the counts to ask about. A product has two if one was applied and another is open. */
 export const countedProductsSchema = z.object({
   countsSeen: z.string(),
   countedProducts: z

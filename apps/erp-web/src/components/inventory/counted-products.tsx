@@ -63,14 +63,16 @@ export function CountedProductsDialog({
       onClose={onClose}
       onSubmit={() =>
         onAnswer({
-          countedProductIds: countedProducts.filter((product) => answers[keyOf(product)] === "yes").map(({ id }) => id),
+          seenIn: countedProducts
+            .filter((product) => answers[keyOf(product)] === "yes")
+            .map(({ id, countNumber }) => ({ productId: id, countNumber })),
           countsSeen,
         })
       }
     >
       <ul className="divide-y">
         {countedProducts.map((product) => {
-          const { id, code, name, countNumber, countedAt } = product;
+          const { code, name, countNumber, countedAt } = product;
           return (
             <li key={keyOf(product)} className="py-3 first:pt-0 last:pb-0">
               <fieldset disabled={pending}>
@@ -83,7 +85,7 @@ export function CountedProductsDialog({
                     <label key={value} className="flex min-h-11 items-center gap-2">
                       <input
                         type="radio"
-                        name={id}
+                        name={keyOf(product)}
                         value={value}
                         checked={answers[keyOf(product)] === value}
                         onChange={() => setAnswers((current) => ({ ...current, [keyOf(product)]: value }))}

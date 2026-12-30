@@ -266,6 +266,63 @@ test("a transfer on the road while its goods are counted", async ({ newClient })
   expect([await stock.balance(nail.id, from.id), await stock.balance(nail.id, to.id)]).toEqual(["90.0000", "8.0000"]);
 });
 
+test("goods that one count did not see and the next one did", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, from, to, nail } = stock;
+  const send = async () => {
+    const lines = [{ productId: nail.id, quantity: "10" }];
+    const response = await post(owner, "stock-transfers", { fromWarehouseId: from.id, toWarehouseId: to.id, lines });
+    return (await response.json()).transfer as { id: string; lines: { id: string }[] };
+  };
+  const count = async (quantity: string) => {
+    const { id, number } = await started(stock, { warehouseId: to.id });
+    expect((await save(owner, id, [{ productId: nail.id, quantity }])).status()).toBe(200);
+    return { id, number };
+  };
+  const receive = ({ id, lines }: Awaited<ReturnType<typeof send>>, answer: object) =>
+    owner.post(`/api/v1/stock-transfers/${id}/receive`, {
+      data: { lines: lines.map((line) => ({ id: line.id, receivedQuantity: "10" })), ...answer },
+    });
+  const cancel = (id: string) => owner.post(`/api/v1/stock-counts/${id}/cancel`, { data: { reason: "Otro día" } });
+  const seenIn = (...counts: { number: number }[]) => ({
+    seenIn: counts.map(({ number }) => ({ productId: nail.id, countNumber: number })),
+  });
+
+  // Counted before it arrived, and again with it on the shelf.
+  const first = await send();
+  const empty = await count("0");
+  expect((await apply(owner, empty.id)).status()).toBe(200);
+  const full = await count("10");
+  // Which one saw it, not only that one did.
+  const refused = await receive(first, { countedProductIds: [nail.id] });
+  expect(refused.status()).toBe(409);
+  const { countedProducts, countsSeen } = await refused.json();
+  expect(countedProducts.map((row: { countNumber: number }) => row.countNumber)).toEqual([empty.number, full.number]);
+  expect((await receive(first, { ...seenIn(full), countsSeen })).status()).toBe(200);
+  expect(await stock.balance(nail.id, to.id)).toBe("10.0000");
+  expect((await cancel(full.id)).status()).toBe(200);
+  expect(await stock.balance(nail.id, to.id)).toBe("10.0000");
+
+  // Both saw the second transfer. The difference of the first count was that transfer.
+  const second = await send();
+  const one = await count("20");
+  expect((await apply(owner, one.id)).status()).toBe(200);
+  const again = await count("20");
+  expect((await receive(second, seenIn(one, again))).status()).toBe(200);
+  expect(await stock.balance(nail.id, to.id)).toBe("20.0000");
+  expect((await apply(owner, again.id)).status()).toBe(200);
+  expect(await stock.balance(nail.id, to.id)).toBe("20.0000");
+
+  // Neither saw the third.
+  const third = await send();
+  const before = await count("20");
+  expect((await apply(owner, before.id)).status()).toBe(200);
+  const after = await count("20");
+  expect((await receive(third, seenIn())).status()).toBe(200);
+  expect((await apply(owner, after.id)).status()).toBe(200);
+  expect(await stock.balance(nail.id, to.id)).toBe("30.0000");
+});
+
 test("a transfer that arrives in the middle of a count", async ({ newClient }) => {
   const stock = await createStock(newClient);
   const { owner, from, to, nail, pipe } = stock;
