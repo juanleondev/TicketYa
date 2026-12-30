@@ -81,6 +81,7 @@ answer is 409 and nothing is read or saved.
 | POST   | `/api/v1/products`              | warehouse  | Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.                                    |
 | PATCH  | `/api/v1/products/:id`          | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                              |
 | DELETE | `/api/v1/products/:id`          | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                         |
+| POST   | `/api/v1/sales-documents`       | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                      |
 | GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.           |
 | POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                            |
 | GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.     |
@@ -155,6 +156,9 @@ The role says what someone does; the branch, where. Whatever is kept per branch 
 3. **Create** with `holdActiveBranch(w, branchId)`, `holdActiveWarehouse(w, id)` or `takeNumber(w, …)`,
    and **change** a row with `lockBranchRow(w, table, id)`. They check that the user writes there.
 
+The quantity in stock is the exception: everyone may know that another branch has it, to ask for a
+transfer. Its movements and costs are not.
+
 Forgetting it does not go unnoticed. `test/branch-access.test.ts` fails if an area neither has
 `requireBranch` nor is listed as shared by the company, or if a service uses a table with a branch
 without checking it. While running, a request that never checked one answers 500 and saves nothing.
@@ -177,7 +181,7 @@ the whole business: they pass `systemBranches()`.
   `branchBlockers`; what is kept per warehouse (stock), to `warehouseBlockers`. Whatever creates
   that data calls `holdActiveBranch` or `holdActiveWarehouse` first, so nobody can deactivate them
   meanwhile. Both take the `w` of the write.
-- The address of a branch is its own: the first one starts with the company's and does not follow it.
+- The address of a branch is its own: the first one starts with the company's and does not follow it. But documents of the establishment `0000`, the fiscal address, print the company's.
 - `takeNumber(w, branchId, type)` gives the next number of a document, inside the
   transaction that saves it. Nothing else may write `lastNumber`. A database trigger refuses to
   lower the numbers of a used series, delete it or move it.
@@ -195,8 +199,78 @@ the whole business: they pass `systemBranches()`.
 - The cost only goes to `COST_ROLES`. A new answer with products must build them with `getProduct` or
   `listProducts`, or leave the cost out.
 
+### Stock
+
+`src/services/stock.ts` is the only code that writes `stock_movement` (a ledger) and `stock_balance`
+(their sum, saved with them); a test checks it. For purchases, sales, transfers, adjustments and counts:
+
+```ts
+const { shortages } = await moveStock(w, { type: "sales_document", id }, [
+  { line: "1", productId, warehouseId, reason: "sale", quantity: "2" },
+]);
+await reverseStock(w, { type: "sales_document", id }); // when it is voided
+```
+
+- **Order of the locks**, the same everywhere so that nobody blocks anybody: the document being changed,
+  products (`holdProducts`), its customer or supplier, warehouses with their branch, balances, and last the
+  number (`takeNumber`). `moveStock` and `reverseStock` take products, warehouses and balances in that order.
+  Call one of them, once, with all the lines. A purchase holds its products with
+  `lock: "no key update"` before, because it also changes their cost.
+- **The quantity is positive** and the reason says if it goes in or out. Only `adjustment` and `count` may
+  be negative.
+- **A line moves stock once**: the second time answers 409. Undoing a document twice moves nothing the
+  second time; refusing a second void is up to the document. To undo only some lines, pass them:
+  `reverseStock(w, source, ["2"])`, which answers 409 if they were already undone. A line that must move again later, such as an
+  item linked to another product, needs another `line`.
+- **A partial return is not a reversal** but a document of its own, with `sale_return` or `purchase_return` and
+  the cost of the original movement. The ledger does not know how much was already returned, so its area
+  checks it. It also refuses to void a document with returns, or undoes them first: `reverseStock` gives back
+  all of the original, and those goods would come back twice.
+- **Below zero** is allowed with a warning (`shortages`) unless the company turned `allowNegativeStock`
+  off: then it answers 409. Counts, reversals and `alreadyHappened` (register sales) are never refused.
+- `alreadyHappened` and reversals also accept a product, a warehouse or a branch that was deactivated since
+  then. Everything else answers 409, except that what is left of a deactivated product can still be returned,
+  transferred, adjusted and counted.
+- A sale takes stock from the default warehouse of its own branch, never from another branch.
+- A movement keeps a copy of the unit and the cost. The cost only goes to `COST_ROLES`.
+- A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/schema/stock.ts`); it needs
+  no migration.
+
+### Sales documents
+
+`issueSalesDocument(w, input, options)` (`src/services/sales-documents.ts`) is the only way to issue a factura
+or a boleta: stock, number, document and lines in one transaction.
+
+- **It is born `pending`**, and that is the queue of the sending: nothing calls SUNAT inside the transaction.
+  After that, only the sending, the voids and the credit notes change `status`. The states are in
+  [einvoicing.md](../../docs/erp/einvoicing.md#4-provider-neutral-interface-d3-d4-d6).
+- **It is never edited or deleted.** A trigger refuses to change any other column, and its lines are a ledger.
+  A new column that must not change goes in that trigger too.
+- **It always can be sent.** `toIssueRequest(document, lines)` builds the request from the copies saved, never
+  from the customer or products of today, and issuing checks it with `issueRequestSchema` before the commit.
+- **Amounts** come from the price with IGV. The base of the document is its total without IGV, and each line gets
+  its part of it: see `src/lib/igv.ts`. Do not round lines on their own.
+- `movesStock: false` is for goods that already left with something else, such as a guide. `soldAt` is for a sale
+  made earlier, which nothing that changed since then can stop: the document has the date of today and keeps both.
+- A line without a product is free text: with IGV, no stock, `needsReview` in the answer. A product in the unit
+  `ZZ`, `HUR` or `DAY` is a service (`isServiceUnit`) and moves no stock either.
+- A branch with documents that are not resolved cannot be deactivated.
+
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
+
+## Send to SUNAT
+
+`src/einvoicing` builds, signs and sends documents. `createProvider` chooses who is on the other side:
+
+| `ERP_ENV`                | Goes to                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------ |
+| `development`, `preview` | A fake that calls nobody. `[sunat:rejected]` in a line gets a rejection                    |
+| `staging`                | SUNAT's test service, always with its public test login. No tax value                      |
+| `production`             | The real SUNAT, only if the secret `ERP_SUNAT_PRODUCTION` is `on`; if not, nothing is sent |
+
+Set that secret by hand the day the first business goes live, and nowhere else. The rules and what is
+still not proven are in [`docs/erp/einvoicing.md`](../../docs/erp/einvoicing.md).
 
 ## Tests
 

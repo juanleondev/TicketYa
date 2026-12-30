@@ -1,5 +1,5 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
@@ -7,7 +7,7 @@ import type { BranchResponse, CreateBranchRequest, UpdateBranchRequest } from ".
 import { addDefaultSeries } from "./document-series";
 import { addWarehouse, assertWarehouseCanClose, WAREHOUSE_NOT_FOUND } from "./warehouses";
 
-const { branch, company, warehouse } = schema;
+const { branch, company, salesDocument, warehouse } = schema;
 type Branch = typeof branch.$inferSelect;
 
 export const BRANCH_NOT_FOUND = "Sucursal no encontrada.";
@@ -26,7 +26,21 @@ export type BranchBlocker = (tx: Transaction, tenantId: string, branchId: string
  * here, or to `warehouseBlockers` for what is kept per warehouse. They run with the branch locked, so whatever creates such data must call
  * `holdActiveBranch` first; otherwise it could slip in between the check and the change.
  */
-export const branchBlockers: BranchBlocker[] = [];
+export const branchBlockers: BranchBlocker[] = [
+  async (tx, tenantId, id) => {
+    const unresolved = await tx.$count(
+      salesDocument,
+      and(
+        eq(salesDocument.tenantId, tenantId),
+        eq(salesDocument.branchId, id),
+        inArray(salesDocument.status, schema.UNRESOLVED_STATUSES),
+      ),
+    );
+    return unresolved > 0
+      ? "Esta sucursal tiene comprobantes que SUNAT todavía no aceptó. Resuélvelos antes de desactivarla."
+      : null;
+  },
+];
 
 function toResponse(row: Branch): BranchResponse["branch"] {
   const { id, name, establishmentCode, address, ubigeo, phone, storeId, active } = row;
@@ -54,11 +68,20 @@ export async function getBranch(db: Database, tenantId: string, id: string) {
 
 type Hold = Pick<Write, "tx" | "tenantId" | "branches">;
 
+/** For what already happened, such as a sale made offline or the void of an old one: a closed branch takes it. */
+interface HoldOptions {
+  includeInactive?: boolean;
+}
+
 /**
  * Before saving anything in a branch: checks that the user may write there and keeps the branch active
  * until the transaction ends. Others can hold it at the same time.
  */
-export async function holdActiveBranch({ tx, tenantId, branches }: Hold, id: string): Promise<Branch> {
+export async function holdActiveBranch(
+  { tx, tenantId, branches }: Hold,
+  id: string,
+  { includeInactive = false }: HoldOptions = {},
+): Promise<Branch> {
   branches.assertCanWrite(id);
   const [row] = await tx
     .select()
@@ -66,21 +89,21 @@ export async function holdActiveBranch({ tx, tenantId, branches }: Hold, id: str
     .where(and(mine(tenantId), eq(branch.id, id)))
     .for("share");
   if (!row) fail(404, BRANCH_NOT_FOUND);
-  if (!row.active) fail(409, `La sucursal "${row.name}" está desactivada.`);
+  if (!row.active && !includeInactive) fail(409, `La sucursal "${row.name}" está desactivada.`);
   return row;
 }
 
 /** The same for a warehouse, and its branch: call it before moving stock. */
-export async function holdActiveWarehouse(hold: Hold, id: string) {
+export async function holdActiveWarehouse(hold: Hold, id: string, options: HoldOptions = {}) {
   const { tx, tenantId } = hold;
   const condition = and(eq(warehouse.tenantId, tenantId), eq(warehouse.id, id), isNull(warehouse.deletedAt));
   // Its branch never changes. It is locked first, in the same order as `updateWarehouse`.
   const [found] = await tx.select({ branchId: warehouse.branchId }).from(warehouse).where(condition);
   if (!found) fail(404, WAREHOUSE_NOT_FOUND);
-  await holdActiveBranch(hold, found.branchId);
+  await holdActiveBranch(hold, found.branchId, options);
   const [row] = await tx.select().from(warehouse).where(condition).for("share");
   if (!row) fail(404, WAREHOUSE_NOT_FOUND);
-  if (!row.active) fail(409, `El almacén "${row.name}" está desactivado.`);
+  if (!row.active && !options.includeInactive) fail(409, `El almacén "${row.name}" está desactivado.`);
   return row;
 }
 

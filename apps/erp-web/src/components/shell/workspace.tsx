@@ -10,7 +10,7 @@ import { Providers } from "@/components/providers";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type Api, apiErrorMessage, apiErrorStatus, createApi, parseResponse } from "@/lib/api";
-import { type Branch, currentBranch, fetchBranches, readSavedBranch, saveBranch } from "@/lib/branches";
+import { type Branch, currentBranch, readSavedBranch, saveBranch } from "@/lib/branches";
 import { forgetSignIn, justSignedIn, SIGN_IN_URL, TICKETYA_URL } from "@/lib/sign-in";
 
 export interface Workspace {
@@ -83,7 +83,10 @@ function SessionWorkspace({
   useEffect(forgetSignIn, []);
   const [api] = useState(() => createApi(session));
   const company = useQuery({ queryKey: companyQueryKey, queryFn: () => fetchCompany(api) });
-  const branches = useQuery({ queryKey: ["branches"], queryFn: () => fetchBranches(session) });
+  const branches = useQuery({
+    queryKey: ["branches"],
+    queryFn: async (): Promise<Branch[]> => (await parseResponse(api.branches.$get({ query: {} }))).branches,
+  });
   // Only the user changes it. A new list, a reload or another tab must not move them to another
   // branch, where their next documents would be issued.
   const [chosen, setChosen] = useState(() => readSavedBranch(session));
