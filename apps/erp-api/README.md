@@ -108,6 +108,9 @@ for this machine.
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
 | GET    | `/api/v1/payables`                                | warehouse  | Owed, the first due first, with `totals`. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. And accountant.   |
+| GET    | `/api/v1/supplier-payments`                       | warehouse  | Newest first. `branchId`, `supplierId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.                           |
+| POST   | `/api/v1/supplier-payments`                       | warehouse  | For one or several purchases of a supplier, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
+| POST   | `/api/v1/supplier-payments/:id/void`              | owner      | `{ reason }`. The purchases are owed again. Nothing is erased.                                                                           |
 | GET    | `/api/v1/register-sales`                          | all        | Sales of the registers, newest first. `status`, `branchId`, `number`, `from`, `to`, `needsReview`, `awaitingDocument`. Also `/:id`.      |
 | POST   | `/api/v1/register-sales/:id/retry`                | sales      | Takes the stock of a waiting one now. 409 when it does not wait, or its store still has no branch.                                       |
 | POST   | `/api/v1/register-sales/:id/document`             | sales      | Issues the document it waits for, also with another `type` or `customerId`. Needs `Idempotency-Key`.                                     |
@@ -347,9 +350,14 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
 - **The last cost** of a product is the net cost of its latest purchase that is not void, by issue date and then
   by when it was registered. An old document typed late does not change it, a void goes back to the previous
   one (or to none), and free goods do not count.
-- **The debt** (`payable`) is due `paymentTermDays` after the issue date, also for cash purchases, because payments are
-  not recorded yet. `src/services/payables.ts` is the only code that changes it, always with a row in
-  `payable_movement`, a ledger. Lock the purchase first and then its debt.
+- **The debt** (`payable`) is due `paymentTermDays` after the issue date. `src/services/payables.ts` is the only code
+  that changes it, always with a row in `payable_movement`, a ledger: the balance is the sum of its rows. Lock the
+  purchase first and then its debt.
+- **A payment** (`supplier_payment`, `src/services/supplier-payments.ts`) takes from the debt of one or several
+  purchases, never more than what is owed. A cash purchase registered with `payment` is born paid, on its issue date;
+  without it, it is owed until someone records its payment. Only the owner voids a payment, and a purchase with
+  payments that are not void cannot be voided. If goods go back after paying, the debt is below zero: the supplier
+  owes it.
 - **A supplier credit note** (`src/services/supplier-credit-notes.ts`) returns goods of one purchase: out of its
   warehouse with the net cost they had, and off its debt. Never more than what was bought and not returned yet. Its
   amounts are the share of what it returns, or the ones printed on it (`base`, `igv`) up to 0.05 away. What it

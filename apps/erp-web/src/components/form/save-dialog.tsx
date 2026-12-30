@@ -2,7 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { InputError } from "@/lib/api";
+import { apiErrorStatus, InputError } from "@/lib/api";
 import { FormDialog } from "./fields";
 
 /** `required` accepts a text of only spaces. */
@@ -36,6 +36,32 @@ export interface KeyOptions {
   headers: { "Idempotency-Key": string };
 }
 export const newKey = (): KeyOptions => ({ headers: { "Idempotency-Key": crypto.randomUUID() } });
+
+export interface Attempt {
+  /** The same key every time: with another one, correcting something whose answer was lost would add a second row. */
+  options: KeyOptions;
+  /** An earlier attempt may have been saved without us knowing: send it even if it looks unchanged. */
+  unsure: boolean;
+}
+
+/** `useSave` for a dialog that adds or edits a row, which may be sent several times. */
+export function useSaveRow(save: (data: FormData, attempt: Attempt) => Promise<unknown>, onClose: () => void) {
+  const [attempt, setAttempt] = useState<Attempt>(() => ({ options: newKey(), unsure: false }));
+  return useSave(async (data) => {
+    try {
+      return await save(data, attempt);
+    } catch (error) {
+      const status = apiErrorStatus(error) ?? 500;
+      if (status === 422) {
+        throw new InputError("Ya se registró con lo que escribiste antes. Cierra esta ventana y edítalo en la lista.", {
+          cause: error,
+        });
+      }
+      if (status >= 500) setAttempt((before) => ({ ...before, unsure: true }));
+      throw error;
+    }
+  }, onClose);
+}
 
 export interface Confirmation {
   title: string;
