@@ -57,6 +57,7 @@ const VERBS: Record<string, string> = {
   "stock_transfer.sent": "Envió",
   retried: "Reintentó el envío",
   resumed: "Reanudó",
+  credited: "Acreditó",
   settled: "Descontó el stock",
 };
 
@@ -187,6 +188,8 @@ const FIELDS: Record<string, string> = {
   document: "Comprobante",
   amount: "Importe",
   paid: "Pagado",
+  credited: "Acreditado",
+  toReturn: "Por devolver al cliente",
   dueDate: "Vence",
   affected: "Comprobante que modifica",
   reasonCode: "Tipo de nota de crédito",

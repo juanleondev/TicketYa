@@ -19,6 +19,9 @@ export interface Write {
   audit: (...entries: AuditEntry[]) => Promise<void>;
 }
 
+/** Also without a user: the sending to SUNAT works on its own. */
+export type SystemWrite = Omit<Write, "userId"> & { userId: string | null };
+
 export interface WriteOptions {
   /** Answer 400 without an `Idempotency-Key`: for writes that a retry would duplicate. */
   requireKey?: boolean;

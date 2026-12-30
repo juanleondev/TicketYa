@@ -399,7 +399,15 @@ types, `affected_id`, a reason and an explanation, so it is numbered, frozen, re
 
 - **Whatever reads `sales_document` must say what it does with a credit note**: its amounts are positive, it has no
   `receivable`, and `moves_stock` says whether the goods come back.
-- **Nothing moves until SUNAT accepts it**: neither the stock nor the debt.
+- **Nothing moves until SUNAT accepts it.** Then `settled` of its `Sendable` calls `applyCreditNote` in the transaction that marks it
+  as `accepted`: the goods come back to the warehouse they left, at their cost, and the debt goes down. It does it
+  once, however many times it is called: its row in `receivable_credit` says that it was done.
+- The statement of the customer (`receivable-reports.ts`) shows it as a `credit`, on the day SUNAT accepted it.
+- **What was already paid is not a debt**: it goes to `to_return`, money of the customer. Nothing records yet when it is
+  given back. A collection of a document with money to return cannot be voided.
+- **A sale that was cancelled**, with a document that SUNAT never took or that was voided, goes through `undoSale`,
+  once, with its own row in `receivable_credit`. Refuse it before if the sale has credit notes. A rejected document is
+  not a cancelled sale: if the sale stands, another document replaces it and nothing comes back.
 - **It never credits more than the document has**, by line, counting its other notes that are accepted or not
   resolved yet. The document stays locked while it checks.
 - `CREDIT_NOTE_REASONS` has the codes that can be issued, what each one credits and if the goods may come back.

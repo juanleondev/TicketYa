@@ -158,7 +158,13 @@ function Detail({ document }: { document: SalesDocument }) {
               <dl className="grid gap-1.5 text-sm tabular-nums">
                 <Row label={CONDITIONS[payment.condition]}>{paymentStatus(document)}</Row>
                 <Row label="Pagado">{money(payment.paid)}</Row>
+                {Number(payment.credited) > 0 ? (
+                  <Row label="Descontado de la deuda">{money(payment.credited)}</Row>
+                ) : null}
                 {Number(payment.balance) > 0 ? <Row label="Saldo">{money(payment.balance)}</Row> : null}
+                {Number(payment.toReturn) > 0 ? (
+                  <Row label="Por devolver al cliente">{money(payment.toReturn)}</Row>
+                ) : null}
               </dl>
               {payment.instalments.length > 0 ? (
                 <Dated

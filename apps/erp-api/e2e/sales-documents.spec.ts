@@ -130,7 +130,9 @@ test.describe("issue", () => {
       payment: {
         condition: "cash",
         paid: "118.00",
+        credited: "0.00",
         balance: "0.00",
+        toReturn: "0.00",
         dueDate: document.issueDate,
         nextDueDate: null,
         instalments: [],
@@ -504,7 +506,9 @@ test.describe("payment", () => {
     expect((await issued(owner, sell())).document.payment).toEqual({
       condition: "credit",
       paid: "0.00",
+      credited: "0.00",
       balance: "25.00",
+      toReturn: "0.00",
       dueDate: inDays(30),
       nextDueDate: inDays(30),
       instalments: [{ amount: "25.00", dueDate: inDays(30) }],
@@ -592,7 +596,7 @@ test.describe("read", () => {
     const all = await list(owner);
     expect(all.total).toBe(3);
     const { lines: _lines, issuer: _issuer, payment, ...summary } = third;
-    const { instalments: _instalments, payments: _payments, ...debt } = payment;
+    const { instalments: _instalments, payments: _payments, toReturn: _toReturn, ...debt } = payment;
     expect(all.documents[0]).toEqual({ ...summary, status: "accepted", payment: debt });
     const today = inDays(0);
     const cases: [string, { id: string }[]][] = [

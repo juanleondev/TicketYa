@@ -226,9 +226,13 @@ export const salesDocumentSchema = z.object({
     .object({
       condition: z.enum(PAYMENT_CONDITIONS),
       paid: z.string(),
+      /** What its credit notes, or undoing the sale, took off the debt. */
+      credited: z.string(),
       /** What is still owed. */
       balance: z.string(),
       dueDate: limaDateSchema,
+      /** Already paid and then credited: money to give back. */
+      toReturn: z.string(),
       /** Of the first instalment that is not paid in full. Null when nothing is owed. */
       nextDueDate: limaDateSchema.nullable(),
       /** Of a credit sale. */
@@ -337,7 +341,10 @@ export type SalesDocumentListQuery = z.infer<typeof searchSalesDocumentsRequestS
 export const salesDocumentSummarySchema = salesDocumentSchema
   .omit({ lines: true, issuer: true, payment: true })
   .extend({
-    payment: salesDocumentSchema.shape.payment.unwrap().omit({ instalments: true, payments: true }).nullable(),
+    payment: salesDocumentSchema.shape.payment
+      .unwrap()
+      .omit({ instalments: true, payments: true, toReturn: true })
+      .nullable(),
   });
 export type SalesDocumentSummary = z.infer<typeof salesDocumentSummarySchema>;
 export const salesDocumentsResponseSchema = pageInfoSchema.extend({

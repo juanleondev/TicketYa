@@ -1,5 +1,5 @@
 import { type Database, newId, schema } from "@ticketya/erp-db";
-import { decimal, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
+import { decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { isValidRuc, toLimaDateString } from "@ticketya/shared";
 import { and, asc, desc, eq, gte, isNull, lte, notInArray, or, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -31,6 +31,7 @@ import { holdProducts } from "./products";
 import {
   agreeCredit,
   balanceOf,
+  type CreditRow,
   createReceivable,
   type InstalmentRow,
   isOwed,
@@ -44,6 +45,7 @@ const {
   company,
   party,
   receivable,
+  receivableCredit,
   receivableInstalment,
   receivablePayment,
   salesDocument,
@@ -62,6 +64,8 @@ export interface SavedDocument {
   receivable: ReceivableRow | null;
   instalments: InstalmentRow[];
   payments: PaymentRow[];
+  /** What its credit notes, or undoing it, did to its debt. */
+  creditRows: CreditRow[];
 }
 
 /** Longest code SUNAT accepts in a line. */
@@ -215,7 +219,13 @@ export async function issueSalesDocument(
     .returning();
   lines.sort((a, b) => a.position - b.position);
 
-  const saved = { document, lines, affected: null, ...(await createReceivable(w, document, input.payment, agreed)) };
+  const saved = {
+    document,
+    lines,
+    affected: null,
+    creditRows: [],
+    ...(await createReceivable(w, document, input.payment, agreed)),
+  };
   assertSunatTakesIt(saved);
   await w.audit({ action: "sales_document.created", entity: "sales_document", entityId: id, after: document });
   return { document: toResponse(saved), shortages, notice: rate?.notice ?? null };
@@ -371,12 +381,16 @@ export function toIssueRequest({
   return { type: "factura", ...common, payment, detraction: null };
 }
 
-/** Payments go to the instalments in order. */
-function nextDueDate({ paid }: Pick<ReceivableRow, "paid">, instalments: InstalmentRow[]): string | null {
+/** Payments and credit notes go to the instalments in order. */
+function nextDueDate(
+  { paid, credited }: Pick<ReceivableRow, "paid" | "credited">,
+  instalments: InstalmentRow[],
+): string | null {
+  const covered = sum([paid, credited]);
   let upTo = decimal("0");
   for (const { amount, dueDate } of instalments) {
     upTo = upTo.plus(decimal(amount));
-    if (upTo.gt(paid)) return dueDate;
+    if (upTo.gt(covered)) return dueDate;
   }
   return null;
 }
@@ -436,6 +450,7 @@ function toSummary(
     payment: debt && {
       condition: row.paymentCondition,
       paid: debt.paid,
+      credited: debt.credited,
       balance: balanceOf(debt),
       dueDate: debt.dueDate,
       nextDueDate,
@@ -444,7 +459,7 @@ function toSummary(
 }
 
 export function toResponse(saved: SavedDocument): SalesDocument {
-  const { document, lines, instalments, payments } = saved;
+  const { document, lines, instalments, payments, creditRows } = saved;
   const hasFreeText = lines.some((line) => line.productId === null);
   const summary = toSummary(
     document,
@@ -468,6 +483,7 @@ export function toResponse(saved: SavedDocument): SalesDocument {
     ),
     payment: summary.payment && {
       ...summary.payment,
+      toReturn: toAmount(sum(creditRows.map((row) => row.toReturn))),
       instalments: instalments.map(({ amount, dueDate }) => ({ amount, dueDate })),
       payments: payments
         .filter(({ id, reversesId }) => !reversesId && !undone.has(id))
@@ -509,7 +525,7 @@ export async function readSalesDocument(
     .from(salesDocumentLine)
     .where(and(eq(salesDocumentLine.tenantId, tenantId), eq(salesDocumentLine.documentId, id)))
     .orderBy(asc(salesDocumentLine.position));
-  if (!found.receivable) return { ...found, lines, instalments: [], payments: [] };
+  if (!found.receivable) return { ...found, lines, instalments: [], payments: [], creditRows: [] };
   const receivableId = found.receivable.id;
   const instalments = await db
     .select()
@@ -521,7 +537,11 @@ export async function readSalesDocument(
     .from(receivablePayment)
     .where(and(eq(receivablePayment.tenantId, tenantId), eq(receivablePayment.receivableId, receivableId)))
     .orderBy(asc(receivablePayment.id));
-  return { ...found, lines, instalments, payments };
+  const creditRows = await db
+    .select()
+    .from(receivableCredit)
+    .where(and(eq(receivableCredit.tenantId, tenantId), eq(receivableCredit.receivableId, receivableId)));
+  return { ...found, lines, instalments, payments, creditRows };
 }
 
 export const getSalesDocument = async (db: Database, tenantId: string, branches: BranchAccess, id: string) =>
@@ -592,7 +612,7 @@ export async function listSalesDocuments(
         all: sql<number>`count(*)::int`,
         documents: sql<number>`count(*) ${valid}::int`,
         total: sql<string>`coalesce(sum(case when ${salesDocument.affectedId} is null then ${salesDocument.total} else -${salesDocument.total} end) ${valid}, 0)::text`,
-        balance: sql<string>`coalesce(sum(${receivable.amount} - ${receivable.paid}), 0)::text`,
+        balance: sql<string>`coalesce(sum(${receivable.amount} - ${settled}), 0)::text`,
       })
       .from(salesDocument)
       .leftJoin(receivable, withReceivable)

@@ -17,7 +17,9 @@ import {
 } from "../einvoicing/sending";
 import type { SunatAccount } from "../einvoicing/sunat/provider";
 import { systemBranches } from "../lib/branch-access";
+import type { SystemWrite } from "../lib/write";
 import type { Bindings } from "../types";
+import { applyCreditNote } from "./credit-notes";
 import { readSalesDocument, type SavedDocument, toIssueRequest } from "./sales-documents";
 
 /** The columns by which something waits in line, with the same meaning as in `sales_document`. */
@@ -65,6 +67,11 @@ export interface Sendable<Provider, Facts extends BaseFacts, Outcome extends Any
     outcome: Outcome | FailedCall,
     on: Context<Provider, Facts>,
   ): Omit<Decision, "status"> & { status: string };
+  /**
+   * What follows from its new status, in the same transaction and with its row locked. It can be called again
+   * with the same status, so it must do things only once.
+   */
+  settled?(w: SystemWrite, on: Context<Provider, Facts>, status: string): Promise<void>;
 }
 
 export const SALES_DOCUMENT: Kind = {
@@ -102,5 +109,8 @@ export function salesDocuments(
     },
     decide: (step, outcome, on) =>
       step === "send" ? afterSend(outcome as SendOutcome, situationOf(on)) : afterLookup(outcome, situationOf(on)),
+    async settled(w, { facts }, status) {
+      if (status === "accepted") await applyCreditNote(w, facts.saved.document);
+    },
   };
 }
