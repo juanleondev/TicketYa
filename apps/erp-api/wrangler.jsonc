@@ -8,6 +8,9 @@
   // Development sessions need ERP_ENV "development" and ERP_DEV_SESSIONS, which only `pnpm dev`
   // and the tests pass on the command line. Never add ERP_DEV_SESSIONS to this file.
   "vars": { "ERP_ENV": "development" },
+  // Loads the exchange rate at 7:00, 9:00 and 12:00 in Lima: SUNAT is sometimes late. Few runs on
+  // purpose, because each one wakes Neon. Environments inherit it.
+  "triggers": { "crons": ["0 12,14,17 * * *"] },
   // Top-level config is used by `wrangler dev`, which connects straight to the local Postgres of
   // packages/erp-db/compose.yaml. To use another one, set
   // CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_ERP_DB in `.env` (see `.env.example`).
