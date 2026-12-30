@@ -86,7 +86,7 @@ test("one that SUNAT rejects is announced on every screen, with what to do", asy
   const guides = page.getByRole("region", { name: "1 guía por revisar" });
   await expect(guides).toContainText("SUNAT la rechazó");
   await expect(guides).toContainText("Respuesta de SUNAT");
-  await expect(guides).toContainText("vuelve cuando la cierres");
+  await expect(guides).toContainText("Ciérrala e indica dónde están los productos");
   await expect(guides.getByRole("button")).toHaveText(["Cerrar"]);
   await expect(page.getByText("Los comprobantes están en orden")).toBeVisible();
 
@@ -248,7 +248,7 @@ test("only the owner sees the button", async ({ page, tenant }) => {
   await until(rejected, "rejected");
   await tenant.signIn("warehouse");
   await page.goto("/sales/attention");
-  await expect(page.getByRole("region", { name: "1 guía por revisar" })).toContainText("cuando el dueño la cierre");
+  await expect(page.getByRole("region", { name: "1 guía por revisar" })).toContainText("El dueño debe cerrar esta");
   await expect(page.getByRole("button", { name: /^Cerrar/ })).toHaveCount(0);
   await page.goto(`/despatch-guides/${accepted}`);
   await expect(section(page)).toContainText("SUNAT la aceptó");

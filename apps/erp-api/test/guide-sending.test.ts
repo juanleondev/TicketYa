@@ -7,7 +7,7 @@ import { FakeProvider } from "../src/einvoicing/fake";
 import { FakeGuideProvider } from "../src/einvoicing/fake-guide";
 import { systemBranches } from "../src/lib/branch-access";
 import type { SendJob } from "../src/lib/send-queue";
-import type { CloseGuideRequest, IssueDespatchGuideRequest } from "../src/schemas/despatch-guides";
+import type { CloseGuideRequest } from "../src/schemas/despatch-guides";
 import { createBranch } from "../src/services/branches";
 import { closeGuide } from "../src/services/close-guide";
 import { issueDespatchGuide } from "../src/services/despatch-guides";
@@ -51,12 +51,12 @@ async function setUp() {
   const sunat = new FakeGuideProvider();
   let clock = Date.now() + MINUTE;
   const now = () => new Date(clock);
-  const issue = async (reason: IssueDespatchGuideRequest["reason"] = { kind: "sale", movesStock: true }) => {
+  const issue = async () => {
     const { guide } = await as((w) =>
       issueDespatchGuide(w, ["owner"], {
         branchId,
         recipientId,
-        reason,
+        reason: { kind: "sale", movesStock: true },
         transportDate: toLimaDateString(new Date()),
         transport: { kind: "private_light" },
         grossWeight: { value: "10", unit: "KGM" },
@@ -287,23 +287,22 @@ describe("the guides that need attention", () => {
       )
     ).guides;
 
-  it("waits a few minutes for SUNAT, and forgets in a week what is over, unless its goods are still out", async () => {
+  it("waits a few minutes for SUNAT, and keeps what is over", async () => {
     const { tenantId, issue } = await setUp();
     const issuedAt = Date.now();
-    const lent = { kind: "other", description: "Préstamo", movesStock: false } as const;
     for (const status of despatchGuide.status.enumValues) {
-      for (const id of [await issue(), await issue(lent)]) {
-        await db.update(despatchGuide).set({ status }).where(eq(despatchGuide.id, id));
-      }
+      await db
+        .update(despatchGuide)
+        .set({ status })
+        .where(eq(despatchGuide.id, await issue()));
     }
     const statuses = async (after: number) =>
-      (await attention(tenantId, issuedAt + after)).first.map(({ status }) => status);
+      (await attention(tenantId, issuedAt + after)).first.map(({ status }) => status).sort();
     const over = ["conflict", "expired", "needs_fix", "rejected"];
     const waiting = ["pending", "processing", "sending", "unknown"];
-    const both = [...over, ...waiting].flatMap((status) => [status, status]);
-    expect((await statuses(4 * MINUTE)).sort()).toEqual(over.flatMap((status) => [status, status]));
-    expect((await statuses(6 * MINUTE)).sort()).toEqual(both.sort());
-    expect((await statuses(8 * DAY)).sort()).toEqual([...over, ...waiting, ...waiting].sort());
+    expect(await statuses(4 * MINUTE)).toEqual(over);
+    expect(await statuses(6 * MINUTE)).toEqual([...over, ...waiting].sort());
+    expect(await statuses(60 * DAY)).toEqual([...over, ...waiting].sort());
   });
 
   it("has the newest first, with the last reason SUNAT gave and its own last day", async () => {
@@ -317,6 +316,21 @@ describe("the guides that need attention", () => {
     expect(first.map(({ id }) => id)).toEqual([waiting, old]);
     expect(first[1]).toMatchObject({ status: "rejected", issues: [{ code: expect.any(String) }] });
     expect(first[0]).toMatchObject({ issues: [], lastDay: toLimaDateString(new Date(Date.now() + DAY)) });
+  });
+
+  it("forgets one that its owner closed, also as expired", async () => {
+    const { tenantId, as, issue, follow, pass, now } = await setUp();
+    const [first, second] = [await issue(), await issue()];
+    pass(2);
+    // The first one expired by itself, and the second when it was closed.
+    expect((await follow(first)).status).toBe("expired");
+    const request = { reason: "El camión no llegó a salir", checkedInSunat: true, goods: "never_left" } as const;
+    const listed = async () => (await attention(tenantId, now().getTime())).first.map(({ id }) => id);
+    expect(await listed()).toEqual([second, first]);
+    await as((w) => closeGuide(w, second, { as: "expired", ...request }, now()));
+    expect(await listed()).toEqual([first]);
+    await as((w) => closeGuide(w, first, { as: "cancelled", ...request }, now()));
+    expect(await listed()).toEqual([]);
   });
 
   it("says apart whether the guides are being sent", async () => {
@@ -403,9 +417,7 @@ describe("the owner closes one", () => {
   });
 
   it("one that SUNAT may have waits for its last day, and for someone to look it up", async () => {
-    const { tenantId, sunat, issue, follow, pass, close, refused, sendingOf, now } = await setUpToClose();
-    const listed = async () =>
-      (await listSunatAttention(db, env, tenantId, systemBranches(), { page: 1, pageSize: 50 }, now())).guides;
+    const { sunat, issue, follow, pass, close, refused, sendingOf } = await setUpToClose();
     sunat.next("timeout_before_arriving");
     const id = await issue();
     await follow(id, 1);
@@ -415,9 +427,7 @@ describe("the owner closes one", () => {
     });
     pass(2);
     expect(await refused(id, "expired", { checkedInSunat: false })).toMatchObject({ status: 409 });
-    expect((await listed()).total).toBe(1);
     await close(id, "expired");
-    expect((await listed()).total).toBe(0);
     expect(await sendingOf(id)).toMatchObject({ status: "expired", nextTryAt: null });
     expect((await follow(id)).calls).toEqual(["send:unknown"]);
     expect(await refused(id, "cancelled")).toMatchObject({

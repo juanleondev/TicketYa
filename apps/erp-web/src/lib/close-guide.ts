@@ -3,7 +3,7 @@ import { toLimaDateString } from "@ticketya/shared";
 import { type BackTyped, type ClosingErrors, toInstant } from "./close-document";
 import type { DocumentStatus } from "./document-status";
 
-/** `expired` is not offered: it would leave the guide in the list of those to review, as if nobody had answered. */
+/** `expired` is not offered: the others also say if the goods travel with another guide. */
 type As = Exclude<CloseGuideRequest["as"], "expired">;
 export interface ClosableGuide {
   status: DocumentStatus;

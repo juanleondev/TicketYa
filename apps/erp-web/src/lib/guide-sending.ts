@@ -41,9 +41,9 @@ export function describeGuide(
   now = new Date(),
 ): { title: string; help: string } {
   const status = actualStatus(guide, now);
-  // Its goods left the stock when it was issued, and only closing it brings them back.
+  // Its goods left the stock when it was issued, and come back when it is closed. An adjustment would bring them twice.
   const stock = guide.movesStock
-    ? ` Su stock ya se descontó: vuelve cuando ${mayClose ? "la cierres" : "el dueño la cierre"}.`
+    ? ` ${mayClose ? "Ciérrala e indica" : "El dueño debe cerrar esta e indicar"} dónde están los productos, para que su stock vuelva.`
     : "";
   if (status === "rejected") {
     return {
@@ -58,7 +58,7 @@ export function describeGuide(
     return {
       title: "SUNAT no la recibió por un dato errado",
       // While it is open, its transfer or its document does not take another one.
-      help: `No es válida y no se puede corregir. ${mayClose ? "Ciérrala" : "Pide al dueño que la cierre"} y emite otra guía con el dato correcto.${stock}`,
+      help: `No es válida y no se puede corregir. ${mayClose ? "Ciérrala" : "Pide al dueño que la cierre"} y emite otra guía con el dato correcto.`,
     };
   }
   if (status === "conflict") {
