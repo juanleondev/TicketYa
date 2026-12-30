@@ -1,7 +1,7 @@
 import { schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
 import { and, asc, count, eq, getTableColumns, isNotNull, sql } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeProvider } from "../src/einvoicing/fake";
 import { systemBranches } from "../src/lib/branch-access";
 import type { Write } from "../src/lib/write";
@@ -12,6 +12,7 @@ import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty, deleteParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
 import { createProduct, deleteProduct, updateProduct } from "../src/services/products";
+import { getStatement, listAging } from "../src/services/receivable-reports";
 import {
   type IssueOptions,
   issueSalesDocument,
@@ -308,6 +309,96 @@ describe("collections", () => {
     await expect(db.insert(receivablePayment).values(again)).rejects.toThrow();
     await expect(db.insert(receivablePayment).values({ ...again, reversesId: null })).rejects.toThrow();
     await expect(db.delete(collection).where(eq(collection.id, wrong.id))).rejects.toThrow();
+  });
+});
+
+describe("reports of debts", () => {
+  afterEach(() => vi.useRealTimers());
+  /** Noon in Lima of a day, for everything until the next one. */
+  const travel = (day: string) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(`${day}T17:00:00.000Z`);
+  };
+
+  it("overdue debts by age, taking what was paid from the first instalments", async () => {
+    const { tenantId, customer, issue } = await setUp();
+    const owe = (total: string, instalments?: { amount: string; dueDate: string }[]) =>
+      issue({
+        customerId: customer.id,
+        lines: [{ description: "Servicio", quantity: "1", unitPrice: total }],
+        payment: { condition: "credit", ...(instalments ? { instalments } : { days: 10 }) },
+      });
+    const aging = (status: "all" | "overdue" = "all") =>
+      listAging(db, tenantId, systemBranches(), { status, page: 1, pageSize: 50 });
+    travel("2026-01-01");
+    const { document } = await owe("60", [
+      { amount: "10", dueDate: "2026-01-05" },
+      { amount: "20", dueDate: "2026-01-15" },
+      { amount: "30", dueDate: "2026-01-31" },
+    ]);
+    await db.update(receivable).set({ paid: "15" }).where(eq(receivable.documentId, document.id));
+    const zero = { notDue: "0.00", days1to30: "0.00", days31to60: "0.00", days61to90: "0.00", over90: "0.00" };
+    const on = async (day: string) => {
+      travel(day);
+      const { debtors, totals } = await aging();
+      expect(totals.map(({ currency: _, ...row }) => row)).toEqual(
+        debtors.map(({ currency: _c, customer: _p, oldestDueDate: _o, ...row }) => row),
+      );
+      return debtors[0];
+    };
+    // On its day it is not overdue yet.
+    expect(await on("2026-01-15")).toMatchObject({ ...zero, notDue: "45.00", overdue: "0.00" });
+    expect((await aging("overdue")).total).toBe(0);
+    const oldest = { oldestDueDate: "2026-01-15", total: "45.00" };
+    expect(await on("2026-01-16")).toMatchObject({ ...zero, ...oldest, days1to30: "15.00", notDue: "30.00" });
+    expect((await aging("overdue")).total).toBe(1);
+    expect(await on("2026-02-14")).toMatchObject({ ...zero, ...oldest, days1to30: "45.00", overdue: "45.00" });
+    expect(await on("2026-02-15")).toMatchObject({ ...zero, ...oldest, days1to30: "30.00", days31to60: "15.00" });
+    expect(await on("2026-03-16")).toMatchObject({ ...zero, ...oldest, days31to60: "45.00" });
+    expect(await on("2026-03-17")).toMatchObject({ ...zero, ...oldest, days31to60: "30.00", days61to90: "15.00" });
+    expect(await on("2026-04-16")).toMatchObject({ ...zero, ...oldest, days61to90: "30.00", over90: "15.00" });
+    expect(await on("2026-05-30")).toMatchObject({ ...zero, ...oldest, over90: "45.00", overdue: "45.00" });
+  });
+
+  it("a statement is always the total less the payments, and a void does not change the days before it", async () => {
+    const { tenantId, as, customer, issue } = await setUp();
+    await db.update(party).set({ creditLimit: "100000" }).where(eq(party.id, customer.id));
+    const statement = async (from: string, to: string) =>
+      (await getStatement(db, tenantId, systemBranches(), { customerId: customer.id, from, to })).accounts[0];
+    const owed = async () => {
+      const { totals } = await listAging(db, tenantId, systemBranches(), { status: "all", page: 1, pageSize: 50 });
+      return totals[0]?.total ?? "0.00";
+    };
+    const closings: [string, string][] = [];
+    const active: string[] = [];
+    for (let n = 1; n <= 20; n++) {
+      const day = `2026-03-${String(n).padStart(2, "0")}`;
+      travel(day);
+      const { document } = await issue({
+        customerId: customer.id,
+        lines: [{ description: "Servicio", quantity: "1", unitPrice: `${n * 7}.${10 + n}` }],
+        payment: { condition: "credit" },
+      });
+      const { collection: paid } = await as((w) =>
+        recordCollection(w, {
+          customerId: customer.id,
+          method: "cash",
+          documents: [{ documentId: document.id, amount: `${n}.0${n % 10}` }],
+        }),
+      );
+      active.push(paid.id);
+      if (n % 3 === 0)
+        await as((w) => voidCollection(w, active.splice(n % active.length, 1)[0] as string, { reason: "Error" }));
+      const closing = (await statement("2026-03-01", day))?.closing as string;
+      expect(closing).toBe(await owed());
+      closings.push([day, closing]);
+    }
+    for (const [day, closing] of closings) {
+      const account = await statement(day, "2026-03-31");
+      expect((await statement("2026-03-01", day))?.closing).toBe(closing);
+      expect(account?.closing).toBe(closings.at(-1)?.[1]);
+      expect(account?.entries.at(-1)?.balance).toBe(account?.closing);
+    }
   });
 });
 
