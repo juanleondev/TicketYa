@@ -1,6 +1,6 @@
 import { isoDateTimeSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
-import { optionalText } from "./fields";
+import { cleanText, optionalText } from "./fields";
 import { quantitySchema } from "./stock-transfers";
 
 const uuid = z.uuid().toLowerCase();
@@ -37,12 +37,14 @@ export const importCountRequestSchema = z.strictObject({
     .array(
       z.strictObject({
         /** The internal code, with its zeros or without, the commercial one, the barcode or the previous one. */
-        code: z.string().trim().min(1).max(100),
+        code: cleanText(100),
         quantity: quantitySchema,
       }),
     )
     .min(1)
     .max(5000),
+  /** Which one it is, if they are all of the same kind: a plain number may be the code of several products. */
+  codeType: z.enum(["any", "internal", "commercial", "barcode", "previous"]).default("any"),
   countedAt: isoDateTimeSchema.optional(),
 });
 export type ImportCountRequest = z.infer<typeof importCountRequestSchema>;
@@ -122,7 +124,7 @@ export const importCountResponseSchema = z.object({
       row: z.number().int(),
       code: z.string(),
       /** `ambiguous`: it is the code of several products. `repeated`: another row before it is of the same product. */
-      problem: z.enum(["unknown", "ambiguous", "repeated"]),
+      problem: z.enum(["unknown", "ambiguous", "repeated", "service", "in_another_count"]),
     }),
   ),
 });
