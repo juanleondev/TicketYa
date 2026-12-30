@@ -5,8 +5,11 @@ const PATH = "/api/v1/products";
 const UNKNOWN = "01900000-0000-7000-8000-00000000ffff";
 type NewClient = Parameters<typeof createCompany>[0];
 
+const save = (client: APIRequestContext, data: object, key: string = randomUUID()) =>
+  client.post(PATH, { data, headers: { "Idempotency-Key": key } });
+
 async function post(client: APIRequestContext, path: string, data: object) {
-  const response = await client.post(`/api/v1/${path}`, { data });
+  const response = await client.post(`/api/v1/${path}`, { data, headers: { "Idempotency-Key": randomUUID() } });
   expect(response.status(), await response.text()).toBe(201);
   return Object.values(await response.json())[0] as { id: string; name: string } & Record<string, unknown>;
 }
@@ -130,7 +133,7 @@ test.describe("create", () => {
       [{ code: "000009" }, "Datos inválidos."],
     ];
     for (const [change, error] of bad) {
-      const response = await owner.post(PATH, { data: { name: "X", unitId: unit.id, ...change } });
+      const response = await save(owner, { name: "X", unitId: unit.id, ...change });
       expect(await errorOf(response), JSON.stringify(change)).toEqual([400, error]);
     }
     expect((await list(owner)).total).toBe(0);
@@ -152,7 +155,7 @@ test.describe("create", () => {
       [{ supplierId: UNKNOWN }, "Proveedor no encontrado."],
     ];
     for (const [change, error] of cases) {
-      const response = await owner.post(PATH, { data: { name: "X", unitId: unit.id, ...change } });
+      const response = await save(owner, { name: "X", unitId: unit.id, ...change });
       expect(await errorOf(response)).toEqual([404, error]);
     }
   });
@@ -170,18 +173,20 @@ test.describe("create", () => {
 
   test("a repeated request answers the same and writes once", async ({ newClient }) => {
     const { owner, unit } = await setUp(newClient);
-    const headers = { "Idempotency-Key": randomUUID() };
+    const key = randomUUID();
     const data = { name: "Una vez", unitId: unit.id };
-    const responses = await Promise.all(Array.from({ length: 4 }, () => owner.post(PATH, { headers, data })));
+    const responses = await Promise.all(Array.from({ length: 4 }, () => save(owner, data, key)));
     expect(responses.map((response) => response.status())).toEqual([201, 201, 201, 201]);
     expect(new Set(await Promise.all(responses.map((response) => response.text()))).size).toBe(1);
     expect((await list(owner)).total).toBe(1);
-    expect((await owner.post(PATH, { headers, data: { ...data, name: "Otra" } })).status()).toBe(422);
+    expect((await save(owner, { ...data, name: "Otra" }, key)).status()).toBe(422);
+    // Two products may be equal, so without a key a retry could not be told apart.
+    expect((await owner.post(PATH, { data })).status()).toBe(400);
   });
 
   test("needs the company first", async ({ newClient }) => {
     const owner = await newClient(newTenantId(), "owner");
-    expect((await owner.post(PATH, { data: { name: "X", unitId: UNKNOWN } })).status()).toBe(404);
+    expect((await save(owner, { name: "X", unitId: UNKNOWN })).status()).toBe(404);
   });
 });
 
@@ -194,7 +199,7 @@ test.describe("codes are unique among active products", () => {
       const { owner, unit, add } = await setUp(newClient);
       const values = ["AB-1", "ab-1", " AB-1 ", "Ab-1"];
       const responses = await Promise.all(
-        values.map((value) => owner.post(PATH, { data: { name: "X", unitId: unit.id, [field]: value } })),
+        values.map((value) => save(owner, { name: "X", unitId: unit.id, [field]: value })),
       );
       expect(responses.map((response) => response.status()).sort()).toEqual([201, 409, 409, 409]);
       const bodies = await Promise.all(responses.map((response) => response.json()));
@@ -304,18 +309,26 @@ test.describe("what a product uses", () => {
       ["product-families", family.id, "No puedes eliminar la familia porque tiene grupos o productos."],
       ["brands", brand.id, "No puedes eliminar la marca porque tiene productos."],
       ["units", unit.id, "No puedes eliminar la unidad porque tiene productos."],
-      ["parties", supplier.id, "No puedes eliminarlo porque ya tiene operaciones registradas."],
+      ["parties", supplier.id, "No puedes eliminarlo porque es el proveedor habitual de uno o más productos."],
     ];
     for (const [path, id, error] of uses) {
       expect(await errorOf(await owner.delete(`/api/v1/${path}/${id}`))).toEqual([409, error]);
     }
     expect((await owner.delete(`${PATH}/${product.id}`)).status()).toBe(200);
-    for (const [path, id] of uses.slice(0, 4)) {
+    for (const [path, id] of uses) {
       expect((await owner.delete(`/api/v1/${path}/${id}`)).status(), path).toBe(200);
     }
     // The history still says what it was.
     const found = (await (await owner.get(`${PATH}/${product.id}`)).json()).product;
-    expect(found).toMatchObject({ brand, family, unit, group: { name: "PVC" } });
+    expect(found).toMatchObject({ brand, family, unit, group: { name: "PVC" }, supplier: { id: supplier.id } });
+  });
+
+  test("the RUC of a supplier can be corrected while there are only products", async ({ newClient }) => {
+    const { owner, supplier, add } = await setUp(newClient);
+    await add({ supplierId: supplier.id });
+    const document = { docType: "ruc", docNumber: "20999999035" };
+    const response = await owner.patch(`/api/v1/parties/${supplier.id}`, { data: { document } });
+    expect(response.status()).toBe(200);
   });
 
   for (const [path, field] of [
@@ -323,6 +336,7 @@ test.describe("what a product uses", () => {
     ["product-groups", "groupId"],
     ["brands", "brandId"],
     ["units", "unitId"],
+    ["parties", "supplierId"],
   ] as const) {
     test(`${path}: not deleted while a product is being saved with it`, async ({ newClient }) => {
       const { owner, unit, add } = await setUp(newClient);
@@ -332,20 +346,27 @@ test.describe("what a product uses", () => {
             ? { familyId: (await post(owner, "product-families", { name: `F${round}` })).id }
             : path === "units"
               ? { sunatCode: "BX" }
-              : {};
+              : path === "parties"
+                ? { docType: "ruc", docNumber: "20999999035", isSupplier: true }
+                : {};
         const { id } = await post(owner, path, { name: `Nuevo ${round}`, ...extra });
         // By turns: a new product, and one that changes.
-        const save =
+        const saving =
           round % 2 === 0
-            ? owner.post(PATH, { data: { name: "X", unitId: unit.id, [field]: id } })
+            ? save(owner, { name: "X", unitId: unit.id, [field]: id })
             : owner.patch(`${PATH}/${(await add()).id}`, { data: { [field]: id } });
-        const [saved, deleted] = await Promise.all([save, owner.delete(`/api/v1/${path}/${id}`)]);
+        const [saved, deleted] = await Promise.all([saving, owner.delete(`/api/v1/${path}/${id}`)]);
         // One of the two wins; never a product with something deleted.
         expect([
           [true, 409],
           [false, 200],
         ]).toContainEqual([saved.ok(), deleted.status()]);
         if (!saved.ok()) expect(saved.status()).toBe(404);
+        // The next round needs the RUC again.
+        if (saved.ok() && path === "parties") {
+          await owner.delete(`${PATH}/${(await saved.json()).product.id}`);
+          expect((await owner.delete(`/api/v1/parties/${id}`)).status()).toBe(200);
+        }
       }
     });
   }
@@ -357,6 +378,7 @@ test.describe("search", () => {
     await add({ name: 'Tubo PVC 1/2" agua fría', sku: "TUB-12/A", previousCode: "OLD.77", barcode: "7751234567890" });
     await add({ name: "Rodamiento rígido de bolas", sku: "6205-2RS", brandId: brand.id });
     await add({ name: "100% algodón", listPrice: "3" });
+    await add({ name: "Codo", sku: "COD-3/4", previousCode: "CAB-10MT" });
     const find = (q: string) => names(owner, { q });
     const [tube, bearing, cotton] = ['Tubo PVC 1/2" agua fría', "Rodamiento rígido de bolas", "100% algodón"];
     for (const q of ["AGUA tubo", "media pulgada", "fria pvc", "tub-12", "TUB12A", "old 77", "4567890", "000001"]) {
@@ -366,6 +388,9 @@ test.describe("search", () => {
       expect(await find(q), q).toEqual([bearing]);
     }
     expect(await find("100%")).toEqual([cotton]);
+    for (const q of ["COD-3/4", "COD3/4", "cod34", "CAB-10MT", "CAB10MT", "cab 10 metros"]) {
+      expect(await find(q), q).toEqual(["Codo"]);
+    }
     expect(await find("tubo bolas")).toEqual([]);
     expect(await find("nada")).toEqual([]);
     // Renaming a brand is seen at once.
@@ -422,7 +447,7 @@ test("each role: everyone reads, not everyone writes, and few see the cost", asy
     ["owner", true, true],
   ] as const) {
     const client = await newClient(tenantId, role);
-    const created = await client.post(PATH, { data: { name: role, unitId: unit.id } });
+    const created = await save(client, { name: role, unitId: unit.id });
     const changed = await client.patch(url, { data: { previousCode: role } });
     expect([created.status(), changed.status()]).toEqual(writes ? [201, 200] : [403, 403]);
     const bodies = [

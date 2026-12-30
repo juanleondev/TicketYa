@@ -71,7 +71,7 @@ answer is 409 and nothing is read or saved.
 | PATCH  | the same, `/:id`                | warehouse  | Partial. A group never changes its family.                                                                        |
 | DELETE | the same, `/:id`                | warehouse  | Soft delete. 409 while something uses it.                                                                         |
 | GET    | `/api/v1/products`              | all        | `q`, `familyId`, `groupId`, `brandId`, `supplierId`, `includeInactive`, `page`, `pageSize`. Also `/products/:id`. |
-| POST   | `/api/v1/products`              | warehouse  | And accountant, as below. 409 when an active one has the `sku` or `barcode`.                                      |
+| POST   | `/api/v1/products`              | warehouse  | And accountant, as below. Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.             |
 | PATCH  | `/api/v1/products/:id`          | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                                 |
 | DELETE | `/api/v1/products/:id`          | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                            |
 | GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.              |

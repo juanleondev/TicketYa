@@ -79,6 +79,19 @@ describe("holdProducts", () => {
     expect((await hold([a.id, b.id, gone.id], { includeInactive: true })).size).toBe(3);
   });
 
+  it("waits for a change of unit and gives the new one", async () => {
+    const { tenantId, add } = await setUp();
+    const { id } = await add("A");
+    const box = await writeAs(db, tenantId, (w) => units.create(w, { name: "Caja", sunatCode: "BX" }));
+    let holding: ReturnType<typeof holdProducts> | undefined;
+    await writeAs(db, tenantId, async (w) => {
+      await updateProduct(w, ["owner"], id, { unitId: box.id });
+      holding = inTransaction(db, (tx) => holdProducts(tx, tenantId, [id]));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect((await holding)?.get(id)?.unit).toMatchObject({ sunatCode: "BX" });
+  });
+
   it("does not make sales of the same product wait for each other", async () => {
     const { tenantId, add } = await setUp();
     const { id } = await add("A");

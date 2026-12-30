@@ -31,11 +31,19 @@ const onConflict = conflicts({
 
 const paddedCode = (code: number) => String(code).padStart(6, "0");
 
-/** Codes are also indexed without separators, so "TAL650" finds "TAL-650". */
+/** A code without separators or accents. Not `normalizeText`, which rewrites fractions and units. */
+const joinCode = (code: string) =>
+  code
+    .normalize("NFD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+
+/** Codes are also indexed without separators, so "TUB1/2" and "TUB12" find "TUB-1/2". */
 function searchTextOf({ code, sku, previousCode, barcode, name }: Omit<ProductRow, "searchText">): string {
-  const codes = [sku, previousCode, barcode].filter((value) => value !== null).map(normalizeText);
-  const joined = codes.map((value) => value.replace(/[^\p{L}\p{N}]/gu, ""));
-  return [...new Set([paddedCode(code), ...codes, ...joined, normalizeText(name)])].join(" ");
+  const codes = [sku, previousCode, barcode].filter((value) => value !== null);
+  return [
+    ...new Set([paddedCode(code), ...codes.map(normalizeText), ...codes.map(joinCode), normalizeText(name)]),
+  ].join(" ");
 }
 
 /** Products with the names of what they point to, also when that was deleted later. */
@@ -285,13 +293,12 @@ export async function holdProducts(
   tenantId: string,
   ids: readonly string[],
   { lock = "share", includeInactive = false }: { lock?: "share" | "no key update"; includeInactive?: boolean } = {},
-): Promise<Map<string, ProductRow & { unit: { name: string; sunatCode: string } }>> {
+): Promise<Map<string, ProductRow & { unit: Product["unit"] }>> {
   const wanted = [...new Set(ids)];
   if (wanted.length === 0) return new Map();
   const rows = await tx
-    .select({ row: product, unit: { name: unit.name, sunatCode: unit.sunatCode } })
+    .select()
     .from(product)
-    .innerJoin(unit, and(eq(unit.tenantId, product.tenantId), eq(unit.id, product.unitId)))
     .where(
       and(
         eq(product.tenantId, tenantId),
@@ -300,11 +307,31 @@ export async function holdProducts(
       ),
     )
     .orderBy(product.id)
-    .for(lock, { of: product });
+    .for(lock);
   if (rows.length !== wanted.length) fail(404, NOT_FOUND);
-  const inactive = includeInactive ? undefined : rows.find(({ row }) => !row.active);
-  if (inactive) fail(409, `El producto "${inactive.row.name}" está desactivado.`);
-  return new Map(rows.map(({ row, unit }) => [row.id, { ...row, unit }]));
+  const inactive = includeInactive ? undefined : rows.find((row) => !row.active);
+  if (inactive) fail(409, `El producto "${inactive.name}" está desactivado.`);
+  // Not a join: if the unit changed while waiting for the lock, Postgres would leave the product out.
+  const unitRows = await tx
+    .select({ id: unit.id, name: unit.name, sunatCode: unit.sunatCode })
+    .from(unit)
+    .where(
+      and(
+        eq(unit.tenantId, tenantId),
+        inArray(
+          unit.id,
+          rows.map((row) => row.unitId),
+        ),
+      ),
+    );
+  const unitById = new Map(unitRows.map((row) => [row.id, row]));
+  return new Map(
+    rows.map((row) => {
+      const found = unitById.get(row.unitId);
+      if (!found) throw new Error("The unit of a product is missing");
+      return [row.id, { ...row, unit: found }];
+    }),
+  );
 }
 
 /** The only way to change the cost of a product, for purchases. Both without IGV. */

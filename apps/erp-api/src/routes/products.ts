@@ -34,9 +34,12 @@ export const productRoutes = new Hono<AppEnv>()
   })
   .post("/", canWrite, validate("json", createProductRequestSchema), async (c) => {
     const { roles } = c.get("session");
-    const body = await write<ProductResponse>(c, async (w) => ({
-      product: await createProduct(w, roles, c.req.valid("json")),
-    }));
+    // Nothing in a product has to be unique, so a retry without a key would add it twice.
+    const body = await write<ProductResponse>(
+      c,
+      async (w) => ({ product: await createProduct(w, roles, c.req.valid("json")) }),
+      { requireKey: true },
+    );
     return c.json(body, 201);
   })
   .patch("/:id", canWrite, idParam, validate("json", updateProductRequestSchema), async (c) => {
