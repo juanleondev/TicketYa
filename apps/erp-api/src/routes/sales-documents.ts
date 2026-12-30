@@ -24,8 +24,13 @@ import {
   searchSalesDocumentsRequestSchema,
   voidSalesDocumentRequestSchema,
 } from "../schemas/sales-documents";
-import { closeDocumentRequestSchema, type DocumentSendingResponse } from "../schemas/sunat-sending";
+import {
+  closeDocumentRequestSchema,
+  closeVoidRequestSchema,
+  type DocumentSendingResponse,
+} from "../schemas/sunat-sending";
 import { closeDocument } from "../services/close-document";
+import { closeVoid } from "../services/close-void";
 import { getCreditable, issueCreditNote } from "../services/credit-notes";
 import { addDelivery, listDeliveries } from "../services/document-deliveries";
 import { createLink, findLink, LINK_TOKEN, turnOffLink } from "../services/document-links";
@@ -117,6 +122,19 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     const body: DocumentSendingResponse = { sending };
     return c.json(body, 202);
   })
+  .post(
+    "/:id/void/close",
+    requireRole("owner"),
+    validate("param", idParamSchema),
+    validate("json", closeVoidRequestSchema),
+    async (c) => {
+      const { id } = c.req.valid("param");
+      await write(c, (w) => closeVoid(w, id, c.req.valid("json")));
+      const sending = await getVoidSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+      const body: DocumentSendingResponse = { sending };
+      return c.json(body);
+    },
+  )
   .get("/:id/deliveries", validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const deliveries = await listDeliveries(c.get("db"), c.get("tenantId"), c.get("branches"), id);

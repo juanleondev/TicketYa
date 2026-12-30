@@ -1,5 +1,5 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
@@ -7,7 +7,7 @@ import type { BranchResponse, CreateBranchRequest, UpdateBranchRequest } from ".
 import { addDefaultSeries } from "./document-series";
 import { addWarehouse, assertWarehouseCanClose, WAREHOUSE_NOT_FOUND } from "./warehouses";
 
-const { branch, company, despatchGuide, salesDocument, warehouse } = schema;
+const { branch, company, despatchGuide, salesDocument, salesVoid, warehouse } = schema;
 type Branch = typeof branch.$inferSelect;
 
 export const BRANCH_NOT_FOUND = "Sucursal no encontrada.";
@@ -38,6 +38,26 @@ export const branchBlockers: BranchBlocker[] = [
     );
     return unresolved > 0
       ? "Esta sucursal tiene comprobantes que SUNAT todavía no aceptó. Resuélvelos antes de desactivarla."
+      : null;
+  },
+  async (tx, tenantId, id) => {
+    const [open] = await tx
+      .select({ id: salesVoid.id })
+      .from(salesVoid)
+      .innerJoin(
+        salesDocument,
+        and(eq(salesDocument.tenantId, salesVoid.tenantId), eq(salesDocument.id, salesVoid.documentId)),
+      )
+      .where(
+        and(
+          eq(salesVoid.tenantId, tenantId),
+          eq(salesDocument.branchId, id),
+          notInArray(salesVoid.status, ["done", ...schema.FAILED_VOID_STATUSES]),
+        ),
+      )
+      .limit(1);
+    return open
+      ? "Esta sucursal tiene anulaciones que SUNAT todavía no confirmó. Resuélvelas antes de desactivarla."
       : null;
   },
   async (tx, tenantId, id) => {
