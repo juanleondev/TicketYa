@@ -51,6 +51,8 @@ export type Situation = {
   issueDate: string;
   /** Number of the customer's document. Null in a boleta without customer. */
   customerId: string | null;
+  /** Issued again after restoring a backup, with the number that TicketYa knew: the file that SUNAT has is another one. */
+  recovered?: { knowsDate: boolean };
   now: Date;
 };
 
@@ -205,10 +207,11 @@ const registeredAs = (invalid: boolean, past: PastAttempt[]) =>
   settled(mayBeOurs(past) && !invalid ? "accepted" : "conflict");
 
 function isOurs({ hash, total, issueDate, customerId }: Registered, situation: Situation): boolean {
-  if (hash) return situation.hashes.includes(hash);
+  if (hash && !situation.recovered) return situation.hashes.includes(hash);
   if (customerId !== null && customerId.toUpperCase() !== situation.customerId?.toUpperCase()) return false;
   if (total !== null && Number(total) !== Number(situation.total)) return false;
-  if (issueDate !== null && issueDate !== situation.issueDate) return false;
+  const knowsDate = situation.recovered?.knowsDate ?? true;
+  if (issueDate !== null && issueDate !== situation.issueDate && knowsDate) return false;
   return (total !== null && issueDate !== null) || mayBeOurs(situation.past);
 }
 

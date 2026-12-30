@@ -217,7 +217,7 @@ export function isSaleVoid(
 }
 
 /** Why a document that has its number does not stand, when SUNAT did not say it. */
-const IN_REVIEW_REASONS: Partial<Record<SalesDocument["status"], string>> = {
+export const IN_REVIEW_REASONS: Partial<Record<SalesDocument["status"], string>> = {
   needs_fix: "Tiene un dato que corregir en el ERP antes de enviarlo a SUNAT.",
   conflict: "SUNAT ya tiene otro comprobante con este número. Hay que revisarlo en el ERP.",
   expired: "Venció el plazo para enviarlo a SUNAT. Hay que revisarlo en el ERP.",

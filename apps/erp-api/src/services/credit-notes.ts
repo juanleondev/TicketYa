@@ -18,9 +18,10 @@ import {
   type SalesDocumentResponse,
 } from "../schemas/sales-documents";
 import { holdActiveBranch } from "./branches";
-import { takeNumber } from "./document-series";
+import { takeAgain, takeNumber } from "./document-series";
 import { holdProducts } from "./products";
 import { creditReceivable, isCredited } from "./receivables";
+import { recoveredNotesFor, takeRecovered } from "./recovered-documents";
 import { isRegisterMoney } from "./register-sale-money";
 import {
   assertSunatTakesIt,
@@ -159,11 +160,21 @@ export async function issueCreditNote(
   // Goods sold by a branch may come back after it was closed.
   const place = await holdActiveBranch(w, affected.branchId, { includeInactive: true });
   const type = `${affectedType}_credit_note` as const;
-  const { ruc, seriesId, series, number } = await takeNumber(w, affected.branchId, type, { includeInactive: true });
+  const amounts = priceCredits(credits, affected.igvPercentage);
+  const totals = totalsOf(amounts);
+  const had = await recoveredNotesFor(w, affectedId);
+  const given = had.find(({ total }) => total === totals.total);
+  const missing = sum([totals.total, ...had.map(({ total }) => total)]);
+  if (had.length > 0 && !given && missing.gt(sum(left.map(({ total }) => total)))) {
+    const names = had.map(({ series, number, total }) => `${series}-${number} por S/ ${total}`).join(" y ");
+    fail(409, `Esta venta ya tenía notas de crédito hechas en el ERP: ${names}. Emítelas otra vez antes de otra.`);
+  }
+  const { ruc, seriesId, series, number } = given
+    ? await takeAgain(w, type, given)
+    : await takeNumber(w, affected.branchId, type, { includeInactive: true });
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
   if (!issuer) throw new Error("The company is missing");
 
-  const amounts = priceCredits(credits, affected.igvPercentage);
   const id = newId();
   const issuedAt = new Date();
   const { customerId, customerDocType, customerDocNumber, customerName, customerAddress } = affected;
@@ -191,7 +202,7 @@ export async function issueCreditNote(
       currency: affected.currency,
       exchangeRate: affected.exchangeRate,
       igvPercentage: affected.igvPercentage,
-      ...totalsOf(amounts),
+      ...totals,
       movesStock: input.returnsGoods,
     })
     .returning();
@@ -227,6 +238,7 @@ export async function issueCreditNote(
     entityId: id,
     after: { affected: `${affected.series}-${affected.number}`, ...after },
   });
+  if (given) await takeRecovered(w, given, id);
   return { document: toResponse(saved) };
 }
 

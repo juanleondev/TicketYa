@@ -4,9 +4,10 @@ import { createDb, type Database } from "@ticketya/erp-db";
 import { Client, Pool } from "pg";
 import { describeError } from "../../src/lib/errors";
 import { MAX_DOCUMENT_NUMBER } from "../../src/schemas/document-series";
+import { isUrgent, loadDocuments, WHAT } from "./documents";
 import { numbersIn, raiseSeries } from "./numbers";
 import { markSent } from "./sent";
-import { parseNumbers, type UsedNumber } from "./ticketya";
+import { parseNumbers, parseStatuses, type UsedNumber } from "./ticketya";
 
 /**
  * What to do after loading a backup and before the ERP opens again, following docs/erp/backups.md. Without
@@ -17,6 +18,8 @@ const USAGE = `Usage: pnpm --filter @ticketya/erp-api after-restore <step> [--ap
     --sales <file>            the answer of TicketYa to numbers.sql, see docs/erp/backups.md
     --seen <tenant>/F001-250  a number on a printed document or in SUNAT's portal; can be repeated
     --skip <n>                numbers to skip in every series for the documents nobody saw (1000)
+  documents  the sales of the registers get the documents that they had, never a second one
+    --sales <file>            the answer of TicketYa to documents.sql
   sent       what was waiting for SUNAT in the copy may have reached it
   --apply    write the changes
 Reads ERP_RESTORE_DATABASE_URL (the new database, owner role). \`numbers\` also reads ERP_DAMAGED_DATABASE_URL,
@@ -100,6 +103,21 @@ async function numbers(args: string[]) {
   process.exitCode = 2;
 }
 
+async function documents(args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: { sales: { type: "string" }, apply: { type: "boolean", default: false } },
+  });
+  if (!values.sales) throw new Error(USAGE);
+  const statuses = parseStatuses(readFileSync(values.sales, "utf8"));
+  const known = await withDb("ERP_RESTORE_DATABASE_URL", (db) => loadDocuments(db, statuses, values));
+  console.table(known.map(({ tenantId, name, total, what }) => ({ tenant: tenantId, name, total, what: WHAT[what] })));
+  console.log(
+    `${known.length} documents that the copy does not have as TicketYa. ${values.apply ? 'Loaded, but the "NOT LOADED" ones.' : NOT_APPLIED}`,
+  );
+  if (known.some(isUrgent)) process.exitCode = 2;
+}
+
 async function sent(args: string[]) {
   const { values } = parseArgs({ args, options: { apply: { type: "boolean", default: false } } });
   const { documents, voids, guides } = await withDb("ERP_RESTORE_DATABASE_URL", (db) => markSent(db, values));
@@ -110,6 +128,7 @@ async function sent(args: string[]) {
 async function main() {
   const [step, ...args] = process.argv.slice(2);
   if (step === "numbers") return numbers(args);
+  if (step === "documents") return documents(args);
   if (step === "sent") return sent(args);
   throw new Error(USAGE);
 }

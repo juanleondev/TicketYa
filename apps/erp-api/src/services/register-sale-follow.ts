@@ -40,6 +40,9 @@ const ENDINGS: Partial<Record<DocumentRow["status"], string>> = {
   rejected: "SUNAT rechazó",
   voided: "Se anuló",
 };
+/** How the problem of a sale that lost its document starts: see `issueAgain` and `after-restore documents`. */
+export const LOST_DOCUMENT =
+  /^((SUNAT rechazó|Se anuló|Se cerró) la (factura|boleta)|Antes de restaurar el respaldo tenía) [FB][0-9A-Z]{3}-\d+[.,]/;
 
 /**
  * Brings the register sales up to date with what happened to their documents, each one in its own transaction:

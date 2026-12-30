@@ -2,6 +2,7 @@ import type { SaleIssuedV1 } from "@ticketya/contracts";
 import { type Database, schema } from "@ticketya/erp-db";
 import { centsToAmount, decimal, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { systemBranches } from "../lib/branch-access";
 import { AmountError, describeError, fail, refusalOf } from "../lib/errors";
 import type { SendJob } from "../lib/send-queue";
 import type { Write } from "../lib/write";
@@ -9,15 +10,18 @@ import { createPartyRequestSchema } from "../schemas/parties";
 import type { InvoiceRegisterSaleRequest, RegisterSale } from "../schemas/register-sales";
 import {
   ANONYMOUS_LIMIT,
+  INVALID_STATUSES,
   type IssueSalesDocumentRequest,
   issueSalesDocumentRequestSchema,
 } from "../schemas/sales-documents";
+import { branchOfSeries } from "./document-series";
 import { createParty } from "./parties";
+import { endRecovered, type Recovered, recoveredOf, takeRecovered } from "./recovered-documents";
 import { findMessage, getRegisterSale, readItems, SALE_NOT_FOUND } from "./register-sale-reads";
 import { asSystem, changeSale, type Hold, lockSale, notInTheFuture, type Sale } from "./register-sales";
 import { holdCustomer, issueSalesDocument } from "./sales-documents";
 
-const { party, registerSale, registerSaleDocument } = schema;
+const { party, registerSale, registerSaleDocument, salesDocument } = schema;
 type Problem = NonNullable<Sale["documentProblem"]>;
 type DocumentType = NonNullable<Sale["requestedDocument"]>;
 
@@ -92,7 +96,11 @@ export async function tryToIssue(
       if (sale?.status !== "to_invoice" || !sale.requestedDocument) return null;
       // Issued, rejected and open again meanwhile: with the same data it would end the same.
       if (sale.documentProblem && sale.documentProblem !== "other") return null;
-      return issueFor(hold, sale, { type: sale.requestedDocument });
+      const { given, problem } = await recoveredOf(hold, sale.saleNoteId);
+      if (problem) throw new SaleProblem("document", problem);
+      if (given) await assertSameTaxes(hold, sale, given);
+      // Somebody had changed what the customer asked for.
+      return issueFor(hold, sale, { type: given?.type ?? sale.requestedDocument });
     });
   } catch (error) {
     const message = error instanceof SaleProblem ? error.message : refusalOf(error);
@@ -113,6 +121,50 @@ async function noteProblem(db: Database, tenantId: string, id: string, documentP
     if (before.documentProblemDetail === message) return;
     await hold.audit({ action: "register_sale.held", entity: "register_sale", entityId: id, before, after });
   });
+}
+
+/** SUNAT already has the document, so its IGV cannot change with what is missing here after restoring a backup. */
+async function assertSameTaxes(hold: Hold, sale: Sale, { links, issuedAt }: Recovered): Promise<void> {
+  const { registerSaleLink: link } = schema;
+  const own = and(eq(link.tenantId, hold.tenantId), eq(link.saleNoteId, sale.saleNoteId));
+  // It is tried again when they come.
+  if ((await hold.tx.$count(link, own)) < links) throw new Error("Links of its lines are still on their way");
+  const items = await readItems(hold.tx, hold.tenantId, sale, issuedAt);
+  const unknown = items.find(({ problem }) => problem === "unknown_product");
+  if (!unknown) return;
+  throw new SaleProblem(
+    "document",
+    `"${unknown.description}" no está en el respaldo que se restauró. Si se vendió con IGV, emite el comprobante desde aquí para el mismo cliente y conserva su número. Si no, saldría distinto al que tiene SUNAT: revísalo antes con tu contador.`,
+  );
+}
+
+/**
+ * The void of a sale that had a document before the backup that was restored: the document comes first, or the goods
+ * would come back while SUNAT has it. Throws when it cannot be issued yet, so that the void is tried again later.
+ */
+export async function recoverBeforeVoid(db: Database, tenantId: string, saleNoteId: string): Promise<SendJob[]> {
+  const { given, problem } = await recoveredOf({ tx: db, tenantId }, saleNoteId);
+  if (!given && !problem) return [];
+  const [row] = await db
+    .select({ sale: registerSale, status: salesDocument.status })
+    .from(registerSale)
+    .leftJoin(
+      salesDocument,
+      and(eq(salesDocument.tenantId, registerSale.tenantId), eq(salesDocument.id, registerSale.documentId)),
+    )
+    .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.saleNoteId, saleNoteId)));
+  const sale = row?.sale;
+  if (sale?.voidedAt) return [];
+  if (!given) {
+    // SUNAT has it as voided or refused, and here it stands: the void would send a credit note of it.
+    const stands = row?.status && !INVALID_STATUSES.some((status) => status === row.status);
+    if (stands) throw new Error(`The void of sale ${saleNoteId} waits until its document is closed or voided here`);
+    return [];
+  }
+  // Another document in the copy, which is over: the sale gets this one when someone closes it.
+  const documentId = sale && !sale.documentId ? await tryToIssue(db, sale) : null;
+  if (!documentId) throw new Error(`The void of sale ${saleNoteId} waits for ${given.series}-${given.number}`);
+  return [{ tenantId, documentId }];
 }
 
 /**
@@ -151,13 +203,23 @@ async function issueFor(
   before: Sale,
   { type, customerId }: { type: DocumentType; customerId?: string | null | undefined },
 ): Promise<string> {
+  // One that did not stand keeps its number, and the sale gets another.
+  const { given } = await recoveredOf(hold, before.saleNoteId);
+  if (given && given.type !== type) {
+    throw new SaleProblem(
+      "document",
+      `Esta venta ya tiene la ${given.type} ${given.series}-${given.number}. Emítela así.`,
+    );
+  }
+  // Whoever issues it may write in the branch of the sale. The one of the series is another if its store changed since then.
+  const branches = given ? systemBranches() : hold.branches;
   const data = await findMessage(hold.tx, hold.tenantId, before.saleNoteId);
   if (!data || !before.branchId || !before.soldAt || !before.total) throw new Error("The sale is not complete");
   const input = issueSalesDocumentRequestSchema.safeParse({
-    branchId: before.branchId,
+    branchId: (given && (await branchOfSeries(hold, given.series))) ?? before.branchId,
     type,
     customerId: customerId === undefined ? await findOrAddCustomer(hold, type, data) : customerId,
-    lines: await linesOf(hold, before, data),
+    lines: await linesOf(hold, before, data, given?.issuedAt),
     payment: {
       condition: "cash",
       payments: data.payments
@@ -177,9 +239,10 @@ async function issueFor(
     throw new SaleProblem("amounts", "Los datos de esta venta no sirven para un comprobante. Revisa sus ítems.");
   }
   // The user of the system is nobody: `issued_by` and the audit log keep it empty.
-  const { document } = await issueSalesDocument(hold as Write, input.data, {
+  const { document } = await issueSalesDocument({ ...hold, branches } as Write, input.data, {
     soldAt: notInTheFuture(before.soldAt),
     movesStock: false,
+    ...(given && { given }),
   });
   if (document.total !== before.total) {
     throw new SaleProblem(
@@ -187,6 +250,14 @@ async function issueFor(
       `El comprobante saldría por S/ ${document.total} y la venta fue de S/ ${before.total}.`,
     );
   }
+  if (given && document.total !== given.total) {
+    throw new SaleProblem(
+      "amounts",
+      `El comprobante saldría por S/ ${document.total} y ${given.series}-${given.number} fue de S/ ${given.total}.`,
+    );
+  }
+  await endRecovered(hold, before.saleNoteId, document.id);
+  if (given) await takeRecovered(hold, given, document.id);
   await hold.tx
     .insert(registerSaleDocument)
     .values({ tenantId: hold.tenantId, registerSaleId: before.id, documentId: document.id });
@@ -259,14 +330,20 @@ async function findOrAddCustomer(hold: Hold, type: DocumentType, data: SaleIssue
  * The lines at the price that was really paid for each unit: a document has no discounts yet, so those of the line
  * and its part of the one of the sale are taken off. Quantity by price gives back the exact amount of the line.
  */
-async function linesOf(hold: Hold, sale: Sale, data: SaleIssuedV1): Promise<IssueSalesDocumentRequest["lines"]> {
+async function linesOf(
+  hold: Hold,
+  sale: Sale,
+  data: SaleIssuedV1,
+  /** When it already had its document: what was linked later is free text in it. */
+  issuedAt?: Date | null,
+): Promise<IssueSalesDocumentRequest["lines"]> {
   if (!data.pricesIncludeIgv) {
     throw new SaleProblem(
       "amounts",
       "Los precios de esta venta no incluyen IGV, y el comprobante saldría por otro total.",
     );
   }
-  const items = await readItems(hold.tx, hold.tenantId, sale);
+  const items = await readItems(hold.tx, hold.tenantId, sale, issuedAt);
   const products = new Map(items.map(({ id, productId }) => [id, productId]));
   const totals = spreadDiscount(
     data.items.map(({ total }) => total),

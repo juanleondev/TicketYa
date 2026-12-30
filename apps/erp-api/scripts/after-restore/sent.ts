@@ -1,13 +1,14 @@
-import { type Database, newId, schema } from "@ticketya/erp-db";
+import { type Database, schema } from "@ticketya/erp-db";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { recordAudit } from "../../src/lib/audit";
 import { inTransaction } from "../../src/lib/transaction";
 import { DESPATCH_GUIDE } from "../../src/services/guide-sending";
+import { markAsSent } from "../../src/services/recovered-documents";
 import { SALES_VOID } from "../../src/services/sales-voids";
 import { SALES_DOCUMENT } from "../../src/services/sendable";
 import { attemptsOf } from "../../src/services/sunat-sending";
 
-const { despatchGuide, salesDocument, salesVoid, sunatAttempt, sunatFile } = schema;
+const { despatchGuide, salesDocument, salesVoid, sunatFile } = schema;
 
 const TABLES = [
   { name: "documents", kind: SALES_DOCUMENT, table: salesDocument },
@@ -46,13 +47,7 @@ export async function markSent(db: Database, { apply }: { apply: boolean }): Pro
           .where(and(eq(sunatFile.tenantId, tenantId), eq(sunatFile[kind.owner], id)))
           .orderBy(desc(sunatFile.id))
           .limit(1);
-        const send = { id: newId(), tenantId, [kind.owner]: id, kind: "send" as const, fileId: file?.id };
-        await tx.insert(sunatAttempt).values(send);
-        // `pending` would say that SUNAT does not have it.
-        await tx
-          .update(table)
-          .set({ status: "unknown", sendNextAt: new Date(), sendTries: 0 })
-          .where(and(eq(table.tenantId, tenantId), eq(table.id, id)));
+        await markAsSent({ tx, tenantId }, kind, id, file?.id);
         await recordAudit(
           tx,
           { tenantId, userId: null },

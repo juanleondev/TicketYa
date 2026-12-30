@@ -1,5 +1,6 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
+import { recordAudit } from "../lib/audit";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
@@ -92,6 +93,47 @@ export async function takeNumber(
     .set({ lastNumber: number, nextNumber: number + 1 })
     .where(eq(documentSeries.id, row.id));
   return { ruc: issuer.ruc, seriesId: row.id, series: row.series, number };
+}
+
+/** A number that was given before the backup that was restored, and that its document takes again. */
+export type GivenNumber = { series: string; number: number; issuedAt: Date | null };
+
+/**
+ * `takeNumber` for one that has its number, from the branch where it was issued: the store may be linked to another by
+ * now. Also a series that is inactive or was deleted. It has to be past the number: see "Raise the series" in docs/erp/backups.md.
+ */
+export async function takeAgain(
+  { tx, tenantId }: Pick<Write, "tx" | "tenantId">,
+  type: DocumentType,
+  { series, number }: GivenNumber,
+) {
+  const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId)).for("share");
+  if (!issuer) fail(409, "Primero registra los datos de tu empresa.");
+  const [row] = await tx
+    .select()
+    .from(documentSeries)
+    .where(and(eq(documentSeries.tenantId, tenantId), eq(documentSeries.series, series), eq(documentSeries.type, type)))
+    .for("no key update");
+  const name = `${series}-${number}`;
+  if (!row) fail(409, `Esta venta ya tenía el comprobante ${name}, y falta crear la serie ${series} en su sucursal.`);
+  if (number >= row.nextNumber) fail(409, `La serie ${series} todavía no pasa del número ${number}, que ya se usó.`);
+  // One created again by hand: it has been used, so nobody can move it back.
+  if (row.lastNumber === null) {
+    const after = { lastNumber: row.nextNumber - 1 };
+    await tx.update(documentSeries).set(after).where(eq(documentSeries.id, row.id));
+    const entry = { action: "document_series.updated", entity: "document_series", entityId: row.id, before: row };
+    await recordAudit(tx, { tenantId, userId: null }, { ...entry, after: { ...row, ...after } });
+  }
+  return { ruc: issuer.ruc, seriesId: row.id, series, number };
+}
+
+/** The branch of a series, also of a deleted one. */
+export async function branchOfSeries({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, series: string) {
+  const [row] = await tx
+    .select({ branchId: documentSeries.branchId })
+    .from(documentSeries)
+    .where(and(eq(documentSeries.tenantId, tenantId), eq(documentSeries.series, series)));
+  return row?.branchId;
 }
 
 /** Whether the company has given a number to any document. */

@@ -20,6 +20,7 @@ import { systemBranches } from "../lib/branch-access";
 import type { SystemWrite } from "../lib/write";
 import type { Bindings } from "../types";
 import { applyCreditNote } from "./credit-notes";
+import { findRecovered } from "./recovered-documents";
 import { readSalesDocument, type SavedDocument, toIssueRequest } from "./sales-documents";
 
 /** The columns by which something waits in line, with the same meaning as in `sales_document`. */
@@ -87,11 +88,19 @@ export const SALES_DOCUMENT: Kind = {
   pausedBy: "documentId",
 };
 
-type On = Context<EInvoicingProvider, BaseFacts & { saved: SavedDocument }>;
+type On = Context<EInvoicingProvider, BaseFacts & { saved: SavedDocument; recovered: Situation["recovered"] }>;
 
 const situationOf = ({ provider, facts, progress }: On): Situation => {
   const { series, total, issueDate, customerDocNumber } = facts.saved.document;
-  return { ...progress, canLookUp: provider.canLookUp({ series }), total, issueDate, customerId: customerDocNumber };
+  const canLookUp = provider.canLookUp({ series });
+  return {
+    ...progress,
+    canLookUp,
+    total,
+    issueDate,
+    customerId: customerDocNumber,
+    ...(facts.recovered && { recovered: facts.recovered }),
+  };
 };
 
 /** Facturas, boletas and their credit notes. Their rules are in `einvoicing/sending.ts`. */
@@ -103,7 +112,10 @@ export function salesDocuments(
     connect,
     async load(tx, tenantId, id) {
       const saved = await readSalesDocument(tx, tenantId, systemBranches(), id);
-      return { issuerRuc: saved.document.issuerRuc, pausedBy: { documentId: id }, saved };
+      const known = await findRecovered({ tx, tenantId }, saved.document);
+      // TicketYa does not know the one of a credit note.
+      const recovered = known && { knowsDate: known.issuedAt !== null };
+      return { issuerRuc: saved.document.issuerRuc, pausedBy: { documentId: id }, saved, recovered };
     },
     firstStep: (on) => firstStep(situationOf(on)),
     needsNewFile: (on, signedWithCurrentAccount) => needsNewFile(situationOf(on), signedWithCurrentAccount),
