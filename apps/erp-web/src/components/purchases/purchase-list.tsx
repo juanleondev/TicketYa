@@ -59,7 +59,7 @@ const COLUMNS: Column<Row>[] = [
       ),
     excel: ({ supplier }) => supplier?.name,
     width: 40,
-    className: "w-full max-w-0 min-w-48",
+    className: "w-full max-w-0 min-w-32 lg:min-w-48",
   },
   { header: "RUC", excel: ({ supplier }) => supplier?.docNumber, width: 14 },
   { header: "Ingreso", excel: ({ receivedDate }) => day(receivedDate), width: 18 },
@@ -68,6 +68,8 @@ const COLUMNS: Column<Row>[] = [
     cell: ({ paymentTermDays }) => formatTerm(paymentTermDays),
     excel: ({ paymentTermDays }) => formatTerm(paymentTermDays),
     width: 12,
+    // On a tablet the total must fit. The page of the purchase has it.
+    className: "hidden lg:table-cell",
   },
   {
     header: "Estado",

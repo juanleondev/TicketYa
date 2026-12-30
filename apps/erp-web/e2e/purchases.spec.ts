@@ -37,6 +37,8 @@ test("lists the purchases of the branch and opens one", async ({ page, tenant })
   expect(plain(await rows(page).nth(1).textContent())).toContain("US$ 21.24");
   expect(plain(await rows(page).nth(2).textContent())).toContain("S/ 23.60");
   await expect(rows(page).nth(2)).toContainText("30 días");
+  // Whole, on a tablet too: the table does not hide it to the right.
+  await expect(page.getByText("US$ 21.24")).toBeInViewport({ ratio: 1 });
   await pickBranch(page, "Norte");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toContainText("F001-900");
