@@ -46,13 +46,16 @@ function announceCatalog(c: Context<AppEnv>, tenantId: string): void {
 /** What a register sale can change with, see `services/register-sale-reports.ts`. */
 const REPORTED_ENTITIES = new Set(["register_sale", "sales_document", "sales_void"]);
 
-/** Tells TicketYa the number or the state of a document, after the answer. If it fails, the next change or the scheduled run does it. */
-function announceSales(c: Context<AppEnv>, tenantId: string): void {
+/**
+ * Tells TicketYa the number or the state of a document, after the answer. If it fails, the next change or the scheduled
+ * run does it. `write` calls it: only what changes a sale outside of it, or after it, has to.
+ */
+export function announceSales(c: Context<AppEnv>): void {
   const run = async () => {
     // The database of the request closes with it.
     const { db, close } = openDb(c.env);
     try {
-      await reportSales(db, c.env, tenantId);
+      await reportSales(db, c.env, c.get("tenantId"));
     } finally {
       await close();
     }
@@ -101,7 +104,7 @@ export async function write<T>(
   if (key === undefined) {
     const result = await inTransaction(c.get("db"), audited);
     if (catalogChanged) announceCatalog(c, tenantId);
-    if (salesChanged) announceSales(c, tenantId);
+    if (salesChanged) announceSales(c);
     return result;
   }
   const { pathname, search } = new URL(c.req.url);
@@ -128,6 +131,6 @@ export async function write<T>(
     c.header("Idempotency-Replayed", "true");
   }
   if (catalogChanged) announceCatalog(c, tenantId);
-  if (salesChanged) announceSales(c, tenantId);
+  if (salesChanged) announceSales(c);
   return result;
 }

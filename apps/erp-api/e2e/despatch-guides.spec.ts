@@ -531,6 +531,22 @@ test.describe("invoice", () => {
     expect([await stockOf(nail.id), await stockOf(bolt.id)]).toEqual(["-10.0000", "-3.0000"]);
   });
 
+  test("what travelled with the guide comes back too, next to what the factura took", async ({ newClient }) => {
+    const { owner, bolt, nail, accepted, line, invoice, stockOf } = await setUpGuide(newClient);
+    const saved = await accepted();
+    const response = await invoice([line(saved.id, "5"), { productId: bolt.id, quantity: "3", unitPrice: "1" }]);
+    expect(response.status(), await response.text()).toBe(201);
+    const read = async (id: string) => (await (await owner.get(`/api/v1/sales-documents/${id}`)).json()).document;
+    const { id } = (await response.json()).document;
+    await expect.poll(async () => (await read(id)).status, { timeout: 20_000 }).toBe("accepted");
+    const note = await post(owner, `sales-documents/${id}/credit-notes`, {
+      ...{ reasonCode: "07", reason: "Devolvió una parte", returnsGoods: true },
+      lines: [{ position: 1, quantity: "2" }],
+    });
+    await expect.poll(async () => (await read(note.id)).status, { timeout: 20_000 }).toBe("accepted");
+    expect([await stockOf(nail.id), await stockOf(bolt.id)]).toEqual(["-3.0000", "-3.0000"]);
+  });
+
   test("refuse what is not a guide to invoice", async ({ newClient }) => {
     const { main, north, person, nail, accepted, line, invoice, guide, owner, sell, stockOf } =
       await setUpGuide(newClient);

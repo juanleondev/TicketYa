@@ -46,9 +46,10 @@ export default {
       // Once a day, in the run of 12:00 in Lima.
       if (new Date(scheduledTime).getUTCHours() === 17) jobs.push(checkStock(db));
       // One that fails does not stop the others. The first error marks the run as failed.
-      const failed = (await Promise.allSettled(jobs)).filter((result) => result.status === "rejected");
+      const results = await Promise.allSettled(jobs);
       // Last, with what the others changed.
-      await reportAllSales(db, env);
+      results.push(...(await Promise.allSettled([reportAllSales(db, env)])));
+      const failed = results.filter((result) => result.status === "rejected");
       for (const { reason } of failed.slice(1)) console.error(reason);
       if (failed[0]) throw failed[0].reason;
     } finally {

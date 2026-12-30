@@ -38,10 +38,10 @@ function settleSales(c: Context<AppEnv>, storeId: string | null | undefined): vo
       await settleWaitingSales(db, tenantId).finally(async () =>
         trySendSoon(c.env, await issueRequestedDocuments(db, { tenantId })),
       );
-      await reportSales(db, c.env, tenantId);
     } catch (error) {
       console.error(`Sales were left for the scheduled run: ${describeError(error)}`);
     } finally {
+      await reportSales(db, c.env, tenantId);
       await close();
     }
   };

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createMessage, type DocumentStatusV1, MAX_STATUSES, type Message } from "@ticketya/contracts";
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { amountToCents } from "@ticketya/erp-db/decimal";
@@ -13,7 +13,7 @@ const { registerSale, registerSaleReport, salesDocument, ticketyaMessage } = sch
 
 type Sale = typeof registerSale.$inferSelect;
 type SalesDocument = typeof salesDocument.$inferSelect;
-type Due = { id: string; revision: number; changedAt: Date; sale: Sale };
+type Due = { id: string; revision: number; sale: Sale };
 type Status = Message<"document.status">;
 
 /** Calls per run. What is left goes with the next change, or in the scheduled run. */
@@ -37,10 +37,11 @@ export async function reportSales(db: Database, env: Bindings, tenantId: string)
       const { due, messages } = await inSnapshot(db, (tx) => readDue(tx, tenantId));
       if (due.length === 0) return;
       const saved = await send(env, tenantId, messages);
+      if (!saved) return await postpone(db, tenantId, due);
       const [confirmed, failed] = [due.filter(({ id }) => saved.has(id)), due.filter(({ id }) => !saved.has(id))];
       await confirm(db, tenantId, confirmed);
+      // They wait, so the next call is for others.
       await postpone(db, tenantId, failed);
-      if (saved.size === 0) return;
     }
   } catch (error) {
     console.error(`The documents of the sales of ${tenantId} were not reported: ${describeError(error)}`);
@@ -56,27 +57,29 @@ export async function reportAllSales(db: Database, env: Bindings): Promise<void>
   for (const { tenantId } of tenants) await reportSales(db, env, tenantId);
 }
 
-/** The ids of the reports that TicketYa has. */
-async function send(env: Bindings, tenantId: string, messages: Map<string, Status>): Promise<Set<string>> {
+/** The ids of the reports that TicketYa has. Null when it did not answer. */
+async function send(env: Bindings, tenantId: string, messages: Map<string, Status>): Promise<Set<string> | null> {
   if (messages.size === 0) return new Set();
   try {
     const received = new Set(await ticketya(env).saveDocumentStatuses(tenantId, [...messages.values()]));
     return new Set([...messages].filter(([, message]) => received.has(message.id)).map(([id]) => id));
   } catch {
     // Already logged.
-    return new Set();
+    return null;
   }
 }
 
-/** The revision that was sent, not the current one: the sale may have changed meanwhile, and that is still to be sent. */
-async function confirm(db: Database, tenantId: string, reports: Due[]): Promise<void> {
-  if (reports.length === 0) return;
-  const sent = sql.join(
+/** The revisions that were sent, not the current ones: a sale may have changed meanwhile, and that is still to be sent. */
+const revisionsOf = (reports: Due[]) =>
+  sql.join(
     reports.map(({ id, revision }) => sql`(${id}::uuid, ${revision}::bigint)`),
     sql`, `,
   );
+
+async function confirm(db: Database, tenantId: string, reports: Due[]): Promise<void> {
+  if (reports.length === 0) return;
   await db.execute(sql`update ${registerSaleReport} report set confirmed_revision = sent.revision, updated_at = now()
-    from (values ${sent}) sent (id, revision)
+    from (values ${revisionsOf(reports)}) sent (id, revision)
     where report.tenant_id = ${tenantId} and report.id = sent.id and report.confirmed_revision < sent.revision`);
 }
 
@@ -92,11 +95,7 @@ async function postpone(db: Database, tenantId: string, reports: Due[]): Promise
     .where(
       and(
         eq(registerSaleReport.tenantId, tenantId),
-        inArray(
-          registerSaleReport.id,
-          reports.map(({ id }) => id),
-        ),
-        isDue,
+        sql`(${registerSaleReport.id}, ${registerSaleReport.revision}) in (${revisionsOf(reports)})`,
       ),
     );
 }
@@ -107,7 +106,6 @@ async function readDue(tx: Transaction, tenantId: string): Promise<{ due: Due[];
     .select({
       id: registerSaleReport.id,
       revision: registerSaleReport.revision,
-      changedAt: registerSaleReport.updatedAt,
       sale: registerSale,
     })
     .from(registerSaleReport)
@@ -123,19 +121,23 @@ async function readDue(tx: Transaction, tenantId: string): Promise<{ due: Due[];
     .limit(MAX_STATUSES);
   const statuses = await readStatuses(tx, tenantId, due);
   const messages = new Map<string, Status>();
-  for (const { id, revision, changedAt, sale } of due) {
+  for (const { id, revision, sale } of due) {
     try {
       const data = statuses(sale, revision);
-      const occurredAt = changedAt.toISOString();
-      messages.set(
-        id,
-        createMessage({ id: randomUUID(), type: "document.status", version: 1, tenantId, occurredAt, data }),
-      );
+      // A revision is the time of its change.
+      const envelope = { id: messageIdOf(id, revision), tenantId, occurredAt: new Date(revision).toISOString() };
+      messages.set(id, createMessage({ ...envelope, type: "document.status", version: 1, data }));
     } catch (error) {
       console.error(`The status of register sale ${sale.id} could not be built: ${describeError(error)}`);
     }
   }
   return { due, messages };
+}
+
+/** The same each time that a revision is sent: a UUID of version 8, made of what it names. */
+function messageIdOf(reportId: string, revision: number): string {
+  const hash = createHash("sha256").update(`${reportId} ${revision}`).digest("hex");
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 
 /** Everything that the statuses of these sales need, and how to build each one. */
@@ -155,7 +157,7 @@ async function readStatuses(tx: Transaction, tenantId: string, due: Due[]) {
         )
         .orderBy(asc(salesDocument.issuedAt), asc(salesDocument.id))
     : [];
-  const issues = await lastIssues(tx, tenantId, documentIds);
+  const issues = await lastIssues(tx, tenantId, "documentId", documentIds);
   const requests = voided.length
     ? await tx
         .selectDistinctOn([ticketyaMessage.saleNoteId], {
@@ -180,7 +182,10 @@ async function readStatuses(tx: Transaction, tenantId: string, due: Due[]) {
       .get(document?.id ?? "")
       ?.map(({ message }) => message)
       .join(" ");
-    const isVoid = isSaleVoid(sale, document);
+    const creditNotes = documents
+      .filter(({ affectedId }) => document && affectedId === document.id)
+      .map(describeCreditNote);
+    const isVoid = isSaleVoid(sale, document, creditNotes);
     return {
       saleNoteId: sale.saleNoteId,
       revision,
@@ -192,17 +197,19 @@ async function readStatuses(tx: Transaction, tenantId: string, due: Due[]) {
             reason: null,
           }
         : null,
-      creditNotes: documents.filter(({ affectedId }) => document && affectedId === document.id).map(describeCreditNote),
+      creditNotes,
     };
   };
 }
 
 /** Void at SUNAT too: nothing valid is left of its document. */
-const isSaleVoid = (sale: Sale, document: SalesDocument | undefined) =>
-  sale.status === "voided" ||
-  (sale.voidedAt !== null &&
-    document !== undefined &&
-    ["rejected", "expired", "cancelled", "voided"].includes(document.status));
+function isSaleVoid(sale: Sale, document: SalesDocument | undefined, creditNotes: CreditNote[]): boolean {
+  if (sale.status === "voided") return true;
+  if (!sale.voidedAt || !document) return false;
+  if (["rejected", "expired", "cancelled", "voided"].includes(document.status)) return true;
+  const credited = creditNotes.reduce((sum, { state, amount }) => sum + (state === "accepted" ? amount : 0), 0);
+  return document.status === "accepted" && credited >= amountToCents(document.total);
+}
 
 /** Why a document that has its number does not stand, when SUNAT did not say it. */
 const IN_REVIEW_REASONS: Partial<Record<SalesDocument["status"], string>> = {
@@ -211,10 +218,11 @@ const IN_REVIEW_REASONS: Partial<Record<SalesDocument["status"], string>> = {
   expired: "Venció el plazo para enviarlo a SUNAT. Hay que revisarlo en el ERP.",
   cancelled: "Se cerró en el ERP sin que SUNAT lo reciba. La venta sigue sin comprobante.",
   superseded: "Se cerró en el ERP para emitir otro. La venta sigue sin comprobante.",
-  voided: "Se anuló en el ERP. La venta sigue sin comprobante.",
+  voided: "Está anulado en SUNAT. La venta sigue sin comprobante.",
 };
 
 type Document = NonNullable<DocumentStatusV1["document"]>;
+type CreditNote = DocumentStatusV1["creditNotes"][number];
 
 function stateOf(status: SalesDocument["status"], isVoid: boolean): Document["state"] {
   if (status === "accepted" || status === "rejected") return status;
@@ -259,13 +267,7 @@ function describeWaiting(sale: Sale, isVoid: boolean): Document | null {
   };
 }
 
-function describeCreditNote({
-  id,
-  series,
-  number,
-  status,
-  total,
-}: SalesDocument): DocumentStatusV1["creditNotes"][number] {
+function describeCreditNote({ id, series, number, status, total }: SalesDocument): CreditNote {
   const state =
     status === "accepted"
       ? "accepted"

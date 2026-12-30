@@ -174,8 +174,8 @@ describe("what TicketYa is told", () => {
   );
 
   it("its credit notes, from when they are issued", async () => {
-    const { as, invoiced, dispatch, report } = await setUp();
-    const { documentId } = await invoiced();
+    const { as, invoiced, dispatch, voidOf, receive, report } = await setUp();
+    const { message, documentId } = await invoiced();
     await dispatch(documentId);
     await report();
     const note = { reasonCode: "06", reason: "Devolvió todo", returnsGoods: true } as const;
@@ -184,8 +184,13 @@ describe("what TicketYa is told", () => {
     expect(await report()).toMatchObject([
       { document: { state: "accepted" }, void: null, creditNotes: [{ ...sent, state: "pending" }] },
     ]);
+    // The register voids the sale: it is void once SUNAT has the credit note.
+    await receive(voidOf(message));
+    expect(await report()).toMatchObject([{ void: { state: "pending" }, creditNotes: [{ state: "pending" }] }]);
     await dispatch(document.id);
-    expect(await report()).toMatchObject([{ creditNotes: [{ ...sent, state: "accepted" }] }]);
+    expect(await report()).toMatchObject([
+      { document: { state: "accepted" }, void: { state: "accepted" }, creditNotes: [{ ...sent, state: "accepted" }] },
+    ]);
   });
 
   it("nothing of what is undone", async () => {
@@ -250,6 +255,45 @@ describe("when TicketYa does not take it", () => {
       { document: { state: "pending", number: 1 } },
       { document: { state: "accepted" } },
     ]);
+  });
+
+  it("does not hold back what changed while it was failing", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { invoiced, setStatus, report, ticketya } = await setUp();
+    const { documentId } = await invoiced();
+    ticketya.answer = async () => {
+      await setStatus(documentId, "accepted");
+      throw new Error("down");
+    };
+    expect(await report()).toEqual([]);
+    ticketya.answer = ticketya.takeAll;
+    expect(await report()).toMatchObject([{ document: { state: "accepted" } }]);
+  });
+
+  it("sends the same message again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { sell, report, wake, ticketya, saveDocumentStatuses } = await setUp();
+    await sell();
+    ticketya.answer = () => Promise.reject(new Error("down"));
+    await report();
+    ticketya.answer = ticketya.takeAll;
+    await wake();
+    await report();
+    const [first, second] = saveDocumentStatuses.mock.calls.map(([, , messages]) => messages);
+    expect(second).toEqual(first);
+  });
+
+  it("tells the new ones although many old ones are never taken", async () => {
+    const { tenantId, sell, report, ticketya } = await setUp();
+    for (let n = 0; n < 50; n++) await sell();
+    await db
+      .update(registerSaleReport)
+      .set({ nextTryAt: new Date(0) })
+      .where(eq(registerSaleReport.tenantId, tenantId));
+    const { data } = await sell();
+    ticketya.answer = async (messages) =>
+      messages.filter((message) => message.data.saleNoteId === data.saleNoteId).map(({ id }) => id);
+    expect(await report()).toMatchObject([{ saleNoteId: data.saleNoteId }]);
   });
 
   it("goes on with the others when one cannot be built", async () => {
