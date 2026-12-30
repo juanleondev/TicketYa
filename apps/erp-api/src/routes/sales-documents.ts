@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { download } from "../lib/download";
-import { newToken } from "../lib/secrets";
+import { isOurToken, newToken } from "../lib/secrets";
 import { trySendSoon } from "../lib/send-queue";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
@@ -156,12 +156,17 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
   )
   .get("/:id/link", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
     const link = await findLink(c.get("db"), c.get("tenantId"), c.get("branches"), c.req.valid("param").id);
-    const body: DocumentLinkResponse = { link };
+    // After a change of the key it no longer opens.
+    const body: DocumentLinkResponse = {
+      link: link && (await isOurToken(c.env, LINK_TOKEN, link.token)) ? link : null,
+    };
     return c.json(body);
   })
   .post("/:id/link", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {
     const token = await newToken(c.env, LINK_TOKEN);
-    const body: DocumentLinkResponse = { link: await write(c, (w) => createLink(w, c.req.valid("param").id, token)) };
+    const isOurs = (old: string) => isOurToken(c.env, LINK_TOKEN, old);
+    const link = await write(c, (w) => createLink(w, c.req.valid("param").id, token, isOurs));
+    const body: DocumentLinkResponse = { link };
     return c.json(body, 201);
   })
   .delete("/:id/link", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {

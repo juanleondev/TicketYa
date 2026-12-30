@@ -1,7 +1,7 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { and, eq, isNull } from "drizzle-orm";
 import type { BranchAccess } from "../lib/branch-access";
-import { conflicts, fail } from "../lib/errors";
+import { fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import type { DocumentLink } from "../schemas/document-links";
 import { addDelivery } from "./document-deliveries";
@@ -45,14 +45,24 @@ export async function findLink(
   return row.link && toResponse(row.link);
 }
 
-/** From here on the customer may have it, so it counts as given: it has the same rules, and is never voided. */
-export async function createLink(w: Write, documentId: string, token: string): Promise<DocumentLink> {
+/**
+ * From here on the customer may have it, so it counts as given: it has the same rules, and is never voided. `isOurs`: one
+ * signed with a key that was changed no longer opens, so it makes way for the new one.
+ */
+export async function createLink(
+  w: Write,
+  documentId: string,
+  token: string,
+  isOurs: (token: string) => Promise<boolean>,
+): Promise<DocumentLink> {
+  // Locks the document, so there is no other link being made.
   await addDelivery(w, documentId, { method: "link" });
-  const [row] = await w.tx
-    .insert(documentLink)
-    .values({ tenantId: w.tenantId, documentId, token })
-    .returning()
-    .catch(conflicts({ document_link_current_idx: "Este comprobante ya tiene un enlace. Actualiza la página." }));
+  const old = await findLink(w.tx, w.tenantId, w.branches, documentId);
+  if (old) {
+    if (await isOurs(old.token)) fail(409, "Este comprobante ya tiene un enlace. Actualiza la página.");
+    await turnOffLink(w, documentId);
+  }
+  const [row] = await w.tx.insert(documentLink).values({ tenantId: w.tenantId, documentId, token }).returning();
   if (!row) throw new Error("The link was not inserted");
   return toResponse(row);
 }

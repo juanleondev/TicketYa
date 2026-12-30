@@ -581,7 +581,8 @@ environment and set it by hand:
 openssl rand -base64 32 | npx wrangler secret put ERP_SECRETS_KEY --env <env>
 ```
 
-**Keep a copy somewhere safe**: if it is lost or changed, every business must save its certificate, SOL login and credentials of guides again (`problem: "unreadable"`). Without it, saving
+**Keep a copy somewhere safe**: if it is lost or changed, every business must save its certificate, SOL login and credentials of guides again (`problem: "unreadable"`),
+and the links that customers already have stop working: a document then shows none, and needs a new one. Without it, saving
 answers 503. `pnpm dev`, the tests and the previews pass their own.
 
 ## Tests
