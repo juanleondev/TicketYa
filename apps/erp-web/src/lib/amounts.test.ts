@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { formatAmount, formatMoney, formatQuantity, parseAmount } from "./amounts";
+import { formatAmount, formatMoney, formatQuantity, formatUnitPrice, parseAmount } from "./amounts";
 
 test("reads amounts as people type them, exactly", () => {
   for (const text of ["1500.5", "1,500.50", " S/ 1500.50 ", "S/.1,500.5", "001500.50"]) {
@@ -48,4 +48,10 @@ test("a symbol of another currency is never ignored, nor a decimal comma", () =>
   expect(parseAmount("S/ 3", "quantity")).toBeNull();
   expect(parseAmount("0,250", "quantity")).toBeNull();
   expect(parseAmount("0,250")).toBeNull();
+});
+
+test("a unit price keeps its decimals", () => {
+  const plain = (price: string, currency: "PEN" | "USD") => formatUnitPrice(price, currency).replace("\u00a0", " ");
+  expect(plain("0.0350000", "PEN")).toBe("S/ 0.035");
+  expect(plain("1250.5000000", "USD")).toBe("US$ 1,250.50");
 });

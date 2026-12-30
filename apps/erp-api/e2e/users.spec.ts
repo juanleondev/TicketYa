@@ -230,3 +230,16 @@ test("branch changes that arrive together end in one of them", async ({ newBusin
   expect(branches).toEqual(entries[0].after.branches);
   expect(wanted).toContainEqual(branches);
 });
+
+test("everyone reads the names of the people, and only the names", async ({ newBusiness, newMember }) => {
+  const business = await newBusiness();
+  await openErp(business);
+  const person = await newMember(business);
+  await setRoles(business, person.id, ["sales"]);
+  await signIn(person);
+  const { users } = await (await person.erp.get(`${PATH}/names`)).json();
+  expect(users).toHaveLength(2);
+  expect(users).toContainEqual({ id: person.id, name: "Luis Soto" });
+  expect(users).toContainEqual({ id: business.owner.id, name: "Rosa Peña" });
+  expect(await statusOf(person, PATH)).toBe(403);
+});

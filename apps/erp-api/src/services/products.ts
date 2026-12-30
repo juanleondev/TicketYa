@@ -9,6 +9,8 @@ import type { Role } from "../lib/session";
 import { lockRow, lockRows } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import {
+  type ChangePricesRequest,
+  type ChangePricesResponse,
   COST_ROLES,
   type CreateProductRequest,
   type Product,
@@ -58,8 +60,10 @@ const plainText = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
+type SearchableProduct = Pick<ProductRow, "code" | "sku" | "previousCode" | "barcode" | "name">;
+
 /** Codes are also indexed without separators, so "TUB1/2" and "TUB12" find "TUB-1/2". */
-function searchTextOf({ code, sku, previousCode, barcode, name }: Omit<ProductRow, "searchText">): string {
+export function searchTextOf({ code, sku, previousCode, barcode, name }: SearchableProduct): string {
   const codes = [sku, previousCode, barcode].filter((value) => value !== null);
   const texts = [paddedCode(code), ...codes.map(normalizeText), ...codes.map(joinCode), normalizeText(name)];
   return [...new Set([...texts, plainText(name)])].join(" ");
@@ -110,7 +114,8 @@ function toProduct({ row, ...names }: Joined, roles: readonly Role[]): Product {
 /** Every word must be in the description, in a code or in the name of the brand. */
 async function matches(db: Reader, tenantId: string, q: string): Promise<SQL | undefined> {
   const words = [...new Set(tokenize(q))];
-  if (words.length === 0) return undefined;
+  // Only symbols, which can be a whole code. Never everything: a change of prices starts from what is found.
+  if (words.length === 0) return hasCode(q);
   // Few rows, and this way renaming a brand does not rewrite its products.
   const all = await db.select({ id: brand.id, name: brand.name }).from(brand).where(eq(brand.tenantId, tenantId));
   const named = all.map(({ id, name }) => ({ id, name: normalizeText(name) }));
@@ -237,7 +242,7 @@ async function familyOf(
   return (await hold(tx, productGroup, tenantId, groupId, groups.notFound)).familyId;
 }
 
-function checkPrices({ listPrice, minPrice }: Pick<ProductRow, "listPrice" | "minPrice">) {
+function checkPrices({ listPrice, minPrice }: Prices) {
   if (listPrice && minPrice && decimal(minPrice).gt(decimal(listPrice))) {
     fail(400, "El precio mínimo no puede ser mayor que el precio de lista.");
   }
@@ -273,7 +278,7 @@ export async function createProduct(w: Write, roles: readonly Role[], input: Cre
   const code = await nextCode(w);
   const [row] = await tx
     .insert(product)
-    .values({ ...values, tenantId, code, searchText: searchTextOf({ ...values, code } as ProductRow) })
+    .values({ ...values, tenantId, code, searchText: searchTextOf({ ...values, code }) })
     .returning()
     .catch(onConflict);
   if (!row) throw new Error("The product was not inserted");
@@ -308,6 +313,53 @@ export async function updateProduct(
   if (!after) throw new Error("The product was not updated");
   await audit({ action: "product.updated", entity: "product", entityId: id, before, after });
   return getProduct(tx, tenantId, roles, id);
+}
+
+type Prices = Pick<ProductRow, "listPrice" | "minPrice">;
+const samePrice = (a: string | null, b: string | null) => (a && b ? decimal(a).eq(decimal(b)) : a === b);
+const samePrices = (a: Prices, b: Prices) => samePrice(a.listPrice, b.listPrice) && samePrice(a.minPrice, b.minPrice);
+
+/** Many at once, all or none. One statement, however many they are. */
+export async function changePrices(
+  { tx, tenantId, audit }: Write,
+  { products }: ChangePricesRequest,
+): Promise<ChangePricesResponse> {
+  const wanted = new Map(products.map((change) => [change.id, change]));
+  const rows = await lockRows(
+    tx,
+    product,
+    tenantId,
+    [...wanted.keys()],
+    "Uno de los productos ya no existe. Vuelve a ver los precios antes de cambiarlos.",
+  );
+  for (const row of rows) {
+    const change = wanted.get(row.id);
+    if (!change || !samePrices(row, change.before)) {
+      fail(409, `El precio de "${row.name}" cambió. Vuelve a ver los precios antes de cambiarlos.`);
+    }
+    if (samePrices(change.before, change.after)) fail(400, `El precio de "${row.name}" no cambia.`);
+    checkPrices(change.after);
+  }
+  const values = products.map(
+    ({ id, after }) => sql`(${id}::uuid, ${after.listPrice}::numeric, ${after.minPrice}::numeric)`,
+  );
+  const updated = await tx
+    .update(product)
+    .set({ listPrice: sql`price.list`, minPrice: sql`price.min` })
+    .from(sql`(values ${sql.join(values, sql`, `)}) as price (id, list, min)`)
+    .where(and(eq(product.tenantId, tenantId), sql`${product.id} = price.id`))
+    .returning(getTableColumns(product));
+  const changed = new Map(updated.map((row) => [row.id, row]));
+  await audit(
+    ...rows.map((row) => ({
+      action: "product.updated",
+      entity: "product",
+      entityId: row.id,
+      before: row,
+      after: changed.get(row.id),
+    })),
+  );
+  return { updated: updated.length };
 }
 
 /** Soft delete, only for a product that was never used. The others are deactivated. */

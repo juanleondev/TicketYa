@@ -406,6 +406,10 @@ test.describe("search", () => {
     await owner.patch(`/api/v1/brands/${brand.id}`, { data: { name: "Cóndor" } });
     expect(await find("condor")).toEqual([bearing]);
     expect(await find("nandu")).toEqual([]);
+    // Nothing to search with is not everything.
+    expect(await names(owner, { q: "*" })).toEqual([]);
+    await add({ name: "Código raro", sku: "***" });
+    expect(await names(owner, { q: "***" })).toEqual(["Código raro"]);
   });
 
   test("an exact code comes first, and the rest in Spanish alphabetical order", async ({ newClient }) => {
