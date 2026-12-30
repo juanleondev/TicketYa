@@ -20,6 +20,8 @@ const addDays = (day: string, days: number) => new Date(Date.parse(day) + days *
 /** What is still owed: neither paid nor credited. */
 export const balanceOf = ({ amount, paid, credited }: Pick<ReceivableRow, "amount" | "paid" | "credited">) =>
   toAmount(decimal(amount).minus(decimal(paid)).minus(decimal(credited)));
+/** For a query: the part of its amount that does not have to be paid any more. */
+export const settled = sql`(${receivable.paid} + ${receivable.credited})`;
 /** Condition for the ones that still owe something. It is the one of their index. */
 export const isOwed = sql`${receivable.paid} + ${receivable.credited} < ${receivable.amount}`;
 

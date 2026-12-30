@@ -434,6 +434,13 @@ async function currentPause(db: Reader, tenantId: string) {
 }
 const isPaused = async (db: Reader, tenantId: string) => (await currentPause(db, tenantId)) !== undefined;
 
+/** Whether anything leaves for SUNAT now. */
+export async function sendingState(db: Database, env: Bindings, tenantId: string) {
+  if (await isPaused(db, tenantId)) return "paused";
+  const provider = createProvider(env, await openSunatAccount(db, env, tenantId), fakeStore(db, tenantId));
+  return provider ? "on" : "not_ready";
+}
+
 /** Documents whose message got lost, or that waited for something. For the scheduled run. */
 export async function findOverdue(db: Database, now = new Date(), limit = 1000): Promise<SendJob[]> {
   return (await overdueOf(db, SALES_DOCUMENT, now, limit)).map(({ tenantId, id }) => ({ tenantId, documentId: id }));

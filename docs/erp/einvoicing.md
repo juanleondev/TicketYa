@@ -232,7 +232,8 @@ What this asks of the code:
 > (`apps/erp-api/src/einvoicing/sending.ts` has the rules) and tested with the fake adapter, not against SUNAT.
 > The guide's XML and its checks are built too (`guide.ts`, `sunat/guide-ubl.ts`), and checked only against the UBL 2.1
 > schema: no test environment was found for guides, so SUNAT has not seen one.
-> Voids, credit notes, the sending of guides, alerts and closing a document as `expired`, `cancelled` or `superseded` are still a design.
+> What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`).
+> Voids, credit notes, the sending of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs. Development and tests use a
