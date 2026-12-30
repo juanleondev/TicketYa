@@ -24,6 +24,8 @@ const productStockSchema = z.object({
     name: z.string(),
     active: z.boolean(),
     unit: unitSchema,
+    /** Set when it was deleted: a late sale may still have moved it. */
+    deletedAt: isoDateTimeSchema.nullable(),
   }),
   /** The sum of `warehouses`, 4 decimals. */
   quantity: z.string(),

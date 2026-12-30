@@ -16,6 +16,7 @@ import { meRoutes } from "./routes/me";
 import { partyRoutes } from "./routes/parties";
 import { brandRoutes, productFamilyRoutes, productGroupRoutes, unitRoutes } from "./routes/product-catalogs";
 import { productRoutes } from "./routes/products";
+import { salesDocumentRoutes } from "./routes/sales-documents";
 import { stockRoutes } from "./routes/stock";
 import { userRoutes } from "./routes/users";
 import { warehouseRoutes } from "./routes/warehouses";
@@ -42,6 +43,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/product-families", productFamilyRoutes)
   .route("/v1/product-groups", productGroupRoutes)
   .route("/v1/products", productRoutes)
+  .route("/v1/sales-documents", salesDocumentRoutes)
   .route("/v1/stock", stockRoutes)
   .route("/v1/units", unitRoutes)
   .route("/v1/users", userRoutes)

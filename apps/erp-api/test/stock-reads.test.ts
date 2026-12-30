@@ -50,7 +50,7 @@ describe("checkStock", () => {
     const { db, buy } = await setUp();
     await checkStock(db);
     let busy = true;
-    const work = Promise.all(Array.from({ length: 20 }, buy)).then(() => {
+    const work = Promise.all(Array.from({ length: 20 }, buy)).finally(() => {
       busy = false;
     });
     while (busy) await checkStock(db);
@@ -65,7 +65,7 @@ describe("checkStock", () => {
     const ofTenant = eq(stockBalance.tenantId, tenantId);
     const wrong = async (values: Partial<typeof stockBalance.$inferInsert>) => {
       await db.update(stockBalance).set(values).where(ofTenant);
-      await expect(checkStock(db)).rejects.toThrow("The stock of 1 products does not match their movements");
+      await expect(checkStock(db)).rejects.toThrow("1 stock balances do not match their movements");
       expect(log).toHaveBeenLastCalledWith(
         `Stock does not match: tenant ${tenantId} product ${product.id} warehouse ${warehouseId}`,
       );
@@ -96,7 +96,7 @@ describe("checkStock", () => {
     await run("12");
     await run("14");
     const { tenantId: later } = await createTenant(db);
-    await expect(run("17")).rejects.toThrow("does not match");
+    await expect(run("17")).rejects.toThrow("do not match");
     for (const id of [tenantId, later]) {
       expect(await db.$count(exchangeRate, eq(exchangeRate.tenantId, id))).toBe(1);
     }

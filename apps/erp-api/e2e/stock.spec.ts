@@ -8,7 +8,7 @@ import { type APIRequestContext, test as base, createTwoBranches, errorOf, expec
 
 const PATH = "/api/v1/stock";
 
-/** No endpoint moves stock yet, so the tests call the service, on the database of the Worker. */
+/** Purchases and the others come later, so the tests call the service, on the database of the Worker. */
 const test = base.extend<object, { db: ReturnType<typeof openDb>["db"] }>({
   db: [
     async ({ playwright: _ }, use) => {
@@ -73,7 +73,7 @@ test.describe("quantities", () => {
     expect(list).toMatchObject({ page: 1, pageSize: 50, total: 3 });
     const [cinta, clavo, tubo] = list.stock;
     expect(cinta).toEqual({
-      product: { id: tape.id, code: tape.code, sku: null, name: "Cinta", active: true, unit },
+      product: { id: tape.id, code: tape.code, sku: null, name: "Cinta", active: true, unit, deletedAt: null },
       quantity: "0.0000",
       warehouses: [],
     });
@@ -125,7 +125,10 @@ test.describe("quantities", () => {
     const { stock } = await get(owner);
     expect(stock.map((row: { product: { name: string } }) => row.product.name)).toEqual(["A", "C"]);
     expect((await get(owner, `/${none.id}`)).product.active).toBe(false);
-    expect((await get(owner, `/${deleted.id}`)).quantity).toBe("0.0000");
+    expect(await get(owner, `/${deleted.id}`)).toMatchObject({
+      product: { deletedAt: expect.any(String) },
+      quantity: "0.0000",
+    });
   });
 });
 
@@ -200,7 +203,7 @@ test("everyone sees the quantity of every branch, but only the movements of thei
     expect([row.quantity, row.warehouses.length]).toEqual(["15.0000", 2]);
     expect((await get(client, `/${id}`)).quantity).toBe("15.0000");
     expect((await get(client, "", { branchId: north.id })).stock[0].quantity).toBe("5.0000");
-    expect(JSON.stringify(await get(client))).not.toContain('ost"');
+    expect(JSON.stringify(await get(client))).not.toMatch(/cost/i);
 
     const { total, movements } = await get(client, "/movements", { productId: id });
     expect([total, movements[0].warehouseId]).toEqual([1, here]);

@@ -17,6 +17,7 @@ import { paddedCode, searchProducts } from "./products";
 
 const { product, stockBalance, stockMovement, unit, warehouse } = schema;
 
+type Reader = Pick<Database, "select">;
 type Place = Pick<StockQuery, "branchId" | "warehouseId">;
 /** Balances of a place, or of the whole company, with their warehouse. */
 const inPlace = (tenantId: string, { branchId, warehouseId }: Place) =>
@@ -33,14 +34,15 @@ const productFields = {
   sku: product.sku,
   name: product.name,
   active: product.active,
+  deletedAt: product.deletedAt,
   unit: { id: unit.id, name: unit.name, sunatCode: unit.sunatCode },
 };
 const ofProduct = and(eq(unit.tenantId, product.tenantId), eq(unit.id, product.unitId));
-type ProductFields = Omit<ProductStock["product"], "code"> & { code: number };
+type ProductFields = Omit<ProductStock["product"], "code" | "deletedAt"> & { code: number; deletedAt: Date | null };
 
 /** Adds to each product what every warehouse has. */
 async function withBalances(
-  db: Database,
+  db: Reader,
   tenantId: string,
   place: Place,
   products: ProductFields[],
@@ -63,7 +65,7 @@ async function withBalances(
       .filter(({ productId }) => productId === row.id)
       .map(({ productId: _, ...balance }) => balance);
     return {
-      product: { ...row, code: paddedCode(row.code) },
+      product: { ...row, code: paddedCode(row.code), deletedAt: row.deletedAt?.toISOString() ?? null },
       quantity: toQuantity(sum(warehouses.map(({ quantity }) => quantity))),
       warehouses,
     };
@@ -97,29 +99,33 @@ export async function listStock(
     .where(inPlace(tenantId, place))
     .groupBy(stockBalance.productId)
     .as("totals");
-  const { where: found, orderBy } = await searchProducts(db, tenantId, filter);
-  const where = and(
-    found,
-    or(and(eq(product.active, true), isNull(product.deletedAt)), totals.some),
-    level && LEVELS[level](sql`coalesce(${totals.quantity}, 0)`),
+  // One snapshot: otherwise a sale between two queries could show a product under the wrong level.
+  return db.transaction(
+    async (tx) => {
+      const { where: found, orderBy } = await searchProducts(tx, tenantId, filter);
+      const where = and(
+        found,
+        or(and(eq(product.active, true), isNull(product.deletedAt)), totals.some),
+        level && LEVELS[level](sql`coalesce(${totals.quantity}, 0)`),
+      );
+      const [count] = await tx
+        .select({ total: sql<number>`count(*)::int` })
+        .from(product)
+        .leftJoin(totals, eq(totals.productId, product.id))
+        .where(where);
+      const rows = await tx
+        .select(productFields)
+        .from(product)
+        .innerJoin(unit, ofProduct)
+        .leftJoin(totals, eq(totals.productId, product.id))
+        .where(where)
+        .orderBy(...orderBy)
+        .limit(pageSize)
+        .offset((page - 1) * pageSize);
+      return { page, pageSize, total: count?.total ?? 0, stock: await withBalances(tx, tenantId, place, rows) };
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
   );
-  const [[count], rows] = await Promise.all([
-    db
-      .select({ total: sql<number>`count(*)::int` })
-      .from(product)
-      .leftJoin(totals, eq(totals.productId, product.id))
-      .where(where),
-    db
-      .select(productFields)
-      .from(product)
-      .innerJoin(unit, ofProduct)
-      .leftJoin(totals, eq(totals.productId, product.id))
-      .where(where)
-      .orderBy(...orderBy)
-      .limit(pageSize)
-      .offset((page - 1) * pageSize),
-  ]);
-  return { page, pageSize, total: count?.total ?? 0, stock: await withBalances(db, tenantId, place, rows) };
 }
 
 /** One product in the whole company. Also a deleted one: documents keep pointing to it. */
@@ -220,5 +226,6 @@ export async function checkStock(db: Database): Promise<void> {
       `Stock does not match: tenant ${row.tenant_id} product ${row.product_id} warehouse ${row.warehouse_id}`,
     );
   }
-  throw new Error(`The stock of ${rows.length} products does not match their movements`);
+  if (rows.length > 100) console.error(`And ${rows.length - 100} more`);
+  throw new Error(`${rows.length} stock balances do not match their movements`);
 }

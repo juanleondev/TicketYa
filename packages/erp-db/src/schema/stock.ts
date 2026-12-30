@@ -47,6 +47,8 @@ export const stockMovement = pgTable(
   (t) => [
     unique("stock_movement_tenant_id_key").on(t.tenantId, t.id),
     uniqueIndex("stock_movement_sequence_idx").on(t.tenantId, t.productId, t.warehouseId, t.sequence),
+    // The order of the list, which only grows.
+    index("stock_movement_created_idx").on(t.tenantId, t.createdAt, t.sequence, t.id),
     // A line moves stock once: again only to undo it, also once. A transfer line goes out and comes in.
     uniqueIndex("stock_movement_source_idx")
       .on(t.tenantId, t.sourceType, t.sourceId, t.sourceLine, t.reason)
