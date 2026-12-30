@@ -32,14 +32,20 @@ async function answer(id: string, status: string) {
 }
 
 /** A factura of 3 nails at S/ 10 and a service of S/ 50, already accepted, in the main branch. */
-async function setUp(newClient: Parameters<typeof createTwoBranches>[0]) {
+async function setUp(newClient: Parameters<typeof createTwoBranches>[0], terms: object = {}) {
   const tenant = await createTwoBranches(newClient);
   const { owner, main } = tenant;
   const { units } = await (await owner.get("/api/v1/units")).json();
   const unitId = units.find((row: { sunatCode: string }) => row.sunatCode === "NIU").id;
   const nail = await created(send(owner, "products", { name: "Clavo", sku: "CLA", unitId }));
   const customer = await created(
-    send(owner, "parties", { docType: "ruc", docNumber: "20999999027", name: "Cliente S.A.", isCustomer: true }),
+    send(owner, "parties", {
+      docType: "ruc",
+      docNumber: "20999999027",
+      name: "Cliente S.A.",
+      isCustomer: true,
+      ...terms,
+    }),
   );
   const issue = async (more: object = {}) => {
     const lines = [
@@ -87,7 +93,11 @@ test("credits a whole factura, and says what it credits", async ({ newClient }) 
   const read = async () => (await (await owner.get(`${PATH}/${note.id}`)).json()).document;
   await expect.poll(async () => (await read()).status, { timeout: 20_000 }).toBe("accepted");
   expect(await read()).toEqual({ ...note, status: "accepted" });
-  expect((await (await owner.get(`${PATH}/${sale.id}`)).json()).document).toEqual({ ...sale, status: "accepted" });
+  expect((await (await owner.get(`${PATH}/${sale.id}`)).json()).document).toEqual({
+    ...sale,
+    status: "accepted",
+    payment: { ...(sale.payment as object), toReturn: "80.00" },
+  });
 
   // It is in the list, but it neither owes anything nor is something paid.
   const ids = async (query: string) =>
@@ -105,6 +115,37 @@ test("credits a whole factura, and says what it credits", async ({ newClient }) 
   expect(entries.at(-1)).toMatchObject({ action: "sales_document.created", entity: "sales_document" });
   expect(entries.at(-1).after).toMatchObject({ affected: "F001-1", reasonCode: "06" });
   expect(nail.id).toBe((note.lines as { productId: string }[])[0]?.productId);
+});
+
+test("the goods come back and the debt goes down when SUNAT accepts, not before", async ({ newClient }) => {
+  const { owner, nail, accepted } = await setUp(newClient, { creditLimit: "1000", paymentTermDays: 30 });
+  const lines = [
+    { productId: nail.id, quantity: "3", unitPrice: "10" },
+    // The fake SUNAT does what the text asks for.
+    { description: "Corte [sunat:rejected]", unit: "ZZ", quantity: "1", unitPrice: "50" },
+  ];
+  const { id } = await accepted({ lines, payment: { condition: "credit" } });
+  const settled = async (note: { id: string }, status: string) => {
+    const read = async () => (await (await owner.get(`${PATH}/${note.id}`)).json()).document.status;
+    await expect.poll(read, { timeout: 20_000 }).toBe(status);
+  };
+  const now = async () => {
+    const { payment } = (await (await owner.get(`${PATH}/${id}`)).json()).document;
+    const { movements } = await (await owner.get(`/api/v1/stock/movements?productId=${nail.id}`)).json();
+    return [payment.credited, payment.balance, movements.map((row: { quantity: string }) => row.quantity)];
+  };
+  expect(await now()).toEqual(["0.00", "80.00", ["-3.0000"]]);
+
+  await settled(await created(credit(owner, id, ALL)), "rejected");
+  expect(await now()).toEqual(["0.00", "80.00", ["-3.0000"]]);
+
+  const part = { ...SOME, lines: [{ position: 1, quantity: "2" }] };
+  await settled(await created(credit(owner, id, part)), "accepted");
+  expect(await now()).toEqual(["20.00", "60.00", ["2.0000", "-3.0000"]]);
+  const { entries } = await (await owner.get("/api/v1/audit-log?entity=receivable")).json();
+  expect(entries).toMatchObject([
+    { action: "receivable.credited", userId: null, before: { credited: "0.00" }, after: { credited: "20.00" } },
+  ]);
 });
 
 test("credits a part, until nothing is left", async ({ newClient }) => {
