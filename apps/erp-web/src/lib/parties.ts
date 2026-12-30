@@ -1,5 +1,6 @@
 import type { Party } from "@ticketya/erp-api/schemas/parties";
 import { findDistrict, formatDistrict } from "@ticketya/shared/ubigeo";
+import { formatSoles } from "./money";
 
 export type PartyKind = "customer" | "supplier";
 
@@ -20,11 +21,6 @@ export const CURRENCIES: Record<Party["supplierCurrency"], string> = { PEN: "Sol
 
 export const formatDocument = ({ docType, docNumber }: Pick<Party, "docType" | "docNumber">) =>
   `${DOC_TYPES[docType]} ${docNumber}`;
-
-const soles = new Intl.NumberFormat("es-PE", { style: "currency", currency: "PEN" });
-
-/** Soles kept as text by the API: `"5000.00"`. */
-export const formatSoles = (amount: string) => soles.format(amount as Intl.StringNumericLiteral);
 
 /** Both are needed to sell on credit: 0 days is cash, and a limit of 0 is no credit. */
 export function formatCredit({ paymentTermDays, creditLimit }: Pick<Party, "paymentTermDays" | "creditLimit">) {

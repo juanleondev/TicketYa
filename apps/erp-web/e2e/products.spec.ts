@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
-import { COMPANY, expect, type Tenant, test } from "./helpers";
+import { COMPANY, comeBack, expect, type Tenant, test } from "./helpers";
 
 const PATH = "/inventory/products";
 const API = "**/api/v1/products/**";
@@ -143,7 +143,9 @@ test("registers a product with every field", async ({ page, tenant }) => {
   await page.getByLabel("Grupo").selectOption("De bolas");
   await page.getByLabel("Marca").selectOption("Ñandú");
   await page.getByRole("combobox", { name: "Proveedor habitual" }).pressSequentially("prueba");
-  await page.getByRole("option", { name: "Importadora Prueba S.A." }).click();
+  await expect(page.getByRole("option", { name: "Importadora Prueba S.A." })).toBeVisible();
+  await page.getByRole("combobox", { name: "Proveedor habitual" }).press("Enter");
+  await expect(page.getByRole("combobox", { name: "Proveedor habitual" })).toHaveValue("Importadora Prueba S.A.");
   await page.getByLabel("Precio de lista").fill("30,5");
   await page.getByLabel("Precio mínimo").fill("28");
   await page.getByLabel("IGV", { exact: true }).selectOption("Exonerado");
@@ -175,10 +177,13 @@ test("registers a product with every field", async ({ page, tenant }) => {
 test("says what is wrong and keeps what was typed", async ({ page, tenant }) => {
   await setUp(tenant);
   await page.goto(`${PATH}/new`);
-  await page.getByLabel("Descripción").fill("Otro rodamiento");
+  await page.getByLabel("Descripción").fill("   ");
   await page.getByLabel("Unidad").selectOption("Unidad");
   await page.getByLabel("Código comercial").fill("6205-2rs");
   const save = page.getByRole("button", { name: "Registrar producto" });
+  await save.click();
+  await expect(alert(page, "Escribe la descripción.")).toBeVisible();
+  await page.getByLabel("Descripción").fill("Otro rodamiento");
   await page.getByLabel("Precio de lista").fill("1,250");
   await save.click();
   await expect(alert(page, "Escribe los precios solo con números")).toBeVisible();
@@ -249,8 +254,20 @@ test("typing a supplier without choosing one keeps the one it had", async ({ pag
   const { bearing } = await setUp(tenant);
   await page.goto(`${PATH}/${bearing.id}/edit`);
   const picker = page.getByRole("combobox", { name: "Proveedor habitual" });
-  await picker.fill("nadie");
+  // Key by key, so that the field is empty for a moment.
+  await picker.press("ControlOrMeta+a");
+  await picker.press("Backspace");
+  await picker.pressSequentially("nadie");
+  // Enter looks for a supplier; it does not save.
+  await picker.press("Enter");
   await expect(page.getByText("No hay proveedores con ese nombre o documento.")).toBeVisible();
+  await page.getByLabel("Descripción").click();
+  await expect(picker).toHaveValue("Importadora Prueba S.A.");
+  await picker.press("Escape");
+  await picker.press("Escape");
+  await expect(picker).toHaveValue("Importadora Prueba S.A.");
+  await picker.press("ControlOrMeta+a");
+  await picker.press("Backspace");
   await page.getByLabel("Descripción").click();
   await expect(picker).toHaveValue("Importadora Prueba S.A.");
   await page.getByRole("button", { name: "Guardar cambios" }).click();
@@ -270,6 +287,91 @@ test("a refresh that fails does not close a form being filled in", async ({ page
   await failed;
   await page.clock.fastForward(10_000);
   await expect(page.getByLabel("Descripción")).toHaveValue("A medio escribir");
+});
+
+/** The server does what it is asked, but its answer never arrives. */
+async function loseAnswer(page: Page, url: string, method: string) {
+  await page.route(url, async (route) => {
+    if (route.request().method() !== method) return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+}
+
+test("a change undone after a lost answer is undone in the server too", async ({ page, tenant }) => {
+  const { bearing } = await setUp(tenant);
+  await page.goto(`${PATH}/${bearing.id}/edit`);
+  await loseAnswer(page, API, "PATCH");
+  await page.getByLabel("Precio de lista").fill("255");
+  const save = page.getByRole("button", { name: "Guardar cambios" });
+  await save.click();
+  await expect(alert(page, "No hay conexión con el servidor.")).toBeVisible();
+  expect(await read(tenant, bearing.id)).toMatchObject({ listPrice: "255.00" });
+  await page.unroute(API);
+  await page.getByLabel("Precio de lista").fill("25.50");
+  await save.click();
+  await expect(title(page, bearing.name)).toBeVisible();
+  expect(await read(tenant, bearing.id)).toMatchObject({ listPrice: "25.50" });
+});
+
+test("the list shows a product whose answer was lost", async ({ page, tenant }) => {
+  await setUp(tenant);
+  await page.goto(PATH);
+  await expect(rows(page)).toHaveCount(2);
+  await page.getByRole("link", { name: "Nuevo producto" }).click();
+  await expect(title(page, "Nuevo producto")).toBeVisible();
+  await loseAnswer(page, "**/api/v1/products", "POST");
+  await page.getByLabel("Descripción").fill("Guante de cuero");
+  await page.getByLabel("Unidad").selectOption("Unidad");
+  await page.getByRole("button", { name: "Registrar producto" }).click();
+  await expect(alert(page, "No hay conexión con el servidor.")).toBeVisible();
+  await page.getByRole("link", { name: "Cancelar" }).click();
+  await expect(rows(page)).toHaveCount(3);
+});
+
+test("the form starts with what the server has now, also when its lists are older", async ({ page, tenant }) => {
+  const { bearing, add } = await setUp(tenant);
+  await page.goto(PATH);
+  await page.getByRole("link", { name: bearing.name }).click();
+  await expect(title(page, bearing.name)).toBeVisible();
+  // The browser already has a copy of all this.
+  const family = await add("product-families", { name: "Familia nueva" });
+  const brand = await add("brands", { name: "Marca nueva" });
+  const changes = { familyId: family.id, groupId: null, brandId: brand.id, listPrice: "50", minPrice: "40" };
+  await tenant.write("PATCH", `/api/v1/products/${bearing.id}`, changes);
+  await page.getByRole("link", { name: "Editar" }).click();
+  await expect(page.getByLabel("Precio mínimo")).toHaveValue("40.00");
+  await expect(page.getByLabel("Familia").locator("option:checked")).toHaveText("Familia nueva");
+  await page.getByLabel("Descripción").fill("Otro nombre");
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(title(page, "Otro nombre")).toBeVisible();
+  expect(await read(tenant, bearing.id)).toMatchObject({ family: { id: family.id }, brand: { id: brand.id } });
+});
+
+test("locks the form while it saves, and an older answer does not replace what was saved", async ({ page, tenant }) => {
+  const { bearing } = await setUp(tenant);
+  await page.clock.install();
+  await page.goto(`${PATH}/${bearing.id}/edit`);
+  await expect(page.getByLabel("Descripción")).toHaveValue(bearing.name);
+  const held: (() => void)[] = [];
+  await page.route(API, async (route) => {
+    const response = await route.fetch();
+    await new Promise<void>((resolve) => held.push(resolve));
+    // The browser gave up on the one that was cancelled.
+    await route.fulfill({ response }).catch(() => {});
+  });
+  // Coming back to the tab asks for the product again, and that answer takes long.
+  await comeBack(page);
+  await expect.poll(() => held.length).toBe(1);
+  await page.getByLabel("Descripción").fill("Nombre nuevo");
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(page.getByLabel("Descripción")).toBeDisabled();
+  await expect.poll(() => held.length).toBe(2);
+  held[1]?.();
+  await expect(title(page, "Nombre nuevo")).toBeVisible();
+  held[0]?.();
+  await page.clock.fastForward(1000);
+  await expect(title(page, "Nombre nuevo")).toBeVisible();
 });
 
 test("duplicates a product without its codes", async ({ page, tenant }) => {
@@ -376,7 +478,7 @@ test("each role sees and does only what the API allows", async ({ page, tenant }
 
 test("empty, of another business, a cut link and without a company", async ({ page, tenant }) => {
   await page.goto(PATH);
-  await expect(page.getByText("Todavía no hay productos")).toBeVisible();
+  await expect(page.getByText("No hay productos activos")).toBeVisible();
   await page.goto(`${PATH}/new`);
   await expect(page.getByText("Primero registra los datos de tu empresa")).toBeVisible();
   const { bearing } = await setUp(tenant);

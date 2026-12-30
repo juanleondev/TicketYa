@@ -1,7 +1,7 @@
 "use client";
 
 import { Combobox } from "@base-ui/react/combobox";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useWorkspace } from "@/components/shell/workspace";
@@ -20,12 +20,10 @@ export function SupplierPicker({
   id,
   value,
   onChange,
-  disabled,
 }: {
   id: string;
   value: Supplier | null;
   onChange: (supplier: Supplier | null) => void;
-  disabled?: boolean;
 }) {
   const { api } = useWorkspace();
   const [open, setOpen] = useState(false);
@@ -42,17 +40,18 @@ export function SupplierPicker({
       return (await parseResponse(api.parties.search.$post({ json }))).parties;
     },
     enabled: open,
-    placeholderData: keepPreviousData,
   });
-  const found = search.isError ? [] : (search.data ?? []);
-  // Of the previous words while the new ones wait or load.
+  // Never those of the previous words: Enter would choose one of them.
   const settled = q === typed.trim() && !search.isFetching;
+  const found = settled && !search.isError ? (search.data ?? []) : [];
   const status = search.isError
     ? apiErrorMessage(search.error)
     : !settled
       ? "Buscando…"
       : found.length === 0
-        ? "No hay proveedores con ese nombre o documento."
+        ? q
+          ? "No hay proveedores con ese nombre o documento."
+          : "Todavía no hay proveedores."
         : found.length === MAX
           ? `Los primeros ${MAX}. Escribe más para encontrar otros.`
           : null;
@@ -61,23 +60,35 @@ export function SupplierPicker({
       items={found}
       filter={null}
       value={value}
-      onValueChange={onChange}
+      autoHighlight
+      // Emptying the field is how people start another search: only the button leaves it without one.
+      onValueChange={(next, { reason }) => {
+        if (next || reason === "clear-press") onChange(next);
+      }}
       onOpenChange={(next) => {
         setOpen(next);
         // It opens with all of them, although the name of the chosen one is in the field.
         if (!next) setTyped("");
       }}
-      onInputValueChange={(text, { reason }) => {
-        if (reason === "input-change") setTyped(text);
+      onInputValueChange={(text, details) => {
+        if (details.reason === "input-change") setTyped(text);
+        // Escape would empty the field of a supplier that is still chosen.
+        if (details.reason === "escape-key" && value) details.cancel();
       }}
       itemToStringLabel={({ name }) => name}
       isItemEqualToValue={(a, b) => a.id === b.id}
-      disabled={disabled}
     >
       <div className="relative">
         <Combobox.Input
           id={id}
           placeholder="Busca por nombre o RUC"
+          // Enter chooses, and never saves the form around it.
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            // Nothing to choose yet: the list stays open.
+            if (!event.currentTarget.getAttribute("aria-activedescendant")) event.preventBaseUIHandler();
+          }}
           render={<Input autoComplete="off" className="h-11 pr-9 lg:h-9" />}
         />
         <Combobox.Clear

@@ -49,8 +49,8 @@ function ActiveDialog({ product, onClose }: { product: Product; onClose: () => v
   const save = useMutation({
     mutationFn: () => parseResponse(api.products[":id"].$patch({ param: { id: product.id }, json: { active } })),
     onError: () => cache.reload(product.id),
-    onSuccess: (saved) => {
-      cache.saved(saved.product);
+    onSuccess: async (saved) => {
+      await cache.saved(saved.product);
       onClose();
     },
   });

@@ -2,7 +2,7 @@ import { COST_ROLES, type CreateProductRequest, type Product } from "@ticketya/e
 import type { Session } from "@ticketya/erp-api/session";
 import { InputError } from "./api";
 import { optionalText, text } from "./forms";
-import { formatSoles } from "./parties";
+import { formatSoles } from "./money";
 
 export const PRODUCTS_PATH = "/inventory/products";
 
@@ -84,8 +84,11 @@ export function toValues(product: Product): ProductValues {
 }
 
 export function readValues(data: FormData, supplierId: string | null): ProductValues {
+  const name = text(data, "name");
+  // `required` accepts spaces.
+  if (!name) throw new InputError("Escribe la descripción.");
   return {
-    name: text(data, "name"),
+    name,
     sku: optionalText(data, "sku"),
     previousCode: optionalText(data, "previousCode"),
     barcode: optionalText(data, "barcode"),

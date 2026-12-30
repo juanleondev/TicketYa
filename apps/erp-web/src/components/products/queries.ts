@@ -60,14 +60,16 @@ export function useProductCache() {
     client.invalidateQueries({ queryKey: ["list"] });
   }
   return {
-    saved(product: Product) {
+    async saved(product: Product) {
       refreshLists();
+      // One already on its way would bring back the old data.
+      await client.cancelQueries({ queryKey: productKey(product.id) });
       client.setQueryData(productKey(product.id), product);
     },
-    /** Someone may have changed or deleted it. */
-    reload(id: string) {
+    /** Someone may have changed or deleted it, or we did and the answer was lost. */
+    reload(id?: string) {
       refreshLists();
-      client.invalidateQueries({ queryKey: productKey(id) });
+      if (id) client.invalidateQueries({ queryKey: productKey(id) });
     },
     /** Without asking for it again: its page is about to close. */
     deleted(id: string) {

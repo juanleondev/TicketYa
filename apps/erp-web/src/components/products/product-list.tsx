@@ -142,8 +142,8 @@ export function ProductList() {
         }}
         exportName="productos"
         empty={{
-          title: "Todavía no hay productos",
-          description: "Aquí verás cada producto con sus códigos y su precio.",
+          title: "No hay productos activos",
+          description: "Aquí verás cada producto con sus códigos y su precio. Los inactivos están en el filtro Estado.",
         }}
       />
     </>

@@ -22,7 +22,7 @@ interface DataListProps<Row> {
   fetchPage: (query: ListQuery) => Promise<ListPage<Row>>;
   columns: readonly Column<Row>[];
   rowKey: (row: Row) => string;
-  /** What the search looks in: "Buscar por nombre o RUC". It arrives as `q`: send it in a body, never in an address. */
+  /** What the search looks in: "Buscar por nombre o RUC". It arrives as `q`: personal data goes in a body, never in an address. */
   search?: string;
   /** Lists of options, by the name of their filter in the API. */
   selects?: Readonly<Record<string, SelectFilterProps>>;
