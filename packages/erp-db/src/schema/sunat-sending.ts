@@ -1,0 +1,134 @@
+import { sql } from "drizzle-orm";
+import { check, foreignKey, index, jsonb, pgTable, text, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bytea, id, instant, timestamps } from "./columns";
+import { salesDocument } from "./sales-document";
+import { sunatAccount } from "./sunat-account";
+import { tenantId } from "./tenant";
+
+/** Signed files, a ledger: a document has another one only if it had to be corrected or signed again. */
+export const sunatFile = pgTable(
+  "sunat_file",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    documentId: uuid("document_id").notNull(),
+    /** Whose certificate signed it. Null: the fake, which has none. */
+    accountId: uuid("account_id"),
+    /** As SUNAT names it, without extension. */
+    fileName: text("file_name").notNull(),
+    xml: text("xml").notNull(),
+    /** Digest of the signature. */
+    hash: text("hash").notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    unique("sunat_file_tenant_id_key").on(t.tenantId, t.id),
+    index("sunat_file_document_idx").on(t.tenantId, t.documentId, t.id),
+    foreignKey({
+      name: "sunat_file_document_fk",
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [salesDocument.tenantId, salesDocument.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "sunat_file_account_fk",
+      columns: [t.tenantId, t.accountId],
+      foreignColumns: [sunatAccount.tenantId, sunatAccount.id],
+    }).onDelete("restrict"),
+  ],
+);
+
+/** Every call to SUNAT, saved before making it: one without an answer means that we do not know. A ledger. */
+export const sunatAttempt = pgTable(
+  "sunat_attempt",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    documentId: uuid("document_id").notNull(),
+    kind: text("kind", { enum: ["send", "lookup"] }).notNull(),
+    /** What was sent. Null when the file could not even be made, and nothing left. */
+    fileId: uuid("file_id"),
+    ...timestamps,
+  },
+  (t) => [
+    unique("sunat_attempt_tenant_id_key").on(t.tenantId, t.id),
+    index("sunat_attempt_document_idx").on(t.tenantId, t.documentId, t.id),
+    foreignKey({
+      name: "sunat_attempt_document_fk",
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [salesDocument.tenantId, salesDocument.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "sunat_attempt_file_fk",
+      columns: [t.tenantId, t.fileId],
+      foreignColumns: [sunatFile.tenantId, sunatFile.id],
+    }).onDelete("restrict"),
+    check("sunat_attempt_kind_check", sql`${t.kind} in ('send', 'lookup')`),
+  ],
+);
+
+/** What came back from an attempt, a ledger. */
+export const sunatAnswer = pgTable(
+  "sunat_answer",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    attemptId: uuid("attempt_id").notNull(),
+    /** `kind` of the outcome in `einvoicing/provider.ts`. */
+    outcome: text("outcome").notNull(),
+    /** The whole outcome but the receipt. */
+    detail: jsonb("detail").notNull(),
+    /** SUNAT's signed answer (CDR), the zip as it came. */
+    receiptName: text("receipt_name"),
+    receipt: bytea("receipt"),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("sunat_answer_attempt_idx").on(t.tenantId, t.attemptId),
+    foreignKey({
+      name: "sunat_answer_attempt_fk",
+      columns: [t.tenantId, t.attemptId],
+      foreignColumns: [sunatAttempt.tenantId, sunatAttempt.id],
+    }).onDelete("restrict"),
+    check("sunat_answer_receipt_check", sql`(${t.receipt} is null) = (${t.receiptName} is null)`),
+  ],
+);
+
+/** The sending of a business stopped, because its login or its certificate fails for every document. */
+export const sunatPause = pgTable(
+  "sunat_pause",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    /** The one that found out. */
+    documentId: uuid("document_id").notNull(),
+    /** What SUNAT said: `[{ code, message }]`. */
+    issues: jsonb("issues").$type<{ code: string; message: string }[]>().notNull(),
+    /** Null while it is paused. */
+    resumedAt: instant("resumed_at"),
+    /** User id in TicketYa. */
+    resumedBy: text("resumed_by"),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("sunat_pause_current_idx").on(t.tenantId).where(sql`${t.resumedAt} is null`),
+    foreignKey({
+      name: "sunat_pause_document_fk",
+      columns: [t.tenantId, t.documentId],
+      foreignColumns: [salesDocument.tenantId, salesDocument.id],
+    }).onDelete("restrict"),
+    check("sunat_pause_resumed_check", sql`(${t.resumedAt} is null) = (${t.resumedBy} is null)`),
+  ],
+);
+
+/** What the fake SUNAT of development, tests and previews remembers. Empty in staging and production. */
+export const sunatFake = pgTable(
+  "sunat_fake",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    key: text("key").notNull(),
+    value: text("value"),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("sunat_fake_key_idx").on(t.tenantId, t.key)],
+);

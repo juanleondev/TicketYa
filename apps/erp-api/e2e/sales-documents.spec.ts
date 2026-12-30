@@ -51,7 +51,10 @@ async function setUp(newClient: NewClient) {
 }
 
 const documentsOf = async (owner: APIRequestContext) =>
-  (await (await owner.get("/api/v1/audit-log?entity=sales_document&pageSize=100")).json()).entries;
+  (await (await owner.get("/api/v1/audit-log?entity=sales_document&pageSize=100")).json()).entries.filter(
+    // What the sending does later is in sunat-sending.spec.ts.
+    ({ action }: { action: string }) => action === "sales_document.created",
+  );
 /** Last number given by each series of a branch. */
 async function lastNumber(owner: APIRequestContext, branchId: string, type: string) {
   const { series } = await (await owner.get(`/api/v1/document-series?branchId=${branchId}`)).json();
@@ -132,7 +135,9 @@ test.describe("issue", () => {
         payments: [{ method: "cash", amount: "118.00", reference: null, paidAt: document.soldAt }],
       },
     });
-    expect(await (await owner.get(`${PATH}/${document.id}`)).json()).toEqual({ document });
+    // SUNAT may have answered meanwhile.
+    const read = await (await owner.get(`${PATH}/${document.id}`)).json();
+    expect(read.document).toEqual({ ...document, status: read.document.status });
     expect(shortages).toEqual([{ productId: nail.id, warehouseId: warehouses[0].id, balance: "-2.5000" }]);
     expect(notice).toBeNull();
     expect(await documentsOf(owner)).toMatchObject([{ action: "sales_document.created", entityId: document.id }]);
@@ -564,18 +569,20 @@ test.describe("read", () => {
     const second = (await issued(owner, sale({ branchId: north.id, customerId: person.id, lines }))).document;
     const third = (await issued(owner, factura({ customerId, payment: { condition: "credit" } }))).document;
 
+    // SUNAT, which is a fake here, accepts them all.
+    await expect.poll(async () => (await list(owner, "status=accepted")).total, { timeout: 20_000 }).toBe(3);
     const all = await list(owner);
     expect(all.total).toBe(3);
     const { lines: _lines, issuer: _issuer, payment, ...summary } = third;
     const { instalments: _instalments, payments: _payments, ...debt } = payment;
-    expect(all.documents[0]).toEqual({ ...summary, payment: debt });
+    expect(all.documents[0]).toEqual({ ...summary, status: "accepted", payment: debt });
     const today = inDays(0);
     const cases: [string, { id: string }[]][] = [
       ["", [third, second, first]],
       [`branchId=${main.id}`, [third, first]],
       ["type=boleta", [second, first]],
-      ["status=pending&type=factura", [third]],
-      ["status=accepted", []],
+      ["status=accepted&type=factura", [third]],
+      ["status=rejected", []],
       [`customerId=${person.id}`, [second]],
       ["number=f001-1", [third]],
       ["number=B001", [first]],

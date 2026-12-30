@@ -1,6 +1,6 @@
 {
-  "id": "1e2ad67e-11e8-406f-9d1d-c556ca7f0147",
-  "prevId": "027e8f04-0ce0-4b0d-b43e-82d61d91ed51",
+  "id": "453980b2-b17c-4ee9-b59a-8aea4e837f2d",
+  "prevId": "50f5039f-f633-4c58-a3a8-8311fdeb703d",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3061,24 +3061,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "affected_id": {
-          "name": "affected_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reason_code": {
-          "name": "reason_code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "customer_id": {
           "name": "customer_id",
           "type": "uuid",
@@ -3177,6 +3159,20 @@
           "notNull": true,
           "default": "'pending'"
         },
+        "send_next_at": {
+          "name": "send_next_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "now()"
+        },
+        "send_tries": {
+          "name": "send_tries",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp (3) with time zone",
@@ -3268,24 +3264,18 @@
           "method": "btree",
           "with": {}
         },
-        "sales_document_affected_idx": {
-          "name": "sales_document_affected_idx",
+        "sales_document_send_idx": {
+          "name": "sales_document_send_idx",
           "columns": [
             {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "affected_id",
+              "expression": "send_next_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "\"sales_document\".\"affected_id\" is not null",
+          "where": "\"sales_document\".\"send_next_at\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -3377,21 +3367,6 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
-        },
-        "sales_document_affected_fk": {
-          "name": "sales_document_affected_fk",
-          "tableFrom": "sales_document",
-          "tableTo": "sales_document",
-          "columnsFrom": [
-            "tenant_id",
-            "affected_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3409,11 +3384,7 @@
       "checkConstraints": {
         "sales_document_type_check": {
           "name": "sales_document_type_check",
-          "value": "left(\"sales_document\".\"series\", 1) = case when \"sales_document\".\"type\" in ('factura', 'factura_credit_note') then 'F'\n        when \"sales_document\".\"type\" in ('boleta', 'boleta_credit_note') then 'B' else '' end"
-        },
-        "sales_document_affected_check": {
-          "name": "sales_document_affected_check",
-          "value": "num_nulls(\"sales_document\".\"affected_id\", \"sales_document\".\"reason_code\", \"sales_document\".\"reason\") =\n        case when \"sales_document\".\"type\" in ('factura_credit_note', 'boleta_credit_note') then 0 else 3 end"
+          "value": "left(\"sales_document\".\"series\", 1) = case \"sales_document\".\"type\" when 'factura' then 'F' when 'boleta' then 'B' else '' end"
         },
         "sales_document_number_check": {
           "name": "sales_document_number_check",
@@ -3421,7 +3392,7 @@
         },
         "sales_document_customer_check": {
           "name": "sales_document_customer_check",
-          "value": "num_nulls(\"sales_document\".\"customer_id\", \"sales_document\".\"customer_doc_type\", \"sales_document\".\"customer_doc_number\", \"sales_document\".\"customer_name\") in (0, 4)\n        and (\"sales_document\".\"type\" in ('boleta', 'boleta_credit_note') or (\"sales_document\".\"customer_doc_type\" is not distinct from 'ruc' and \"sales_document\".\"customer_doc_number\" ~ '^[0-9]{11}$'))"
+          "value": "num_nulls(\"sales_document\".\"customer_id\", \"sales_document\".\"customer_doc_type\", \"sales_document\".\"customer_doc_number\", \"sales_document\".\"customer_name\") in (0, 4)\n        and (\"sales_document\".\"type\" = 'boleta' or (\"sales_document\".\"customer_doc_type\" is not distinct from 'ruc' and \"sales_document\".\"customer_doc_number\" ~ '^[0-9]{11}$'))"
         },
         "sales_document_currency_check": {
           "name": "sales_document_currency_check",
@@ -3469,12 +3440,6 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
-        },
-        "affected_line_id": {
-          "name": "affected_line_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         },
         "product_id": {
           "name": "product_id",
@@ -3640,21 +3605,6 @@
           "columnsFrom": [
             "tenant_id",
             "document_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "sales_document_line_affected_fk": {
-          "name": "sales_document_line_affected_fk",
-          "tableFrom": "sales_document_line",
-          "tableTo": "sales_document_line",
-          "columnsFrom": [
-            "tenant_id",
-            "affected_line_id"
           ],
           "columnsTo": [
             "tenant_id",
@@ -4016,6 +3966,39 @@
           "method": "btree",
           "with": {}
         },
+        "stock_movement_created_idx": {
+          "name": "stock_movement_created_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sequence",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "stock_movement_source_idx": {
           "name": "stock_movement_source_idx",
           "columns": [
@@ -4298,6 +4281,625 @@
         "sunat_account_secrets_check": {
           "name": "sunat_account_secrets_check",
           "value": "octet_length(\"sunat_account\".\"secrets\") <= 65536"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sunat_answer": {
+      "name": "sunat_answer",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempt_id": {
+          "name": "attempt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "detail": {
+          "name": "detail",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "receipt_name": {
+          "name": "receipt_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "receipt": {
+          "name": "receipt",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sunat_answer_attempt_idx": {
+          "name": "sunat_answer_attempt_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "attempt_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sunat_answer_tenant_id_company_tenant_id_fk": {
+          "name": "sunat_answer_tenant_id_company_tenant_id_fk",
+          "tableFrom": "sunat_answer",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_answer_attempt_fk": {
+          "name": "sunat_answer_attempt_fk",
+          "tableFrom": "sunat_answer",
+          "tableTo": "sunat_attempt",
+          "columnsFrom": [
+            "tenant_id",
+            "attempt_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "sunat_answer_receipt_check": {
+          "name": "sunat_answer_receipt_check",
+          "value": "(\"sunat_answer\".\"receipt\" is null) = (\"sunat_answer\".\"receipt_name\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sunat_attempt": {
+      "name": "sunat_attempt",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "file_id": {
+          "name": "file_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sunat_attempt_document_idx": {
+          "name": "sunat_attempt_document_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sunat_attempt_tenant_id_company_tenant_id_fk": {
+          "name": "sunat_attempt_tenant_id_company_tenant_id_fk",
+          "tableFrom": "sunat_attempt",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_attempt_document_fk": {
+          "name": "sunat_attempt_document_fk",
+          "tableFrom": "sunat_attempt",
+          "tableTo": "sales_document",
+          "columnsFrom": [
+            "tenant_id",
+            "document_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_attempt_file_fk": {
+          "name": "sunat_attempt_file_fk",
+          "tableFrom": "sunat_attempt",
+          "tableTo": "sunat_file",
+          "columnsFrom": [
+            "tenant_id",
+            "file_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sunat_attempt_tenant_id_key": {
+          "name": "sunat_attempt_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "sunat_attempt_kind_check": {
+          "name": "sunat_attempt_kind_check",
+          "value": "\"sunat_attempt\".\"kind\" in ('send', 'lookup')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.sunat_fake": {
+      "name": "sunat_fake",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sunat_fake_key_idx": {
+          "name": "sunat_fake_key_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sunat_fake_tenant_id_company_tenant_id_fk": {
+          "name": "sunat_fake_tenant_id_company_tenant_id_fk",
+          "tableFrom": "sunat_fake",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.sunat_file": {
+      "name": "sunat_file",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "file_name": {
+          "name": "file_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "xml": {
+          "name": "xml",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hash": {
+          "name": "hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sunat_file_document_idx": {
+          "name": "sunat_file_document_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sunat_file_tenant_id_company_tenant_id_fk": {
+          "name": "sunat_file_tenant_id_company_tenant_id_fk",
+          "tableFrom": "sunat_file",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_file_document_fk": {
+          "name": "sunat_file_document_fk",
+          "tableFrom": "sunat_file",
+          "tableTo": "sales_document",
+          "columnsFrom": [
+            "tenant_id",
+            "document_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_file_account_fk": {
+          "name": "sunat_file_account_fk",
+          "tableFrom": "sunat_file",
+          "tableTo": "sunat_account",
+          "columnsFrom": [
+            "tenant_id",
+            "account_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sunat_file_tenant_id_key": {
+          "name": "sunat_file_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.sunat_pause": {
+      "name": "sunat_pause",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issues": {
+          "name": "issues",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resumed_at": {
+          "name": "resumed_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "resumed_by": {
+          "name": "resumed_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sunat_pause_current_idx": {
+          "name": "sunat_pause_current_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"sunat_pause\".\"resumed_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sunat_pause_tenant_id_company_tenant_id_fk": {
+          "name": "sunat_pause_tenant_id_company_tenant_id_fk",
+          "tableFrom": "sunat_pause",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "sunat_pause_document_fk": {
+          "name": "sunat_pause_document_fk",
+          "tableFrom": "sunat_pause",
+          "tableTo": "sales_document",
+          "columnsFrom": [
+            "tenant_id",
+            "document_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "sunat_pause_resumed_check": {
+          "name": "sunat_pause_resumed_check",
+          "value": "(\"sunat_pause\".\"resumed_at\" is null) = (\"sunat_pause\".\"resumed_by\" is null)"
         }
       },
       "isRLSEnabled": false

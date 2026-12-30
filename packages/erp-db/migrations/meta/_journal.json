@@ -103,15 +103,36 @@
     {
       "idx": 14,
       "version": "7",
-      "when": 1798615491761,
-      "tag": "20261230072451_receivables",
+      "when": 1798615168240,
+      "tag": "20261230071928_stock_movement_order",
       "breakpoints": true
     },
     {
       "idx": 15,
       "version": "7",
-      "when": 1798615919860,
-      "tag": "20261230073159_credit_notes",
+      "when": 1798616174556,
+      "tag": "20261230073614_sunat_sending",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798617072401,
+      "tag": "20261230075112_catalog_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798617274544,
+      "tag": "20261230075434_receivables",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798617762977,
+      "tag": "20261230080242_credit_notes",
       "breakpoints": true
     }
   ]

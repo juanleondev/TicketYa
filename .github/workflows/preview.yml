@@ -107,7 +107,7 @@ jobs:
         run: |
           deploy=$(.github/scripts/affected.sh "$BASE_SHA" erp-api erp-web erp-db contracts \
             .github/workflows/preview.yml .github/scripts/preview-erp-stack.sh \
-            .github/scripts/preview-erp-secret.sh .github/scripts/preview-stack.sh)
+            .github/scripts/preview-erp-secret.sh .github/scripts/preview-stack.sh .github/scripts/bind-erp.sh)
           if [ "$deploy" = true ]; then deploy=$(.github/scripts/erp-configured.sh preview); fi
           echo "deploy=$deploy" >>"$GITHUB_OUTPUT"
 
@@ -140,6 +140,8 @@ jobs:
           NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
           NEON_BRANCH_LIMIT: ${{ vars.NEON_BRANCH_LIMIT }}
         run: .github/scripts/preview-erp-stack.sh up "$PR_NUMBER"
+      - name: Let TicketYa read the catalog of the ERP
+        run: .github/scripts/preview-stack.sh bind-erp "$PR_NUMBER"
       - name: Comment the ERP preview URL
         env:
           COMMIT_SHA: ${{ github.event.pull_request.head.sha }}

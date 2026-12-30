@@ -20,12 +20,12 @@ async function created(request: ReturnType<typeof send>) {
   return Object.values(await response.json())[0] as { id: string } & Record<string, unknown>;
 }
 
-/** What SUNAT would answer: no endpoint can say it. */
+/** What SUNAT answered, without waiting for the queue, which leaves the document alone from here on. */
 async function answer(id: string, status: string) {
   const client = new Client({ connectionString: process.env.ERP_E2E_DATABASE_URL });
   await client.connect();
   try {
-    await client.query("update sales_document set status = $1 where id = $2", [status, id]);
+    await client.query("update sales_document set status = $1, send_next_at = null where id = $2", [status, id]);
   } finally {
     await client.end();
   }
@@ -83,7 +83,10 @@ test("credits a whole factura, and says what it credits", async ({ newClient }) 
     },
     payment: null,
   });
-  expect((await (await owner.get(`${PATH}/${note.id}`)).json()).document).toEqual(note);
+  // Sent by itself, like a sale.
+  const read = async () => (await (await owner.get(`${PATH}/${note.id}`)).json()).document;
+  await expect.poll(async () => (await read()).status, { timeout: 20_000 }).toBe("accepted");
+  expect(await read()).toEqual({ ...note, status: "accepted" });
   expect((await (await owner.get(`${PATH}/${sale.id}`)).json()).document).toEqual({ ...sale, status: "accepted" });
 
   // It is in the list, but it neither owes anything nor is something paid.
@@ -98,9 +101,9 @@ test("credits a whole factura, and says what it credits", async ({ newClient }) 
   expect(await ids("needsReview=true")).toEqual([sale.id]);
   expect(await ids("needsReview=false")).toEqual([note.id]);
 
-  const { entries } = await (await owner.get("/api/v1/audit-log?entity=sales_document")).json();
-  expect(entries[0]).toMatchObject({ action: "sales_document.created", entityId: note.id });
-  expect(entries[0].after).toMatchObject({ affected: "F001-1", reasonCode: "06" });
+  const { entries } = await (await owner.get(`/api/v1/audit-log?entityId=${note.id}`)).json();
+  expect(entries.at(-1)).toMatchObject({ action: "sales_document.created", entity: "sales_document" });
+  expect(entries.at(-1).after).toMatchObject({ affected: "F001-1", reasonCode: "06" });
   expect(nail.id).toBe((note.lines as { productId: string }[])[0]?.productId);
 });
 

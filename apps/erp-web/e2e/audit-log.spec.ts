@@ -47,9 +47,10 @@ test("names the branch and the state of a sale", async ({ page, tenant }) => {
     payment: { condition: "cash", payments: [{ method: "cash" }] },
   });
   await page.goto(`${PATH}?entity=sales_document`);
-  await expect(rows(page).first()).toContainText("Sucursal: Norte");
-  await expect(rows(page).first()).toContainText("Estado: Por enviar a SUNAT");
-  await expect(rows(page).first()).toContainText("Forma de pago: Al contado");
+  // The first thing that happened to it: SUNAT may have answered since.
+  await expect(rows(page).last()).toContainText("Sucursal: Norte");
+  await expect(rows(page).last()).toContainText("Estado: Por enviar a SUNAT");
+  await expect(rows(page).last()).toContainText("Forma de pago: Al contado");
 });
 
 test("says what was deleted", async ({ page, tenant }) => {

@@ -18,6 +18,10 @@ export const AUDIT_HIDDEN_FIELDS = [
   "documentId",
   "affectedId",
   "issuedBy",
+  "sendNextAt",
+  "sendTries",
+  "attemptId",
+  "documentId",
 ];
 
 const filtersSchema = pageQuerySchema.extend({
