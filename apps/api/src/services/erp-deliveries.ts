@@ -1,5 +1,6 @@
 import { type Database, schema } from "@ticketya/db";
 import {
+  type DecideErpDeliveriesRequest,
   type ErpDeliveriesQuery,
   type ErpDeliveriesResponse,
   type ErpDeliverySummary,
@@ -31,7 +32,7 @@ async function requireErp(db: Database, tenantId: string): Promise<Date> {
 
 const isPending = and(undelivered, isNotNull(domainEvent.nextDeliveryAt));
 
-/** Needs a join with `sale_note`. Sales received before the ERP was enabled are history, not a decision. */
+/** Needs a join with `sale_note`. What was received before the ERP was enabled is history, not a decision. */
 function viewCondition(tenantId: string, view: ErpDeliveryView, enabledAt: Date): SQL | undefined {
   const ofTenant = and(eq(domainEvent.tenantId, tenantId), inArray(domainEvent.type, [ISSUED, VOIDED]));
   if (view === "pending") return and(ofTenant, isPending);
@@ -39,6 +40,8 @@ function viewCondition(tenantId: string, view: ErpDeliveryView, enabledAt: Date)
   return and(
     ofTenant,
     eq(domainEvent.deliveryHold, "skipped"),
+    // Also true of the sales below; it keeps the history out of what is read.
+    gte(domainEvent.createdAt, enabledAt),
     or(eq(domainEvent.type, VOIDED), gte(saleNote.receivedAt, enabledAt)),
   );
 }
@@ -162,7 +165,7 @@ function audit(db: Database, userId: string, action: string, ids: string[], wher
   );
 }
 
-/** Makes them due now. The caller runs the delivery. */
+/** Makes them due now, and starts their retries over. The caller runs the delivery. */
 export async function resendDeliveries(
   db: Database,
   tenantId: string,
@@ -176,7 +179,7 @@ export async function resendDeliveries(
   const [updated] = await db.batch([
     db
       .update(domainEvent)
-      .set({ nextDeliveryAt: new Date() })
+      .set({ nextDeliveryAt: new Date(), deliveryAttempts: 0 })
       .where(and(inArray(domainEvent.id, ids), where))
       .returning({ id: domainEvent.id }),
     ...audit(db, userId, "erp_resend", ids, where),
@@ -190,8 +193,7 @@ export async function decideDeliveries(
   db: Database,
   tenantId: string,
   userId: string,
-  requested: string[],
-  send: boolean,
+  { ids: requested, send, from }: DecideErpDeliveriesRequest,
 ): Promise<number> {
   const enabledAt = await requireErp(db, tenantId);
   const ids = [...new Set(requested)];
@@ -199,13 +201,17 @@ export async function decideDeliveries(
   const decidable = and(
     filterOnly(domainEvent.tenantId, tenantId),
     eq(domainEvent.type, ISSUED),
-    inArray(domainEvent.deliveryHold, send ? ["review", "skipped"] : ["review"]),
-    exists(
-      db
-        .select({ one: sql`1` })
-        .from(saleNote)
-        .where(and(eq(saleNote.id, domainEvent.aggregateId), gte(saleNote.receivedAt, enabledAt))),
-    ),
+    eq(domainEvent.deliveryHold, from),
+    // The history is skipped too, and is not for sending. Those in review are not checked: they would
+    // be stuck if the ERP was disabled and enabled again.
+    from === "skipped"
+      ? exists(
+          db
+            .select({ one: sql`1` })
+            .from(saleNote)
+            .where(and(eq(saleNote.id, domainEvent.aggregateId), gte(saleNote.receivedAt, enabledAt))),
+        )
+      : undefined,
   );
   const [first, ...rest] = audit(db, userId, send ? "erp_send" : "erp_skip", ids, decidable);
   if (!first) return 0;

@@ -29,8 +29,7 @@ export const erpDeliveryRoutes = new Hono<AppEnv>()
     return c.json(body);
   })
   .post("/decide", validate("json", decideErpDeliveriesRequestSchema), async (c) => {
-    const { ids, send } = c.req.valid("json");
-    const changed = await decideDeliveries(c.get("db"), c.get("tenantId"), c.get("userId"), ids, send);
+    const changed = await decideDeliveries(c.get("db"), c.get("tenantId"), c.get("userId"), c.req.valid("json"));
     // Before the answer, so that the list the panel loads next shows how it went.
     await deliverSales(c.env, c.get("db"), c.get("tenantId"));
     const body: ErpDeliveriesChangedResponse = { changed };

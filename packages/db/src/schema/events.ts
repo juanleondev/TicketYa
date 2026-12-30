@@ -37,6 +37,9 @@ export const domainEvent = sqliteTable(
     index("domain_event_delivery_idx")
       .on(t.tenantId, t.type, t.nextDeliveryAt)
       .where(sql`${t.confirmedAt} is null and ${t.deliveryHold} is null`),
+    index("domain_event_hold_idx")
+      .on(t.tenantId, t.deliveryHold, t.createdAt)
+      .where(sql`${t.deliveryHold} is not null`),
     index("domain_event_aggregate_idx").on(t.tenantId, t.aggregateId),
   ],
 );

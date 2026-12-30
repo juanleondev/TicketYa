@@ -108,12 +108,17 @@ describe("undelivered sales", () => {
   it("sends pending ones again now, once per id, and leaves a trace", async () => {
     const { sell, event, post, audits } = await setup();
     const { id, eventId } = await sell();
-    await env.DB.prepare("UPDATE domain_event SET published_at = NULL, delivery_error = 'queue_failed' WHERE id = ?")
+    await env.DB.prepare(
+      "UPDATE domain_event SET published_at = NULL, delivery_error = 'queue_failed', delivery_attempts = 4 WHERE id = ?",
+    )
       .bind(eventId)
       .run();
     expect(await post("resend", { ids: [eventId, eventId] })).toEqual({ changed: 1 });
     await vi.waitFor(async () => expect((await event(id))?.published_at).toBeTypeOf("number"));
     expect(await audits("erp_resend")).toEqual([id]);
+    // The retries start over: the next one is in an hour, not in days.
+    const next = (await event(id))?.next_delivery_at as number;
+    expect(next).toBeLessThan(Date.now() + 1.5 * HOUR);
 
     await env.DB.prepare("UPDATE domain_event SET confirmed_at = 1 WHERE id = ?").bind(eventId).run();
     expect((await post("resend", { ids: [eventId] }, 409)).error).toMatch(/ya cambiaron/);
@@ -131,20 +136,20 @@ describe("sales from before the ERP", () => {
     ]);
     expect(await summary()).toEqual({ enabled: true, pending: 0, review: 1, attention: 1 });
 
-    expect(await post("decide", { ids: [late.eventId], send: true })).toEqual({ changed: 1 });
+    expect(await post("decide", { ids: [late.eventId], send: true, from: "review" })).toEqual({ changed: 1 });
     for (const type of ["sale_note.issued", "sale_note.voided"]) {
       await vi.waitFor(async () => expect((await event(late.id, type))?.published_at).toBeTypeOf("number"));
     }
     expect(await audits("erp_send")).toEqual([late.id]);
     // Sent: it can no longer be left out.
-    await post("decide", { ids: [late.eventId], send: false }, 409);
-    await post("decide", { ids: [late.eventId], send: true }, 409);
+    await post("decide", { ids: [late.eventId], send: false, from: "review" }, 409);
+    await post("decide", { ids: [late.eventId], send: true, from: "review" }, 409);
   });
 
   it("leaves one out with its void, and sends both if someone changes their mind", async () => {
     const { sell, voidSale, event, list, post, audits } = await setup();
     const late = await sell(2 * HOUR);
-    await post("decide", { ids: [late.eventId], send: false });
+    await post("decide", { ids: [late.eventId], send: false, from: "review" });
     await voidSale(late.id);
     await vi.waitFor(async () => expect((await event(late.id, "sale_note.voided"))?.delivery_hold).toBe("skipped"));
     expect((await list("review")).total).toBe(0);
@@ -154,7 +159,10 @@ describe("sales from before the ERP", () => {
     ]);
     await post("resend", { ids: [late.eventId] }, 409);
 
-    await post("decide", { ids: [late.eventId], send: true });
+    // A list loaded before that decision does not undo it.
+    await post("decide", { ids: [late.eventId], send: true, from: "review" }, 409);
+    expect((await event(late.id))?.delivery_hold).toBe("skipped");
+    await post("decide", { ids: [late.eventId], send: true, from: "skipped" });
     for (const type of ["sale_note.issued", "sale_note.voided"]) {
       await vi.waitFor(async () => expect((await event(late.id, type))?.published_at).toBeTypeOf("number"));
     }
@@ -169,19 +177,51 @@ describe("sales from before the ERP", () => {
     await voidSale(old.id);
     await vi.waitFor(async () => expect((await event(old.id, "sale_note.voided"))?.delivery_hold).toBe("skipped"));
     expect((await list("skipped")).deliveries).toMatchObject([{ kind: "void", saleNoteId: old.id, canSend: false }]);
-    await post("decide", { ids: [old.eventId], send: true }, 409);
+    await post("decide", { ids: [old.eventId], send: true, from: "skipped" }, 409);
+  });
+
+  it("does not show the voids from before the ERP", async () => {
+    const { enable, sell, voidSale, list, event } = await setup(null);
+    const old = await sell();
+    await voidSale(old.id);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await enable(0);
+    await sell();
+    await vi.waitFor(async () => expect((await event(old.id, "sale_note.voided"))?.delivery_hold).toBe("skipped"));
+    expect((await list("skipped")).total).toBe(0);
+  });
+
+  it.each([true, false])("can still be decided if the ERP was disabled and enabled again (send: %s)", async (send) => {
+    const { enable, sell, event, post } = await setup();
+    const late = await sell(2 * HOUR);
+    await enable(null);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await enable(0);
+    await post("decide", { ids: [late.eventId], send, from: "review" });
+    expect((await event(late.id))?.delivery_hold).toBe(send ? null : "skipped");
+  });
+
+  it("counts them without reading the whole history", async () => {
+    const { tenantId, sell } = await setup();
+    await sell(2 * HOUR);
+    for (const hold of ["review", "skipped"]) {
+      const { results } = await env.DB.prepare(
+        "EXPLAIN QUERY PLAN SELECT count(*) FROM domain_event WHERE tenant_id = ? AND type IN (?, ?) AND delivery_hold = ? AND created_at >= ?",
+      )
+        .bind(tenantId, "sale_note.issued", "sale_note.voided", hold, 0)
+        .all<{ detail: string }>();
+      expect(results[0]?.detail).toContain("domain_event_hold_idx");
+    }
   });
 
   it("applies only one of two opposite decisions made at once", async () => {
     const { client, sell, event } = await setup();
     const late = await sell(2 * HOUR);
     const decide = (send: boolean) =>
-      client.fetch(`${PATH}/decide`, { method: "POST", json: { ids: [late.eventId], send } });
+      client.fetch(`${PATH}/decide`, { method: "POST", json: { ids: [late.eventId], send, from: "review" } });
     const [send, skip] = await Promise.all([decide(true), decide(false)]);
-    // Leaving it out first and sending it after is also a valid order.
-    expect(send.status).toBe(200);
-    expect([200, 409]).toContain(skip.status);
-    await vi.waitFor(async () => expect((await event(late.id))?.published_at).toBeTypeOf("number"));
+    expect([send.status, skip.status].sort()).toEqual([200, 409]);
+    expect((await event(late.id))?.delivery_hold).toBe(send.status === 200 ? null : "skipped");
   });
 });
 
@@ -192,7 +232,7 @@ describe("access", () => {
     expect(await summary()).toEqual({ enabled: false, pending: 0, review: 0, attention: 0 });
     await client.json(PATH, {}, 409);
     await post("resend", { ids: [eventId] }, 409);
-    await post("decide", { ids: [eventId], send: true }, 409);
+    await post("decide", { ids: [eventId], send: true, from: "review" }, 409);
   });
 
   it("hides the sales of another business", async () => {
@@ -202,7 +242,10 @@ describe("access", () => {
     expect((await mine.list("review")).deliveries.map((row) => row.id)).toEqual([own.eventId]);
     for (const action of ["resend", "decide"] as const) {
       // Not even next to one of its own.
-      const json = { ids: [own.eventId, other.eventId], ...(action === "decide" ? { send: true } : {}) };
+      const json = {
+        ids: [own.eventId, other.eventId],
+        ...(action === "decide" ? { send: true, from: "review" } : {}),
+      };
       expect((await mine.post(action, json, 404)).error).toBe("Venta no encontrada.");
     }
     expect((await theirs.event(other.id))?.delivery_hold).toBe("review");
@@ -215,7 +258,7 @@ describe("access", () => {
       [`${PATH}/summary`, {}],
       [PATH, {}],
       [`${PATH}/resend`, { method: "POST", json: { ids: ["x"] } }],
-      [`${PATH}/decide`, { method: "POST", json: { ids: ["x"], send: true } }],
+      [`${PATH}/decide`, { method: "POST", json: { ids: ["x"], send: true, from: "review" } }],
     ];
     for (const [path, init] of requests) {
       expect((await new TestClient().fetch(path, init)).status, path).toBe(401);
@@ -234,7 +277,9 @@ describe("access", () => {
     ["resend", { ids: [] }],
     ["resend", { ids: Array.from({ length: 51 }, (_, n) => String(n)) }],
     ["decide", { ids: ["x"] }],
-    ["decide", { ids: ["x"], send: "yes" }],
+    ["decide", { ids: ["x"], send: "yes", from: "review" }],
+    ["decide", { ids: ["x"], send: true }],
+    ["decide", { ids: ["x"], send: false, from: "skipped" }],
   ] as const)("refuses a wrong %s request", async (action, json) => {
     const { post } = await setup();
     await post(action, json, 400);

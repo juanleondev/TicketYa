@@ -647,8 +647,13 @@ const erpDeliveryIdsSchema = z.array(z.string().min(1)).min(1).max(50);
 export const resendErpDeliveriesRequestSchema = z.object({ ids: erpDeliveryIdsSchema });
 export type ResendErpDeliveriesRequest = z.infer<typeof resendErpDeliveriesRequestSchema>;
 
-/** `send: false` leaves them out; it can be changed later. Sending cannot be undone. */
-export const decideErpDeliveriesRequestSchema = z.object({ ids: erpDeliveryIdsSchema, send: z.boolean() });
+/**
+ * `send: false` leaves them out; it can be changed later. Sending cannot be undone. `from` is the view
+ * the person decided on, so that an old list does not undo what someone else decided after it was loaded.
+ */
+export const decideErpDeliveriesRequestSchema = z
+  .object({ ids: erpDeliveryIdsSchema, send: z.boolean(), from: z.enum(["review", "skipped"]) })
+  .refine(({ send, from }) => send || from === "review", { path: ["from"], message: "Ya están sin enviar." });
 export type DecideErpDeliveriesRequest = z.infer<typeof decideErpDeliveriesRequestSchema>;
 
 /** How many changed. Those someone else changed first are left out. */

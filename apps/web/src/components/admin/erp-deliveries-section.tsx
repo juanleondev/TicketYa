@@ -1,7 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ErpDelivery, type ErpDeliveryView, formatLimaDateTime, formatPEN } from "@ticketya/shared";
+import {
+  type DecideErpDeliveriesRequest,
+  type ErpDelivery,
+  type ErpDeliveryView,
+  formatLimaDateTime,
+  formatPEN,
+} from "@ticketya/shared";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -96,7 +102,7 @@ export function ErpDeliveriesSection() {
     onSettled: refresh,
   });
   const decide = useMutation({
-    mutationFn: (input: { ids: string[]; send: boolean }) =>
+    mutationFn: (input: DecideErpDeliveriesRequest) =>
       parseResponse(adminApi.api.v1.admin["erp-deliveries"].decide.$post({ json: input })),
     onSuccess: ({ changed }, { send }) => {
       const sales = changed === 1 ? "1 venta" : `${changed} ventas`;
@@ -164,9 +170,9 @@ export function ErpDeliveriesSection() {
               size="sm"
               variant="outline"
               disabled={busy}
-              onClick={() => decide.mutate({ ids: rows.map((row) => row.id), send: false })}
+              onClick={() => decide.mutate({ ids: rows.map((row) => row.id), send: false, from: "review" })}
             >
-              No enviar ninguna
+              No enviar las {rows.length}
             </Button>
           </div>
         ) : null}
@@ -234,7 +240,7 @@ export function ErpDeliveriesSection() {
                             size="sm"
                             variant="ghost"
                             disabled={busy}
-                            onClick={() => decide.mutate({ ids: [row.id], send: false })}
+                            onClick={() => decide.mutate({ ids: [row.id], send: false, from: "review" })}
                           >
                             No enviar
                           </Button>
@@ -279,7 +285,16 @@ export function ErpDeliveriesSection() {
             <Button variant="outline" disabled={busy} onClick={() => setConfirming(false)}>
               Cancelar
             </Button>
-            <Button disabled={busy} onClick={() => decide.mutate({ ids: sending.map((sale) => sale.id), send: true })}>
+            <Button
+              disabled={busy}
+              onClick={() =>
+                decide.mutate({
+                  ids: sending.map((sale) => sale.id),
+                  send: true,
+                  from: view === "skipped" ? "skipped" : "review",
+                })
+              }
+            >
               Enviar al ERP
             </Button>
           </DialogFooter>
