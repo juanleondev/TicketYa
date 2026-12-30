@@ -17,6 +17,7 @@ export const ENTITIES: Record<string, string> = {
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
+  receivable: "Cuenta por cobrar",
   sales_document: "Comprobante de venta",
   sunat_account: "Conexión con SUNAT",
   sunat_pause: "Pausa del envío a SUNAT",
@@ -115,6 +116,12 @@ const FIELDS: Record<string, string> = {
   total: "Total",
   movesStock: "Mueve stock",
   status: "Estado",
+  branchId: "Sucursal",
+  paymentCondition: "Forma de pago",
+  document: "Comprobante",
+  amount: "Importe",
+  paid: "Pagado",
+  dueDate: "Vence",
   solUser: "Usuario SOL",
   validTo: "Vigente hasta",
   namesRuc: "El certificado dice el RUC",
@@ -124,20 +131,30 @@ const FIELDS: Record<string, string> = {
   resumedAt: "Reanudado",
 };
 
-/** Of a document with SUNAT. */
-const STATUSES: Record<string, string> = {
-  pending: "Por enviar",
-  sending: "Enviándose",
-  processing: "SUNAT lo está procesando",
-  unknown: "Sin respuesta de SUNAT",
-  needs_fix: "Por corregir",
-  conflict: "Número en conflicto",
-  accepted: "Aceptado",
-  rejected: "Rechazado",
-  expired: "Vencido",
-  cancelled: "Cancelado",
-  superseded: "Reemplazado",
-  voided: "Anulado",
+/** Spanish names of the values of a field. */
+const VALUES: Record<string, Record<string, string>> = {
+  type: {
+    factura: "Factura",
+    boleta: "Boleta",
+    factura_credit_note: "Nota de crédito de factura",
+    boleta_credit_note: "Nota de crédito de boleta",
+    despatch_guide: "Guía de remisión",
+  },
+  paymentCondition: { cash: "Al contado", credit: "Al crédito" },
+  status: {
+    pending: "Por enviar a SUNAT",
+    sending: "Enviando a SUNAT",
+    processing: "En proceso en SUNAT",
+    unknown: "Sin respuesta de SUNAT",
+    needs_fix: "Por corregir",
+    conflict: "En conflicto con SUNAT",
+    accepted: "Aceptado",
+    rejected: "Rechazado",
+    expired: "Fuera de plazo",
+    cancelled: "Cancelado",
+    superseded: "Reemplazado",
+    voided: "Anulado",
+  },
 };
 
 /** `allBranches` says the same as `branches`, and whoever resumed is the user of the entry. */
@@ -164,8 +181,11 @@ const isRow = (value: unknown): value is Record<string, unknown> =>
 function text(field: string, value: unknown, branchNames: BranchNames): string {
   if (field === "roles" && Array.isArray(value)) return describeRoles(value) || "—";
   if (field === "branches" && value === "all") return "Todas";
+  if (typeof value === "string") {
+    const name = field === "branchId" ? branchNames[value] : VALUES[field]?.[value];
+    if (name) return name;
+  }
   if (field === "branches" && Array.isArray(value)) return value.map((id) => branchNames[id] ?? id).join(", ") || "—";
-  if (field === "status" && typeof value === "string") return STATUSES[value] ?? value;
   if (field === "issues" && Array.isArray(value)) {
     return value.map(({ code, message }) => `${message} (${code})`).join("; ") || "—";
   }

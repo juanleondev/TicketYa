@@ -27,27 +27,17 @@ import {
   winningSend,
 } from "../einvoicing/sending";
 import { recordAudit } from "../lib/audit";
-import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
+import { type BranchAccess, lockBranchRow, systemBranches } from "../lib/branch-access";
 import { describeError, fail } from "../lib/errors";
 import type { SendJob } from "../lib/send-queue";
 import { inTransaction, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import type { DocumentSending, SunatSending } from "../schemas/sunat-sending";
 import type { Bindings } from "../types";
-import { type SalesDocumentRow, toIssueRequest } from "./sales-documents";
+import { readSalesDocument, type SalesDocumentRow, toIssueRequest } from "./sales-documents";
 import { openSunatAccount } from "./sunat-account";
 
-const {
-  company,
-  salesDocument,
-  salesDocumentLine,
-  sunatAccount,
-  sunatAnswer,
-  sunatAttempt,
-  sunatFake,
-  sunatFile,
-  sunatPause,
-} = schema;
+const { company, salesDocument, sunatAccount, sunatAnswer, sunatAttempt, sunatFake, sunatFile, sunatPause } = schema;
 type Reader = Pick<Database, "select">;
 
 const NOT_FOUND = "Comprobante no encontrado.";
@@ -217,13 +207,9 @@ async function prepare(
   provider: EInvoicingProvider,
   row: SalesDocumentRow,
 ): Promise<Payload | { issues: Issue[] }> {
-  const lines = await tx
-    .select()
-    .from(salesDocumentLine)
-    .where(and(eq(salesDocumentLine.tenantId, row.tenantId), eq(salesDocumentLine.documentId, row.id)))
-    .orderBy(asc(salesDocumentLine.position));
+  const saved = await readSalesDocument(tx, row.tenantId, systemBranches(), row.id);
   try {
-    const { fileName, xml, hash } = await provider.prepare(toIssueRequest(row, lines));
+    const { fileName, xml, hash } = await provider.prepare(toIssueRequest(saved));
     return { fileName, xml, hash };
   } catch (error) {
     if (!(error instanceof InvalidRequestError)) throw error;
