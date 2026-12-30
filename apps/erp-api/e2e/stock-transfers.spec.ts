@@ -442,7 +442,7 @@ test.describe("with a despatch guide", () => {
     // Whoever receives sees which guide the goods come with.
     const receiver = await newBranchClient(tenantId, [north.id], "warehouse");
     const read = await (await receiver.get(`${PATH}/${transfer.id}`)).json();
-    expect(read.transfer.guide).toEqual(transfer.guide);
+    expect(read.transfer.guide).toMatchObject({ id: transfer.guide.id, series: "T001", number: 1 });
   });
 
   test("one that was sent without it gets it later, only once", async ({ newClient, newBranchClient }) => {
@@ -458,9 +458,29 @@ test.describe("with a despatch guide", () => {
     expect((await issue(owner, transfer.id)).status()).toBe(409);
   });
 
-  test("cancelling the transfer cancels the guide that nobody sent", async ({ newClient }) => {
+  /** Once SUNAT, which here is the fake, answered. */
+  const answered = async (client: APIRequestContext, id: string, status: string) => {
+    const get = async () => (await (await client.get(`/api/v1/despatch-guides/${id}/sending`)).json()).sending;
+    await expect.poll(async () => (await get()).attempts[0]?.outcome, { timeout: 20_000 }).toBeTruthy();
+    await expect.poll(async () => (await get()).status, { timeout: 20_000 }).toBe(status);
+  };
+
+  test("a transfer whose guide SUNAT accepted is not cancelled", async ({ newClient }) => {
     const { stock, owner, nail, from, lines } = await setUp(newClient);
     const { transfer } = await (await send(stock, owner, lines, { guide: carriage() })).json();
+    await answered(owner, transfer.guide.id, "accepted");
+    expect(await errorOf(await cancel(owner, transfer.id))).toEqual([
+      409,
+      "SUNAT puede tener la guía T001-1 de este traslado. Anúlala primero.",
+    ]);
+    expect(await stock.balance(nail.id, from.id)).toBe("95.0000");
+  });
+
+  test("cancelling the transfer cancels the guide that SUNAT does not have", async ({ newClient }) => {
+    const { stock, owner, nail, from, lines } = await setUp(newClient);
+    const guideThatFails = carriage({ note: "[sunat:unavailable]" });
+    const { transfer } = await (await send(stock, owner, lines, { guide: guideThatFails })).json();
+    await answered(owner, transfer.guide.id, "pending");
     expect((await cancel(owner, transfer.id)).status()).toBe(200);
     const { guide } = await (await owner.get(`/api/v1/despatch-guides/${transfer.guide.id}`)).json();
     expect(guide.status).toBe("cancelled");

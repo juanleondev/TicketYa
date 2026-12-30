@@ -1,8 +1,10 @@
 import { Buffer } from "node:buffer";
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
-import { and, asc, count, eq, inArray, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
-import { createProvider } from "../einvoicing/create";
+import { and, asc, count, eq, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
+import { createGuideProvider, createProvider } from "../einvoicing/create";
 import type { FakeStore } from "../einvoicing/fake";
+import type { GuideProvider } from "../einvoicing/guide";
+import { lastGuideDay, withTickets } from "../einvoicing/guiding";
 import { type EInvoicingProvider, InvalidRequestError, type Issue, type Payload } from "../einvoicing/provider";
 import {
   decidingAnswer,
@@ -23,6 +25,7 @@ import { inTransaction, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import type { DocumentSending, SunatSending } from "../schemas/sunat-sending";
 import type { Bindings } from "../types";
+import { DESPATCH_GUIDE, despatchGuides } from "./guide-sending";
 import { readVoid, SALES_VOID, salesVoids } from "./sales-voids";
 import {
   type AnyOutcome,
@@ -37,11 +40,23 @@ import {
 } from "./sendable";
 import { openSunatAccount } from "./sunat-account";
 import { recordAlerts } from "./sunat-alerts";
+import { currentGuideAccountId, openGuideCredentials } from "./sunat-guide-account";
 
-const { company, salesDocument, sunatAccount, sunatAnswer, sunatAttempt, sunatFake, sunatFile, sunatPause } = schema;
+const {
+  company,
+  despatchGuide,
+  salesDocument,
+  sunatAccount,
+  sunatAnswer,
+  sunatAttempt,
+  sunatFake,
+  sunatFile,
+  sunatPause,
+} = schema;
 type Reader = Pick<Database, "select">;
 
 const NOT_FOUND = "Comprobante no encontrado.";
+const GUIDE_NOT_FOUND = "Guía no encontrada.";
 /** Longer than any call. Once it passes, whoever held the document is gone, and what it sent had time to arrive. */
 const LEASE_MS = IN_FLIGHT_MS;
 /** How often it looks again at a business that cannot send: no certificate, or production still off. */
@@ -50,19 +65,31 @@ const NOT_READY_MS = 60 * 60_000;
 export interface DispatchOptions {
   /** The queue delivers this message again: whoever took it before may have left it half done. */
   redelivered?: boolean;
-  /** Only tests give these two. */
+  /** Only tests give these. */
   provider?: EInvoicingProvider;
+  guideProvider?: GuideProvider;
   now?: () => Date;
 }
 
 /** What a message asks for: see `dispatch`. */
-export function dispatchJob(
+export async function dispatchJob(
   db: Database,
   env: Bindings,
   job: SendJob,
-  { provider, ...options }: DispatchOptions = {},
+  { provider, guideProvider, ...options }: DispatchOptions = {},
 ): Promise<Date | null> {
   const { tenantId } = job;
+  if ("guideId" in job) {
+    // Before opening them, as in `dispatch`.
+    const credentialsId = await currentGuideAccountId(db, tenantId);
+    const guides = await openGuideCredentials(db, env, tenantId);
+    const kind = despatchGuides(
+      (_, account, store) =>
+        guideProvider ?? createGuideProvider(env, account && guides && { ...account, guides }, store),
+      credentialsId,
+    );
+    return dispatch(db, env, kind, { tenantId, id: job.guideId }, options);
+  }
   const connect = (...args: Parameters<typeof createProvider>) => provider ?? createProvider(...args);
   return "voidId" in job
     ? dispatch(db, env, salesVoids(connect), { tenantId, id: job.voidId }, options)
@@ -78,7 +105,7 @@ export async function dispatch<Provider, Facts extends BaseFacts, Outcome extend
   env: Bindings,
   kind: Sendable<Provider, Facts, Outcome>,
   { tenantId, id }: { tenantId: string; id: string },
-  { redelivered = false, now = () => new Date() }: Omit<DispatchOptions, "provider"> = {},
+  { redelivered = false, now = () => new Date() }: Omit<DispatchOptions, "provider" | "guideProvider"> = {},
 ): Promise<Date | null> {
   // Before opening it: if the owner saves another one meanwhile, `take` finds that it changed.
   const accountId = await currentAccountId(db, tenantId);
@@ -151,14 +178,14 @@ function take<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
       const mine = run.redelivered || sendNextAt.getTime() - now.getTime() < 60_000;
       return { retryAt: mine ? sendNextAt : null };
     }
-    if (await isPaused(tx, tenantId)) return { retryAt: null };
+    if (await isPaused(tx, tenantId, kind)) return { retryAt: null };
     if (status === "sending" && !held) {
       // Its worker is gone, and nobody knows if it arrived.
       status = "unknown";
       await auditStatus(tx, run, row.status, status);
     }
     const facts = await kind.load(tx, tenantId, id);
-    if (run.accountId !== (await currentAccountId(tx, tenantId))) {
+    if (run.accountId !== (await currentAccountId(tx, tenantId)) || (await kind.loginChanged?.(tx, tenantId))) {
       // The owner has just saved another one: start again with the new one.
       await update(tx, run, { status, sendNextAt: now });
       return { retryAt: now };
@@ -305,8 +332,9 @@ function settle<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
       // A rejection is about the certificate of the file; the rest, about the login of the call.
       const guilty = answered.accountProblem ? signedBy : run.account?.id;
       // Without one, it is the fake.
-      if (!guilty || guilty === (await currentAccountId(tx, tenantId)))
-        await pause(tx, run, on.facts.documentId, answered.issues);
+      const isCurrent = !guilty || guilty === (await currentAccountId(tx, tenantId));
+      const changed = !answered.accountProblem && (await kind.loginChanged?.(tx, tenantId));
+      if (isCurrent && !changed) await pause(tx, tenantId, on.facts.pausedBy, answered.issues);
       // The owner already replaced it.
       else if (isWaiting(status)) next = "later";
     }
@@ -318,16 +346,18 @@ function settle<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
       return { next };
     }
 
-    const retryAt = next === "later" ? nextTry(now, row.sendTries) : null;
+    const tries = decision.fresh ? 0 : row.sendTries;
+    const retryAt = next === "later" ? nextTry(now, tries) : null;
     await update(tx, run, {
       status,
       // One that is paused waits for a person, but it must still be found when the sending resumes.
       sendNextAt: retryAt ?? (isWaiting(status) ? now : null),
-      sendTries: retryAt ? row.sendTries + 1 : 0,
+      sendTries: retryAt ? tries + 1 : 0,
     });
     const audit = (entry: AuditEntry) => recordAudit(tx, { tenantId, userId: null }, entry);
     await kind.settled?.({ tx, tenantId, userId: null, branches: systemBranches(), audit }, on, status);
-    if (status !== "accepted") await recordAlerts(tx, now, { tenantId, documentId: on.facts.documentId });
+    const { pausedBy } = on.facts;
+    if (status !== "accepted" && "documentId" in pausedBy) await recordAlerts(tx, now, { tenantId, ...pausedBy });
     return { retryAt };
   });
 }
@@ -361,11 +391,15 @@ async function currentAccountId(tx: Reader, tenantId: string): Promise<string | 
 
 async function pause(
   tx: Transaction,
-  { tenantId }: Pick<Target, "tenantId">,
-  documentId: string,
+  tenantId: string,
+  pausedBy: BaseFacts["pausedBy"],
   issues: Issue[],
 ): Promise<void> {
-  const [row] = await tx.insert(sunatPause).values({ tenantId, documentId, issues }).onConflictDoNothing().returning();
+  const [row] = await tx
+    .insert(sunatPause)
+    .values({ tenantId, ...pausedBy, issues })
+    .onConflictDoNothing()
+    .returning();
   // Only the first one: the rest were already on their way.
   if (!row) return;
   const entry = { action: "sunat_pause.created", entity: "sunat_pause", entityId: row.id, after: row };
@@ -422,14 +456,14 @@ export const attemptsOf = (db: Reader, { kind, tenantId, id }: Target) =>
     .where(and(eq(sunatAttempt.tenantId, tenantId), eq(sunatAttempt[kind.owner], id)))
     .orderBy(asc(sunatAttempt.id));
 
-type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "accountProblem" | "what" | "ticket">> & {
+type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "accountProblem" | "what" | "ended" | "ticket">> & {
   issues?: Issue[];
   observations?: Issue[];
 };
 
 export function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAttempt[] {
   return attempts.map(({ kind, at, outcome, detail }) => {
-    const { retryable, invalid, accountProblem, what, ticket } = (detail ?? {}) as Detail;
+    const { retryable, invalid, accountProblem, what, ended, ticket } = (detail ?? {}) as Detail;
     return {
       kind,
       at,
@@ -438,23 +472,32 @@ export function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAt
       ...(invalid !== undefined && { invalid }),
       ...(accountProblem !== undefined && { accountProblem }),
       ...(what !== undefined && { what }),
+      ...(ended !== undefined && { ended }),
       ...(ticket !== undefined && { ticket }),
     };
   });
 }
 
-async function currentPause(db: Reader, tenantId: string) {
+/** What pauses apart: `documents` are facturas, boletas, credit notes and voids. */
+type Service = "documents" | "guides";
+type Paused = Pick<Kind, "pausedBy">;
+const pausedOf = { documents: SALES_DOCUMENT, guides: DESPATCH_GUIDE } satisfies Record<Service, Paused>;
+/** The pause that stops something of this kind. */
+const isOpenPause = ({ pausedBy }: Paused) => and(isNotNull(sunatPause[pausedBy]), isNull(sunatPause.resumedAt));
+
+async function currentPause(db: Reader, tenantId: string, kind: Paused) {
   const [row] = await db
     .select()
     .from(sunatPause)
-    .where(and(eq(sunatPause.tenantId, tenantId), isNull(sunatPause.resumedAt)));
+    .where(and(eq(sunatPause.tenantId, tenantId), isOpenPause(kind)));
   return row;
 }
-const isPaused = async (db: Reader, tenantId: string) => (await currentPause(db, tenantId)) !== undefined;
+const isPaused = async (db: Reader, tenantId: string, kind: Paused) =>
+  (await currentPause(db, tenantId, kind)) !== undefined;
 
 /** Whether anything leaves for SUNAT now. */
 export async function sendingState(db: Database, env: Bindings, tenantId: string) {
-  if (await isPaused(db, tenantId)) return "paused";
+  if (await isPaused(db, tenantId, SALES_DOCUMENT)) return "paused";
   // Opening the account takes about 1 ms, and tells when its secrets no longer open.
   const provider = createProvider(env, await openSunatAccount(db, env, tenantId), fakeStore(db, tenantId));
   return provider ? "on" : "not_ready";
@@ -464,9 +507,11 @@ export async function sendingState(db: Database, env: Bindings, tenantId: string
 export async function findOverdue(db: Database, now = new Date(), limit = 1000): Promise<SendJob[]> {
   const documents = await overdueOf(db, SALES_DOCUMENT, now, limit);
   const voids = await overdueOf(db, SALES_VOID, now, limit);
+  const guides = await overdueOf(db, DESPATCH_GUIDE, now, limit);
   return [
     ...documents.map(({ tenantId, id }) => ({ tenantId, documentId: id })),
     ...voids.map(({ tenantId, id }) => ({ tenantId, voidId: id })),
+    ...guides.map(({ tenantId, id }) => ({ tenantId, guideId: id })),
   ];
 }
 
@@ -475,7 +520,7 @@ function overdueOf(db: Database, kind: Kind, now: Date, limit: number) {
   const paused = db
     .select({ id: sunatPause.id })
     .from(sunatPause)
-    .where(and(eq(sunatPause.tenantId, table.tenantId), isNull(sunatPause.resumedAt)));
+    .where(and(eq(sunatPause.tenantId, table.tenantId), isOpenPause(kind)));
   // One of each business in turn: a business that cannot send must not leave the others out.
   const turn = sql`row_number() over (partition by ${table.tenantId} order by ${table.sendNextAt})`;
   return db
@@ -493,7 +538,7 @@ function overdueOf(db: Database, kind: Kind, now: Date, limit: number) {
     .limit(limit);
 }
 
-/** Everything of the business that waits, to try it now. One being sent right now is left alone. */
+/** Everything of the business that waits, except its guides, to try it now. One being sent right now is left alone. */
 export async function wakeDocuments(w: Pick<Write, "tx" | "tenantId">): Promise<SendJob[]> {
   const { tenantId } = w;
   const documents = await wake(w, SALES_DOCUMENT);
@@ -502,6 +547,12 @@ export async function wakeDocuments(w: Pick<Write, "tx" | "tenantId">): Promise<
     ...documents.map(({ id }) => ({ tenantId, documentId: id })),
     ...voids.map(({ id }) => ({ tenantId, voidId: id })),
   ];
+}
+
+/** The same with its guides. */
+export async function wakeGuides(w: Pick<Write, "tx" | "tenantId">): Promise<SendJob[]> {
+  const guides = await wake(w, DESPATCH_GUIDE);
+  return guides.map(({ id }) => ({ tenantId: w.tenantId, guideId: id }));
 }
 
 function wake({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, kind: Kind) {
@@ -519,12 +570,20 @@ function wake({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, kind: Kind) {
 }
 
 export async function getSending(db: Database, tenantId: string): Promise<SunatSending> {
-  const current = await currentPause(db, tenantId);
+  return {
+    ...(await getSendingOf(db, tenantId, SALES_DOCUMENT)),
+    guides: await getSendingOf(db, tenantId, DESPATCH_GUIDE),
+  };
+}
+
+async function getSendingOf(db: Database, tenantId: string, kind: Kind): Promise<Omit<SunatSending, "guides">> {
+  const table = queued(kind.table);
+  const current = await currentPause(db, tenantId, kind);
   const rows = await db
-    .select({ status: salesDocument.status, documents: count() })
-    .from(salesDocument)
-    .where(and(eq(salesDocument.tenantId, tenantId), inArray(salesDocument.status, [...schema.UNRESOLVED_STATUSES])))
-    .groupBy(salesDocument.status);
+    .select({ status: table.status, documents: count() })
+    .from(table)
+    .where(and(eq(table.tenantId, tenantId), inArray(table.status, [...schema.UNRESOLVED_STATUSES])))
+    .groupBy(table.status);
   return {
     pause: current ? { since: current.createdAt.toISOString(), issues: current.issues } : null,
     unresolved: Object.fromEntries(rows.map(({ status, documents }) => [status, documents])),
@@ -532,36 +591,44 @@ export async function getSending(db: Database, tenantId: string): Promise<SunatS
 }
 
 /** After fixing what paused it. */
-export async function resumeSending(w: Write): Promise<SendJob[]> {
+export async function resumeSending(w: Write, service: Service = "documents"): Promise<SendJob[]> {
   const { tx, tenantId, userId } = w;
   const [row] = await tx
     .update(sunatPause)
     .set({ resumedAt: new Date(), resumedBy: userId })
-    .where(and(eq(sunatPause.tenantId, tenantId), isNull(sunatPause.resumedAt)))
+    .where(and(eq(sunatPause.tenantId, tenantId), isOpenPause(pausedOf[service])))
     .returning();
   if (!row) fail(409, "El envío a SUNAT no está en pausa.");
   await w.audit({ action: "sunat_pause.resumed", entity: "sunat_pause", entityId: row.id, after: row });
-  return wakeDocuments(w);
+  return service === "guides" ? wakeGuides(w) : wakeDocuments(w);
 }
 
 /** The document, its calls to SUNAT, and which file and which answer are the ones that count. */
 async function readSending(db: Reader, tenantId: string, branches: BranchAccess, documentId: string) {
+  const mine = and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, documentId));
   const [row] = await db
     .select()
     .from(salesDocument)
-    .where(
-      and(
-        eq(salesDocument.tenantId, tenantId),
-        eq(salesDocument.id, documentId),
-        branches.where(salesDocument.branchId),
-      ),
-    );
+    .where(and(mine, branches.where(salesDocument.branchId)));
   if (!row) fail(404, NOT_FOUND);
   const attempts = await attemptsOf(db, { kind: SALES_DOCUMENT, tenantId, id: documentId });
-  const past = toPast(attempts);
-  const answer = attempts[decidingAnswer(row.status, past)];
+  return { row, ...whichCount(row.status, attempts, toPast(attempts)) };
+}
+
+async function readGuideSending(db: Reader, tenantId: string, branches: BranchAccess, guideId: string) {
+  const mine = and(eq(despatchGuide.tenantId, tenantId), eq(despatchGuide.id, guideId));
+  const [row] = await db
+    .select()
+    .from(despatchGuide)
+    .where(and(mine, branches.where(despatchGuide.branchId)));
+  if (!row) fail(404, GUIDE_NOT_FOUND);
+  const attempts = await attemptsOf(db, { kind: DESPATCH_GUIDE, tenantId, id: guideId });
+  return { row, ...whichCount(row.status, attempts, withTickets(toPast(attempts))) };
+}
+
+function whichCount(status: string, attempts: Awaited<ReturnType<typeof attemptsOf>>, past: PastAttempt[]) {
+  const answer = attempts[decidingAnswer(status, past)];
   return {
-    row,
     attempts,
     fileId: attempts[winningSend(past)]?.fileId ?? null,
     answerId: answer?.receiptName ? answer.answerId : null,
@@ -572,11 +639,21 @@ async function readSending(db: Reader, tenantId: string, branches: BranchAccess,
 export async function getSentFile(db: Database, tenantId: string, branches: BranchAccess, documentId: string) {
   const { fileId } = await readSending(db, tenantId, branches, documentId);
   if (!fileId) fail(404, "Este comprobante todavía no tiene XML: aún no se envía a SUNAT.");
+  return readFile(db, tenantId, fileId);
+}
+
+export async function getSentGuide(db: Database, tenantId: string, branches: BranchAccess, guideId: string) {
+  const { fileId } = await readGuideSending(db, tenantId, branches, guideId);
+  if (!fileId) fail(404, "Esta guía todavía no tiene XML: aún no se envía a SUNAT.");
+  return readFile(db, tenantId, fileId);
+}
+
+async function readFile(db: Database, tenantId: string, fileId: string) {
   const [file] = await db
     .select({ name: sunatFile.fileName, xml: sunatFile.xml })
     .from(sunatFile)
     .where(and(eq(sunatFile.tenantId, tenantId), eq(sunatFile.id, fileId)));
-  if (!file) fail(404, NOT_FOUND);
+  if (!file) throw new Error("The file that was sent is missing");
   return { fileName: `${file.name}.xml`, data: Uint8Array.from(new TextEncoder().encode(file.xml)) };
 }
 
@@ -584,11 +661,21 @@ export async function getSentFile(db: Database, tenantId: string, branches: Bran
 export async function getReceipt(db: Database, tenantId: string, branches: BranchAccess, documentId: string) {
   const { answerId } = await readSending(db, tenantId, branches, documentId);
   if (!answerId) fail(404, "SUNAT todavía no entrega la constancia (CDR) de este comprobante.");
+  return readReceipt(db, tenantId, answerId);
+}
+
+export async function getGuideReceipt(db: Database, tenantId: string, branches: BranchAccess, guideId: string) {
+  const { answerId } = await readGuideSending(db, tenantId, branches, guideId);
+  if (!answerId) fail(404, "SUNAT todavía no entrega la constancia (CDR) de esta guía.");
+  return readReceipt(db, tenantId, answerId);
+}
+
+async function readReceipt(db: Database, tenantId: string, answerId: string) {
   const [answer] = await db
     .select({ fileName: sunatAnswer.receiptName, data: sunatAnswer.receipt })
     .from(sunatAnswer)
     .where(and(eq(sunatAnswer.tenantId, tenantId), eq(sunatAnswer.id, answerId)));
-  if (!answer?.fileName || !answer.data) fail(404, NOT_FOUND);
+  if (!answer?.fileName || !answer.data) throw new Error("The receipt is missing");
   return { fileName: answer.fileName, data: new Uint8Array(answer.data) };
 }
 
@@ -603,6 +690,21 @@ export async function getDocumentSending(
   return {
     ...sending,
     lastDay: lastDayOf(row),
+    files: { xml: sending.hash !== null, cdr: answerId !== null },
+  };
+}
+
+export async function getGuideSending(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  guideId: string,
+): Promise<DocumentSending> {
+  const { row, attempts, fileId, answerId } = await readGuideSending(db, tenantId, branches, guideId);
+  const sending = await describeSending(db, tenantId, row, attempts, fileId, DESPATCH_GUIDE);
+  return {
+    ...sending,
+    lastDay: lastGuideDay(row.issueDate),
     files: { xml: sending.hash !== null, cdr: answerId !== null },
   };
 }
@@ -645,9 +747,10 @@ async function describeSending(
   row: QueuedRow,
   attempts: Awaited<ReturnType<typeof attemptsOf>>,
   fileId: string | null,
+  kind: Paused = SALES_DOCUMENT,
 ): Promise<Omit<DocumentSending, "lastDay" | "files">> {
   const hash = await hashOf(db, tenantId, fileId);
-  const paused = await isPaused(db, tenantId);
+  const paused = await isPaused(db, tenantId, kind);
   return {
     status: row.status,
     nextTryAt: paused ? null : (row.sendNextAt?.toISOString() ?? null),
@@ -689,9 +792,18 @@ export async function retryVoid(w: Write, documentId: string): Promise<SendJob> 
   return { tenantId, voidId: id };
 }
 
+export async function retryGuide(w: Write, guideId: string): Promise<SendJob> {
+  const row = await lockBranchRow(w, despatchGuide, guideId, GUIDE_NOT_FOUND);
+  await retry(w, DESPATCH_GUIDE, row, {
+    sending: "Esta guía se está enviando ahora.",
+    over: "Esta guía no se puede enviar otra vez.",
+  });
+  return { tenantId: w.tenantId, guideId };
+}
+
 async function retry(w: Write, kind: Kind, row: QueuedRow & { id: string }, says: { sending: string; over: string }) {
   const { tx, tenantId, audit } = w;
-  if (await isPaused(tx, tenantId)) fail(409, "El envío a SUNAT está en pausa. El dueño debe reanudarlo.");
+  if (await isPaused(tx, tenantId, kind)) fail(409, "El envío a SUNAT está en pausa. El dueño debe reanudarlo.");
   const now = new Date();
   if (row.status === "sending" && row.sendNextAt && row.sendNextAt > now) fail(409, says.sending);
   if (row.status !== "needs_fix" && !isWaiting(row.status)) fail(409, says.over);

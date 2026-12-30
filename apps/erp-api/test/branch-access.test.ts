@@ -62,6 +62,7 @@ const UNCHECKED_SERVICES: Record<string, string> = {
   "sunat-alerts.ts": "a job of the system, answers nobody",
   "sunat-deadlines.ts": "only what makes a document urgent; whoever reads them checks the branch",
   "sendable.ts": "only for the queue, which acts for the whole business",
+  "guide-sending.ts": "only for the queue, which acts for the whole business",
   "users.ts": "gives the access",
   "warehouses.ts": "shared by the company, see above",
   "stock-count-import.ts": "`lockOpenCount` checks the branch of the count before anything is read",

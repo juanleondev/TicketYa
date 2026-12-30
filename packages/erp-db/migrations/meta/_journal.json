@@ -278,8 +278,15 @@
     {
       "idx": 39,
       "version": "7",
-      "when": 1798637120725,
-      "tag": "20261230132520_register_sale_reports",
+      "when": 1798636962058,
+      "tag": "20261230132242_guide_sending",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798640600698,
+      "tag": "20261230142320_register_sale_reports",
       "breakpoints": true
     }
   ]
