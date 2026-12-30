@@ -371,3 +371,34 @@ test("asks whether a count already saw what arrives or comes back", async ({ pag
   await expect(page.getByText("Anulado", { exact: true })).toBeVisible();
   expect(await quantityAt(nail, center.warehouseId)).toBe("80.0000");
 });
+
+test("asks about both counts, and what only the second saw stays in the stock", async ({ page, tenant }) => {
+  const { nail, north, send, quantityAt } = await stocked(tenant);
+  const count = async (quantity: string) => {
+    const data = { warehouseId: north.warehouseId };
+    const { count } = await tenant.write<{ count: { id: string } }>("POST", "/api/v1/stock-counts", data);
+    const lines = [{ productId: nail, quantity }];
+    await tenant.write("PUT", `/api/v1/stock-counts/${count.id}/lines`, { lines });
+    return count.id;
+  };
+  const id = await send([{ productId: nail, quantity: "10" }]);
+  await tenant.write("POST", `/api/v1/stock-counts/${await count("0")}/apply`);
+  const second = await count("10");
+  await page.goto(`/inventory/transfers/${id}`);
+  await pickBranch(page, "Norte");
+  await page.getByRole("button", { name: "Recibir" }).click();
+  await page.getByRole("button", { name: "Confirmar lo que llegó" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByRole("group", { name: /Conteo N.º 1,/ })
+    .getByLabel("No, todavía no")
+    .check();
+  await dialog
+    .getByRole("group", { name: /Conteo N.º 2,/ })
+    .getByLabel("Sí, ya estaba")
+    .check();
+  await dialog.getByRole("button", { name: "Confirmar lo que llegó" }).click();
+  await expect(page.getByText("Recibido", { exact: true })).toBeVisible();
+  await tenant.write("POST", `/api/v1/stock-counts/${second}/cancel`, { reason: "Otro día" });
+  expect(await quantityAt(nail, north.warehouseId)).toBe("10.0000");
+});
