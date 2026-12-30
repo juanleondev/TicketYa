@@ -157,7 +157,17 @@ test("asks whether a count was made without what went back", async ({ page, tena
   const ask = dialog(page, "¿Ya habían salido cuando los contaron?");
   await expect(ask.getByText(/Conteo N.º 1/)).toBeVisible();
   await ask.getByLabel("Sí, ya había salido").check();
+  const route = `**/api/v1/purchases/${id}/credit-notes`;
+  await page.route(route, async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
   await ask.getByRole("button", { name: "Registrar" }).click();
+  await expect(ask.getByText(OFFLINE)).toBeVisible();
+  await page.unroute(route);
+  // The keyboard is still in the question, so Enter sends the same answer again.
+  await expect(ask.getByRole("button", { name: "Registrar" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(note(page, "FC01-5")).toBeVisible();
   const { warehouses } = await tenant.read<{ warehouses: { quantity: string }[] }>(`/api/v1/stock/${nail}`);
   expect(warehouses.map(({ quantity }) => Number(quantity)).filter(Boolean)).toEqual([6]);
@@ -185,6 +195,11 @@ test("voids a purchase once, and says what stock went below zero", async ({ page
   await page.unroute(route);
   await ask.getByRole("button", { name: "Anular" }).click();
   await expect(page.getByText("Esta compra está anulada")).toBeVisible();
+  await expect(page.getByText("Clavo de acero 2 pulgadas: -3")).toBeVisible();
+  // It is still there after looking at the product.
+  await main(page).getByRole("link", { name: "Clavo de acero 2 pulgadas" }).click();
+  await expect(page).toHaveURL(/\/inventory\/stock\//);
+  await page.goBack();
   await expect(page.getByText("Clavo de acero 2 pulgadas: -3")).toBeVisible();
   await expect(button(page, "Anular")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Registrar nota de crédito" })).toHaveCount(0);

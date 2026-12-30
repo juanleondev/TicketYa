@@ -3,7 +3,7 @@
 import { type CountedAnswer, type CountedProducts, countedProductsSchema } from "@ticketya/erp-api/schemas/fields";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { DetailedError } from "hono/client";
-import { useState } from "react";
+import { type RefObject, useEffect, useState } from "react";
 import { FormDialog } from "@/components/form/fields";
 
 /** What must be asked before saving again, if that is why the API refused. */
@@ -11,6 +11,23 @@ export function countedProductsOf(error: unknown): CountedProducts | null {
   if (!(error instanceof DetailedError) || error.statusCode !== 409) return null;
   const answer = countedProductsSchema.safeParse((error.detail as { data?: unknown } | undefined)?.data);
   return answer.success ? answer.data : null;
+}
+
+/**
+ * Saving locks the fields, which takes the focus away. After a failure it goes back to where they were: the question
+ * about the counts while it is open, or else the `button` of the form.
+ */
+export function useFocusAfterFailure(
+  error: unknown,
+  { form, button, asking }: { form: RefObject<HTMLFormElement | null>; button: string; asking: boolean },
+) {
+  useEffect(() => {
+    if (!error) return;
+    const counted = countedProductsOf(error) !== null;
+    if (asking) document.querySelector<HTMLElement>(`[role=dialog] ${counted ? "input" : "[type=submit]"}`)?.focus();
+    // It is about to open.
+    else if (!counted) form.current?.querySelector<HTMLElement>(button)?.focus();
+  }, [error, form, button, asking]);
 }
 
 /**
@@ -51,7 +68,7 @@ export function CountedProductsDialog({
       title={question}
       description={
         countsSeen === first
-          ? "Se hizo un conteo por esas fechas. Con tu respuesta no se suma dos veces ni falta nada."
+          ? "Se hizo un conteo por esas fechas. Con tu respuesta el stock queda como es."
           : "Alguien contó mientras respondías. Falta tu respuesta para lo que se contó después."
       }
       pending={pending}

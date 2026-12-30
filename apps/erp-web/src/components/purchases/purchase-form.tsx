@@ -16,7 +16,11 @@ import { Field, FormError, SaveButton, Section } from "@/components/form/fields"
 import { moveWithKeys } from "@/components/form/form-keys";
 import { useLeaveGuard } from "@/components/form/leave-guard";
 import { SearchInput } from "@/components/form/search-input";
-import { CountedProductsDialog, countedProductsOf } from "@/components/inventory/counted-products";
+import {
+  CountedProductsDialog,
+  countedProductsOf,
+  useFocusAfterFailure,
+} from "@/components/inventory/counted-products";
 import { placesQuery } from "@/components/inventory/places";
 import { PartyDialog } from "@/components/parties/party-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
@@ -300,12 +304,12 @@ function PurchaseForm({
   useEffect(() => {
     if (attempt) form.current?.querySelector<HTMLElement>(WRONG)?.focus();
   }, [attempt]);
-  // Locking the fields takes the focus away.
-  useEffect(() => {
+  useFocusAfterFailure(save.error, {
+    form,
     // The same button: Enter must not register what was going to be a draft.
-    const button = attempt?.draft ? "[data-draft]" : "[type=submit]";
-    if (save.isError) form.current?.querySelector<HTMLElement>(button)?.focus();
-  }, [save.isError, attempt]);
+    button: attempt?.draft ? "[data-draft]" : "[type=submit]",
+    asking: asking !== null,
+  });
 
   const control = (name: string) => ({
     id: name,
@@ -564,10 +568,13 @@ function PurchaseForm({
         <CountedProductsDialog
           counted={asking.counted}
           question="¿Ya habían llegado cuando los contaron?"
-          pending={save.isPending}
+          pending={saving}
           error={countedProductsOf(save.error) ? null : save.error}
           submitLabel="Registrar"
-          onClose={() => setAsking(null)}
+          onClose={() => {
+            setAsking(null);
+            save.reset();
+          }}
           onAnswer={(answer) => send({ ...asking.request, ...answer })}
         />
       ) : null}

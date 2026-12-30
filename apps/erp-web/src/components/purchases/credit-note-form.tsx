@@ -12,7 +12,11 @@ import { DateInput } from "@/components/form/date-input";
 import { Field, FormError, SaveButton, Section } from "@/components/form/fields";
 import { moveWithKeys } from "@/components/form/form-keys";
 import { useLeaveGuard } from "@/components/form/leave-guard";
-import { CountedProductsDialog, countedProductsOf } from "@/components/inventory/counted-products";
+import {
+  CountedProductsDialog,
+  countedProductsOf,
+  useFocusAfterFailure,
+} from "@/components/inventory/counted-products";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -53,7 +57,7 @@ export function NewSupplierCreditNote({ id }: { id: string }) {
         title="Nota de crédito del proveedor"
         description={
           query.data
-            ? `De la compra ${formatPurchase(query.data)}, ${query.data.supplier?.name}.`
+            ? `${formatPurchase(query.data)} · ${query.data.supplier?.name ?? "Sin proveedor"}`
             : "Lo que devuelves de una compra."
         }
       />
@@ -160,10 +164,7 @@ function NoteForm({ purchase }: { purchase: Purchase }) {
   useEffect(() => {
     if (attempt) form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
   }, [attempt]);
-  // Locking the fields takes the focus away.
-  useEffect(() => {
-    if (save.isError) form.current?.querySelector<HTMLElement>("[type=submit]")?.focus();
-  }, [save.isError]);
+  useFocusAfterFailure(save.error, { form, button: "[type=submit]", asking: asking !== null });
 
   const control = (name: string) => ({
     id: name,
@@ -312,10 +313,13 @@ function NoteForm({ purchase }: { purchase: Purchase }) {
           counted={asking.counted}
           question="¿Ya habían salido cuando los contaron?"
           yes="Sí, ya había salido"
-          pending={save.isPending}
+          pending={saving}
           error={countedProductsOf(save.error) ? null : save.error}
           submitLabel="Registrar"
-          onClose={() => setAsking(null)}
+          onClose={() => {
+            setAsking(null);
+            save.reset();
+          }}
           onAnswer={(answer) => send({ ...asking.request, ...answer })}
         />
       ) : null}

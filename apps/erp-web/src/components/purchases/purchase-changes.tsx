@@ -1,17 +1,16 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Purchase, SupplierCreditNote, VoidPurchaseResponse } from "@ticketya/erp-api/schemas/purchases";
 import { useState } from "react";
 import { Notice } from "@/components/common";
 import { FormDialog, TextField } from "@/components/form/fields";
+import { type Shortage, shortagesKey } from "@/components/inventory/refresh-stock";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { InputError, parseResponse } from "@/lib/api";
 import { useSaveKey } from "@/lib/save-key";
 import { formatQuantity } from "@/lib/stock";
-
-const shortagesKey = (id: string) => ["purchase-shortages", id];
 
 /** What every change of a registered purchase does with the data of the screens. */
 export function useAfterPurchaseChange(id: string) {
@@ -23,8 +22,8 @@ export function useAfterPurchaseChange(id: string) {
       client.invalidateQueries({ refetchType: "none" });
     },
     show: ({ purchase, shortages }: VoidPurchaseResponse) => {
-      client.setQueryData(["purchase", id], purchase);
       client.setQueryData(shortagesKey(id), shortages);
+      client.setQueryData(["purchase", id], purchase);
     },
     reload: () => client.invalidateQueries({ queryKey: ["purchase", id] }),
   };
@@ -32,11 +31,7 @@ export function useAfterPurchaseChange(id: string) {
 
 /** What was already sold when it was taken out of the stock by the last change. */
 export function Shortages({ purchase }: { purchase: Purchase }) {
-  const { data = [] } = useQuery<VoidPurchaseResponse["shortages"]>({
-    queryKey: shortagesKey(purchase.id),
-    queryFn: () => [],
-    staleTime: Number.POSITIVE_INFINITY,
-  });
+  const data = useQueryClient().getQueryData<Shortage[]>(shortagesKey(purchase.id)) ?? [];
   if (data.length === 0) return null;
   return (
     <Notice title="Quedó stock en negativo">
