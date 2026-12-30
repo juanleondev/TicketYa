@@ -2,12 +2,15 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { actingAs, type Session } from "@ticketya/erp-api/session";
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { ErrorState } from "@/components/common";
+import { EntryLink, EntryScreen, OtherAccountButton } from "@/components/entry-screen";
 import { Providers } from "@/components/providers";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { type Api, apiErrorStatus, createApi, parseResponse } from "@/lib/api";
+import { type Api, apiErrorMessage, apiErrorStatus, createApi, parseResponse } from "@/lib/api";
 import { type Branch, currentBranch, fetchBranches, readSavedBranch, saveBranch } from "@/lib/branches";
+import { clearSignInAttempt, SIGN_IN_URL, startSignIn } from "@/lib/sign-in";
 
 export interface Workspace {
   /** Client of the API for this session. It refuses to work for another one. */
@@ -58,7 +61,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     refetchOnWindowFocus: "always",
   });
   // Once loaded, a refresh that fails keeps what is on the screen.
-  if (!session) return error ? <LoadError error={error} onRetry={refetch} /> : <Loading />;
+  if (!session) return error ? <Refused error={error} onRetry={refetch} /> : <Loading />;
   // `key`: with another user or business, start again with an empty cache instead of mixing both.
   return (
     <Providers key={actingAs(session)}>
@@ -76,6 +79,7 @@ function SessionWorkspace({
 }: Pick<Workspace, "session" | "signedOut"> & { children: ReactNode }) {
   // The user and the tenant never change here, see `key`. The latest has their current roles.
   const [session] = useState(latest);
+  useEffect(clearSignInAttempt, []);
   const [api] = useState(() => createApi(session));
   const company = useQuery({ queryKey: companyQueryKey, queryFn: () => fetchCompany(api) });
   const branches = useQuery({ queryKey: ["branches"], queryFn: () => fetchBranches(session) });
@@ -112,6 +116,38 @@ function SessionWorkspace({
     selectBranch: setChosen,
   };
   return <WorkspaceContext value={workspace}>{children}</WorkspaceContext>;
+}
+
+/** Nobody is in: not signed in, or signed in without access to the ERP. */
+function Refused({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const status = apiErrorStatus(error);
+  if (status === 401) return <GoToSignIn />;
+  if (status !== 403) return <LoadError error={error} onRetry={onRetry} />;
+  return (
+    <EntryScreen title="Todavía no tienes acceso" message={apiErrorMessage(error)}>
+      <Button size="lg" className="h-11 w-full" onClick={onRetry}>
+        Reintentar
+      </Button>
+      <OtherAccountButton />
+    </EntryScreen>
+  );
+}
+
+function GoToSignIn() {
+  const [failed, setFailed] = useState(false);
+  const started = useRef(false);
+  useEffect(() => {
+    // Once, also when React runs the effects twice in development.
+    if (started.current) return;
+    started.current = true;
+    setFailed(!startSignIn());
+  }, []);
+  if (!failed) return <Loading />;
+  return (
+    <EntryScreen title="No pudimos abrir tu sesión" message="Revisa que tu navegador acepte cookies y vuelve a entrar.">
+      <EntryLink href={SIGN_IN_URL}>Volver a entrar</EntryLink>
+    </EntryScreen>
+  );
 }
 
 function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {

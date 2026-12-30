@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LogOutIcon, MonitorSmartphoneIcon } from "lucide-react";
+import { ArrowUpRightIcon, LogOutIcon, MonitorSmartphoneIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef } from "react";
@@ -143,6 +143,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
             </p>
           </div>
           <div className="flex gap-1 md:hidden">
+            {profile.erpUrl ? (
+              <Button variant="outline" size="sm" nativeButton={false} render={<a href={profile.erpUrl} />}>
+                <ArrowUpRightIcon /> ERP
+              </Button>
+            ) : null}
             <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/pos" />}>
               <MonitorSmartphoneIcon /> Caja
             </Button>
@@ -178,6 +183,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
           <Button className="w-full" nativeButton={false} render={<Link href="/pos" />}>
             <MonitorSmartphoneIcon /> Abrir caja
           </Button>
+          {profile.erpUrl ? (
+            <Button variant="outline" className="w-full" nativeButton={false} render={<a href={profile.erpUrl} />}>
+              <ArrowUpRightIcon /> Ir al ERP
+            </Button>
+          ) : null}
           <div className="flex items-center justify-between gap-2">
             <p className="min-w-0 truncate text-muted-foreground text-xs" title={profile.user.email}>
               {profile.user.email}
