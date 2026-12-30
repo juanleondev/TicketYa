@@ -18,6 +18,7 @@ export const ENTITIES: Record<string, string> = {
   product_group: "Grupo",
   brand: "Marca",
   sales_document: "Comprobante de venta",
+  sunat_account: "Conexión con SUNAT",
   unit: "Unidad",
   user_access: "Acceso de usuario",
 };
@@ -109,6 +110,11 @@ const FIELDS: Record<string, string> = {
   total: "Total",
   movesStock: "Mueve stock",
   status: "Estado",
+  solUser: "Usuario SOL",
+  validTo: "Vigente hasta",
+  namesRuc: "El certificado dice el RUC",
+  newCertificate: "Subió un certificado",
+  newPassword: "Escribió la contraseña SOL",
 };
 
 /** `allBranches` says the same as `branches`. */
