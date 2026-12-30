@@ -462,7 +462,7 @@ during the count, before or after reaching the product, is not a difference. Onl
 
 ### Register sales
 
-`src/queues/sales.ts` reads the queue of TicketYa's sales and voids, and `src/services/register-sales.ts` is the only code that
+`src/queues/sales.ts` reads the queue of TicketYa's sales, voids and links, and `src/services/register-sales.ts` is the only code that
 writes them: `register_sale` has one row per sale note, with its lines in `register_sale_item`.
 
 | `status`        | Means                                                                         |
@@ -477,6 +477,9 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
 - The first writer of a sale adds its row and everyone else locks it, so a sale and its void can come at once and in any order.
 - A line without a product of the ERP has a `problem`: `free_text`, `other_catalog` or `unknown_product`, and moves no stock. The
   others move anyway, except services, which have a product and no `problem` but no stock either.
+- A free-text line that someone links to a product later moves its stock then, from the branch and with the date of the sale.
+  Every link stays in the ledger `register_sale_link`, and the newest one counts, whatever the order they come in: another
+  product, or none, gives the previous one back. Nothing moves for a void sale. A document already issued does not change.
 - The whole message, with the customer and the payments, is in the ledger `ticketya_message`.
 - A sale without a branch is only for who reads every branch: nobody else knows if it is theirs. Linking its store gives it one,
   also when it was voided meanwhile.

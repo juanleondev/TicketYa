@@ -68,6 +68,7 @@ const VERBS: Record<string, string> = {
   settled: "Descontó el stock",
   delivered: "Imprimió",
   invoiced: "Emitió el comprobante",
+  item_linked: "Concilió un ítem",
   held: "No pudo emitir el comprobante",
   void_requested: "Pidió anular",
 };
@@ -181,6 +182,9 @@ const FIELDS: Record<string, string> = {
   pricesIncludeIgv: "Precios con IGV",
   requestedDocument: "Comprobante pedido",
   documentProblem: "Por qué no se emitió",
+  item: "Ítem",
+  product: "Producto",
+  problem: "Por qué no descuenta stock",
   documentProblemDetail: "Detalle",
   documentTriedAt: "Último intento de emitirlo",
   waitingReason: "Motivo de la espera",
@@ -295,6 +299,11 @@ const VALUES: Record<string, Record<string, string>> = {
   },
   waitingReason: { no_branch: "Su tienda no está enlazada a una sucursal" },
   documentProblem: { customer: "Datos del cliente", amounts: "Importes", other: "Otro" },
+  problem: {
+    free_text: "Escrito a mano",
+    other_catalog: "De otro catálogo",
+    unknown_product: "Su producto no está en el ERP",
+  },
   requestedDocument: { factura: "Factura", boleta: "Boleta" },
 };
 
