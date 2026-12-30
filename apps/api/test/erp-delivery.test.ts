@@ -6,7 +6,7 @@ import { newId, type SaleNoteInput } from "@ticketya/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ERP_PROVIDER } from "../src/connectors";
 import worker from "../src/index";
-import { confirmDelivery, deliverSales } from "../src/services/erp-delivery";
+import { confirmDelivery, deliverSales, readDelivery } from "../src/services/erp-delivery";
 import { pushSaleNotes, voidSaleNote } from "../src/services/sale-notes";
 import { createFakeQueue } from "./fakes";
 import { activateDevice, countReads, createOnboardedOwner, deviceFetch } from "./helpers";
@@ -298,9 +298,8 @@ describe("delivery", () => {
     expect((await events(bad))[0]).toMatchObject({ published_at: null, delivery_error: "invalid" });
   });
 
-  it("keeps a sale that does not fit in the queue, and says so", async () => {
-    const { ids, sell, deliver, sent, events } = await setup();
-    vi.spyOn(console, "error").mockImplementation(() => {});
+  it("sends only a notice of a sale that does not fit in the queue, and gives the whole one when asked", async () => {
+    const { tenantId, ids, sell, deliver, sent, events } = await setup();
     const note = await sell({
       items: Array.from({ length: 300 }, () => ({
         id: newId(),
@@ -313,8 +312,17 @@ describe("delivery", () => {
       payments: [{ id: newId(), paymentMethodId: ids.cashMethodId, amount: 300 }],
     });
     await deliver();
-    expect(sent).toEqual([]);
-    expect((await events(note))[0]).toMatchObject({ published_at: null, delivery_error: "too_large" });
+    const [event] = await events(note);
+    expect(sent).toMatchObject([
+      { id: event.id, tenantId, type: "message.large", version: 1, data: { type: "sale_note.issued" } },
+    ]);
+    expect(event).toMatchObject({ published_at: expect.any(Number), delivery_error: null });
+
+    const whole = parseMessage(await readDelivery(db, tenantId, event.id));
+    expect(whole).toMatchObject({ id: event.id, type: "sale_note.issued", data: { saleNoteId: note.id, total: 300 } });
+    expect(whole.type === "sale_note.issued" && whole.data.items).toHaveLength(300);
+    expect(await readDelivery(db, "another-tenant", event.id)).toBeNull();
+    expect(await readDelivery(db, tenantId, newId())).toBeNull();
   });
 
   it("sends every sale of a long queue once, also when two runs meet", async () => {

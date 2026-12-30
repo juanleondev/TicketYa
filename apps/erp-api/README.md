@@ -108,6 +108,8 @@ for this machine.
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
 | GET    | `/api/v1/payables`                                | warehouse  | What is owed, the first due first. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. Also for the accountant. |
+| GET    | `/api/v1/register-sales`                          | all        | Sales of the registers, newest first. `status`, `branchId`, `number`, `from`, `to`, `needsReview`. Also `/:id`.                          |
+| POST   | `/api/v1/register-sales/:id/retry`                | sales      | Tries a waiting one again. 409 when it does not wait, or its store still has no branch.                                                  |
 | GET    | `/api/v1/sales-documents`                         | all        | With credit notes, newest first, and `totals`. By branch, type, status, customer, number, dates, `issuedBy`, `unpaid`, `affectedId`.     |
 | POST   | `/api/v1/sales-documents/search`                  | all        | The same with everything in the body, plus `q`: a number, or the name or document of the customer.                                       |
 | GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments and payments.                                                                                           |
@@ -427,8 +429,9 @@ during the count, before or after reaching the product, is not a difference. Onl
   count made at about that time: whoever receives its sales asks someone first.
 - **What says a day without its hour asks**, only when someone counted one of its products at about that time: a
   purchase and a return to the supplier, on their day; a transfer that is received or cancelled, since it was sent.
-  `movedBetween` answers 409, with the `countedProducts` to ask about, until `countedProductIds` says which of them the last count
-  already included. With its `countsSeen`, it asks again if someone counted meanwhile.
+  `movedBetween` answers 409 with the counts to ask about in `countedProducts`, until `seenIn` says which of them already
+  included it. A product has two if one was applied and another is open: goods that only the second saw arrived between
+  them. With the `countsSeen` of the 409, it asks again if someone counted meanwhile.
 - A void says whether goods come back: with `neverMoved`, as a purchase, who counted after it had already seen
   the shelf without it.
 - What someone typed late is refused if that product was counted later in another applied count, or if something without
@@ -450,6 +453,8 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
 - A line without a product of the ERP has a `problem`: `free_text`, `other_catalog` or `unknown_product`, and moves no stock. The
   others move anyway, except services, which have a product and no `problem` but no stock either.
 - The whole message, with the customer and the payments, is in the ledger `ticketya_message`.
+- A sale without a branch is only for who reads every branch: nobody else knows if it is theirs. Linking its store gives it one,
+  also when it was voided meanwhile.
 - Nothing that changed since the sale stops it: stock below zero, a deleted product or a closed branch.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and

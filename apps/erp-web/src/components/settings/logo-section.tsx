@@ -3,11 +3,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LOGO_MAX_BYTES, type LogoRequest } from "@ticketya/erp-api/schemas/company";
 import { useRef, useState } from "react";
+import { logoQuery } from "@/components/company-logo";
 import { FormDialog, Section } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { apiErrorMessage, apiErrorStatus, InputError, parseResponse } from "@/lib/api";
-import { readBase64, readDataUrl } from "@/lib/files";
+import { readBase64 } from "@/lib/files";
 
 const BAD_FILE = "El archivo no es una imagen PNG o JPG válida.";
 
@@ -28,17 +29,7 @@ export function LogoSection({ logoId, canEdit }: { logoId: string | null; canEdi
   const input = useRef<HTMLInputElement>(null);
   const [removing, setRemoving] = useState(false);
 
-  // Through the API client, not as the address of the image: it belongs to the session of the screen.
-  const logo = useQuery({
-    queryKey: ["logo", logoId],
-    enabled: logoId !== null,
-    staleTime: Number.POSITIVE_INFINITY,
-    queryFn: async () => {
-      const response = await api.company.logo.$get();
-      if (!response.ok) await parseResponse(response);
-      return readDataUrl(await response.blob());
-    },
-  });
+  const logo = useQuery(logoQuery(api, logoId));
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["company"] });
   const upload = useMutation({
     mutationFn: async (file: File) => parseResponse(api.company.logo.$put({ json: await toLogo(file) })),

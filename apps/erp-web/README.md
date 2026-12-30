@@ -100,6 +100,13 @@ means "it was not issued" with the header `Idempotency-Not-Saved`, or on the fir
 
 `SearchInput` (`src/components/form/search-input.tsx`) looks for a customer or a product while typing.
 
+### Printing
+
+`PrintDocument` (`src/components/sales/print-document.tsx`) prints a sales document in A4 or 80 mm. The PDF is the one that
+the browser saves from the same dialog, named like the files of SUNAT. While it prints, `.print-job` in `globals.css` leaves
+it alone on the paper. The QR follows 6.4 of [annex VI](https://www.sunat.gob.pe/legislacion/superin/2019/anexoVI-114-2019.pdf)
+of SUNAT's resolution 114-2019 and carries the digest of the signature, so nothing is printed before the file is signed.
+
 ### Districts
 
 `@ticketya/shared/ubigeo` has the districts of Peru by INEI code, the one SUNAT asks for: `findDistrict`,

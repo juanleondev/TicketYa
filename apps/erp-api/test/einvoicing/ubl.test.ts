@@ -7,7 +7,7 @@ import {
   voidRequestSchema,
 } from "../../src/einvoicing/request";
 import { buildDocument, buildVoid, SIGNATURE_SLOT } from "../../src/einvoicing/sunat/ubl";
-import { amountInWords } from "../../src/einvoicing/sunat/words";
+import { amountInWords } from "../../src/lib/amount-in-words";
 import { boleta, creditNote, drill, factura, fullFactura, person, voidBoletas, voidFacturas } from "./samples";
 
 const build = (request: IssueRequestInput) => buildDocument(parseRequest(issueRequestSchema, request));
