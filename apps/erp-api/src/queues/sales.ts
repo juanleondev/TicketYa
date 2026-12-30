@@ -1,4 +1,4 @@
-import { ContractError, parseMessage } from "@ticketya/contracts";
+import { ContractError, parseMessage, type Message as TicketyaMessage } from "@ticketya/contracts";
 import { z } from "zod";
 import { openDb } from "../lib/db";
 import { describeError } from "../lib/errors";
@@ -15,6 +15,15 @@ function idOf(body: unknown): string {
   return envelope.success ? `${envelope.data.id} (${envelope.data.tenantId})` : "without an id";
 }
 
+/** A message too big for the queue comes as a notice, and TicketYa gives the whole one. */
+async function wholeMessage(message: TicketyaMessage, env: Bindings): Promise<TicketyaMessage> {
+  if (message.type !== "message.large") return message;
+  const { id, tenantId } = message;
+  const whole = parseMessage(await env.TICKETYA.readMessage(env.ERP_SERVICE_SECRET ?? "", tenantId, id));
+  if (whole.id !== id || whole.tenantId !== tenantId) throw new Error("TicketYa gave another message");
+  return whole;
+}
+
 /** Between one try and the next. After the last one, TicketYa gets it back in its dead-letter queue. */
 const RETRY_SECONDS = 60;
 
@@ -29,7 +38,7 @@ export async function handleSales(batch: MessageBatch<unknown>, env: Bindings): 
   try {
     for (const message of batch.messages) {
       try {
-        const sale = parseMessage(message.body);
+        const sale = await wholeMessage(parseMessage(message.body), env);
         if (!isSaleMessage(sale)) throw new ContractError("unknown_type", `Nobody reads "${sale.type}" here`, sale.id);
         await receiveSaleMessage(db, sale);
         const { ids, messages } = saved.get(sale.tenantId) ?? { ids: [], messages: [] };

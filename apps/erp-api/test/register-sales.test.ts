@@ -5,11 +5,13 @@ import { samples } from "@ticketya/contracts/samples";
 import { schema } from "@ticketya/erp-db";
 import { and, asc, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BranchAccess, systemBranches } from "../src/lib/branch-access";
 import { handleSales } from "../src/queues/sales";
 import { createBranch, updateBranch } from "../src/services/branches";
 import { units } from "../src/services/product-catalogs";
 import { createProduct, deleteProduct } from "../src/services/products";
-import { receiveSaleMessage, type SaleMessage, settleWaitingSales } from "../src/services/register-sales";
+import { getRegisterSale, listRegisterSales } from "../src/services/register-sale-reads";
+import { receiveSaleMessage, retrySale, type SaleMessage, settleWaitingSales } from "../src/services/register-sales";
 import { applyCount, saveCountLines, startCount } from "../src/services/stock-counts";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
@@ -277,12 +279,12 @@ describe("a void", () => {
 
 describe("the queue", () => {
   /** What the consumer does with each message, and what it confirms to TicketYa. */
-  async function consume(bodies: unknown[], confirm?: () => Promise<void>) {
+  async function consume(bodies: unknown[], confirm?: () => Promise<void>, readMessage = env.TICKETYA.readMessage) {
     const messages = bodies.map((body) => ({ body, ack: vi.fn(), retry: vi.fn() }));
     const confirmMessages = vi.fn(confirm ?? (async () => {}));
     const batch = { queue: "ticketya-sales-dev", messages } as unknown as MessageBatch<unknown>;
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    await handleSales(batch, { ...env, TICKETYA: { ...env.TICKETYA, confirmMessages } });
+    await handleSales(batch, { ...env, TICKETYA: { ...env.TICKETYA, confirmMessages, readMessage } });
     const results = messages.map(({ ack, retry }) => `${ack.mock.calls.length} ack, ${retry.mock.calls.length} retry`);
     return { results, confirmed: confirmMessages.mock.calls, errors: errors.mock.calls.flat().map(String) };
   }
@@ -314,6 +316,35 @@ describe("the queue", () => {
     expect(confirmed).toEqual([]);
   });
 
+  it("asks TicketYa for a sale too big for the queue, and waits when it cannot give it", async () => {
+    const { tenantId, drill, sale, saved, left } = await setUp();
+    const whole = sale([
+      { productId: drill, quantity: 1, unitPrice: 100 },
+      ...Array.from({ length: 499 }, () => ({ quantity: 1, unitPrice: 100, description: "ñ".repeat(300) })),
+    ]);
+    const notice = { ...samples.largeSale, id: whole.id, tenantId };
+    const readMessage = vi.fn(async (): Promise<unknown> => whole);
+    const read = (answer: () => Promise<unknown>) =>
+      consume([notice], undefined, readMessage.mockImplementation(answer));
+    for (const answer of [
+      () => Promise.reject(new Error("down")),
+      async () => null,
+      async () => notice,
+      async () => ({ ...whole, id: randomUUID() }),
+      async () => ({ ...whole, tenantId: "other" }),
+    ]) {
+      expect(await read(answer)).toMatchObject({ results: [RETRY], confirmed: [] });
+    }
+    expect(await saved(whole)).toBeUndefined();
+
+    const { results, confirmed } = await read(async () => whole);
+    expect(results).toEqual([ACK]);
+    expect(confirmed).toEqual([["secret", tenantId, [whole.id]]]);
+    expect(readMessage).toHaveBeenLastCalledWith("secret", tenantId, whole.id);
+    expect(await saved(whole)).toMatchObject({ status: "to_invoice", total: "500.00" });
+    expect(await left(drill)).toBe(-1);
+  });
+
   it("tries again when TicketYa does not take the confirmation, without moving the stock twice", async () => {
     const { drill, sale, left } = await setUp();
     const message = sale([{ productId: drill, quantity: 1, unitPrice: 100 }]);
@@ -332,6 +363,114 @@ it("a branch is not lost from a sale when its store is linked elsewhere", async 
   await change(norte, { storeId: "store-centro" });
   expect(await saved(message)).toMatchObject({ branchId: centro });
   expect(await db.$count(branch, eq(branch.storeId, "store-centro"))).toBeGreaterThan(0);
+});
+
+describe("reading and retrying", () => {
+  const everywhere = systemBranches();
+  const only = (id: string) => new BranchAccess({ read: [id], write: [id] });
+  const page = { page: 1, pageSize: 50 };
+
+  it("lists the newest first, with what each one waits for", async () => {
+    const { tenantId, centro, drill, sale, voidOf, receive, store } = await setUp();
+    const at = (day: string) => ({ issuedAt: `2026-12-${day}T15:00:00.000Z` });
+    const line = { productId: drill, quantity: 1, unitPrice: 100 };
+    const settled = sale([line], { ...at("01"), number: 1 });
+    const typed = sale([line, { quantity: 1, unitPrice: 100 }], { ...at("02"), number: 2 });
+    const waiting = sale([line], { ...at("03"), ...store("store-new"), number: 3 });
+    const voided = sale([{ quantity: 1, unitPrice: 100 }], { ...at("04"), number: 4 });
+    const early = sale([line], { number: 5 });
+    for (const message of [settled, typed, waiting, voided, voidOf(voided), voidOf(early)]) await receive(message);
+
+    const list = async (query: object = {}, branches = everywhere) =>
+      (await listRegisterSales(db, tenantId, branches, { ...page, ...query })).sales.map(({ number }) => number);
+    expect(await list()).toEqual([5, 4, 3, 2, 1]);
+    expect(await list({ status: "waiting" })).toEqual([3]);
+    expect(await list({ needsReview: "true" })).toEqual([2]);
+    expect(await list({ needsReview: "false" })).toEqual([5, 4, 3, 1]);
+    expect(await list({ from: "2026-12-02", to: "2026-12-03" })).toEqual([3, 2]);
+    const { series } = settled.data;
+    expect(await list({ number: `${series}-2` })).toEqual([2]);
+    expect(await list({ number: "ZZ99" })).toEqual([]);
+    expect(await list({ branchId: centro })).toEqual([5, 4, 2, 1]);
+    // Of no branch yet: only for who reads all of them.
+    expect(await list({}, only(centro))).toEqual([5, 4, 2, 1]);
+    expect((await listRegisterSales(db, tenantId, everywhere, { page: 2, pageSize: 2 })).sales).toMatchObject([
+      { number: 3, status: "waiting", waitingReason: "no_branch", branchId: null, total: "1.00" },
+      { number: 2, status: "to_invoice", waitingReason: null, branchId: centro, needsReview: true },
+    ]);
+  });
+
+  it("puts the void sales of a store in its branch when it is linked", async () => {
+    const { tenantId, norte, drill, sale, voidOf, receive, movements, change, store } = await setUp();
+    const line = { productId: drill, quantity: 1, unitPrice: 100 };
+    const voided = sale([line], { ...store("store-new"), number: 1 });
+    const early = sale([line], { ...store("store-new"), number: 2 });
+    for (const message of [voided, voidOf(voided), voidOf(early)]) await receive(message);
+    const seen = async () => (await listRegisterSales(db, tenantId, only(norte), page)).sales;
+    expect(await seen()).toEqual([]);
+    await change(norte, { storeId: "store-new" });
+    await settleWaitingSales(db, tenantId);
+    expect((await seen()).map(({ number, status }) => [number, status])).toEqual([
+      [2, "awaiting_sale"],
+      [1, "voided"],
+    ]);
+    await receive(early);
+    expect((await seen()).map(({ status }) => status)).toEqual(["voided", "voided"]);
+    expect(await movements()).toEqual([]);
+  });
+
+  it("gives a sale whole, as TicketYa sent it", async () => {
+    const { tenantId, centro, norte, drill, sale, voidOf, receive, saved } = await setUp();
+    const customer = { docType: "ruc" as const, docNumber: "20999999991", name: "Cliente S.A.C." };
+    const message = sale([{ productId: drill, quantity: 2.5, unitPrice: 1000, discount: 50 }], { customer });
+    await receive(message);
+    const id = (await saved(message))?.id ?? "";
+    expect(await getRegisterSale(db, tenantId, only(centro), id)).toMatchObject({
+      customer,
+      seller: samples.saleWithoutDocument.data.seller.name,
+      items: [{ productId: drill, problem: null, quantity: "2.5000", discount: "0.50", total: "24.50" }],
+      payments: [{ kind: "cash", methodName: "Efectivo", amount: "24.50", reference: null }],
+      void: null,
+    });
+    await expect(getRegisterSale(db, tenantId, only(norte), id)).rejects.toMatchObject({ status: 404 });
+    await expect(getRegisterSale(db, "other", everywhere, id)).rejects.toMatchObject({ status: 404 });
+
+    const alone = voidOf(sale([{ quantity: 1, unitPrice: 100 }]));
+    await receive(alone);
+    expect(await getRegisterSale(db, tenantId, everywhere, (await saved(alone))?.id ?? "")).toMatchObject({
+      ...{ status: "awaiting_sale", soldAt: null, total: null, seller: null, customer: null, items: [], payments: [] },
+      void: { reason: samples.saleVoided.data.reason },
+    });
+  });
+
+  it("retries a waiting sale once its store has a branch, once even if asked twice", async () => {
+    const { as, norte, drill, sale, receive, saved, left, change, actions, store } = await setUp();
+    const message = sale([{ productId: drill, quantity: 1, unitPrice: 100 }], store("store-new"));
+    await receive(message);
+    const id = (await saved(message))?.id ?? "";
+    const retry = () => as((w) => retrySale(w, id));
+    await expect(retry()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Tienda") });
+    await change(norte, { storeId: "store-new" });
+    const results = await Promise.allSettled([retry(), retry()]);
+    expect(results.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(await saved(message)).toMatchObject({ status: "to_invoice", branchId: norte });
+    expect(await left(drill)).toBe(-1);
+    expect(await actions()).toEqual(["received", "settled"]);
+    await expect(as((w) => retrySale(w, randomUUID()))).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("hides a waiting sale from who cannot read its branch", async () => {
+    const { as, centro, norte, sale, receive, saved, change, store } = await setUp();
+    const message = sale([{ quantity: 1, unitPrice: 100 }], store("store-new"));
+    await receive(message);
+    const id = (await saved(message))?.id ?? "";
+    const retry = (branches: BranchAccess) => as((w) => retrySale({ ...w, branches }, id));
+    await expect(retry(only(centro))).rejects.toMatchObject({ status: 404 });
+    await change(norte, { storeId: "store-new" });
+    await expect(retry(only(centro))).rejects.toMatchObject({ status: 404 });
+    await expect(retry(new BranchAccess({ read: "all", write: [centro] }))).rejects.toMatchObject({ status: 403 });
+    expect(await retry(only(norte))).toMatchObject({ status: "to_invoice", branchId: norte });
+  });
 });
 
 describe("goods that were counted", () => {

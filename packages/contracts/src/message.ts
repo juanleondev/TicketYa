@@ -2,6 +2,7 @@ import { z } from "zod";
 import { catalogChangesV1Schema, catalogLookupV1Schema } from "./catalog";
 import { documentStatusV1Schema } from "./document";
 import { idSchema, timestampSchema } from "./fields";
+import { largeMessageV1Schema } from "./large";
 import { receiptV1Schema } from "./receipt";
 import { saleIssuedV1Schema, saleItemLinkedV1Schema, saleVoidedV1Schema } from "./sale";
 
@@ -19,6 +20,7 @@ export const messageSchemas = {
   "sale_note.item_linked": { 1: saleItemLinkedV1Schema },
   "document.status": { 1: documentStatusV1Schema },
   "message.receipt": { 1: receiptV1Schema },
+  "message.large": { 1: largeMessageV1Schema },
 } as const;
 
 type Schemas = typeof messageSchemas;
@@ -122,7 +124,7 @@ export function createMessage<M extends Message>(message: M): M {
 /** Cloudflare Queues accept 128,000 bytes per message, with about 100 of their own. */
 export const MAX_QUEUE_MESSAGE_BYTES = 127_000;
 
-/** False when the message has to go straight to the other API through the service binding. */
+/** False when only a `message.large` fits, and its reader has to ask for it through the service binding. */
 export function fitsInQueue(message: Message): boolean {
   return new TextEncoder().encode(JSON.stringify(message)).byteLength <= MAX_QUEUE_MESSAGE_BYTES;
 }
