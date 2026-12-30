@@ -1,6 +1,6 @@
 {
-  "id": "4913f56d-bac4-4b71-90b7-fa99e097298c",
-  "prevId": "f611db8d-4a5c-434d-a0b1-d57b0e354b9d",
+  "id": "fea3a164-ef9b-44d2-aad4-549a7cfcd774",
+  "prevId": "691a44fe-84f6-42ce-ba45-814552113358",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -942,6 +942,691 @@
         "company_logo_size_check": {
           "name": "company_logo_size_check",
           "value": "octet_length(\"company_logo\".\"data\") <= 262144"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.despatch_guide": {
+      "name": "despatch_guide",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "branch_id": {
+          "name": "branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "series_id": {
+          "name": "series_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "series": {
+          "name": "series",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "number": {
+          "name": "number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issued_at": {
+          "name": "issued_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issue_date": {
+          "name": "issue_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issued_by": {
+          "name": "issued_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "issuer_ruc": {
+          "name": "issuer_ruc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issuer_name": {
+          "name": "issuer_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issuer_address": {
+          "name": "issuer_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "issuer_ubigeo": {
+          "name": "issuer_ubigeo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "establishment_code": {
+          "name": "establishment_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason_text": {
+          "name": "reason_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "recipient_id": {
+          "name": "recipient_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recipient_doc_type": {
+          "name": "recipient_doc_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recipient_doc_number": {
+          "name": "recipient_doc_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recipient_name": {
+          "name": "recipient_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sales_document_id": {
+          "name": "sales_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "transport_date": {
+          "name": "transport_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "transport": {
+          "name": "transport",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "gross_weight": {
+          "name": "gross_weight",
+          "type": "numeric(15, 3)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "weight_unit": {
+          "name": "weight_unit",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "packages": {
+          "name": "packages",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_address": {
+          "name": "origin_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_ubigeo": {
+          "name": "origin_ubigeo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "destination_address": {
+          "name": "destination_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "destination_ubigeo": {
+          "name": "destination_ubigeo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "moves_stock": {
+          "name": "moves_stock",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "send_next_at": {
+          "name": "send_next_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "now()"
+        },
+        "send_tries": {
+          "name": "send_tries",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "despatch_guide_number_idx": {
+          "name": "despatch_guide_number_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "series",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "despatch_guide_issued_idx": {
+          "name": "despatch_guide_issued_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "issued_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "despatch_guide_recipient_idx": {
+          "name": "despatch_guide_recipient_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "recipient_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "despatch_guide_sales_document_idx": {
+          "name": "despatch_guide_sales_document_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sales_document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "despatch_guide_send_idx": {
+          "name": "despatch_guide_send_idx",
+          "columns": [
+            {
+              "expression": "send_next_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"despatch_guide\".\"send_next_at\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "despatch_guide_unresolved_idx": {
+          "name": "despatch_guide_unresolved_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "branch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"despatch_guide\".\"status\" in ('pending', 'sending', 'processing', 'unknown', 'needs_fix', 'conflict')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "despatch_guide_tenant_id_company_tenant_id_fk": {
+          "name": "despatch_guide_tenant_id_company_tenant_id_fk",
+          "tableFrom": "despatch_guide",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "despatch_guide_branch_fk": {
+          "name": "despatch_guide_branch_fk",
+          "tableFrom": "despatch_guide",
+          "tableTo": "branch",
+          "columnsFrom": [
+            "tenant_id",
+            "branch_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "despatch_guide_series_fk": {
+          "name": "despatch_guide_series_fk",
+          "tableFrom": "despatch_guide",
+          "tableTo": "document_series",
+          "columnsFrom": [
+            "tenant_id",
+            "series_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "despatch_guide_recipient_fk": {
+          "name": "despatch_guide_recipient_fk",
+          "tableFrom": "despatch_guide",
+          "tableTo": "party",
+          "columnsFrom": [
+            "tenant_id",
+            "recipient_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "despatch_guide_sales_document_fk": {
+          "name": "despatch_guide_sales_document_fk",
+          "tableFrom": "despatch_guide",
+          "tableTo": "sales_document",
+          "columnsFrom": [
+            "tenant_id",
+            "sales_document_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "despatch_guide_tenant_id_key": {
+          "name": "despatch_guide_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "despatch_guide_number_check": {
+          "name": "despatch_guide_number_check",
+          "value": "left(\"despatch_guide\".\"series\", 1) = 'T' and \"despatch_guide\".\"number\" between 1 and 99999999"
+        },
+        "despatch_guide_reason_check": {
+          "name": "despatch_guide_reason_check",
+          "value": "\"despatch_guide\".\"reason\" in ('sale', 'other') and (\"despatch_guide\".\"reason\" = 'other') = (\"despatch_guide\".\"reason_text\" is not null)\n        and (\"despatch_guide\".\"reason\" = 'sale' or \"despatch_guide\".\"sales_document_id\" is null)"
+        },
+        "despatch_guide_transport_check": {
+          "name": "despatch_guide_transport_check",
+          "value": "coalesce(\"despatch_guide\".\"transport\" ->> 'kind' in ('private', 'private_light', 'public'), false)\n        and \"despatch_guide\".\"transport_date\" >= \"despatch_guide\".\"issue_date\" and \"despatch_guide\".\"gross_weight\" > 0 and \"despatch_guide\".\"weight_unit\" in ('KGM', 'TNE') and \"despatch_guide\".\"packages\" > 0"
+        },
+        "despatch_guide_places_check": {
+          "name": "despatch_guide_places_check",
+          "value": "\"despatch_guide\".\"origin_ubigeo\" ~ '^[0-9]{6}$' and \"despatch_guide\".\"destination_ubigeo\" ~ '^[0-9]{6}$'"
+        },
+        "despatch_guide_status_check": {
+          "name": "despatch_guide_status_check",
+          "value": "\"despatch_guide\".\"status\" in ('pending', 'sending', 'processing', 'unknown', 'needs_fix', 'conflict', 'accepted', 'rejected', 'expired', 'cancelled', 'superseded', 'voided')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.despatch_guide_line": {
+      "name": "despatch_guide_line",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "guide_id": {
+          "name": "guide_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "product_id": {
+          "name": "product_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sunat_code": {
+          "name": "sunat_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "unit_name": {
+          "name": "unit_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "unit_sunat_code": {
+          "name": "unit_sunat_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quantity": {
+          "name": "quantity",
+          "type": "numeric(14, 4)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "despatch_guide_line_position_idx": {
+          "name": "despatch_guide_line_position_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "guide_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "despatch_guide_line_product_idx": {
+          "name": "despatch_guide_line_product_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "product_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "despatch_guide_line_tenant_id_company_tenant_id_fk": {
+          "name": "despatch_guide_line_tenant_id_company_tenant_id_fk",
+          "tableFrom": "despatch_guide_line",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "despatch_guide_line_guide_fk": {
+          "name": "despatch_guide_line_guide_fk",
+          "tableFrom": "despatch_guide_line",
+          "tableTo": "despatch_guide",
+          "columnsFrom": [
+            "tenant_id",
+            "guide_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "despatch_guide_line_product_fk": {
+          "name": "despatch_guide_line_product_fk",
+          "tableFrom": "despatch_guide_line",
+          "tableTo": "product",
+          "columnsFrom": [
+            "tenant_id",
+            "product_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "despatch_guide_line_tenant_id_key": {
+          "name": "despatch_guide_line_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "despatch_guide_line_quantity_check": {
+          "name": "despatch_guide_line_quantity_check",
+          "value": "\"despatch_guide_line\".\"position\" > 0 and \"despatch_guide_line\".\"quantity\" > 0"
         }
       },
       "isRLSEnabled": false
