@@ -125,8 +125,11 @@ test("two people count at once: nothing is replaced or applied without being see
   const other = (productId: string, quantity: string) =>
     tenant.write("PUT", `/api/v1/stock-counts/${id}/lines`, { lines: [{ productId, quantity }] });
   await page.goto(`${PATH}/${id}`);
+  // Answered after the other one saves, it would show their 12, and saving would replace it without a warning.
+  const lookedUp = page.waitForResponse((response) => /\/lines\?(.*&)?q=/.test(response.url()));
   await page.getByRole("button", { name: `Contar ${NAIL}` }).click();
   await page.keyboard.type("5");
+  await lookedUp;
   await expect(pending(page)).not.toContainText("Ya se contó");
   await other(nail, "12");
   await save(page);

@@ -1,8 +1,6 @@
 import type { AttentionDocument } from "@ticketya/erp-api/schemas/sunat-attention";
-import { toLimaDateString } from "@ticketya/shared";
-import { type ReactNode, useState } from "react";
-import { DateInput } from "@/components/form/date-input";
-import { Field, FormDialog, TextField } from "@/components/form/fields";
+import { useState } from "react";
+import { FormDialog } from "@/components/form/fields";
 import { useSave } from "@/components/form/save-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
 import { InputError, parseResponse } from "@/lib/api";
@@ -18,6 +16,7 @@ import {
   needsAnother,
 } from "@/lib/close-document";
 import { useSaveKey } from "@/lib/save-key";
+import { Option, Options, Reason, WhenBack } from "./closing-fields";
 
 const GOODS = {
   never_left: "No, nunca salieron",
@@ -118,36 +117,12 @@ export function CloseDocumentDialog({
               : null}
           </Options>
           {goods === "returned" ? (
-            <Options legend="¿Cuándo volvieron?" error={shown.back} disabled={save.pending}>
-              <Option name="when" label="Ahora" checked={back === null} onChange={() => change({ back: null })} />
-              <Option
-                name="when"
-                label="Antes"
-                description="Así no se cuentan dos veces si ya hiciste un conteo."
-                checked={back !== null}
-                onChange={() => change({ back: { day: toLimaDateString(new Date()), time: "" } })}
-              />
-              {back ? (
-                <div className="flex flex-wrap gap-3">
-                  <Field label="Día" htmlFor="backDay">
-                    <DateInput
-                      id="backDay"
-                      className="[&>input]:h-11 lg:[&>input]:h-9"
-                      value={back.day}
-                      readOnly={save.pending}
-                      onChange={(day) => change({ back: { ...back, day } })}
-                    />
-                  </Field>
-                  <TextField
-                    name="backTime"
-                    label="Hora"
-                    type="time"
-                    value={back.time}
-                    onChange={(event) => change({ back: { ...back, time: event.target.value } })}
-                  />
-                </div>
-              ) : null}
-            </Options>
+            <WhenBack
+              back={back}
+              error={shown.back}
+              pending={save.pending}
+              onChange={(value) => change({ back: value })}
+            />
           ) : null}
           <p className="text-muted-foreground text-sm">
             El stock y la deuda de esta venta se devuelven, y lo que el cliente pagó queda por devolver.
@@ -155,76 +130,12 @@ export function CloseDocumentDialog({
           </p>
         </>
       ) : null}
-      <Field label="Motivo" htmlFor="reason" error={shown.reason} hint="Queda en el historial de cambios.">
-        <textarea
-          id="reason"
-          name="reason"
-          rows={2}
-          maxLength={500}
-          className="w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-          aria-invalid={Boolean(shown.reason)}
-          aria-describedby={shown.reason ? "reason-error" : undefined}
-          value={typed.reason}
-          readOnly={save.pending}
-          onChange={(event) => change({ reason: event.target.value })}
-        />
-      </Field>
-    </FormDialog>
-  );
-}
-
-function Options({
-  legend,
-  error,
-  disabled,
-  children,
-}: {
-  legend: string;
-  error?: string;
-  disabled: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <fieldset disabled={disabled} className="grid gap-1">
-      <legend className="mb-1 font-medium text-sm">{legend}</legend>
-      {children}
-      {error ? (
-        <p role="alert" className="text-destructive text-xs">
-          {error}
-        </p>
-      ) : null}
-    </fieldset>
-  );
-}
-
-function Option({
-  type = "radio",
-  name,
-  label,
-  description,
-  checked,
-  onChange,
-}: {
-  type?: "radio" | "checkbox";
-  name: string;
-  label: string;
-  description?: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <label className="flex min-h-11 cursor-pointer items-start gap-2.5 py-1.5 text-sm lg:min-h-9">
-      <input
-        type={type}
-        name={name}
-        className="mt-0.5 size-4 shrink-0 accent-primary"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
+      <Reason
+        value={typed.reason}
+        error={shown.reason}
+        pending={save.pending}
+        onChange={(reason) => change({ reason })}
       />
-      <span>
-        {label}
-        {description ? <span className="block text-muted-foreground">{description}</span> : null}
-      </span>
-    </label>
+    </FormDialog>
   );
 }

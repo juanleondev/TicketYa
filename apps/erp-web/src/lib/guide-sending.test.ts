@@ -9,14 +9,15 @@ describe("describeGuide", () => {
     status: Parameters<typeof describeGuide>[0]["status"],
     more: Partial<typeof guide> = {},
     sending: Parameters<typeof describeGuide>[1] = "on",
-  ) => describeGuide({ ...guide, status, ...more }, sending, true, TODAY);
+    mayClose = false,
+  ) => describeGuide({ ...guide, status, ...more }, sending, { mayRetry: true, mayClose }, TODAY);
 
   it("asks for another guide only when this one can no longer be accepted", () => {
     for (const status of ["rejected", "expired", "needs_fix"] as const) {
-      expect(say(status).help).toContain("Emite otra guía");
+      expect(say(status).help).toMatch(/emite otra guía/i);
     }
     for (const status of ["pending", "sending", "processing", "unknown", "conflict"] as const) {
-      expect(say(status).help).not.toContain("Emite otra guía");
+      expect(say(status).help).not.toMatch(/emite otra guía/i);
     }
     expect(say("processing", { lastDay: "2026-12-29" }).help).toContain("No emitas otra todavía");
     // SUNAT never got this one.
@@ -31,6 +32,7 @@ describe("describeGuide", () => {
 
   it("warns about the stock only if the guide moved it", () => {
     expect(say("rejected").help).toContain("El dueño debe cerrar esta");
+    expect(say("rejected", {}, "on", true).help).toContain("Ciérrala e indica dónde están los productos");
     expect(say("rejected", { movesStock: false }).help).not.toContain("cerrar");
     expect(say("unknown").help).not.toContain("cerrar");
   });
