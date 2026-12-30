@@ -147,6 +147,11 @@ export async function applyCreditNote(w: System, note: SalesDocumentRow): Promis
   const { tx, tenantId } = w;
   const { affectedId } = note;
   if (!affectedId || (await isCredited(w, note.id))) return;
+  // So that it is not undone at the same time.
+  const sale = and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, affectedId));
+  await tx.select({ id: salesDocument.id }).from(salesDocument).where(sale).for("no key update");
+  // Undone while SUNAT had the note: everything already came back.
+  if (await isCredited(w, affectedId)) return;
   const goods = note.movesStock ? await goodsOf(w, note.id) : [];
   // Before the customer, whom the debt locks: see "Order of the locks" in the README.
   await holdProducts(
@@ -191,8 +196,9 @@ export async function applyCreditNote(w: System, note: SalesDocumentRow): Promis
 }
 
 /**
- * Undoes a sale that ended without validity, because SUNAT never took it or because it was voided: its goods
- * come back, nothing more is owed, and what was paid is money to give back. Call it with the document locked,
+ * Undoes a sale that does not stand and whose document has no validity (SUNAT never took it, or it was voided):
+ * its goods come back, nothing more is owed, and what was paid is money to give back. If the sale stands, its
+ * document is replaced instead, and the goods and the debt stay as they are. Call it with the document locked,
  * in the transaction that changes its status, and before locking products, customers or stock. The second time,
  * or with a credit note, it does nothing.
  */
@@ -216,6 +222,7 @@ export async function undoSale(w: System, sale: SalesDocumentRow): Promise<void>
         eq(stockMovement.tenantId, tenantId),
         eq(stockMovement.sourceType, source.type),
         eq(stockMovement.sourceId, source.id),
+        isNull(stockMovement.reversesId),
       ),
     );
   // Before the customer, whom the debt locks: see "Order of the locks" in the README.

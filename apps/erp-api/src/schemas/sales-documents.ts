@@ -211,7 +211,7 @@ export const salesDocumentSchema = z.object({
     .object({
       condition: z.enum(PAYMENT_CONDITIONS),
       paid: z.string(),
-      /** What its credit notes took off the debt. */
+      /** What its credit notes, or undoing the sale, took off the debt. */
       credited: z.string(),
       /** What is still owed. */
       balance: z.string(),

@@ -27,7 +27,7 @@ export const receivable = pgTable(
     exchangeRate: exchangeRateValue("exchange_rate"),
     amount: amount("amount").notNull(),
     paid: amount("paid").notNull(),
-    /** What its credit notes took off the debt: the sum of `reduces` in `receivable_credit`. */
+    /** What its credit notes, or undoing the sale, took off the debt: the sum of `reduces` in `receivable_credit`. */
     credited: amount("credited").notNull().default("0.00"),
     /** Of the last instalment; for a cash sale, the day it was issued. */
     dueDate: date("due_date").notNull(),
@@ -89,7 +89,7 @@ export const receivableInstalment = pgTable(
 );
 
 /**
- * What a credit note did to the debt once SUNAT accepted it. A ledger: one row says that the note was
+ * What a credit note did to the debt once SUNAT accepted it, or what undoing the whole sale did. A ledger: one row says that it was
  * applied, so it is never applied twice.
  */
 export const receivableCredit = pgTable(
@@ -98,7 +98,7 @@ export const receivableCredit = pgTable(
     id: id(),
     tenantId: tenantId(),
     receivableId: uuid("receivable_id").notNull(),
-    /** The credit note. */
+    /** The credit note, or the sale itself if it was undone. */
     documentId: uuid("document_id").notNull(),
     /** What was still owed and is not any more. */
     reduces: amount("reduces").notNull(),

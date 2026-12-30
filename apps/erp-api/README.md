@@ -293,8 +293,9 @@ types, `affected_id`, a reason and an explanation, so it is numbered, frozen, re
   once, however many times it is called: its row in `receivable_credit` says that it was done.
 - **What was already paid is not a debt**: it goes to `to_return`, money of the customer. Nothing records yet when it is
   given back.
-- **A sale that ends without validity** (SUNAT never took it, or it was voided) goes through `undoSale`, once, with its
-  own row in `receivable_credit`. Refuse it before if the sale has credit notes.
+- **A sale that was cancelled**, with a document that SUNAT never took or that was voided, goes through `undoSale`,
+  once, with its own row in `receivable_credit`. Refuse it before if the sale has credit notes. A rejected document is
+  not a cancelled sale: if the sale stands, another document replaces it and nothing comes back.
 - **It never credits more than the document has**, by line, counting its other notes that are accepted or not
   resolved yet. The document stays locked while it checks.
 - `CREDIT_NOTE_REASONS` has the codes that can be issued, what each one credits and if the goods may come back.

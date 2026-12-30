@@ -620,6 +620,14 @@ describe("credit notes", () => {
     const payment = { paid: "1.00", credited: "2.00", balance: "0.00", toReturn: "1.00" };
     expect(await paymentOf(document.id)).toMatchObject(payment);
 
+    // The note that SUNAT was still looking at does nothing any more.
+    const third = await accepted();
+    const late = await credit(third.id, all);
+    await undo(third.id);
+    await accept(late.id);
+    expect(await paymentOf(third.id)).toMatchObject({ paid: "3.00", credited: "0.00", toReturn: "3.00" });
+    expect(await stockOf(nail)).toEqual(["0.0000"]);
+
     // What a note already gave back cannot come back again, and undoing a note is not this.
     const other = await accepted();
     const note = await credit(other.id, all);

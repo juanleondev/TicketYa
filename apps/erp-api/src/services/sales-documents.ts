@@ -60,7 +60,7 @@ export interface SavedDocument {
   receivable: ReceivableRow | null;
   instalments: InstalmentRow[];
   payments: PaymentRow[];
-  /** What its credit notes did to its debt. */
+  /** What its credit notes, or undoing it, did to its debt. */
   creditRows: CreditRow[];
 }
 type LineAmounts = Pick<SalesDocumentLineRow, "igvType" | "value" | "igv" | "total">;
