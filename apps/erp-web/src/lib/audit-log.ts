@@ -1,4 +1,5 @@
 import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
+import { CREDIT_NOTE_REASONS } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { describeRoles } from "./users";
 
@@ -116,6 +117,9 @@ const FIELDS: Record<string, string> = {
   amount: "Importe",
   paid: "Pagado",
   dueDate: "Vence",
+  affected: "Comprobante que modifica",
+  reasonCode: "Motivo",
+  reason: "Sustento",
 };
 
 /** Spanish names of the values of a field. */
@@ -127,6 +131,7 @@ const VALUES: Record<string, Record<string, string>> = {
     boleta_credit_note: "Nota de crédito de boleta",
     despatch_guide: "Guía de remisión",
   },
+  reasonCode: Object.fromEntries(Object.entries(CREDIT_NOTE_REASONS).map(([code, { name }]) => [code, name])),
   paymentCondition: { cash: "Al contado", credit: "Al crédito" },
   status: {
     pending: "Por enviar a SUNAT",

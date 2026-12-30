@@ -86,6 +86,7 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/sales-documents`       | all        | Facturas and boletas, newest first. Filters: branch, type, status, customer, number, dates, `unpaid`.                            |
 | GET    | `/api/v1/sales-documents/:id`   | all        | One, with its lines, instalments and payments.                                                                                   |
 | POST   | `/api/v1/sales-documents`       | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                        |
+| POST   | the same, `/:id/credit-notes`   | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                             |
 | GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.                             |
 | POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                                              |
 | GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.                       |
@@ -266,6 +267,19 @@ or a boleta: stock, number, document, lines and receivable in one transaction. `
   `receivable_payment`: whoever adds a payment locks the customer first and changes both.
 - **The credit limit is of the whole company**, in soles: what the customer owes in every branch, each debt at the
   rate of its document. The customer stays locked until the commit, so two sales at once cannot both fit in it.
+
+### Credit notes
+
+`issueCreditNote(w, affectedId, input)` (`src/services/credit-notes.ts`). It is a row of `sales_document` with its own
+types, `affected_id`, a reason and an explanation, so it is numbered, frozen, read and sent like a sale.
+
+- **Whatever reads `sales_document` must say what it does with a credit note**: its amounts are positive, it has no
+  `receivable`, and `moves_stock` says whether the goods come back.
+- **Nothing moves until SUNAT accepts it**: neither the stock nor the debt.
+- **It never credits more than the document has**, by line, counting its other notes that are accepted or not
+  resolved yet. The document stays locked while it checks.
+- `CREDIT_NOTE_REASONS` has the codes that can be issued, what each one credits and if the goods may come back.
+  Whoever issues it always says whether they do.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
