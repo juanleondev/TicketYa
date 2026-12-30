@@ -18,6 +18,7 @@ import { brandRoutes, productFamilyRoutes, productGroupRoutes, unitRoutes } from
 import { productRoutes } from "./routes/products";
 import { salesDocumentRoutes } from "./routes/sales-documents";
 import { stockRoutes } from "./routes/stock";
+import { sunatAccountRoutes } from "./routes/sunat-account";
 import { userRoutes } from "./routes/users";
 import { warehouseRoutes } from "./routes/warehouses";
 import type { AppEnv } from "./types";
@@ -45,6 +46,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/products", productRoutes)
   .route("/v1/sales-documents", salesDocumentRoutes)
   .route("/v1/stock", stockRoutes)
+  .route("/v1/sunat-account", sunatAccountRoutes)
   .route("/v1/units", unitRoutes)
   .route("/v1/users", userRoutes)
   .route("/v1/warehouses", warehouseRoutes);

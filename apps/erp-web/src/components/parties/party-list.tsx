@@ -1,10 +1,14 @@
 "use client";
 
 import type { Party } from "@ticketya/erp-api/schemas/parties";
+import { PlusIcon } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useMemo } from "react";
+import { useRouter } from "next/navigation";
+import { useCallback, useMemo, useState } from "react";
+import { PageHeader } from "@/components/common";
 import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
+import { Button } from "@/components/ui/button";
 import { parseResponse } from "@/lib/api";
 import type { Column, ListQuery } from "@/lib/list";
 import {
@@ -17,6 +21,7 @@ import {
   PARTY_KINDS,
   type PartyKind,
 } from "@/lib/parties";
+import { PartyDialog } from "./party-dialog";
 import { TaxStatus } from "./tax-status";
 
 const dash = <span className="text-muted-foreground">—</span>;
@@ -95,8 +100,10 @@ function columnsOf(kind: PartyKind): Column<Party>[] {
 }
 
 export function PartyList({ kind }: { kind: PartyKind }) {
-  const { api } = useWorkspace();
-  const { plural, one } = PARTY_KINDS[kind];
+  const { api, company } = useWorkspace();
+  const router = useRouter();
+  const [adding, setAdding] = useState(false);
+  const { path, plural, one, description } = PARTY_KINDS[kind];
   const columns = useMemo(() => columnsOf(kind), [kind]);
   const fetchPage = useCallback(
     async ({ page, pageSize, q }: ListQuery) => {
@@ -106,18 +113,39 @@ export function PartyList({ kind }: { kind: PartyKind }) {
     },
     [api, kind],
   );
+  const add = (
+    <Button size="lg" className="h-11 lg:h-9" onClick={() => setAdding(true)}>
+      <PlusIcon /> Nuevo {one}
+    </Button>
+  );
   return (
-    <DataList
-      queryKey={["parties", kind]}
-      fetchPage={fetchPage}
-      columns={columns}
-      rowKey={(party) => party.id}
-      search="Buscar por nombre o documento"
-      exportName={plural.toLowerCase()}
-      empty={{
-        title: `Todavía no hay ${plural.toLowerCase()}`,
-        description: `Aquí verás cada ${one} con su documento.`,
-      }}
-    />
+    <>
+      <PageHeader title={plural} description={description} actions={company ? add : null} />
+      <DataList
+        queryKey={["parties", kind]}
+        fetchPage={fetchPage}
+        columns={columns}
+        rowKey={(party) => party.id}
+        search="Buscar por nombre o documento"
+        exportName={plural.toLowerCase()}
+        empty={{
+          title: `Todavía no hay ${plural.toLowerCase()}`,
+          // The API needs the company first.
+          description: company
+            ? `Registra el primero con «Nuevo ${one}».`
+            : "Primero registra los datos de tu empresa en Configuración.",
+        }}
+      />
+      {adding ? (
+        <PartyDialog
+          kind={kind}
+          onDone={(party) => {
+            setAdding(false);
+            router.push(`${path}/${party.id}`);
+          }}
+          onClose={() => setAdding(false)}
+        />
+      ) : null}
+    </>
   );
 }

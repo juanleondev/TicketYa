@@ -8,7 +8,12 @@ import type { Bindings } from "./types";
 // Compile-time check that `Bindings` matches the wrangler-generated `Env`.
 export type _BindingsMatchWrangler = Env extends Omit<
   Bindings,
-  "ERP_DEV_SESSIONS" | "ERP_LOOKUP_TOKEN" | "ERP_SERVICE_SECRET" | "ERP_SUNAT_PRODUCTION" | "TICKETYA"
+  | "ERP_DEV_SESSIONS"
+  | "ERP_LOOKUP_TOKEN"
+  | "ERP_SECRETS_KEY"
+  | "ERP_SERVICE_SECRET"
+  | "ERP_SUNAT_PRODUCTION"
+  | "TICKETYA"
 > & { TICKETYA: unknown }
   ? true
   : never;

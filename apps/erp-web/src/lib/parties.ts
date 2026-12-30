@@ -1,13 +1,22 @@
 import type { Party } from "@ticketya/erp-api/schemas/parties";
+import type { Role } from "@ticketya/erp-api/session";
 import { findDistrict, formatDistrict } from "@ticketya/shared/ubigeo";
 
 export type PartyKind = "customer" | "supplier";
 
 /** One business can be both: the same row, seen from two sections of the menu. */
 export const PARTY_KINDS = {
-  customer: { path: "/customers", plural: "Clientes", one: "cliente" },
-  supplier: { path: "/suppliers", plural: "Proveedores", one: "proveedor" },
+  customer: { path: "/customers", plural: "Clientes", one: "cliente", description: "Tus clientes, con su RUC o DNI." },
+  supplier: {
+    path: "/suppliers",
+    plural: "Proveedores",
+    one: "proveedor",
+    description: "Las empresas a las que les compras.",
+  },
 } as const;
+
+/** As in the API: everyone registers customers, but these decide how much they may owe. */
+export const canSetCredit = (roles: readonly Role[]) => roles.some((role) => role === "owner" || role === "accountant");
 
 export const DOC_TYPES: Record<Party["docType"], string> = {
   ruc: "RUC",
