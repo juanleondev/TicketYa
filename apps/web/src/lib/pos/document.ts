@@ -19,11 +19,15 @@ export interface DocumentRequest {
   document: DocumentChoice;
   /** As typed in the payment dialog, apart from the cart's customer until the sale is issued. */
   customer: CartCustomer;
+  /** Typed for the other document (a person for a boleta, a company for a factura), in case the seller goes back. */
+  aside?: CartCustomer | null;
 }
 
 const EMPTY: CartCustomer = { docType: "dni", docNumber: "", name: "" };
 /** SUNAT's minimum for a customer's name. */
 const MIN_NAME = 3;
+/** What the ERP takes, in capitals. A sale note alone accepts longer ones. */
+const FOREIGN_ID = /^[A-Z0-9]{4,12}$/;
 
 function customerFor(document: DocumentChoice, customer: CartCustomer | null): CartCustomer {
   if (document === "factura") return customer?.docType === "ruc" ? customer : { ...EMPTY, docType: "ruc" };
@@ -44,14 +48,21 @@ export function currentRequest(
   return { document, customer: customerFor(document, cart.customer) };
 }
 
+const isTyped = (customer: CartCustomer) => customer.docNumber.trim() !== "" || customer.name.trim() !== "";
+
 /** Changes the document, keeping the customer when it also serves for the new one. */
 export function chooseDocument(
   request: DocumentRequest,
   document: DocumentChoice,
   cartCustomer: CartCustomer | null,
 ): DocumentRequest {
-  const typed = request.customer.docNumber.trim() !== "" || request.customer.name.trim() !== "";
-  return { document, customer: customerFor(document, typed ? request.customer : cartCustomer) };
+  const current = isTyped(request.customer) ? request.customer : null;
+  const aside = request.aside ?? null;
+  const toFactura = document === "factura" && request.document !== "factura" && current?.docType !== "ruc";
+  const fromFactura = document !== "factura" && request.document === "factura" && aside !== null;
+  if (toFactura || fromFactura)
+    return { document, customer: customerFor(document, aside ?? cartCustomer), aside: current };
+  return { document, customer: customerFor(document, current ?? cartCustomer), aside };
 }
 
 export interface DocumentCheck {
@@ -77,6 +88,10 @@ export function checkDocument({ document, customer }: DocumentRequest, total: Ce
     check.number = validateCustomer({ ...customer, name: "" });
     if (!check.number && customer.docType === "ruc" && !isValidRuc(docNumber)) {
       check.number = "Este RUC no es válido. Revisa los números.";
+    }
+    const foreign = customer.docType === "ce" || customer.docType === "passport";
+    if (!check.number && foreign && !FOREIGN_ID.test(docNumber.toUpperCase())) {
+      check.number = "El número debe tener de 4 a 12 letras o dígitos, sin guiones ni espacios.";
     }
   }
   if ((required || docNumber !== "") && name.length < MIN_NAME) {

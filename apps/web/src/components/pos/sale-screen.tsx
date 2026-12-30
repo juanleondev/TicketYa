@@ -182,6 +182,12 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
   // `documents` is missing in bootstraps stored before it existed.
   const request = currentRequest(cart, bootstrap.documents ?? null);
 
+  function openPayment() {
+    // From here on the document on screen changes only by the seller, not by a sync with another default.
+    if (request) dispatch({ type: "setRequest", request });
+    setPaymentOpen(true);
+  }
+
   async function issue(check: PaymentCheck) {
     if (!seller) return;
     const draft = buildSaleNoteDraft(cart, {
@@ -299,12 +305,12 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       </section>
 
       <div className="lg:sticky lg:top-20 lg:self-start">
-        <CartPanel onCheckout={() => setPaymentOpen(true)} onEditCustomer={() => setCustomerOpen(true)} />
+        <CartPanel onCheckout={openPayment} onEditCustomer={() => setCustomerOpen(true)} />
       </div>
 
       {cart.items.length > 0 && (
         <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-card/95 p-3 backdrop-blur lg:hidden">
-          <Button className="h-14 w-full text-lg shadow-lg shadow-primary/25" onClick={() => setPaymentOpen(true)}>
+          <Button className="h-14 w-full text-lg shadow-lg shadow-primary/25" onClick={openPayment}>
             Cobrar {formatPEN(total)} · {cart.items.length} {cart.items.length === 1 ? "ítem" : "ítems"}
           </Button>
         </div>
@@ -327,7 +333,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
         request={request}
         onRequestChange={(next) => dispatch({ type: "setRequest", request: next })}
         customer={cart.customer}
-        hasFreeLine={hasFreeLine(cart.items)}
+        hasFreeLine={total === 0 || hasFreeLine(cart.items)}
         onConfirm={issue}
       />
       <CustomerDialog

@@ -35,6 +35,13 @@ describe("checkDocument", () => {
     expect(check("boleta", customer("ce", "001234567", "Ana Ruiz"), 70_001)).toBeNull();
   });
 
+  it("takes a passport or CE only as the ERP does", () => {
+    expect(check("boleta", customer("passport", "ab123456", "John Smith"), 80_000)).toBeNull();
+    for (const number of ["AB-1234567", "ABCDEFGHIJ12345"]) {
+      expect(check("boleta", customer("passport", number, "John Smith"), 80_000)?.number).toMatch(/4 a 12/);
+    }
+  });
+
   it("checks the customer of a small boleta only if there is one", () => {
     expect(check("boleta", customer("dni", "", "Ana"))).toBeNull();
     expect(check("boleta", customer("dni", "4567891", "Ana Ruiz"))?.number).toMatch(/8 dígitos/);
@@ -69,13 +76,30 @@ describe("currentRequest", () => {
     expect(currentRequest(cartReducer(cart, { type: "clear" }), { default: null })?.document).toBe("none");
   });
 
+  it("does not pass to the next sale when the cart is emptied line by line", () => {
+    const request = { document: "factura" as const, customer: customer("ruc", RUC, "Comercial Prueba") };
+    let cart = cartReducer(emptyCart, { type: "addFree", id: "a", description: "Hinge", unitPrice: 100 });
+    cart = cartReducer(cart, { type: "addFree", id: "b", description: "Drill", unitPrice: 100 });
+    cart = cartReducer(cart, { type: "setRequest", request });
+    cart = cartReducer(cart, { type: "remove", id: "a" });
+    expect(cart.request).toEqual(request);
+    expect(cartReducer(cart, { type: "remove", id: "b" }).request).toBeNull();
+  });
+
+  it("stays when the sale's customer is saved without changes", () => {
+    const ana = customer("dni", "45678912", "Ana Ruiz");
+    const request = { document: "factura" as const, customer: customer("ruc", RUC, "Comercial Prueba") };
+    const cart = { ...emptyCart, customer: ana, request };
+    expect(cartReducer(cart, { type: "setCustomer", customer: { ...ana } }).request).toEqual(request);
+  });
+
   it("forgets the customer typed for the document when the sale's customer changes", () => {
     const request = { document: "boleta" as const, customer: customer("dni", "45678912", "Ana Ruiz") };
     const cart = cartReducer(cartReducer(emptyCart, { type: "setRequest", request }), {
       type: "setCustomer",
       customer: customer("dni", "11223344", "Luis Soto"),
     });
-    expect(currentRequest(cart, { default: null })).toEqual({
+    expect(currentRequest(cart, { default: null })).toMatchObject({
       document: "boleta",
       customer: customer("dni", "11223344", "Luis Soto"),
     });
@@ -90,6 +114,18 @@ it("chooseDocument keeps a RUC between boleta and factura, and drops a DNI for a
   expect(factura.customer).toEqual(customer("ruc"));
   // Changing their mind brings back the sale's customer.
   expect(chooseDocument(factura, "boleta", person.customer).customer).toEqual(person.customer);
+});
+
+it("chooseDocument gives back what was typed for each document", () => {
+  const ana = customer("dni", "45678912", "Ana Ruiz");
+  const fixed = { document: "boleta" as const, customer: customer("dni", "45678921", "Ana Ruiz") };
+  const factura = chooseDocument(fixed, "factura", ana);
+  expect(factura.customer).toEqual(customer("ruc"));
+  expect(chooseDocument(factura, "boleta", ana).customer).toEqual(fixed.customer);
+  const company = customer("ruc", RUC, "Comercial Prueba");
+  const back = chooseDocument({ ...factura, customer: company }, "none", ana);
+  expect(back.customer).toEqual(fixed.customer);
+  expect(chooseDocument(back, "factura", ana).customer).toEqual(company);
 });
 
 it("hasFreeLine finds a line that ends at zero", () => {

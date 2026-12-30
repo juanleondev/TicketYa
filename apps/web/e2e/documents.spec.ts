@@ -113,6 +113,11 @@ test("a business that stops having the ERP keeps its sales and sells as before",
   let payment = await openPayment(page);
   // Without a default, a sale asks for nothing on its own.
   await expect(payment.getByRole("radio", { name: "Solo nota de venta" })).toBeChecked();
+  // Another product scanned by mistake with the dialog open: digits and Enter must not charge.
+  await page.keyboard.type("7750000000017");
+  await page.keyboard.press("Enter");
+  await expect(payment.getByRole("button", { name: "Emitir nota de venta" })).toBeEnabled();
+  await expect(payment.getByRole("radio", { name: "Solo nota de venta" })).toBeFocused();
   await payment.getByText("Boleta", { exact: true }).click();
   await payment.getByRole("button", { name: "Emitir nota de venta" }).click();
   await expect(page.getByText("Nota NV01-00000001 emitida")).toBeVisible();

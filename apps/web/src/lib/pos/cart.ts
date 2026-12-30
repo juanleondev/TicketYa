@@ -61,6 +61,9 @@ export const emptyCart: CartState = { items: [], discount: 0, customer: null, re
 
 const NO_CUSTOMER: CartCustomer = { docType: null, docNumber: "", name: "" };
 
+const sameCustomer = (a: CartCustomer | null, b: CartCustomer | null) =>
+  a?.docType === b?.docType && a?.docNumber === b?.docNumber && a?.name === b?.name;
+
 /** Gross amount of a line before its discount. */
 export function lineGross(item: Pick<CartItem, "quantity" | "unitPrice">): Cents {
   return Math.round(item.quantity * item.unitPrice);
@@ -142,17 +145,25 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
       );
     case "setItemDiscount":
       return updateItem(state, action.id, (item) => ({ ...item, discount: Math.max(0, Math.round(action.discount)) }));
-    case "remove":
-      return clampNoteDiscount({ ...state, items: state.items.filter((item) => item.id !== action.id) });
+    case "remove": {
+      const items = state.items.filter((item) => item.id !== action.id);
+      // An empty cart is another sale: it must not ask for a document in the name of the previous customer.
+      return clampNoteDiscount({ ...state, items, request: items.length === 0 ? null : state.request });
+    }
     case "setNoteDiscount":
       return clampNoteDiscount({ ...state, discount: Math.max(0, Math.round(action.discount)) });
     case "setCustomer":
+      if (sameCustomer(state.customer, action.customer)) return state;
       return {
         ...state,
         customer: action.customer,
         request:
           state.request &&
-          chooseDocument({ ...state.request, customer: NO_CUSTOMER }, state.request.document, action.customer),
+          chooseDocument(
+            { ...state.request, customer: NO_CUSTOMER, aside: null },
+            state.request.document,
+            action.customer,
+          ),
       };
     case "setRequest":
       return { ...state, request: action.request };
@@ -191,13 +202,18 @@ export interface SaleNoteDraftContext {
 export type SaleNoteDraft = Omit<SaleNoteInput, "number">;
 
 export function buildSaleNoteDraft(state: CartState, context: SaleNoteDraftContext): SaleNoteDraft {
+  // The ERP takes the letters of a passport or CE in capitals.
+  const documentCustomer = context.request && {
+    ...context.request.customer,
+    docNumber: context.request.customer.docNumber.toUpperCase(),
+  };
   return {
     id: context.newId(),
     storeId: context.storeId,
     registerId: context.registerId,
     series: context.series,
     sellerId: context.sellerId,
-    customer: toSaleNoteCustomer(context.request?.customer ?? state.customer),
+    customer: toSaleNoteCustomer(documentCustomer ?? state.customer),
     requestedDocument: context.request?.document ?? null,
     items: state.items.map((item) => ({
       id: item.id,

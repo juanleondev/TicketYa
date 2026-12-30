@@ -14,7 +14,7 @@ import {
 import { CustomerFields } from "./customer-dialog";
 
 /** Digits of a complete number, to point out a typo before the seller tries to charge. */
-const COMPLETE = { dni: 8, ruc: 11, ce: 20, passport: 20 } as const;
+const COMPLETE = { dni: 8, ruc: 11, ce: 12, passport: 12 } as const;
 
 /** What the customer takes, and whose name goes in the boleta or factura. Works without connection. */
 export function DocumentField({
@@ -57,6 +57,10 @@ export function DocumentField({
               className="sr-only"
               value={choice.value}
               checked={document === choice.value}
+              // The dialog opens with the focus here: a barcode scanner ends with Enter, and must not charge.
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.preventDefault();
+              }}
               onChange={() => onChange(chooseDocument(request, choice.value, customer))}
             />
             {choice.label}
@@ -71,7 +75,7 @@ export function DocumentField({
           <CustomerFields
             idPrefix="document-customer"
             customer={request.customer}
-            onChange={(next) => onChange({ document, customer: next })}
+            onChange={(next) => onChange({ ...request, customer: next })}
             onlyRuc={document === "factura"}
             numberInvalid={Boolean(numberError)}
             nameInvalid={Boolean(nameError)}
