@@ -225,6 +225,19 @@ importers:
 
   packages/config: {}
 
+  packages/contracts:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@ticketya/config':
+        specifier: workspace:*
+        version: link:../config
+      '@ticketya/shared':
+        specifier: workspace:*
+        version: link:../shared
+
   packages/db:
     dependencies:
       drizzle-orm:
