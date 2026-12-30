@@ -54,7 +54,7 @@ migrate() { pnpm --filter @ticketya/api run db:migrate:preview; }
 # tokens tied to staging are left out.
 tables_query="SELECT name FROM sqlite_master WHERE type = 'table'
   AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' AND name NOT GLOB 'product_fts*'
-  AND name NOT IN ('d1_migrations', 'session', 'verification')"
+  AND name NOT IN ('d1_migrations', 'session', 'verification', 'erp_session')"
 tables() { wrangler d1 execute DB --remote --env "$1" --json --command "$tables_query" | jq -r '.[0].results[].name' | LC_ALL=C sort; }
 
 # Every table, parents before children, from a local database with this branch's migrations.

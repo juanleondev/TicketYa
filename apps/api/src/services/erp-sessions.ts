@@ -1,7 +1,7 @@
 import type { ErpIdentity, ErpMember } from "@ticketya/contracts";
 import { type Database, schema } from "@ticketya/db";
 import { newId, SELLER_EMAIL_DOMAIN } from "@ticketya/shared";
-import { and, asc, eq, gt, isNotNull, isNull, notLike } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, notLike } from "drizzle-orm";
 import { fail } from "../lib/errors";
 import { sha256Hex } from "../lib/hash";
 import { randomToken } from "../lib/tokens";
@@ -77,14 +77,21 @@ export async function findErpIdentity(db: Database, token: string): Promise<ErpI
   return { tenantId: row.tenantId, user: { id: row.userId, name: row.name }, isOwner: isOwner(row.role) };
 }
 
-/** Ends the TicketYa session too, as its own sign-out does: otherwise the next visit would sign in again. */
+/**
+ * Ends the TicketYa session too, as its own sign-out does: otherwise the next visit would sign in
+ * again. Both or neither, so a repeated sign-out never finds the work half done.
+ */
 export async function endErpSession(db: Database, token: string): Promise<void> {
-  const [ended] = await db
-    .update(erpSession)
-    .set({ revokedAt: new Date() })
-    .where(and(eq(erpSession.tokenHash, await sha256Hex(token)), isNull(erpSession.revokedAt)))
-    .returning({ sessionId: erpSession.sessionId });
-  if (ended) await db.delete(session).where(eq(session.id, ended.sessionId));
+  const ofToken = eq(erpSession.tokenHash, await sha256Hex(token));
+  await db.batch([
+    db
+      .delete(session)
+      .where(inArray(session.id, db.select({ id: erpSession.sessionId }).from(erpSession).where(ofToken))),
+    db
+      .update(erpSession)
+      .set({ revokedAt: new Date() })
+      .where(and(ofToken, isNull(erpSession.revokedAt))),
+  ]);
 }
 
 export async function listErpMembers(db: Database, tenantId: string): Promise<ErpMember[]> {

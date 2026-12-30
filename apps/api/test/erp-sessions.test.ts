@@ -200,6 +200,15 @@ describe("ErpService", () => {
     expect((await other.fetch("/v1/admin/me")).status).toBe(200);
   });
 
+  it("ends the TicketYa session even if the ERP one was already revoked", async () => {
+    const { client, userId } = await createErpOwner();
+    const token = await signIn(client);
+    await db.update(schema.erpSession).set({ revokedAt: new Date() }).where(eq(schema.erpSession.userId, userId));
+    expect(await erp.getIdentity(SECRET, token)).toBeNull();
+    await erp.signOut(SECRET, token);
+    expect((await client.fetch("/v1/admin/me")).status).toBe(401);
+  });
+
   it("lists the people of the tenant who can sign in", async () => {
     const { client, tenantId, userId, email } = await createErpOwner();
     const person = await addMember(tenantId, "member");

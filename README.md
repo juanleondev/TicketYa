@@ -307,7 +307,8 @@ KV Storage, Workers R2 Storage, Queues and Vectorize edit permissions).
 `BETTER_AUTH_SECRET` is a Worker secret, set once per environment with
 `wrangler secret put BETTER_AUTH_SECRET --env <env>`.
 
-When a custom domain is added, update `APP_URL` in `apps/api/wrangler.jsonc`
+When a custom domain is added, update `APP_URL` in `apps/api/wrangler.jsonc` (and the copies the ERP
+sign-in uses: `TICKETYA_APP_URL` in `apps/erp-api`, `ERP_APP_URL` in both)
 and add the `routes` entry to `apps/web/wrangler.jsonc`.
 
 ### Enable the ERP for a business

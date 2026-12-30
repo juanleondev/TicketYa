@@ -44,25 +44,20 @@ export async function signIn(person: Person): Promise<void> {
 
 /** TicketYa has no endpoint for these, on purpose: they are done in its database. */
 export async function ticketyaSql(config: FullConfig, sql: string): Promise<void> {
-  await promisify(execFile)(
-    "pnpm",
-    [
-      "exec",
-      "wrangler",
-      "d1",
-      "execute",
-      "DB",
-      "--local",
-      "--persist-to",
-      config.metadata.ticketyaState,
-      "--command",
-      sql,
-    ],
-    {
-      cwd: fileURLToPath(new URL("../../api", import.meta.url)),
-      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
-    },
-  );
+  const args = ["exec", "wrangler", "d1", "execute", "DB", "--local", "--persist-to", config.metadata.ticketyaState];
+  const cwd = fileURLToPath(new URL("../../api", import.meta.url));
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await promisify(execFile)("pnpm", [...args, "--command", sql], {
+        cwd,
+        env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+      });
+      return;
+    } catch (error) {
+      // The running Worker or another test was writing: nothing was done.
+      if (attempt === 5 || !String(error).includes("SQLITE_BUSY")) throw error;
+    }
+  }
 }
 
 interface Fixtures {
