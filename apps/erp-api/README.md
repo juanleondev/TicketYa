@@ -121,6 +121,8 @@ for this machine.
 | POST   | the same, `/:id/void/sending/retry`               | owner      | Tries it, or asks for it, now.                                                                                                           |
 | GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `transferId`, `status`, `number`, `from`, `to`. Also `/:id`.                 |
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
+| GET    | `…/:id/sending`                                   | all        | As that of a sales document: where it is with SUNAT. Its `/xml` and `/cdr` download. The goods leave only once it is `accepted`.         |
+| POST   | `…/:id/sending/retry`                             | sales      | Tries it now, also after fixing what SUNAT did not take. 409 while paused or once settled. Also for the warehouse.                       |
 | GET    | `/api/v1/carriers`                                | sales      | Also `/drivers` and `/vehicles`: saved to fill in guides. Not paged. Also for the warehouse, like the rest.                              |
 | POST   | the same three                                    | sales      | With the fields of a guide. 409 if it repeats the RUC, the identity document or the plate.                                               |
 | PATCH  | the same, `/:id`                                  | sales      | Partial. The `idType` and `idNumber` of a driver change together. `DELETE` is a soft delete, always allowed.                             |
@@ -160,6 +162,7 @@ for this machine.
 | GET    | `/api/v1/sunat-attention/days`                    | all        | Issued against accepted, by day. `branchId`, `from`, `to`; `page` and `pageSize`.                                                        |
 | GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
 | POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
+| POST   | `/api/v1/sunat-sending/guides/resume`             | owner      | The same for the guides, which pause apart: they have their own login.                                                                   |
 | GET    | `/api/v1/audit-log`                               | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.                                     |
 | POST   | `/api/v1/audit-log/search`                        | owner      | The same with everything in the body, plus `q`: text in the values before or after.                                                      |
 | GET    | `/api/v1/stores`                                  | owner      | TicketYa stores of the business, `active: false` ones too, to link each one to a branch.                                                 |
@@ -540,8 +543,9 @@ Issuing leaves the document `pending` and a message in the queue `ERP_SENDS`. `d
   `send_next_at` and `send_tries` with the same meaning, and `sunat_file` and `sunat_attempt` a column that points to it.
   Describe it as a `Sendable` (`src/services/sendable.ts`) and pass it to `dispatch`. A ticket that SUNAT gave is in
   `progress.past`, for `lookUp` to ask with it. Its messages (`SendJob`) must say of which kind they are, and `queue` in
-  `src/index.ts` choose by it. Add it also to `findOverdue` and `wakeDocuments`. `sunat_pause` points to a sales document,
-  so something that is about none, such as a guide between branches, first needs its own column there.
+  `src/index.ts` choose by it. Add it also to `findOverdue` and `wakeDocuments`.
+- **Guides** (`src/services/guide-sending.ts`, rules in `src/einvoicing/guiding.ts`) go to another service of SUNAT with
+  credentials of their own, so they pause, resume and wake up apart (`wakeGuides`). What SUNAT answers moves no stock.
 - To see each answer in development, write its tag in a line: `[sunat:rejected]`. The list is `FAKE_SCENARIOS`.
 
 ### Secrets of each business

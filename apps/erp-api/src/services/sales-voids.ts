@@ -30,7 +30,7 @@ const NOT_FOUND = "Comprobante no encontrado.";
 /** The current system of a business may number its own notices of the same day: ours start far from them. */
 const FIRST_NOTICE = 50_001;
 
-export const SALES_VOID: Kind = { table: salesVoid, entity: "sales_void", owner: "voidId" };
+export const SALES_VOID: Kind = { table: salesVoid, entity: "sales_void", owner: "voidId", pausedBy: "documentId" };
 
 /**
  * Asks to void a factura or a boleta that the customer never got. The document stays valid, with its stock and
@@ -136,7 +136,7 @@ export function salesVoids(
       const saved = await readSalesDocument(tx, tenantId, systemBranches(), row.documentId);
       return {
         issuerRuc: saved.document.issuerRuc,
-        documentId: row.documentId,
+        pausedBy: { documentId: row.documentId },
         saved,
         reason: row.reason,
         goodsLeft: row.goodsLeft,
@@ -176,7 +176,7 @@ export function salesVoids(
     async settled(w, { facts }, status) {
       if (status !== "done") return;
       const { tx, tenantId, audit } = w;
-      const document = await lockRow(tx, salesDocument, tenantId, facts.documentId);
+      const document = await lockRow(tx, salesDocument, tenantId, facts.saved.document.id);
       if (!document) throw new Error("The voided document is missing");
       if (document.status === "voided") return;
       const mine = and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, document.id));

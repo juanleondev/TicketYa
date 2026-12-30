@@ -30,8 +30,8 @@ export type AnyOutcome = { kind: string; issues?: Issue[]; receipt?: Receipt | n
 /** The file could not be made, or the call broke. */
 export type FailedCall = Extract<SendOutcome, { kind: "not_reported" | "unknown" }>;
 
-/** `documentId`: the document it is about, which is itself or the one it voids. The pause names it. */
-export type BaseFacts = { issuerRuc: string; documentId: string };
+/** `pausedBy`: what a pause names, the document that is sent or voided, or the guide. */
+export type BaseFacts = { issuerRuc: string; pausedBy: { documentId: string } | { guideId: string } };
 
 /** What the rules look at. */
 export type Context<Provider, Facts> = {
@@ -46,7 +46,9 @@ export interface Kind {
   /** Name of the table, for the history. */
   entity: string;
   /** Column of `sunat_file` and `sunat_attempt` that points to it. */
-  owner: "documentId" | "voidId";
+  owner: "documentId" | "voidId" | "guideId";
+  /** Guides have a login of their own, so they pause apart. Column of `sunat_pause` with what paused it. */
+  pausedBy: "documentId" | "guideId";
 }
 
 export interface Sendable<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome> extends Kind {
@@ -72,12 +74,15 @@ export interface Sendable<Provider, Facts extends BaseFacts, Outcome extends Any
    * with the same status, so it must do things only once.
    */
   settled?(w: SystemWrite, on: Context<Provider, Facts>, status: string): Promise<void>;
+  /** For a kind with a login besides the one of `sunat_account`: whether the owner replaced it since `connect`. */
+  loginChanged?(tx: Transaction, tenantId: string): Promise<boolean>;
 }
 
 export const SALES_DOCUMENT: Kind = {
   table: schema.salesDocument,
   entity: "sales_document",
   owner: "documentId",
+  pausedBy: "documentId",
 };
 
 type On = Context<EInvoicingProvider, BaseFacts & { saved: SavedDocument }>;
@@ -96,7 +101,7 @@ export function salesDocuments(
     connect,
     async load(tx, tenantId, id) {
       const saved = await readSalesDocument(tx, tenantId, systemBranches(), id);
-      return { issuerRuc: saved.document.issuerRuc, documentId: id, saved };
+      return { issuerRuc: saved.document.issuerRuc, pausedBy: { documentId: id }, saved };
     },
     firstStep: (on) => firstStep(situationOf(on)),
     needsNewFile: (on, signedWithCurrentAccount) => needsNewFile(situationOf(on), signedWithCurrentAccount),

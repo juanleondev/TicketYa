@@ -71,7 +71,7 @@ const lastSend = (past: PastAttempt[]) => past.findLast(({ kind }) => kind === "
 const mayBeOurs = (past: PastAttempt[]) => past.some(mayArrive);
 
 /** Whether one that may have arrived has not been ruled out by asking SUNAT once it had the time to arrive. */
-function mayStillBeThere(past: PastAttempt[]): boolean {
+export function mayStillBeThere(past: PastAttempt[]): boolean {
   let sentAt: Date | null = null;
   for (const attempt of past) {
     if (mayArrive(attempt)) sentAt = attempt.at;
@@ -96,7 +96,10 @@ export function firstStep({ status, past, canLookUp, now }: Situation): Step {
  * again. One that may have arrived is looked up before. Where it cannot be, the new file is safe too: if SUNAT has the
  * first one, it answers that the number is already registered.
  */
-export function needsNewFile({ past, canLookUp }: Situation, signedWithCurrentAccount: boolean): boolean {
+export function needsNewFile(
+  { past, canLookUp }: Pick<Situation, "past" | "canLookUp">,
+  signedWithCurrentAccount: boolean,
+): boolean {
   const sent = lastSend(past);
   if (!sent) return true;
   if (canLookUp && mayStillBeThere(past)) return false;
@@ -121,7 +124,10 @@ export function decidingAnswer(status: string, past: PastAttempt[]): number {
   return wanted ? past.findLastIndex(({ outcome }) => outcome === wanted) : -1;
 }
 
-export function afterSend(outcome: SendOutcome, { past, canLookUp, hashes }: Situation): Decision {
+export function afterSend(
+  outcome: SendOutcome,
+  { past, canLookUp, hashes }: Pick<Situation, "past" | "canLookUp" | "hashes">,
+): Decision {
   // An earlier send may have arrived, and this answer says nothing about that one.
   const notNow = mayStillBeThere(past) ? "unknown" : "pending";
   switch (outcome.kind) {

@@ -36,11 +36,13 @@ export const documentSendingSchema = z.object({
 export type DocumentSending = z.infer<typeof documentSendingSchema>;
 export type DocumentSendingResponse = { sending: DocumentSending };
 
-export const sunatSendingSchema = z.object({
+const serviceSendingSchema = z.object({
   /** Null while it works. */
   pause: z.object({ since: isoDateTimeSchema, issues: z.array(issueSchema) }).nullable(),
   /** How many documents are in each state that is not final. States without any are left out. */
   unresolved: z.record(z.string(), z.number().int()),
 });
+/** Guides go to another service, with their own login, so they pause and resume apart. */
+export const sunatSendingSchema = serviceSendingSchema.extend({ guides: serviceSendingSchema });
 export type SunatSending = z.infer<typeof sunatSendingSchema>;
 export type SunatSendingResponse = { sending: SunatSending };
