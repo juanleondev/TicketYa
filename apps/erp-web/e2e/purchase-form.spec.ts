@@ -466,7 +466,10 @@ test("asks whether a count already had the goods", async ({ page, tenant }) => {
   };
   await fill("1");
   await dialog.getByLabel("Sí, ya estaba").check();
+  const answered = page.waitForRequest((request) => request.method() === "POST" && /\/purchases$/.test(request.url()));
   await dialog.getByRole("button", { name: "Registrar" }).click();
+  // Left empty, but the answer is about that day, also if it comes after midnight.
+  expect((await answered).postDataJSON()).toMatchObject({ receivedDate: dayAgo(0) });
   await expect(heading(page, "Factura F001-1")).toBeVisible();
   expect(await stock()).toBe(10);
   // Those that came after it do add up.

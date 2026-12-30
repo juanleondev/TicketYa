@@ -294,7 +294,11 @@ function PurchaseForm({
       },
       onError: (error) => {
         const counted = countedProductsOf(error);
-        if (counted) return setAsking({ request, counted });
+        if (counted) {
+          // The day they are asked about: answered after midnight, an empty one would be another, without that count.
+          const receivedDate = request.receivedDate ?? toLimaDateString(new Date());
+          return setAsking({ request: { ...request, receivedDate }, counted });
+        }
         // Without an answer the question stays open: sending the same again never registers it twice.
         if ((apiErrorStatus(error) ?? 500) < 500) setAsking(null);
       },

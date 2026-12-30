@@ -162,7 +162,10 @@ test("asks whether a count was made without what went back", async ({ page, tena
     await route.fetch();
     await route.abort();
   });
+  const answered = page.waitForRequest((request) => /\/credit-notes$/.test(request.url()));
   await ask.getByRole("button", { name: "Registrar" }).click();
+  // Left empty, but the answer is about that day, also if it comes after midnight.
+  expect((await answered).postDataJSON()).toMatchObject({ returnedDate: dayAgo(0) });
   await expect(ask.getByText(OFFLINE)).toBeVisible();
   await page.unroute(route);
   // The keyboard is still in the question, so Enter sends the same answer again.
