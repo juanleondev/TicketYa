@@ -1,4 +1,12 @@
-import { type ErpService, erpIdentitySchema, erpMemberSchema, erpStoreSchema, type Message } from "@ticketya/contracts";
+import {
+  type ErpSaleCheck,
+  type ErpService,
+  erpIdentitySchema,
+  erpMemberSchema,
+  erpSaleChecksSchema,
+  erpStoreSchema,
+  type Message,
+} from "@ticketya/contracts";
 import { z } from "zod";
 import type { Bindings } from "../types";
 import { fail } from "./errors";
@@ -45,5 +53,18 @@ export function ticketya(env: Bindings) {
         async (service, secret) => z.array(erpStoreSchema).parse(await service.listStores(secret, tenantId)),
         "No pudimos leer tus tiendas de TicketYa. Inténtalo de nuevo en unos minutos.",
       ),
+    /** All those issued from `from` until before `to` that are for the ERP. */
+    listSales: (tenantId: string, { from, to }: { from: Date; to: Date }) =>
+      call(async (service, secret) => {
+        const sales: ErpSaleCheck[] = [];
+        let after: string | undefined;
+        do {
+          const range = { from: from.toISOString(), to: to.toISOString(), ...(after && { after }) };
+          const page = erpSaleChecksSchema.parse(await service.listSales(secret, tenantId, range));
+          sales.push(...page.sales);
+          after = page.next ?? undefined;
+        } while (after);
+        return sales;
+      }, "No pudimos leer las ventas de tus cajas. Inténtalo de nuevo en unos minutos."),
   };
 }

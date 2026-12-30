@@ -44,15 +44,20 @@ export function apiErrorStatus(error: unknown): number | undefined {
   return error instanceof DetailedError && typeof error.statusCode === "number" ? error.statusCode : undefined;
 }
 
+/** What the server answered in `error`, as it is. */
+export function apiErrorText(error: unknown): string | undefined {
+  if (!(error instanceof DetailedError)) return undefined;
+  const data = (error.detail as { data?: unknown } | undefined)?.data;
+  return data && typeof data === "object" && "error" in data && typeof data.error === "string" ? data.error : undefined;
+}
+
 /** User-facing (Spanish) message for an API or network error. */
 export function apiErrorMessage(error: unknown, fallback = "Ocurrió un error inesperado. Inténtalo de nuevo."): string {
   if (error instanceof DetailedError) {
-    const data = (error.detail as { data?: unknown } | undefined)?.data;
     const status = apiErrorStatus(error);
     if (status === 401) return "Tu sesión expiró o el dispositivo no está autorizado.";
     if (status === 403) return "No tienes permisos para realizar esta acción.";
-    if (data && typeof data === "object" && "error" in data && typeof data.error === "string") return data.error;
-    return fallback;
+    return apiErrorText(error) ?? fallback;
   }
   // fetch rejects with a TypeError when the network is down.
   if (error instanceof TypeError) return "No hay conexión con el servidor.";

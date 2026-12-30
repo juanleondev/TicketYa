@@ -27,8 +27,8 @@ async function setUp() {
   const base = await setUpSales(db);
   const { tenantId, drill, sale, receive, saved } = base;
   const sunat = new FakeProvider();
-  const print = async (message: SaleMessage, business = tenantId) => {
-    const request = { tenantId: business, saleNoteId: message.data.saleNoteId, userId: SELLER };
+  const print = async (message: SaleMessage, business = tenantId, onlyCheck?: boolean) => {
+    const request = { tenantId: business, saleNoteId: message.data.saleNoteId, userId: SELLER, onlyCheck };
     const answer = await printRegisterDocument(db, request);
     expect(printDocumentAnswerSchema.parse(answer)).toEqual(answer);
     return answer;
@@ -94,7 +94,18 @@ it("gives everything the paper needs, and saves once that the customer got it", 
     .select()
     .from(auditLog)
     .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_document.delivered")));
-  expect(audited).toHaveLength(1);
+  expect(audited).toMatchObject([{ userId: SELLER, entityId: documentId }]);
+});
+
+it("only to know if it can be printed, it saves nothing", async () => {
+  const { tenantId, print, newSale, ready, issue, deliveries } = await setUp();
+  const unsigned = newSale();
+  await issue(unsigned);
+  expect(await print(unsigned, tenantId, true)).toEqual({ status: "pending" });
+  const { message, documentId } = await ready();
+  const answer = await print(message, tenantId, true);
+  expect(answer).toEqual({ status: "available", type: "factura", series: "F001", number: expect.any(Number) });
+  expect(await deliveries(documentId)).toEqual([]);
 });
 
 it("two first prints at once save one delivery", async () => {
@@ -127,11 +138,11 @@ it("waits while the sale did not arrive, has no document, or is not signed", asy
   expect(await getSignature(db, tenantId, systemBranches(), documentId)).toBeTruthy();
 });
 
-it("waits for a sale whose store has no branch yet", async () => {
+it("says that the store has no branch yet", async () => {
   const { print, newSale, receive, store } = await setUp();
   const message = newSale({ ...factura, ...store("store-unlinked") });
   await receive(message);
-  expect(await print(message)).toEqual({ status: "pending" });
+  expect(await print(message)).toMatchObject({ status: "refused", reason: expect.stringContaining("sucursal") });
 });
 
 it("says why a document could not be issued", async () => {
@@ -180,6 +191,29 @@ it("once printed it can no longer be voided", async () => {
   await print(message);
   const input = { reason: "Error de prueba", notDelivered: true as const, goodsLeft: true };
   await expect(as((w) => requestVoid(w, documentId, input))).rejects.toMatchObject({ status: 409 });
+});
+
+it("a void that is being saved when the seller prints stops the paper", async () => {
+  const { print, ready, receive, voidOf, deliveries } = await setUp();
+  const { message, documentId } = await ready();
+  // Whoever saves an answer of SUNAT has the document, so both wait: the void first.
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let printing: ReturnType<typeof print> | undefined;
+  let voiding: Promise<void> | undefined;
+  await db.transaction(async (tx) => {
+    await tx.select().from(salesDocument).where(eq(salesDocument.id, documentId)).for("no key update");
+    voiding = receive(voidOf(message as Parameters<typeof voidOf>[0]));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    printing = print(message);
+    setTimeout(release, 300);
+    await gate;
+  });
+  await voiding;
+  expect(await printing).toMatchObject({ status: "refused", reason: expect.stringContaining("anulada") });
+  expect(await deliveries(documentId)).toEqual([]);
 });
 
 it("another business does not find the sale", async () => {

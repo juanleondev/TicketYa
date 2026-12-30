@@ -24,6 +24,7 @@ export async function stubPrint(page: Page) {
     window.__printCalls = 0;
     window.print = () => {
       window.__printCalls += 1;
+      window.dispatchEvent(new Event("beforeprint"));
     };
   });
 }

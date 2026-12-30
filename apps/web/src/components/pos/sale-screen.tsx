@@ -18,7 +18,7 @@ import { Input } from "@/components/ui/input";
 import { posApi } from "@/lib/api";
 import { buildSaleNoteDraft, cartTotals } from "@/lib/pos/cart";
 import { currentRequest, hasFreeLine } from "@/lib/pos/document";
-import { useCatalogIndex, useOnline, usePaymentMethods } from "@/lib/pos/hooks";
+import { useCatalogIndex, useDeactivated, useOnline, usePaymentMethods, useSyncState } from "@/lib/pos/hooks";
 import { issueSaleNote } from "@/lib/pos/issue";
 import { LIVE_MIN_LENGTH, liveHits } from "@/lib/pos/live-search";
 import { parseSoles } from "@/lib/pos/money";
@@ -32,6 +32,8 @@ import { PaymentDialog } from "./payment-dialog";
 import { usePosSession } from "./pos-context";
 import { usePrintNote } from "./print-provider";
 import { ProductDialog } from "./product-dialog";
+import { SaleDocumentPanels } from "./sale-document-panel";
+import { useSaleDocuments } from "./sale-documents";
 import { ScanStatus, SearchSourceStatus } from "./search-source-status";
 import { formatSince, useNow } from "./sync-indicator";
 
@@ -82,6 +84,19 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
   const [customerOpen, setCustomerOpen] = useState(false);
   const [scanning, setScanning] = useState<string | null>(null);
   const [opened, setOpened] = useState<Product | null>(null);
+  const { add: addDocument, clearPrinted, setBusy } = useSaleDocuments();
+  const { unauthorized } = useSyncState();
+  const deactivated = useDeactivated();
+  /** Someone has to look at these before they have a document. */
+  const needsReview = cartTotals(cart).total === 0 || hasFreeLine(cart.items);
+  // A register that the server does not take cannot ask for it.
+  const documentComesNow = online && !unauthorized && !deactivated && !needsReview;
+
+  const working = query !== "" || scanning !== null || opened !== null || customerOpen || paymentOpen;
+  useEffect(() => {
+    setBusy(working);
+    return () => setBusy(false);
+  }, [working, setBusy]);
 
   const deferredQuery = useDeferredValue(query);
   const semantic = useSemanticIds(query, online);
@@ -209,6 +224,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       toast.error("La nota tiene datos inválidos. Revisa cantidades, precios y descuentos.");
       return;
     }
+    const comesNow = documentComesNow;
     try {
       const note = await issueSaleNote(draft, {
         sellerName: seller.name,
@@ -218,7 +234,13 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       setPaymentOpen(false);
       dispatch({ type: "clear" });
       toast.success(`Nota ${formatSaleNoteNumber(note.series, note.number)} emitida`);
-      print(note);
+      const { requestedDocument } = note;
+      // The customer takes the boleta or factura. When it cannot come now, the note, which says what was asked for.
+      if (requestedDocument && comesNow) addDocument({ ...note, requestedDocument }, seller.id);
+      else {
+        clearPrinted();
+        print(note);
+      }
       void runSync();
       focusSearch();
     } catch (error) {
@@ -264,6 +286,8 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
             </Button>
           )}
         </div>
+
+        <SaleDocumentPanels onDone={focusSearch} />
 
         {trimmedQuery !== "" && (
           <form
@@ -336,7 +360,8 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
         request={request}
         onRequestChange={(next) => dispatch({ type: "setRequest", request: next })}
         customer={cart.customer}
-        hasFreeLine={total === 0 || hasFreeLine(cart.items)}
+        hasFreeLine={needsReview}
+        documentComesNow={documentComesNow}
         onConfirm={issue}
       />
       <CustomerDialog

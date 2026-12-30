@@ -77,6 +77,20 @@ test("only an owner manages access; a role only reaches its endpoints", async ({
   expect(await response.json()).toEqual({ error: "El dueño del negocio siempre tiene acceso a todo." });
 });
 
+test("a seller who only has a PIN has a name, but cannot be given access", async ({ newBusiness }) => {
+  const business = await newBusiness();
+  await openErp(business);
+  const { owner } = business;
+  const created = await owner.pos.post("/api/v1/admin/sellers", { data: { name: "Beto Ríos", pin: "2580" } });
+  expect(created.status()).toBe(201);
+  const { users: names } = await (await owner.erp.get(`${PATH}/names`)).json();
+  const seller = names.find(({ name }: { name: string }) => name === "Beto Ríos");
+  expect(seller).toEqual({ id: expect.any(String), name: "Beto Ríos" });
+  const { users } = await (await owner.erp.get(PATH)).json();
+  expect(users.map(({ id }: { id: string }) => id)).toEqual([owner.id]);
+  expect((await setRoles(business, seller.id, ["sales"])).status()).toBe(404);
+});
+
 test("rejects invalid data and people of another business", async ({ newBusiness, newMember, request }) => {
   const [a, b] = [await newBusiness(), await newBusiness()];
   await openErp(a);

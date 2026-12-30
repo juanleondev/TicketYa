@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { idSchema } from "./fields";
+import { centsSchema, documentTypeSchema, idSchema, namedRefSchema, timestampSchema } from "./fields";
 
 /** Who an ERP session token belongs to, answered by TicketYa on every request. */
 export const erpIdentitySchema = z.object({
@@ -10,12 +10,14 @@ export const erpIdentitySchema = z.object({
 });
 export type ErpIdentity = z.infer<typeof erpIdentitySchema>;
 
-/** Someone of the tenant who can sign in to TicketYa. Sellers with only a PIN are left out. */
+/** Someone of the tenant. */
 export const erpMemberSchema = z.object({
   id: idSchema,
   name: z.string(),
   email: z.string(),
   isOwner: z.boolean(),
+  /** A seller of the registers who cannot sign in to TicketYa, nor to the ERP. */
+  onlyPin: z.boolean().default(false),
 });
 export type ErpMember = z.infer<typeof erpMemberSchema>;
 
@@ -25,6 +27,35 @@ export type ErpStore = z.infer<typeof erpStoreSchema>;
 
 /** Statuses in one call of `saveDocumentStatuses`. */
 export const MAX_STATUSES = 50;
+
+/**
+ * Where a message of a sale is on its way to the ERP. `review`: someone has to decide in TicketYa whether it goes.
+ * `confirmed`: the ERP answered that it has it.
+ */
+export const erpDeliveryStateSchema = z.enum(["pending", "review", "confirmed"]);
+export type ErpDeliveryState = z.infer<typeof erpDeliveryStateSchema>;
+
+/** A sale as TicketYa has it, to compare it with the one of the ERP. */
+export const erpSaleCheckSchema = z.object({
+  saleNoteId: idSchema,
+  series: z.string(),
+  number: z.number().int(),
+  store: namedRefSchema,
+  /** Clock of the register, which can sell offline and send it later. */
+  issuedAt: timestampSchema,
+  receivedAt: timestampSchema,
+  total: centsSchema,
+  requestedDocument: documentTypeSchema.nullable(),
+  delivery: erpDeliveryStateSchema,
+  void: z.object({ at: timestampSchema, delivery: erpDeliveryStateSchema }).nullable(),
+});
+export type ErpSaleCheck = z.infer<typeof erpSaleCheckSchema>;
+export const erpSaleChecksSchema = z.object({
+  sales: z.array(erpSaleCheckSchema),
+  /** To ask for the rest. Null in the last page. */
+  next: z.string().nullable(),
+});
+export type ErpSaleChecks = z.infer<typeof erpSaleChecksSchema>;
 
 /**
  * What the ERP API calls on the TicketYa API: the `ErpService` entrypoint, reachable only through
@@ -50,6 +81,15 @@ export interface ErpService {
   confirmMessages(secret: string, tenantId: string, messageIds: string[]): Promise<void>;
   /** The whole message of a `message.large`, to check with `parseMessage`. Null when the tenant has none with that id. */
   readMessage(secret: string, tenantId: string, messageId: string): Promise<unknown>;
+  /**
+   * The sales issued from `from` until before `to`, a page at a time, also the voided ones. Without those that are not
+   * for the ERP: from before it was enabled, or left out by someone.
+   */
+  listSales(
+    secret: string,
+    tenantId: string,
+    range: { from: string; to: string; after?: string },
+  ): Promise<ErpSaleChecks>;
   /**
    * `document.status` messages of the tenant, up to `MAX_STATUSES`. Answers the ids of those that TicketYa has saved, or
    * that were older than what it had: that is their receipt. The ERP sends the others again.

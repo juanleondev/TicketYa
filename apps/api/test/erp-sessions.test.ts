@@ -269,14 +269,16 @@ describe("ErpService", () => {
     expect((await client.fetch("/v1/admin/me")).status).toBe(401);
   });
 
-  it("lists the people of the tenant who can sign in", async () => {
+  it("lists the people of the tenant, and says who only has a PIN", async () => {
     const { client, tenantId, userId, email } = await createErpOwner();
     const person = await addMember(tenantId, "member");
     await createErpOwner();
     await client.json("/v1/admin/sellers", { method: "POST", json: { name: "Beto", pin: "1234" } }, 201);
+    const seller = { id: expect.any(String), email: expect.any(String), isOwner: false };
     expect(await erp.listMembers(SECRET, tenantId)).toEqual([
-      { id: person.userId, name: "Ana", email: person.email, isOwner: false },
-      { id: userId, name: "Owner", email, isOwner: true },
+      { id: person.userId, name: "Ana", email: person.email, isOwner: false, onlyPin: false },
+      { ...seller, name: "Beto", onlyPin: true },
+      { id: userId, name: "Owner", email, isOwner: true, onlyPin: false },
     ]);
   });
 
@@ -309,6 +311,7 @@ describe("ErpService", () => {
         () => erp.listStores(secret, tenantId),
         () => erp.confirmMessages(secret, tenantId, ["x"]),
         () => erp.readMessage(secret, tenantId, "x"),
+        () => erp.listSales(secret, tenantId, { from: "2026-12-01T05:00:00Z", to: "2026-12-02T05:00:00Z" }),
       ]) {
         expect(await errorOf(call)).toBe("Wrong ERP_SERVICE_SECRET");
       }

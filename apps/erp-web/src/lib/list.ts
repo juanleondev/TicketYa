@@ -13,6 +13,8 @@ export interface ListPage<Row> {
   total: number;
   /** Something about all of them, shown above the table: their totals. */
   summary?: ReactNode;
+  /** Something to know also when there are no rows. */
+  notice?: ReactNode;
 }
 
 export interface Column<Row> {
