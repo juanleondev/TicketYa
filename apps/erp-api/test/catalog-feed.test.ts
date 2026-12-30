@@ -308,7 +308,7 @@ describe("catalog lookup", () => {
       ["Norte", null, -3],
     ]);
     expect(products[0]).toMatchObject({ salePrice: 1250, active: true });
-    expect(JSON.stringify(products)).not.toMatch(/987|cost/i);
+    expect(JSON.stringify(products)).not.toMatch(/987[.]65|98765|cost/i);
   });
 
   it("does not say 0 for a service, or for what never had stock, nor counts a closed warehouse", async () => {

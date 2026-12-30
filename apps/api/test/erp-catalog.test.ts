@@ -80,7 +80,7 @@ const erp = {
       occurredAt: new Date().toISOString(),
       data: {
         // A cost that the ERP sent by mistake must not go further.
-        products: products.map(({ change: _, ...item }) => ({ ...item, cost: 777 })),
+        products: products.map(({ change: _, ...item }) => ({ ...item, cost: 0.777 })),
         cursor: answer === "loop" ? "0" : String(products.at(-1)?.change ?? request.cursor ?? "0"),
         hasMore: answer === "loop" || pending.length > pageSize,
         ...(resumeFrom && { resumeFrom }),
@@ -99,7 +99,7 @@ const erp = {
       version: 1,
       tenantId: answer === "other" ? "another" : request.tenantId,
       occurredAt: new Date().toISOString(),
-      data: { products: products.map(({ change: _, ...item }) => ({ ...item, cost: 777 })) },
+      data: { products: products.map(({ change: _, ...item }) => ({ ...item, cost: 0.777 })) },
     };
   },
 };
@@ -222,7 +222,7 @@ describe("using the catalog of the ERP", () => {
     expect([...products.keys()].sort()).toEqual([HAMMER, SAW, DRILL].sort());
     expect(products.get(HAMMER)).toMatchObject({ name: "Martillo", sku: "MAR-1", price: 2500, active: true });
     expect(products.get(DRILL)).toMatchObject({ active: false });
-    expect(JSON.stringify([...products])).not.toContain("777");
+    expect(JSON.stringify([...products])).not.toContain("0.777");
 
     const { connectors: list } = await connectors();
     expect(list.find(({ id }) => id === onboarding.connectorId)?.status).toBe("paused");
@@ -614,7 +614,7 @@ describe("opening a product at a register", () => {
       { name: "Principal", stock: 5.5 },
       { name: "Almacén", stock: 12 },
     ]);
-    expect(JSON.stringify([here, there])).not.toMatch(/777|cost/i);
+    expect(JSON.stringify([here, there])).not.toMatch(/0[.]777|cost/i);
     expect(looked[0]).toEqual({ tenantId, productIds: [HAMMER] });
   });
 
