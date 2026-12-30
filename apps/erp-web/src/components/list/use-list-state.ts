@@ -65,6 +65,8 @@ export function useListState(names: readonly string[], source: string) {
     startTransition(() => setPageSource(source));
   }, [source]);
 
+  // On arriving from another list, the first render still finds the address of that one.
+  const onScreen = () => typeof window !== "undefined" && window.location.pathname === pathname;
   const page = Number(params.get("page"));
   return {
     filters: read(params, q),
@@ -72,7 +74,7 @@ export function useListState(names: readonly string[], source: string) {
      * The filters right now, for what starts with a click: leaving a field with that same click
      * applies its filter, and `filters` does not have it until the next render.
      */
-    latestFilters: () => read(address(), latestQ.current),
+    latestFilters: () => read(onScreen() ? address() : params, latestQ.current),
     resetKey,
     page: source === pageSource && Number.isSafeInteger(page) && page > 0 ? page : 1,
     setPage: (value: number) => {
