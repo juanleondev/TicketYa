@@ -105,6 +105,10 @@ export const stockCountLine = pgTable(
     uniqueIndex("stock_count_line_open_idx")
       .on(t.tenantId, t.warehouseId, t.productId)
       .where(sql`${t.open} and ${t.countedQuantity} is not null`),
+    // Which applied counts already included a movement that arrives late.
+    index("stock_count_line_applied_idx")
+      .on(t.tenantId, t.productId, t.countedAt)
+      .where(sql`${t.expectedQuantity} is not null`),
     foreignKey({
       name: "stock_count_line_count_fk",
       columns: [t.tenantId, t.countId],

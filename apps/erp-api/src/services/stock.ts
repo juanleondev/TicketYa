@@ -1,12 +1,14 @@
 import { schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, sum, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
-import { and, asc, eq, gt, inArray, isNull, ne, type SQL, sql } from "drizzle-orm";
+import { newId } from "@ticketya/shared";
+import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
+import { isServiceUnit } from "../schemas/product-catalogs";
 import { holdActiveWarehouse } from "./branches";
-import { holdProducts } from "./products";
+import { holdProducts, PRODUCT_NOT_FOUND } from "./products";
 
-const { branch, company, stockBalance, stockMovement, warehouse } = schema;
+const { branch, company, stockBalance, stockCountLine, stockMovement, warehouse } = schema;
 export type StockMovementRow = typeof stockMovement.$inferSelect;
 /** The `w` of a write. Queues have no user and pass `userId: null` and `systemBranches()`. */
 type Hold = Pick<Write, "tx" | "tenantId" | "branches"> & { userId: string | null };
@@ -16,7 +18,10 @@ export interface StockSource {
   type: schema.StockSourceType;
   /** As its row has it, not as a request sent it. */
   id: string;
-  /** When the goods moved, if it was not now. */
+  /**
+   * When the goods moved, if it was not now. If they were counted after that, the balance does not change: see
+   * `alreadyCounted`. So it must be sure: do not pass the clock of a register, or a day without its hour, unchecked.
+   */
   occurredAt?: Date;
 }
 
@@ -136,18 +141,50 @@ type Entry = Pick<
   "productId" | "warehouseId" | "reason" | "sourceLine" | "unitCost" | "unitName" | "unitSunatCode"
 > & { quantity: Decimal; reversesId?: string };
 
+/**
+ * The first applied count that already included goods that moved at `occurredAt`: they were, or were no longer, on the
+ * shelf. Needs the balances locked, so that no count is being applied meanwhile.
+ */
+async function alreadyCounted({ tx, tenantId }: Hold, occurredAt: Date, entries: Entry[]) {
+  const counts = new Map<string, { countId: string; line: string }>();
+  for (const part of chunks([...new Set(entries.map((entry) => entry.productId))])) {
+    const rows = await tx
+      .select({
+        line: stockCountLine.id,
+        countId: stockCountLine.countId,
+        productId: stockCountLine.productId,
+        warehouseId: stockCountLine.warehouseId,
+      })
+      .from(stockCountLine)
+      .where(
+        and(
+          eq(stockCountLine.tenantId, tenantId),
+          inArray(stockCountLine.productId, part),
+          // Only applied ones have it.
+          isNotNull(stockCountLine.expectedQuantity),
+          gte(stockCountLine.countedAt, occurredAt),
+        ),
+      )
+      .orderBy(asc(stockCountLine.countedAt), asc(stockCountLine.id));
+    for (const row of rows) if (!counts.has(keyOf(row))) counts.set(keyOf(row), row);
+  }
+  return counts;
+}
+
 /** Saves the movements and the balances they leave. Everything must be locked, the balances included. */
 async function save(
-  { tx, tenantId, userId }: Hold,
+  hold: Hold,
   source: StockSource,
   entries: Entry[],
   balances: Awaited<ReturnType<typeof lockBalances>>,
   onShortage?: (entry: Entry, before: Decimal, wanted: Decimal) => Promise<void>,
 ): Promise<StockResult> {
+  const { tx, tenantId, userId } = hold;
   const changed = new Map<string, { before: Decimal; quantity: Decimal; sequence: number; entry: Entry }>();
   const values: (Omit<typeof stockMovement.$inferInsert, "createdAt"> & { createdAt: SQL })[] = [];
   const occurredAt = source.occurredAt ?? new Date();
-  for (const entry of entries) {
+  const counts = source.occurredAt ? await alreadyCounted(hold, occurredAt, entries) : new Map();
+  const add = (entry: Entry, more: Partial<Omit<typeof stockMovement.$inferInsert, "createdAt">> = {}) => {
     const key = keyOf(entry);
     const saved = balances.get(key);
     if (!saved) throw new Error("A stock balance was not locked");
@@ -168,7 +205,19 @@ async function save(
       // Not when the transaction began, but now that the balances are locked: in the order they changed.
       createdAt: sql`clock_timestamp()`,
       userId,
+      ...more,
     });
+  };
+  for (const entry of entries) {
+    const count = counts.get(keyOf(entry));
+    const id = newId();
+    add(entry, { id });
+    if (!count) continue;
+    // The count took these goods for a difference: now that they are known, it was that much smaller.
+    add(
+      { ...entry, reason: "count", quantity: entry.quantity.times("-1"), reversesId: undefined },
+      { sourceType: "stock_count", sourceId: count.countId, sourceLine: `${count.line}/${id}`, occurredAt: new Date() },
+    );
   }
   // What the whole document leaves, whatever the order of its lines.
   const short = [...changed.values()].filter(({ before, quantity }) => quantity.lt("0") && quantity.lt(before));
@@ -200,6 +249,43 @@ async function save(
     balance: toQuantity(quantity),
   }));
   return { movements, shortages };
+}
+
+/** Locks what `moveStock` will, for who must read the balances before saying how much moves. */
+export async function holdStock(hold: Hold, wanted: Pick<StockLine, "productId" | "warehouseId">[]) {
+  const ids = (key: "productId" | "warehouseId") => wanted.map((row) => row[key]);
+  await holdProducts(hold.tx, hold.tenantId, ids("productId"), { includeInactive: true });
+  await holdWarehouses(hold, ids("warehouseId"), false);
+  const balances = await lockBalances(hold, wanted);
+  return (row: Pick<StockLine, "productId" | "warehouseId">) => balances.get(keyOf(row))?.quantity ?? "0";
+}
+
+/** What users may adjust or count: not a service nor a deleted product, unless a late sale left stock of it there. */
+export async function assertHasStock(
+  { tx, tenantId }: Hold,
+  warehouseId: string,
+  products: Awaited<ReturnType<typeof holdProducts>>,
+) {
+  const odd = [...products.values()].filter((row) => row.deletedAt || isServiceUnit(row.unit.sunatCode));
+  if (odd.length === 0) return;
+  const rows = await tx
+    .select({ productId: stockBalance.productId })
+    .from(stockBalance)
+    .where(
+      and(
+        eq(stockBalance.tenantId, tenantId),
+        eq(stockBalance.warehouseId, warehouseId),
+        inArray(
+          stockBalance.productId,
+          odd.map((row) => row.id),
+        ),
+        ne(stockBalance.quantity, "0"),
+      ),
+    );
+  const left = new Set(rows.map((row) => row.productId));
+  const refused = odd.find((row) => !left.has(row.id));
+  if (refused?.deletedAt) fail(404, PRODUCT_NOT_FOUND);
+  if (refused) fail(409, `"${refused.name}" es un servicio: no tiene stock.`);
 }
 
 /** Without the zeros at the end: "3", "2.5". */

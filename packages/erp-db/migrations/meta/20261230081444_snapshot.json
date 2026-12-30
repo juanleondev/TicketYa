@@ -1,5 +1,5 @@
 {
-  "id": "ff01b7f7-17c8-4beb-af02-b34e9fe973e3",
+  "id": "3dcf22fb-eb9f-4ea1-bc00-9fc63fa87fd7",
   "prevId": "d7755b77-6c44-4a25-bcab-19dfd782eb35",
   "version": "7",
   "dialect": "postgresql",
@@ -4315,6 +4315,34 @@
           ],
           "isUnique": true,
           "where": "\"stock_count_line\".\"open\" and \"stock_count_line\".\"counted_quantity\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "stock_count_line_applied_idx": {
+          "name": "stock_count_line_applied_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "product_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "counted_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"stock_count_line\".\"expected_quantity\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}

@@ -5,6 +5,7 @@ import type { BranchAccess } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
 import { nextNumber } from "../lib/numbers";
 import type { Write } from "../lib/write";
+import { SERVICE_UNITS } from "../schemas/product-catalogs";
 import type {
   CancelCountRequest,
   Count,
@@ -20,14 +21,14 @@ import type {
 import { holdActiveWarehouse } from "./branches";
 import { families } from "./product-catalogs";
 import { describeLine, holdProducts, PRODUCT_NOT_FOUND, paddedCode, searchProducts } from "./products";
-import { moveStock } from "./stock";
+import { assertHasStock, holdStock, moveStock } from "./stock";
 
 const { product, productFamily, stockBalance, stockCount, stockCountLine, stockMovement, unit, warehouse } = schema;
 type CountRow = typeof stockCount.$inferSelect;
 type Reader = Pick<Database, "select">;
 
 const NOT_FOUND = "Conteo no encontrado.";
-/** How far ahead the clock of a device may be. */
+/** How wrong the clock of a device may be, or a time written without its seconds. */
 const CLOCK_SLACK_MS = 5 * 60_000;
 /** Rows per query, far from the 65,535 parameters Postgres accepts. */
 const CHUNK = 1000;
@@ -97,28 +98,37 @@ export async function listCounts(
 const isCounted = isNotNull(stockCountLine.countedQuantity);
 
 /**
+ * Whether a movement was of goods that moved after someone counted them. Not what another count
+ * corrected, which was already so on the shelf; nor what the ERP knew when they were counted, whatever the clock of the
+ * register says.
+ */
+const movedLater = and(
+  eq(stockMovement.tenantId, stockCountLine.tenantId),
+  eq(stockMovement.productId, stockCountLine.productId),
+  eq(stockMovement.warehouseId, stockCountLine.warehouseId),
+  ne(stockMovement.reason, "count"),
+  sql`least(${stockMovement.occurredAt}, ${stockMovement.createdAt}) > ${stockCountLine.countedAt}`,
+);
+
+/**
  * What the stock was when each product was counted: what it is now without what moved after that. So
  * what is sold during the count, before or after reaching the product, is never taken for a difference; nor is a sale
- * made offline before counting, if it arrives before the count is applied. For a product nobody
- * counted, what it is now. Read it in one query, so that the balance and its movements agree.
+ * made offline before counting. For a product nobody counted, what it is now. Read it in one query, so that the
+ * balance and its movements agree.
  */
-function expected({ tenantId, warehouseId, startedAt }: CountRow): SQL<string> {
-  // Nothing recorded long before the count moved after it. Only so that Postgres reads less.
-  const since = new Date(startedAt.getTime() - 24 * 60 * 60_000);
-  return sql`coalesce(${stockCountLine.expectedQuantity}, coalesce(${stockBalance.quantity}, 0) - coalesce((
-    select sum(${stockMovement.quantity}) from ${stockMovement}
-    where ${stockMovement.tenantId} = ${tenantId} and ${stockMovement.productId} = ${product.id}
-      and ${stockMovement.warehouseId} = ${warehouseId}
-      and ${stockMovement.createdAt} > ${since.toISOString()}::timestamptz
-      and ${stockCountLine.countedQuantity} is not null and ${stockMovement.occurredAt} > ${stockCountLine.countedAt}
-  ), 0))`;
-}
+const expected = sql<string>`coalesce(${stockCountLine.expectedQuantity}, coalesce(${stockBalance.quantity}, 0) - coalesce((
+  select sum(${stockMovement.quantity}) from ${stockMovement}
+  where ${stockCountLine.countedQuantity} is not null and ${movedLater}
+), 0))`;
 
 /** What is left to count and what was counted. Of one that is not open, only what was counted. */
-function inCount({ status, familyId }: CountRow): SQL | undefined {
+function inCount({ tenantId, status, familyId }: CountRow): SQL | undefined {
   if (status !== "open") return isCounted;
-  const there = or(eq(product.active, true), ne(stockBalance.quantity, "0"));
-  return or(isCounted, and(isNull(product.deletedAt), there, familyId ? eq(product.familyId, familyId) : undefined));
+  const goods = sql`${product.unitId} not in (
+    select ${unit.id} from ${unit} where ${unit.tenantId} = ${tenantId} and ${inArray(unit.sunatCode, SERVICE_UNITS)})`;
+  // The same ones `assertHasStock` accepts, without the inactive ones that have nothing left.
+  const there = or(ne(stockBalance.quantity, "0"), and(isNull(product.deletedAt), eq(product.active, true), goods));
+  return or(isCounted, and(there, familyId ? eq(product.familyId, familyId) : undefined));
 }
 
 const joinLines = ({ tenantId, id, warehouseId }: CountRow) => ({
@@ -139,7 +149,7 @@ function selectLines(db: Reader, count: CountRow) {
   return db
     .select({
       line: stockCountLine,
-      expected: sql<string>`${expected(count)}`,
+      expected,
       product: { id: product.id, code: product.code, sku: product.sku, name: product.name },
       unit: unit.name,
     })
@@ -182,7 +192,7 @@ export async function getCount(db: Reader, tenantId: string, branches: BranchAcc
     .select({
       pending: number(isNull(stockCountLine.countedQuantity)),
       counted: number(isCounted),
-      different: number(sql`${isCounted} and ${stockCountLine.countedQuantity} <> ${expected(found.row)}`),
+      different: number(sql`${isCounted} and ${stockCountLine.countedQuantity} <> ${expected}`),
     })
     .from(product)
     .leftJoin(stockCountLine, line)
@@ -204,7 +214,7 @@ export async function listCountLines(
   const states = {
     pending: isNull(stockCountLine.countedQuantity),
     counted: isCounted,
-    different: and(isCounted, sql`${stockCountLine.countedQuantity} <> ${expected(count)}`),
+    different: and(isCounted, sql`${stockCountLine.countedQuantity} <> ${expected}`),
   };
   const where = and(found, inCount(count), state && states[state]);
   const { line, balance } = joinLines(count);
@@ -258,14 +268,14 @@ export async function startCount(w: Write, input: StartCountRequest): Promise<Co
   return getCount(tx, tenantId, branches, row.id);
 }
 
-/** Several people count at once with `share`; whoever applies or cancels waits for them. */
-async function lockOpen(w: Write, id: string, lock: "share" | "no key update"): Promise<CountRow> {
+/** One at a time: who counts, applies or cancels. */
+async function lockOpen(w: Write, id: string): Promise<CountRow> {
   const { tx, tenantId, branches } = w;
   const [row] = await tx
     .select()
     .from(stockCount)
     .where(and(eq(stockCount.tenantId, tenantId), eq(stockCount.id, id), branches.where(stockCount.branchId)))
-    .for(lock);
+    .for("no key update");
   if (!row) fail(404, NOT_FOUND);
   branches.assertCanWrite(row.branchId, NOT_FOUND);
   if (row.status !== "open") {
@@ -274,20 +284,40 @@ async function lockOpen(w: Write, id: string, lock: "share" | "no key update"): 
   return row;
 }
 
+/** Whoever adjusted a product after it was counted may have corrected the same difference, or not: only they know. */
+async function assertNotAdjusted({ tx, tenantId }: Write, id: string, productIds: string[]) {
+  const [found] = await tx
+    .select({ name: stockCountLine.productName })
+    .from(stockCountLine)
+    .innerJoin(stockMovement, movedLater)
+    .where(
+      and(
+        eq(stockCountLine.tenantId, tenantId),
+        eq(stockCountLine.countId, id),
+        inArray(stockCountLine.productId, productIds),
+        isCounted,
+        eq(stockMovement.reason, "adjustment"),
+      ),
+    )
+    .limit(1);
+  if (found) fail(409, `El stock de "${found.name}" se ajustó después de esa hora. Cuéntalo de nuevo.`);
+}
+
 /** Saves what was counted. It replaces what those products had, and moves no stock yet. */
 export async function saveCountLines(w: Write, id: string, input: SaveCountLinesRequest): Promise<CountLine[]> {
   const { tx, tenantId, userId, audit } = w;
-  const count = await lockOpen(w, id, "share");
+  const count = await lockOpen(w, id);
   const now = Date.now();
   // In the same order as everyone else.
   const lines = [...input.lines].sort((a, b) => (a.productId < b.productId ? -1 : 1));
   const ids = lines.map((line) => line.productId);
   const products = await holdProducts(tx, tenantId, ids, { includeInactive: true });
+  await assertHasStock(w, count.warehouseId, products);
+  const startedAt = count.startedAt.getTime();
   const values = lines.map(({ productId, quantity, countedAt }) => {
-    const row = products.get(productId);
-    if (!row || row.deletedAt) fail(404, PRODUCT_NOT_FOUND);
+    const row = products.get(productId) ?? fail(404, PRODUCT_NOT_FOUND);
     const at = countedAt ? Date.parse(countedAt) : now;
-    if (at < count.startedAt.getTime())
+    if (at < startedAt - CLOCK_SLACK_MS)
       fail(400, "La hora en que contaste no puede ser anterior al inicio del conteo.");
     if (at > now + CLOCK_SLACK_MS) fail(400, "La hora en que contaste no puede ser futura.");
     return {
@@ -298,7 +328,7 @@ export async function saveCountLines(w: Write, id: string, input: SaveCountLines
       productName: row.name,
       unitName: row.unit.name,
       countedQuantity: quantity === null ? null : toQuantity(quantity),
-      countedAt: new Date(Math.min(at, now)),
+      countedAt: new Date(Math.max(startedAt, Math.min(at, now))),
       countedBy: userId,
     };
   });
@@ -324,6 +354,7 @@ export async function saveCountLines(w: Write, id: string, input: SaveCountLines
       },
     })
     .catch(onConflict);
+  await assertNotAdjusted(w, id, ids);
   const quantitiesOf = (rows: { productId: string; countedQuantity: string | null }[]) =>
     rows.flatMap(({ productId, countedQuantity }) =>
       countedQuantity === null
@@ -346,13 +377,24 @@ export async function saveCountLines(w: Write, id: string, input: SaveCountLines
 /** The differences enter the stock. What nobody counted stays as it is: to say there is none, count `"0"`. */
 export async function applyCount(w: Write, id: string): Promise<CountDetail> {
   const { tx, tenantId, userId, branches, audit } = w;
-  const before = await lockOpen(w, id, "no key update");
-  const rows = await selectLines(tx, before).where(and(eq(product.tenantId, tenantId), isCounted));
+  const before = await lockOpen(w, id);
+  const counted = and(eq(stockCountLine.tenantId, tenantId), eq(stockCountLine.countId, id), isCounted);
+  const rows = await tx.select().from(stockCountLine).where(counted);
   if (rows.length === 0) fail(409, "Todavía no contaste ningún producto.");
-  const lines = rows.map(({ line, expected }) => {
-    if (!line?.countedQuantity) throw new Error("A line that was not counted");
-    const { id, productId, countedQuantity } = line;
-    return { id, productId, expected, difference: toQuantity(decimal(countedQuantity).minus(expected)) };
+  // Before reading what moved: a late sale is either there already or waits for this count.
+  const balanceOf = await holdStock(w, rows);
+  const later = await tx
+    .select({ id: stockCountLine.id, quantity: sql<string>`sum(${stockMovement.quantity})` })
+    .from(stockCountLine)
+    .innerJoin(stockMovement, movedLater)
+    .where(counted)
+    .groupBy(stockCountLine.id);
+  const moved = new Map(later.map((row) => [row.id, row.quantity]));
+  // The same as `expected`.
+  const lines = rows.map((row) => {
+    const expected = decimal(balanceOf(row)).minus(moved.get(row.id) ?? "0");
+    const difference = toQuantity(decimal(row.countedQuantity ?? "0").minus(expected));
+    return { id: row.id, productId: row.productId, expected: toQuantity(expected), difference };
   });
   const appliedAt = new Date();
   const { movements } = await moveStock(
@@ -383,12 +425,13 @@ export async function applyCount(w: Write, id: string): Promise<CountDetail> {
     // Not the products, which can be thousands: they stay in the count.
     after: { ...after, counted: lines.length, different: movements.length },
   });
-  return getCount(tx, tenantId, branches, id);
+  const count = toCount(await findCount(tx, tenantId, branches, id));
+  return { ...count, pending: 0, counted: lines.length, different: movements.length };
 }
 
 export async function cancelCount(w: Write, id: string, { reason }: CancelCountRequest): Promise<CountDetail> {
   const { tx, tenantId, userId, branches, audit } = w;
-  const before = await lockOpen(w, id, "no key update");
+  const before = await lockOpen(w, id);
   const changes = { status: "cancelled", cancelledAt: new Date(), cancelledBy: userId, cancelReason: reason } as const;
   const after = await close(w, id, changes);
   await audit({ action: "stock_count.cancelled", entity: "stock_count", entityId: id, before, after });

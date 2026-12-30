@@ -90,6 +90,7 @@ CREATE UNIQUE INDEX "stock_count_number_idx" ON "stock_count" USING btree ("tena
 CREATE INDEX "stock_count_branch_idx" ON "stock_count" USING btree ("tenant_id","branch_id","number");--> statement-breakpoint
 CREATE UNIQUE INDEX "stock_count_line_product_idx" ON "stock_count_line" USING btree ("tenant_id","count_id","product_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "stock_count_line_open_idx" ON "stock_count_line" USING btree ("tenant_id","warehouse_id","product_id") WHERE "stock_count_line"."open" and "stock_count_line"."counted_quantity" is not null;--> statement-breakpoint
+CREATE INDEX "stock_count_line_applied_idx" ON "stock_count_line" USING btree ("tenant_id","product_id","counted_at") WHERE "stock_count_line"."expected_quantity" is not null;--> statement-breakpoint
 SELECT erp_protect_ledger('stock_adjustment');
 --> statement-breakpoint
 SELECT erp_protect_ledger('stock_adjustment_line');

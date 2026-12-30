@@ -138,9 +138,120 @@ test("what was written on paper is compared with the stock of that moment", asyn
   const next = await started(stock);
   const at = (time: number) => [{ productId: nail.id, quantity: "1", countedAt: new Date(time).toISOString() }];
   const early = [400, "La hora en que contaste no puede ser anterior al inicio del conteo."];
-  expect(await errorOf(await save(owner, next.id, at(Date.parse(startedAt))))).toEqual(early);
+  expect(await errorOf(await save(owner, next.id, at(Date.parse(startedAt) - 3_600_000)))).toEqual(early);
   const future = [400, "La hora en que contaste no puede ser futura."];
   expect(await errorOf(await save(owner, next.id, at(Date.now() + 3_600_000)))).toEqual(future);
+});
+
+test("a difference is corrected only once", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, from, nail } = stock;
+  // 100 in the system, 95 on the shelf, and two people with a count each.
+  const [first, second] = [await started(stock), await started(stock)];
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const countedAt = new Date().toISOString();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect((await save(owner, second.id, [{ productId: nail.id, quantity: "95" }])).status()).toBe(200);
+  const adjustment = { warehouseId: from.id, reason: "Faltan", lines: [{ productId: nail.id, quantity: "-5" }] };
+  expect(await errorOf(await post(owner, "stock-adjustments", adjustment))).toEqual([
+    409,
+    `"Clavo" ya está contado en el conteo ${second.number}. Aplícalo o anúlalo primero.`,
+  ]);
+  expect((await apply(owner, second.id)).status()).toBe(200);
+  const paper = [{ productId: nail.id, quantity: "95", countedAt }];
+  expect((await (await save(owner, first.id, paper)).json()).lines).toMatchObject([
+    { expectedQuantity: "95.0000", difference: "0.0000" },
+  ]);
+  expect((await apply(owner, first.id)).status()).toBe(200);
+  expect(await stock.balance(nail.id, from.id)).toBe("95.0000");
+
+  // Adjusted after it was counted, before typing it.
+  const third = await started(stock);
+  expect((await post(owner, "stock-adjustments", adjustment)).status()).toBe(201);
+  const late = [{ productId: nail.id, quantity: "90", countedAt: third.startedAt }];
+  expect(await errorOf(await save(owner, third.id, late))).toEqual([
+    409,
+    'El stock de "Clavo" se ajustó después de esa hora. Cuéntalo de nuevo.',
+  ]);
+  expect((await save(owner, third.id, [{ productId: nail.id, quantity: "90" }])).status()).toBe(200);
+});
+
+test("a register with a wrong clock or offline takes nothing out twice", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, from, nail } = stock;
+  const { id } = await started(stock);
+  const minutes = (count: number) => new Date(Date.now() + count * 60_000);
+  // Its clock runs ahead, but the ERP had the sale before the count.
+  await stock.sell(nail.id, "1", minutes(10));
+  const [line] = (await (await save(owner, id, [{ productId: nail.id, quantity: "97" }])).json()).lines;
+  expect(line).toMatchObject({ expectedQuantity: "99.0000", difference: "-2.0000" });
+  expect((await apply(owner, id)).status()).toBe(200);
+  // Those 2 were sold before, by a register without Internet.
+  const { shortages } = await stock.sell(nail.id, "2", minutes(-30));
+  expect(shortages).toEqual([]);
+  expect(await stock.balance(nail.id, from.id)).toBe("97.0000");
+  const rows = await stock.movements(nail.id, from.id);
+  expect(rows.map(({ reason, quantity }) => [reason, Number(quantity)])).toEqual([
+    ["purchase", 100],
+    ["sale", -1],
+    ["count", -2],
+    ["sale", -2],
+    ["count", 2],
+  ]);
+  expect(rows.at(-1)).toMatchObject({ sourceType: "stock_count", sourceId: id, balance: "97.0000" });
+  // After the count, as always, also when it arrives late.
+  await stock.sell(nail.id, "1", new Date(Date.parse(line.countedAt) + 1));
+  expect(await stock.balance(nail.id, from.id)).toBe("96.0000");
+  // A second count does not give them back again.
+  const next = await started(stock);
+  await save(owner, next.id, [{ productId: nail.id, quantity: "96" }]);
+  await apply(owner, next.id);
+  await stock.sell(nail.id, "3", minutes(-30));
+  expect(await stock.balance(nail.id, from.id)).toBe("96.0000");
+});
+
+test("late sales while it is applied", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, from, nail } = stock;
+  const before = new Date(Date.now() - 60_000);
+  const { id } = await started(stock);
+  await save(owner, id, [{ productId: nail.id, quantity: "90" }]);
+  const [applied] = await Promise.all([
+    apply(owner, id),
+    ...Array.from({ length: 10 }, () => stock.sell(nail.id, "1", before)),
+  ]);
+  expect((applied as Awaited<ReturnType<typeof apply>>).status()).toBe(200);
+  expect(await stock.balance(nail.id, from.id)).toBe("90.0000");
+});
+
+test("neither services nor deleted products, unless something of them is left", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, from, nail, pipe } = stock;
+  const service = await post(owner, "units", { name: "Servicio", sunatCode: "ZZ" });
+  expect(service.status(), await service.text()).toBe(201);
+  const cut = await stock.add("Corte", { unitId: (await service.json()).unit.id });
+  const [sold, gone] = [await stock.add("Balde"), await stock.add("Brocha")];
+  for (const { id } of [sold, gone]) expect((await owner.delete(`/api/v1/products/${id}`)).status()).toBe(200);
+  await stock.sell(sold.id, "1");
+  const count = await started(stock);
+  const names = (await linesOf(owner, count.id)).map((row: { product: { name: string } }) => row.product.name);
+  expect(names).toEqual(["Balde", "Clavo", "Tubo"]);
+  const adjust = (productId: string) =>
+    post(owner, "stock-adjustments", { warehouseId: from.id, reason: "Error", lines: [{ productId, quantity: "1" }] });
+  const refused = [409, '"Corte" es un servicio: no tiene stock.'];
+  expect(await errorOf(await adjust(cut.id))).toEqual(refused);
+  expect(await errorOf(await save(owner, count.id, [{ productId: cut.id, quantity: "7" }]))).toEqual(refused);
+  const unknown = [404, "Producto no encontrado."];
+  expect(await errorOf(await adjust(gone.id))).toEqual(unknown);
+  expect(await errorOf(await save(owner, count.id, [{ productId: gone.id, quantity: "1" }]))).toEqual(unknown);
+  const zero = [sold, nail, pipe].map(({ id }) => ({ productId: id, quantity: "0" }));
+  expect((await save(owner, count.id, zero)).status()).toBe(200);
+  expect((await (await owner.get(`${PATH}/${count.id}`)).json()).count.pending).toBe(0);
+  // It cannot be closed while someone counts it.
+  const close = () => owner.patch(`/api/v1/warehouses/${from.id}`, { data: { active: false } });
+  expect((await close()).status()).toBe(409);
+  expect((await apply(owner, count.id)).status()).toBe(200);
+  expect(await stock.balance(sold.id, from.id)).toBe("0.0000");
 });
 
 test("by family, and what is found out of place", async ({ newClient }) => {

@@ -9,6 +9,7 @@ import { createBranch, updateBranch } from "../src/services/branches";
 import { units } from "../src/services/product-catalogs";
 import { createProduct, deleteProduct, recordLastCost, updateProduct } from "../src/services/products";
 import { moveStock, reverseStock, type StockLine, type StockSource } from "../src/services/stock";
+import { applyCount, saveCountLines, startCount } from "../src/services/stock-counts";
 import { updateWarehouse } from "../src/services/warehouses";
 import { createTenant, useDb, writeAs } from "./helpers";
 
@@ -453,5 +454,39 @@ describe("what has stock or movements", () => {
     await expect(db.insert(stockMovement).values(wrong)).rejects.toMatchObject({
       cause: { constraint: "stock_movement_reason_check" },
     });
+  });
+});
+
+describe("goods that were already counted", () => {
+  it("does not change the balance for what moved before the count, nor for its void", async () => {
+    const { as, a, main, line, document, move, buy, left, history, verify } = await setUp();
+    await buy("10");
+    const warehouseId = main.warehouseId;
+    const { id } = await as((w) => startCount(w, { warehouseId, familyId: null, note: null }));
+    await as((w) => saveCountLines(w, id, { lines: [{ productId: a, quantity: "8" }] }));
+    await as((w) => applyCount(w, id));
+    const occurredAt = new Date(Date.now() - 60_000);
+    const sale = { ...document("sale_note"), occurredAt };
+    const lines = [line("sale", "2"), line("sale", "1", { line: "2" })];
+    expect((await move(sale, lines, { alreadyHappened: true })).shortages).toEqual([]);
+    expect(await left()).toBe("8.0000");
+    // Undone before the count too: the goods were back on the shelf.
+    await as((w) => reverseStock(w, sale, ["1"]));
+    expect(await left()).toBe("8.0000");
+    // They come back now.
+    await as((w) => reverseStock(w, { type: sale.type, id: sale.id }));
+    expect(await left()).toBe("9.0000");
+    expect((await history()).map(({ reason, quantity }) => [reason, Number(quantity)])).toEqual([
+      ["purchase", 10],
+      ["count", -2],
+      ["sale", -2],
+      ["count", 2],
+      ["sale", -1],
+      ["count", 1],
+      ["sale", 2],
+      ["count", -2],
+      ["sale", 1],
+    ]);
+    await verify();
   });
 });
