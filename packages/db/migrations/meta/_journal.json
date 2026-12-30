@@ -85,6 +85,13 @@
       "when": 1798609772650,
       "tag": "0011_erp_sale_delivery",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798615675869,
+      "tag": "0012_erp_delivery_hold",
+      "breakpoints": true
     }
   ]
 }

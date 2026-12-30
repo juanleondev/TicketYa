@@ -5,6 +5,7 @@ import { accountRoutes } from "./account";
 import { adminCashMovementRoutes } from "./cash";
 import { adminConnectorRoutes, adminProductRoutes } from "./catalog";
 import { catalogShareRoutes } from "./catalog-shares";
+import { erpDeliveryRoutes } from "./erp-deliveries";
 import { registerRoutes, storeRoutes } from "./registers";
 import { adminSaleNoteRoutes, adminVoucherRoutes, exportRoutes, unlistedItemRoutes } from "./sales";
 import { settingsRoutes } from "./settings";
@@ -25,5 +26,6 @@ export const adminRoutes = new Hono<AppEnv>()
   .route("/sale-notes", adminSaleNoteRoutes)
   .route("/cash-movements", adminCashMovementRoutes)
   .route("/unlisted-items", unlistedItemRoutes)
+  .route("/erp-deliveries", erpDeliveryRoutes)
   .route("/exports", exportRoutes)
   .route("/vouchers", adminVoucherRoutes);
