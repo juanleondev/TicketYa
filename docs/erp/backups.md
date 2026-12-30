@@ -160,6 +160,7 @@ part needs before the ERP opens again:
 | What must hold                                               | How                                                                                                                                                           | State            |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
 | No document number is used twice                             | [Raise the series](#raise-the-series), before anything else. It never gives a number back: a gap is legal                                                     | Done (D2)        |
+| What SUNAT received after the copy is known as ours          | [Say what may have been sent](#say-what-may-have-been-sent), before the ERP opens                                                                             | Done (D3, D6)    |
 | Documents issued after the copy are back, with their stock   | Load them from SUNAT's answers and from TicketYa's copy of each status                                                                                        | Pending (D1, D6) |
 | Sales, voids and links confirmed after the copy arrive again | [Get the sales again](#get-the-sales-again): TicketYa forgets the receipts since the copy **started** and sends them again; the ERP ignores the ones it has   | Done (E3)        |
 | No sale gets a second document, debt or stock movement       | Recovered documents are loaded **before** the sales arrive                                                                                                    | Pending (D1, E2) |
@@ -195,6 +196,20 @@ opens, and before anyone issues with them:
 2. With "Cambiar número", put each series of that branch at the number that the command gave, and the ones it did not name at 1001 or more.
    Create the ones that are still missing with that number.
 3. Only then link the store: from that moment its sales get their documents by themselves.
+
+#### Say what may have been sent
+
+The facturas, boletas, credit notes, voids and guides that were waiting in the copy may have reached SUNAT after it. Without this, the ERP sends them
+again, SUNAT answers that it already has them, and the ERP takes them for somebody else's (`conflict`). With the same
+`ERP_RESTORE_DATABASE_URL`:
+
+```sh
+pnpm --filter @ticketya/erp-api after-restore sent          # and again with --apply
+```
+
+It saves a send without an answer for each one. When the ERP opens it asks SUNAT for the facturas and sends the rest again: SUNAT takes
+them or says that it has them, and both end as accepted. What had failed for its data (`needs_fix`) is left for a person, as before.
+A boleta or a guide that SUNAT already had stays without its CDR, because SUNAT does not give it again.
 
 #### Get the sales again
 

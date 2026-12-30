@@ -214,7 +214,9 @@ function take<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
     const lease = new Date(now.getTime() + LEASE_MS);
     let file = files.at(-1);
     let failed: FailedCall | undefined;
-    if (step.do === "send" && (!file || kind.needsNewFile(on, file.accountId === (account?.id ?? null)))) {
+    // One asked for without a file was sent after the backup that was restored (`after-restore sent`). It is signed again
+    // to compare it with what SUNAT has.
+    if (!file || (step.do === "send" && kind.needsNewFile(on, file.accountId === (account?.id ?? null)))) {
       const made = await prepare(kind, on, tx);
       if ("issues" in made) {
         file = undefined;

@@ -5,19 +5,22 @@ import { Client, Pool } from "pg";
 import { describeError } from "../../src/lib/errors";
 import { MAX_DOCUMENT_NUMBER } from "../../src/schemas/document-series";
 import { numbersIn, raiseSeries } from "./numbers";
+import { markSent } from "./sent";
 import { parseNumbers, type UsedNumber } from "./ticketya";
 
 /**
  * What to do after loading a backup and before the ERP opens again, following docs/erp/backups.md. Without
  * `--apply` it only says what it would do.
  */
-const USAGE = `Usage: pnpm --filter @ticketya/erp-api after-restore numbers --sales <file> [options]
-  --sales <file>            the answer of TicketYa to numbers.sql, see docs/erp/backups.md
-  --seen <tenant>/F001-250  a number on a printed document or in SUNAT's portal; can be repeated
-  --skip <n>                numbers to skip in every series for the documents nobody saw (1000)
-  --apply                   write the changes
-Reads ERP_RESTORE_DATABASE_URL (the new database, owner role) and, if the damaged one can still be read,
-ERP_DAMAGED_DATABASE_URL.`;
+const USAGE = `Usage: pnpm --filter @ticketya/erp-api after-restore <step> [--apply]
+  numbers    moves every series past the numbers given since the copy
+    --sales <file>            the answer of TicketYa to numbers.sql, see docs/erp/backups.md
+    --seen <tenant>/F001-250  a number on a printed document or in SUNAT's portal; can be repeated
+    --skip <n>                numbers to skip in every series for the documents nobody saw (1000)
+  sent       what was waiting for SUNAT in the copy may have reached it
+  --apply    write the changes
+Reads ERP_RESTORE_DATABASE_URL (the new database, owner role). \`numbers\` also reads ERP_DAMAGED_DATABASE_URL,
+if the damaged one can still be read.`;
 
 async function withDb<T>(name: string, run: (db: Database) => Promise<T>): Promise<T> {
   const url = process.env[name];
@@ -47,9 +50,11 @@ function parseSeen(text: string): UsedNumber {
   return { tenantId, series, number: Number(number) };
 }
 
-async function main() {
-  const { values, positionals } = parseArgs({
-    allowPositionals: true,
+const NOT_APPLIED = "Nothing was changed. Add --apply to do it.";
+
+async function numbers(args: string[]) {
+  const { values } = parseArgs({
+    args,
     options: {
       sales: { type: "string" },
       seen: { type: "string", multiple: true, default: [] },
@@ -58,7 +63,7 @@ async function main() {
     },
   });
   const skip = Number(values.skip);
-  if (positionals.join() !== "numbers" || !values.sales || !/^\d{1,6}$/.test(values.skip)) throw new Error(USAGE);
+  if (!values.sales || !/^\d{1,6}$/.test(values.skip)) throw new Error(USAGE);
 
   const { ERP_DAMAGED_DATABASE_URL: damaged, ERP_RESTORE_DATABASE_URL: restored } = process.env;
   if (damaged && restored && placeOf(damaged) === placeOf(restored))
@@ -81,7 +86,7 @@ async function main() {
       note: restored ? "was deleted: comes back inactive" : "",
     })),
   );
-  console.log(values.apply ? `Raised ${raised.length} series.` : "Nothing was changed. Add --apply to do it.");
+  console.log(values.apply ? `Raised ${raised.length} series.` : NOT_APPLIED);
   if (missing.length === 0) return;
   console.error(
     'Created after the copy. Follow "Series created after the copy" in docs/erp/backups.md, from these numbers on:',
@@ -93,6 +98,20 @@ async function main() {
     );
   }
   process.exitCode = 2;
+}
+
+async function sent(args: string[]) {
+  const { values } = parseArgs({ args, options: { apply: { type: "boolean", default: false } } });
+  const { documents, voids, guides } = await withDb("ERP_RESTORE_DATABASE_URL", (db) => markSent(db, values));
+  console.log(`Waiting for SUNAT in the copy: ${documents} documents, ${voids} voids, ${guides} guides.`);
+  console.log(values.apply ? "The ERP will take them as sent without an answer." : NOT_APPLIED);
+}
+
+async function main() {
+  const [step, ...args] = process.argv.slice(2);
+  if (step === "numbers") return numbers(args);
+  if (step === "sent") return sent(args);
+  throw new Error(USAGE);
 }
 
 main().catch((error) => {
