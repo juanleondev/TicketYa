@@ -7,7 +7,7 @@ import { DistrictInput } from "@/components/form/district-input";
 import { Field, FormDialog, TextField } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
-import { apiErrorStatus, parseResponse } from "@/lib/api";
+import { parseResponse } from "@/lib/api";
 import { changesFrom, optionalText, text } from "@/lib/forms";
 import { formatAddress } from "@/lib/parties";
 import { useSaveKey } from "@/lib/save-key";
@@ -74,7 +74,7 @@ export function PartyAddresses({ party }: { party: PartyResponse["party"] }) {
   );
 }
 
-/** Loads the customer again after a change, or when it turns out that someone else made one. */
+/** Loads the customer again after a change. Also after an error: it may be saved, with only the answer lost. */
 function useReload(partyId: string, onClose: () => void) {
   const client = useQueryClient();
   const reload = () => client.invalidateQueries({ queryKey: ["party", partyId] });
@@ -83,8 +83,8 @@ function useReload(partyId: string, onClose: () => void) {
       reload();
       onClose();
     },
-    onError: (error: unknown) => {
-      if (apiErrorStatus(error) === 404) reload();
+    onError: () => {
+      reload();
     },
   };
 }

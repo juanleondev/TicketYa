@@ -43,6 +43,12 @@ export function DistrictInput({
   // What is being typed, until it is one of the list.
   const [typed, setTyped] = useState<string | null>(null);
   const [left, setLeft] = useState(false);
+  // Someone else chose another one, such as what SUNAT has: what was being typed no longer counts.
+  const [last, setLast] = useState(code);
+  if (code !== last) {
+    setLast(code);
+    setTyped(null);
+  }
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const highlighted = useRef<string | undefined>(undefined);
@@ -68,8 +74,8 @@ export function DistrictInput({
         }}
         inputValue={typed ?? (code ? labelOf(code) : "")}
         onInputValueChange={(text, { reason }) => {
-          // Base UI also writes here on its own, such as the previous district on leaving the field.
-          if (reason !== "input-change" && reason !== "input-clear") return;
+          // Base UI also writes here on its own: on leaving the field, the previous district or nothing.
+          if (reason !== "input-change") return;
           setLeft(false);
           if (text.trim()) setTyped(text);
           else choose(null);
@@ -101,6 +107,8 @@ export function DistrictInput({
             if (event.key === "Tab" && !event.shiftKey && typed !== null && highlighted.current) {
               choose(highlighted.current);
             }
+            // Nothing to take: say so, as the form does not go on.
+            if (event.key === "Enter" && typed !== null && !(open && found.length > 0)) setLeft(true);
             if (event.key !== "Escape") return;
             // Base UI would delete the district. First back to it, then the key is for the dialog.
             event.preventBaseUIHandler();

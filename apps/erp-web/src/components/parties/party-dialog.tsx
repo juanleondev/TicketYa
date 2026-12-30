@@ -17,13 +17,14 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { apiErrorStatus, parseResponse } from "@/lib/api";
+import { parseResponse } from "@/lib/api";
 import { CURRENCIES, canSetCredit, DOC_TYPES, PARTY_KINDS, type PartyKind } from "@/lib/parties";
 import {
   changeDocument,
   changesOf,
   check,
   cleanNumber,
+  differs,
   documentToLookUp,
   fillIn,
   isWrongRuc,
@@ -63,6 +64,9 @@ export function PartyDialog({
   const client = useQueryClient();
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
+  const number = useRef<HTMLInputElement>(null);
+  // The last field that was used, to go back to it after asking.
+  const field = useRef<HTMLElement>(null);
   // What it was opened with, although the page behind loads something newer.
   const [opened] = useState(party);
   const [initial] = useState(() => valuesOf(party, kind));
@@ -73,6 +77,8 @@ export function PartyDialog({
   const keyOf = useSaveKey();
   const credit = canSetCredit(session.roles);
   const { one } = PARTY_KINDS[kind];
+  // The API refuses it: another document resets the credit, and they cannot give it.
+  const fixedDocument = !credit && opened !== null && (opened.paymentTermDays > 0 || Number(opened.creditLimit) > 0);
   const checked = check(values, credit);
   const errors: PartyErrors = (attempts > 0 && checked.errors) || {};
   const changed = JSON.stringify(values) !== JSON.stringify(initial);
@@ -117,10 +123,8 @@ export function PartyDialog({
       ).party;
     },
     onSuccess: refresh,
-    onError: (error) => {
-      // Someone else deleted it: the page behind must say so.
-      if (opened && apiErrorStatus(error) === 404) refresh(opened);
-    },
+    // It may be saved, with only the answer lost, or deleted by someone else: the page behind must say so.
+    onError: () => refresh(opened),
   });
   const addRole = useMutation({
     mutationFn: async (registered: Party) => {
@@ -131,10 +135,10 @@ export function PartyDialog({
   });
   const pending = save.isPending || addRole.isPending;
 
-  function refresh(current: Party) {
+  function refresh(current: Party | null) {
     client.removeQueries({ queryKey: ["list"], type: "inactive" });
     client.invalidateQueries({ queryKey: ["list"] });
-    client.invalidateQueries({ queryKey: ["party", current.id] });
+    if (current) client.invalidateQueries({ queryKey: ["party", current.id] });
   }
   // Not in the mutations: `onDone` may open another page, and the user may have left already.
   const done = { onSuccess: onDone };
@@ -181,7 +185,8 @@ export function PartyDialog({
   const close = () => {
     if (pending) return;
     // Only its button discards: the first press may have gone unnoticed.
-    if (changed) setLeaving(true);
+    // A district that was typed and not chosen is not in the values.
+    if (changed || form.current?.querySelector(":invalid:not(fieldset)")) setLeaving(true);
     else onClose();
   };
 
@@ -208,19 +213,32 @@ export function PartyDialog({
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : close())} disablePointerDismissal>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogContent
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl"
+        // Not `autoFocus`: closing would not give the focus back to the button that opened it.
+        initialFocus={opened ? undefined : number}
+      >
         <form ref={form} className="grid gap-4" onSubmit={submit} noValidate>
           <DialogHeader>
             <DialogTitle>{opened ? `Editar ${one}` : `Nuevo ${one}`}</DialogTitle>
             <DialogDescription>
-              {opened ? "Cambia lo que necesites y guarda." : "Escribe su RUC o DNI y buscamos sus datos."}
+              {opened
+                ? "Cambia lo que necesites y guarda."
+                : `Escribe su ${kind === "supplier" ? "RUC" : "RUC o DNI"} y buscamos sus datos.`}
             </DialogDescription>
           </DialogHeader>
-          <fieldset disabled={pending} className="grid gap-4">
+          <fieldset
+            disabled={pending}
+            className="grid gap-4"
+            onFocus={(event) => {
+              field.current = event.target;
+            }}
+          >
             <Block>
               <Field label="Documento" htmlFor={`${id}-docType`}>
                 <NativeSelect
                   {...control("docType")}
+                  disabled={fixedDocument}
                   value={values.docType}
                   onChange={(event) => setDocument({ docType: event.target.value as PartyValues["docType"] })}
                 >
@@ -232,7 +250,9 @@ export function PartyDialog({
                 </NativeSelect>
               </Field>
               {text("docNumber", "Número", {
-                autoFocus: !opened,
+                ref: number,
+                disabled: fixedDocument,
+                hint: fixedDocument ? "Tiene crédito: solo el dueño o el contador pueden cambiarlo." : undefined,
                 inputMode: values.docType === "ruc" || values.docType === "dni" ? "numeric" : "text",
                 onChange: (event) => setDocument({ docNumber: event.target.value }),
               })}
@@ -248,6 +268,7 @@ export function PartyDialog({
                     failed={toLookUp !== null && lookup.isError}
                     result={result}
                     name={values.name}
+                    differs={result?.status === "found" && differs(values, result.data)}
                     kind={kind}
                     onTake={(found) => {
                       filled.current = found;
@@ -347,7 +368,10 @@ export function PartyDialog({
                 size="lg"
                 className="h-11 lg:h-9"
                 autoFocus
-                onClick={() => setLeaving(false)}
+                onClick={() => {
+                  setLeaving(false);
+                  field.current?.focus();
+                }}
               >
                 Seguir editando
               </Button>

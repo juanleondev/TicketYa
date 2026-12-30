@@ -55,7 +55,6 @@ export function PartyDetail({ kind, id }: { kind: PartyKind; id: string }) {
       return <EmptyState title={`No encontramos este ${one}`} description="Puede que el enlace esté incompleto." />;
     }
     if (!query.data) {
-      // Only without data: a refresh that fails must not close the form that is open over it.
       if (query.isError) return <ErrorState error={query.error} onRetry={query.refetch} />;
       return (
         <div className="grid gap-3" role="status" aria-label="Cargando">
@@ -64,7 +63,17 @@ export function PartyDetail({ kind, id }: { kind: PartyKind; id: string }) {
         </div>
       );
     }
-    return <PartyData party={query.data} kind={kind} />;
+    // With data, above it: a refresh that fails must not close the form that is open.
+    return (
+      <>
+        {query.isError ? (
+          <div className="mb-4">
+            <ErrorState error={query.error} onRetry={query.refetch} />
+          </div>
+        ) : null}
+        <PartyData party={query.data} kind={kind} />
+      </>
+    );
   }
 }
 

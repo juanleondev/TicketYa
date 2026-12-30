@@ -4,6 +4,7 @@ import {
   changeDocument,
   changesOf,
   check,
+  differs,
   documentToLookUp,
   fillIn,
   isWrongRuc,
@@ -69,6 +70,17 @@ describe("lookup", () => {
   it("never mixes an address that was typed with the district of another", () => {
     const values = fillIn({ ...blank, address: "Jr. Bolívar 5, Arequipa" }, null, found);
     expect(values).toMatchObject({ name: "EMPRESA S.A.C.", address: "Jr. Bolívar 5, Arequipa", ubigeo: null });
+  });
+
+  it("tells when the name or the place are not the ones that were found", () => {
+    const taken = takeFound(blank, found);
+    expect(differs(taken, found)).toBe(false);
+    expect(differs({ ...taken, name: "Otra" }, found)).toBe(true);
+    expect(differs({ ...taken, address: "Jr. Otro 5" }, found)).toBe(true);
+    expect(differs({ ...taken, ubigeo: "040101" }, found)).toBe(true);
+    // RENIEC gives no address: the one that was typed is not another.
+    const person = { ...found, address: null, ubigeo: null };
+    expect(differs({ ...taken, address: "Jr. Mío 2" }, person)).toBe(false);
   });
 
   it("gives back what a party had with its own document", () => {

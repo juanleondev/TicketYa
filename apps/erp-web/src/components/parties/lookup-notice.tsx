@@ -2,7 +2,7 @@ import type { FoundDocument, LookupPartyResponse, Party } from "@ticketya/erp-ap
 import { Loader2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { formatTaxStatus, hasTaxProblem, PARTY_KINDS, type PartyKind } from "@/lib/parties";
+import { formatAddress, formatTaxStatus, hasTaxProblem, PARTY_KINDS, type PartyKind } from "@/lib/parties";
 import { cn } from "@/lib/utils";
 
 /** What we know about the document that was typed, below its field. */
@@ -12,6 +12,7 @@ export function LookupNotice({
   failed,
   result,
   name,
+  differs,
   kind,
   onTake,
   onUse,
@@ -23,6 +24,8 @@ export function LookupNotice({
   result: LookupPartyResponse | undefined;
   /** The one in the form, which the user may have typed. */
   name: string;
+  /** The form has something else than what was found. */
+  differs: boolean;
   kind: PartyKind;
   onTake: (found: FoundDocument) => void;
   /** Null when editing: another one cannot take the place of the one that is open. */
@@ -84,12 +87,16 @@ export function LookupNotice({
   return (
     <Notice warning={problem}>
       {problem ? <span className="block font-medium">SUNAT lo reporta como {formatTaxStatus(data)}</span> : null}
-      {name === data.name ? `Datos de ${source}. Revísalos antes de guardar.` : `${source} lo tiene como ${data.name}.`}
-      {name === data.name ? null : (
+      {!differs
+        ? `Datos de ${source}. Revísalos antes de guardar.`
+        : name !== data.name
+          ? `${source} lo tiene como ${data.name}.`
+          : `En ${source} su dirección es ${formatAddress(data)}.`}
+      {differs ? (
         <Button type="button" variant="outline" size="sm" className="mt-2 flex h-9" onClick={() => onTake(data)}>
           Usar los datos de {source}
         </Button>
-      )}
+      ) : null}
     </Notice>
   );
 }

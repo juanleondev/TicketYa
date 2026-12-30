@@ -128,6 +128,12 @@ export const takeFound = (values: PartyValues, found: FoundDocument): PartyValue
   tax: taxOf(found),
 });
 
+/** The form has another name or place than the ones that were found. */
+export const differs = (values: PartyValues, found: FoundDocument): boolean => {
+  const taken = takeFound(values, found);
+  return taken.name !== values.name || !samePlace(taken, values);
+};
+
 const taxOf = ({ taxStatus, taxCondition, taxCheckedAt }: FoundDocument): TaxData | null =>
   taxCheckedAt ? { taxStatus, taxCondition, taxCheckedAt } : null;
 
