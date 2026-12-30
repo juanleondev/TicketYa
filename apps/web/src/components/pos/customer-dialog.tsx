@@ -16,6 +16,75 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import type { CartCustomer, CustomerDocType } from "@/lib/pos/cart";
 import { CUSTOMER_DOC_TYPES, validateCustomer } from "@/lib/pos/customer";
 
+/** Document and name of a customer. `onlyRuc` hides the type: a factura takes no other. */
+export function CustomerFields({
+  idPrefix,
+  customer,
+  onChange,
+  onlyRuc = false,
+  numberInvalid = false,
+  nameInvalid = false,
+}: {
+  idPrefix: string;
+  customer: CartCustomer;
+  onChange: (customer: CartCustomer) => void;
+  onlyRuc?: boolean;
+  numberInvalid?: boolean;
+  nameInvalid?: boolean;
+}) {
+  const numeric = customer.docType === "dni" || customer.docType === "ruc";
+  return (
+    <>
+      <div className={onlyRuc ? "grid" : "grid grid-cols-[9rem_1fr] gap-3"}>
+        {onlyRuc ? null : (
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-doc-type`}>Documento</Label>
+            <NativeSelect
+              id={`${idPrefix}-doc-type`}
+              className="w-full [&_select]:h-12 [&_select]:text-base"
+              value={customer.docType ?? ""}
+              onChange={(event) =>
+                onChange({ ...customer, docType: (event.target.value as CustomerDocType | "") || null })
+              }
+            >
+              {CUSTOMER_DOC_TYPES.map((type) => (
+                <NativeSelectOption key={type.value} value={type.value}>
+                  {type.label}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
+        )}
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${idPrefix}-doc-number`}>{onlyRuc ? "RUC" : "Número"}</Label>
+          <Input
+            id={`${idPrefix}-doc-number`}
+            className="h-12 text-base"
+            inputMode={numeric ? "numeric" : "text"}
+            maxLength={20}
+            autoComplete="off"
+            value={customer.docNumber}
+            onChange={(event) => onChange({ ...customer, docNumber: event.target.value })}
+            aria-invalid={numberInvalid}
+          />
+        </div>
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor={`${idPrefix}-name`}>{onlyRuc ? "Razón social" : "Nombre o razón social"}</Label>
+        <Input
+          id={`${idPrefix}-name`}
+          className="h-12 text-base"
+          maxLength={200}
+          autoComplete="off"
+          value={customer.name}
+          onChange={(event) => onChange({ ...customer, name: event.target.value })}
+          aria-invalid={nameInvalid}
+        />
+      </div>
+    </>
+  );
+}
+
 interface CustomerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -59,7 +128,6 @@ function CustomerForm({
   const [docNumber, setDocNumber] = useState(initial?.docNumber ?? "");
   const [name, setName] = useState(initial?.name ?? "");
   const [error, setError] = useState<string | null>(null);
-  const numeric = docType === "dni" || docType === "ruc";
 
   function save(event: FormEvent) {
     event.preventDefault();
@@ -74,53 +142,17 @@ function CustomerForm({
 
   return (
     <form onSubmit={save} className="grid gap-4" noValidate>
-      <div className="grid grid-cols-[9rem_1fr] gap-3">
-        <div className="grid gap-1.5">
-          <Label htmlFor="customer-doc-type">Documento</Label>
-          <NativeSelect
-            id="customer-doc-type"
-            className="w-full [&_select]:h-12 [&_select]:text-base"
-            value={docType}
-            onChange={(event) => setDocType(event.target.value as CustomerDocType | "")}
-          >
-            {CUSTOMER_DOC_TYPES.map((type) => (
-              <NativeSelectOption key={type.value} value={type.value}>
-                {type.label}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="customer-doc-number">Número</Label>
-          <Input
-            id="customer-doc-number"
-            className="h-12 text-base"
-            inputMode={numeric ? "numeric" : "text"}
-            maxLength={20}
-            autoComplete="off"
-            value={docNumber}
-            onChange={(event) => {
-              setDocNumber(event.target.value);
-              setError(null);
-            }}
-            aria-invalid={error !== null}
-          />
-        </div>
-      </div>
-      <div className="grid gap-1.5">
-        <Label htmlFor="customer-name">Nombre o razón social</Label>
-        <Input
-          id="customer-name"
-          className="h-12 text-base"
-          maxLength={200}
-          autoComplete="off"
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-            setError(null);
-          }}
-        />
-      </div>
+      <CustomerFields
+        idPrefix="customer"
+        customer={{ docType: docType || null, docNumber, name }}
+        onChange={(customer) => {
+          setDocType(customer.docType ?? "");
+          setDocNumber(customer.docNumber);
+          setName(customer.name);
+          setError(null);
+        }}
+        numberInvalid={error !== null}
+      />
       <p className="min-h-5 text-destructive text-sm" role="alert">
         {error}
       </p>

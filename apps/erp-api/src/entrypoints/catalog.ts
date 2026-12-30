@@ -1,13 +1,16 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
   type CatalogChangesRequest,
+  type CatalogLookupRequest,
   catalogChangesRequestSchema,
+  catalogLookupRequestSchema,
   createMessage,
   type ErpCatalog as ErpCatalogContract,
 } from "@ticketya/contracts";
+import type { Database } from "@ticketya/erp-db";
 import { openDb } from "../lib/db";
 import { checkServiceSecret } from "../lib/service-secret";
-import { listCatalogChanges } from "../services/catalog-feed";
+import { listCatalogChanges, lookupCatalog } from "../services/catalog-feed";
 import type { Bindings } from "../types";
 
 /**
@@ -18,18 +21,29 @@ export class ErpCatalog extends WorkerEntrypoint<Bindings> implements ErpCatalog
   async changes(secret: string, input: CatalogChangesRequest) {
     await checkServiceSecret(this.env.ERP_SERVICE_SECRET, secret);
     const request = catalogChangesRequestSchema.parse(input);
+    const data = await this.#read((db) => listCatalogChanges(db, request));
+    return createMessage({ ...envelope(request), type: "catalog.changes", version: 1, data });
+  }
+
+  async lookup(secret: string, input: CatalogLookupRequest) {
+    await checkServiceSecret(this.env.ERP_SERVICE_SECRET, secret);
+    const request = catalogLookupRequestSchema.parse(input);
+    const data = await this.#read((db) => lookupCatalog(db, request));
+    return createMessage({ ...envelope(request), type: "catalog.lookup", version: 1, data });
+  }
+
+  async #read<T>(read: (db: Database) => Promise<T>): Promise<T> {
     const { db, close } = openDb(this.env);
     try {
-      return createMessage({
-        id: crypto.randomUUID(),
-        type: "catalog.changes",
-        version: 1,
-        tenantId: request.tenantId,
-        occurredAt: new Date().toISOString(),
-        data: await listCatalogChanges(db, request),
-      });
+      return await read(db);
     } finally {
       this.ctx.waitUntil(close());
     }
   }
 }
+
+const envelope = ({ tenantId }: { tenantId: string }) => ({
+  id: crypto.randomUUID(),
+  tenantId,
+  occurredAt: new Date().toISOString(),
+});

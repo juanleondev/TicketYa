@@ -1,6 +1,6 @@
 import { schema } from "@ticketya/erp-db";
 import { eq, sql } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { inTransaction } from "../src/lib/transaction";
 import { units } from "../src/services/product-catalogs";
 import {
@@ -16,12 +16,6 @@ import { createTenant, useDb, writeAs } from "./helpers";
 
 const { auditLog, product } = schema;
 const db = useDb();
-
-// Any table with a foreign key counts; the real ones come with later tasks.
-beforeAll(async () => {
-  await db.execute(sql`create table test_movement (tenant_id text not null, product_id uuid,
-    foreign key (tenant_id, product_id) references product (tenant_id, id) on delete restrict)`);
-});
 
 async function setUp() {
   const { tenantId } = await createTenant(db);

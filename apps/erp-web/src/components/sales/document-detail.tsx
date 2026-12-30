@@ -19,7 +19,7 @@ import { formatDate } from "@/lib/dates";
 import { documentNumber, isInvalid, isMoving, paymentStatus } from "@/lib/document-status";
 import { fetchAllRows } from "@/lib/list";
 import { DOC_TYPES } from "@/lib/parties";
-import { CONDITIONS, METHODS } from "@/lib/payment";
+import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
 import { DOCUMENT_TYPES } from "@/lib/sales-document";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
 import { StatusBadge } from "./status-badge";
@@ -150,7 +150,7 @@ function Detail({ document }: { document: SalesDocument }) {
                 title="Pagos"
                 rows={payment.payments.map(({ method, amount, reference, paidAt }, index) => ({
                   key: `${paidAt} ${index}`,
-                  text: [METHODS[method], reference && `N.º ${reference}`, formatLimaDateTime(paidAt)]
+                  text: [COLLECTION_METHODS[method], reference && `N.º ${reference}`, formatLimaDateTime(paidAt)]
                     .filter(Boolean)
                     .join(" · "),
                   amount: money(amount),

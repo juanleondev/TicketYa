@@ -133,7 +133,7 @@ test.describe("issue", () => {
         dueDate: document.issueDate,
         nextDueDate: null,
         instalments: [],
-        payments: [{ method: "cash", amount: "118.00", reference: null, paidAt: document.soldAt }],
+        payments: [{ method: "cash", amount: "118.00", reference: null, paidAt: document.soldAt, collectionId: null }],
       },
     });
     // SUNAT may have answered meanwhile.
