@@ -185,7 +185,7 @@ test("says so when it cannot load", async ({ page, tenant }) => {
   await expect(page.getByText("No se pudo cargar la información")).toBeVisible();
 });
 
-test("a common rejection is explained, with a way to the customer to fix", async ({ page, tenant }) => {
+test("a common rejection is explained, with what can be done", async ({ page, tenant }) => {
   const { branchId } = await setUp(tenant);
   const customer = { docType: "ruc", docNumber: "20999999027", name: "Constructora Prueba S.A.", isCustomer: true };
   const { party } = await tenant.write<{ party: { id: string } }>("POST", "/api/v1/parties", customer);
@@ -200,13 +200,14 @@ test("a common rejection is explained, with a way to the customer to fix", async
   await waitFor(tenant, 1);
   await page.goto(PATH);
   await expect(row(page, "SUNAT lo rechazó")).toContainText("Una factura necesita el RUC del cliente");
-  await page.getByRole("link", { name: "Ver cliente" }).click();
-  await expect(page).toHaveURL(`/customers/${party.id}`);
+  await expect(row(page, "SUNAT lo rechazó")).toContainText("regístralo de nuevo");
+  await page.getByRole("link", { name: "Ir a clientes" }).click();
+  await expect(page).toHaveURL("/customers");
 });
 
 test("compares each day what was issued with what SUNAT accepted", async ({ page, tenant }) => {
   const { issue } = await setUp(tenant);
-  await page.goto(PATH);
+  await page.goto("/settings/sunat");
   await page.getByRole("link", { name: "Emitidos y aceptados por día" }).click();
   await expect(page.getByText("Todavía no emites comprobantes")).toBeVisible();
   await issue("accepted");
@@ -219,11 +220,11 @@ test("compares each day what was issued with what SUNAT accepted", async ({ page
   };
   await expect.poll(answered, { timeout: 20_000 }).toBe(3);
   await page.reload();
-  await expect(row(page, "Faltan 1").getByRole("cell")).toHaveText([
+  await expect(row(page, "Falta 1").getByRole("cell")).toHaveText([
     /^\d\d\/\d\d\/\d{4}$/,
     "3",
     "2",
-    "Faltan 1",
+    "Falta 1",
     "0",
     "1",
     "0",

@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { parseResponse } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
 import type { Column, ListQuery } from "@/lib/list";
+import { cn } from "@/lib/utils";
 
 const count = (header: string, of: (day: SunatDay) => number): Column<SunatDay> => ({
   header,
@@ -30,12 +31,14 @@ const COLUMNS: Column<SunatDay>[] = [
   count("Aceptados", ({ accepted }) => accepted),
   {
     header: "Diferencia",
-    cell: (day) =>
-      missing(day) === 0 ? (
-        <Badge variant="secondary">Todo aceptado</Badge>
-      ) : (
-        <Badge variant={day.open + day.rejected > 0 ? "destructive" : "secondary"}>Faltan {missing(day)}</Badge>
-      ),
+    cell: (day) => {
+      const left = missing(day);
+      if (left === 0) return <Badge variant="secondary">Todo aceptado</Badge>;
+      const label = `${left === 1 ? "Falta" : "Faltan"} ${left}`;
+      if (day.rejected > 0) return <Badge variant="destructive">{label}</Badge>;
+      // Without an answer yet: in its first hour that is normal.
+      return <span className={cn("font-medium", day.open > 0 && "text-warning")}>{label}</span>;
+    },
     excel: missing,
     width: 14,
   },
