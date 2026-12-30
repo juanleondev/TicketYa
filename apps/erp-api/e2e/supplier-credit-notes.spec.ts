@@ -419,7 +419,22 @@ test("payables: what is owed, the first to pay first", async ({ newClient }) => 
   expect(await ids(`?supplierId=${other.id}`)).toEqual([soon.id]);
   expect(await ids("?currency=USD")).toEqual([dollars.id]);
   expect(await ids(`?dueTo=${daysAgo(-30)}`)).toEqual([soon.id, dollars.id]);
-  expect(await list("?pageSize=2&page=2")).toMatchObject({ total: 3, payables: [{ purchase: { id: late.id } }] });
+  const page = await list("?pageSize=2&page=2");
+  expect(page).toMatchObject({ total: 3, payables: [{ purchase: { id: late.id } }], today: daysAgo(0) });
+  // Of all the pages, and only of what the filters find.
+  const totalsOf = async (query?: string) => (await list(query)).totals;
+  const dollarTotals = { currency: "USD", balance: "23.60", overdue: "0.00" };
+  const soles = { currency: "PEN", balance: "47.20", overdue: "0.00" };
+  expect(page.totals).toEqual([soles, dollarTotals]);
+  expect(await totalsOf("?currency=USD")).toEqual([dollarTotals]);
+  expect(await totalsOf(`?supplierId=${other.id}`)).toEqual([{ ...soles, balance: "23.60" }]);
+  expect(await totalsOf("?status=settled")).toEqual([{ ...soles, balance: "0.00" }]);
+  const past = await buy({ issueDate: daysAgo(3), paymentTermDays: 2 });
+  await buy({ issueDate: daysAgo(3), paymentTermDays: 3 });
+  await returned(owner, past, ["4"]);
+  expect(await ids("?status=overdue")).toEqual([past.id]);
+  // Due yesterday, less what was returned. What is due today is not overdue yet.
+  expect(await totalsOf(`?branchId=${main.id}`)).toEqual([{ currency: "PEN", balance: "84.96", overdue: "14.16" }]);
   expect((await owner.get(`${DEBTS}?status=x`)).status()).toBe(400);
   expect((await owner.get(`${DEBTS}?dueTo=0026-01-01`)).status()).toBe(400);
 });
@@ -440,14 +455,15 @@ test("access: session, role, branch and tenant", async ({ newClient, newBranchCl
   const warehouse = await newBranchClient(tenantId, [main.id], "warehouse");
   expect(await statuses(warehouse, theirs)).toEqual([404, 404, 200]);
   await returned(warehouse, mine, ["1"]);
-  const { payables } = await (await warehouse.get(DEBTS)).json();
+  const { payables, totals } = await (await warehouse.get(DEBTS)).json();
+  expect(totals).toEqual([{ currency: "PEN", balance: payables[0].balance, overdue: "0.00" }]);
   expect(payables.map((row: { branchId: string }) => row.branchId)).toEqual([main.id]);
   expect((await warehouse.get(`${DEBTS}?branchId=${north.id}`)).status()).toBe(403);
   const both = await newBranchClient(tenantId, [main.id], "warehouse", "accountant");
   expect(await statuses(both, theirs)).toEqual([403, 403, 200]);
   const stranger = await setUp(newClient);
   expect(await statuses(stranger.owner, theirs)).toEqual([404, 404, 200]);
-  expect((await (await stranger.owner.get(DEBTS)).json()).total).toBe(0);
+  expect(await (await stranger.owner.get(DEBTS)).json()).toMatchObject({ total: 0, payables: [], totals: [] });
 });
 
 test("the kardex names the purchase and its credit note", async ({ newClient }) => {

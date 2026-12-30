@@ -107,7 +107,7 @@ for this machine.
 | POST   | `/api/v1/purchases/:id/void`                      | warehouse  | `{ reason }`. Undoes stock, debt and last cost. `shortages`: what was already sold.                                                      |
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
-| GET    | `/api/v1/payables`                                | warehouse  | What is owed, the first due first. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. Also for the accountant. |
+| GET    | `/api/v1/payables`                                | warehouse  | Owed, the first due first, with `totals`. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. And accountant.   |
 | GET    | `/api/v1/register-sales`                          | all        | Sales of the registers, newest first. `status`, `branchId`, `number`, `from`, `to`, `needsReview`, `awaitingDocument`. Also `/:id`.      |
 | POST   | `/api/v1/register-sales/:id/retry`                | sales      | Takes the stock of a waiting one now. 409 when it does not wait, or its store still has no branch.                                       |
 | POST   | `/api/v1/register-sales/:id/document`             | sales      | Issues the document it waits for, also with another `type` or `customerId`. Needs `Idempotency-Key`.                                     |
