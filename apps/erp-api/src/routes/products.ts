@@ -5,13 +5,22 @@ import { write } from "../lib/write";
 import { requireRole } from "../middleware/session";
 import { idParamSchema } from "../schemas/fields";
 import {
+  type ChangePricesResponse,
+  changePricesRequestSchema,
   createProductRequestSchema,
   type ProductResponse,
   type ProductsResponse,
   productListQuerySchema,
   updateProductRequestSchema,
 } from "../schemas/products";
-import { createProduct, deleteProduct, getProduct, listProducts, updateProduct } from "../services/products";
+import {
+  changePrices,
+  createProduct,
+  deleteProduct,
+  getProduct,
+  listProducts,
+  updateProduct,
+} from "../services/products";
 import type { AppEnv } from "../types";
 
 const idParam = validate("param", idParamSchema);
@@ -41,6 +50,13 @@ export const productRoutes = new Hono<AppEnv>()
       { requireKey: true },
     );
     return c.json(body, 201);
+  })
+  .post("/prices", canWrite, validate("json", changePricesRequestSchema), async (c) => {
+    // Without a key, a retry after a lost answer would be refused as if someone else had changed the prices.
+    const body = await write<ChangePricesResponse>(c, (w) => changePrices(w, c.req.valid("json")), {
+      requireKey: true,
+    });
+    return c.json(body);
   })
   .patch("/:id", canWrite, idParam, validate("json", updateProductRequestSchema), async (c) => {
     const { roles } = c.get("session");

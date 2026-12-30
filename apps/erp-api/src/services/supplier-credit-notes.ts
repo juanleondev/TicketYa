@@ -167,7 +167,7 @@ export async function registerSupplierCreditNote(
     tx,
     tenantId,
     returning.map(({ line }) => line.productId),
-    { includeInactive: true },
+    { includeInactive: true, lock: "no key update" },
   );
   // Goods that came and left on the day the purchase was typed: they did not leave before it.
   const leftOn = goodsMovedOn(returnedDate);
@@ -181,7 +181,7 @@ export async function registerSupplierCreditNote(
       since: isSameDay ? registeredAt : start,
       until,
     },
-    input.countedProductIds,
+    input,
     leftOn && isSameDay ? registeredAt : leftOn,
   );
   const { shortages } = await moveStock(
