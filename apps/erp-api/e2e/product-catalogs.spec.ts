@@ -119,18 +119,18 @@ for (const list of LISTS) {
       expect((await request.patch(`${path}/${row.id}`, { data: { name: "X" } })).status()).toBe(401);
       expect((await request.delete(`${path}/${row.id}`)).status()).toBe(401);
 
-      const sales = await newClient(tenantId, "sales");
-      expect(await names(sales)).toContain("Leída");
-      expect((await sales.post(path, { data: { ...extra, name: "X" } })).status()).toBe(403);
-      expect((await sales.patch(`${path}/${row.id}`, { data: { name: "X" } })).status()).toBe(403);
-      expect((await sales.delete(`${path}/${row.id}`)).status()).toBe(403);
-
-      for (const role of ["warehouse", "accountant"] as const) {
-        const client = await newClient(tenantId, role);
-        const mine = await add(client, list, { ...extra, name: role });
-        expect((await client.patch(`${path}/${mine.id}`, { data: { name: `${role} 2` } })).status()).toBe(200);
-        expect((await client.delete(`${path}/${mine.id}`)).status()).toBe(200);
+      for (const role of ["sales", "accountant"] as const) {
+        const reader = await newClient(tenantId, role);
+        expect(await names(reader)).toContain("Leída");
+        expect((await reader.post(path, { data: { ...extra, name: "X" } })).status()).toBe(403);
+        expect((await reader.patch(`${path}/${row.id}`, { data: { name: "X" } })).status()).toBe(403);
+        expect((await reader.delete(`${path}/${row.id}`)).status()).toBe(403);
       }
+
+      const warehouse = await newClient(tenantId, "warehouse");
+      const mine = await add(warehouse, list, { ...extra, name: "Mía" });
+      expect((await warehouse.patch(`${path}/${mine.id}`, { data: { name: "Mía 2" } })).status()).toBe(200);
+      expect((await warehouse.delete(`${path}/${mine.id}`)).status()).toBe(200);
     });
 
     test("belong to one tenant", async ({ newClient }) => {
@@ -225,7 +225,7 @@ test.describe("families and groups", () => {
     const group = await add(owner, LISTS[1], { familyId: family.id, name: "PVC" });
     expect(await errorOf(await owner.delete(`${FAMILY}/${family.id}`))).toEqual([
       409,
-      "No puedes eliminar la familia porque tiene grupos.",
+      "No puedes eliminar la familia porque tiene grupos o productos.",
     ]);
     expect((await owner.delete(`${GROUP}/${group.id}`)).status()).toBe(200);
     expect((await owner.delete(`${FAMILY}/${family.id}`)).status()).toBe(200);

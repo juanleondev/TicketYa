@@ -73,9 +73,13 @@ answer is 409 and nothing is read or saved.
 | DELETE | `/api/v1/parties/:id`           | accountant | Soft delete. 409 once it has operations.                                                                       |
 | POST   | `/api/v1/parties/:id/addresses` | all        | Needs `Idempotency-Key`. `PATCH` and `DELETE` on `/:addressId`.                                                |
 | GET    | `/api/v1/product-families`      | all        | Also `/product-groups` (filter `familyId`), `/brands` and `/units`. Not paged.                                 |
-| POST   | the same four                   | warehouse  | And accountant, as below. A group needs `familyId`; a unit, `sunatCode` (`SUNAT_UNITS`).                       |
+| POST   | the same four                   | warehouse  | A group needs `familyId`; a unit, `sunatCode` (`SUNAT_UNITS`).                                                 |
 | PATCH  | the same, `/:id`                | warehouse  | Partial. A group never changes its family.                                                                     |
 | DELETE | the same, `/:id`                | warehouse  | Soft delete. 409 while something uses it.                                                                      |
+| GET    | `/api/v1/products`              | all        | `q`, `familyId`, `groupId`, `brandId`, `supplierId`, `includeInactive`, `page`, `pageSize`; also `/:id`.       |
+| POST   | `/api/v1/products`              | warehouse  | Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.                                    |
+| PATCH  | `/api/v1/products/:id`          | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                              |
+| DELETE | `/api/v1/products/:id`          | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                         |
 | GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.           |
 | POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                            |
 | GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.     |
@@ -95,7 +99,8 @@ One file of each kind per area, so branches rarely touch the same lines:
    deleted rows.
 4. `src/routes/<area>.ts`, plus its import and its `.route()` line in `src/app.ts`. Everything
    under `/v1` already needs a session; add `requireRole("sales")` where only some roles may enter
-   (the owner always may). The accountant only reads and exports: never add it to a write.
+   (the owner always may). The accountant only reads and exports: never add it to a write. The only
+   exceptions are exchange rates, credit terms and the deletion of customers and suppliers.
 5. `e2e/<area>.spec.ts`: success, invalid data, no session, wrong role, other tenant, not found,
    conflict, repeated request and, where it matters, concurrency.
 
@@ -178,6 +183,16 @@ the whole business: they pass `systemBranches()`.
 - New series start at 1. A company that already issued `F001` in another system must use other
   series, or raise `nextNumber` once that system stops issuing with it. Otherwise it would repeat numbers that SUNAT already has.
 - `findIgvRate(tx, tenantId, day)` gives the rate of an issue date. Save a copy in the document.
+
+### Products
+
+- Whatever moves stock or prints a product calls `holdProducts(tx, tenantId, ids)`
+  (`src/services/products.ts`) first. It gives the products with their unit, in a fixed order, and nobody can
+  change or delete them until the transaction ends. Document lines keep a copy of what they print.
+- `recordLastCost(w, id, { pen, usd })` is the only way to change a cost, for purchases. Hold the products
+  with `lock: "no key update"` before it.
+- The cost only goes to `COST_ROLES`. A new answer with products must build them with `getProduct` or
+  `listProducts`, or leave the cost out.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.

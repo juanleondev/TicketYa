@@ -37,6 +37,7 @@ const SHARED_BY_THE_COMPANY: Record<string, string> = {
   parties: "customers and suppliers are shared",
   "product-families": "product catalog",
   "product-groups": "product catalog",
+  products: "one catalog and one price list; what each branch has of them is stock",
   units: "product catalog",
   users: "owners only",
   warehouses: "their names are needed to say where there is stock; only the owner changes them",
