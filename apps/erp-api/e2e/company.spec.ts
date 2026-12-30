@@ -18,7 +18,7 @@ test("the owner creates, reads and updates the company", async ({ newClient }) =
   expect((await cleared.json()).company).toMatchObject({ address: null, ubigeo: "150101" });
 });
 
-test("a new company gets one branch, its warehouse and the IGV rate", async ({ newClient }) => {
+test("a new company gets one branch, its warehouse, series and the IGV rate", async ({ newClient }) => {
   const tenantId = newTenantId();
   const owner = await newClient(tenantId, "owner");
   const place = { address: "Av. Grau 123", ubigeo: "150101" };
@@ -30,6 +30,17 @@ test("a new company gets one branch, its warehouse and the IGV rate", async ({ n
   const { warehouses } = await (await owner.get("/api/v1/warehouses")).json();
   const warehouse = { branchId: branches[0].id, name: "Almacén principal", isDefault: true, active: true };
   expect(warehouses).toEqual([{ id: expect.any(String), ...warehouse }]);
+  const { series } = await (await owner.get("/api/v1/document-series")).json();
+  const unused = { branchId: branches[0].id, nextNumber: 1, lastNumber: null, active: true };
+  expect(series).toEqual(
+    [
+      { type: "boleta", series: "B001" },
+      { type: "boleta_credit_note", series: "BC01" },
+      { type: "factura", series: "F001" },
+      { type: "factura_credit_note", series: "FC01" },
+      { type: "despatch_guide", series: "T001" },
+    ].map((row) => ({ id: expect.any(String), ...unused, ...row })),
+  );
   const { current, rates } = await (await owner.get("/api/v1/igv-rates")).json();
   expect(current).toMatchObject({ validFrom: "2011-03-01", percentage: "18.00" });
   expect(rates).toEqual([current]);

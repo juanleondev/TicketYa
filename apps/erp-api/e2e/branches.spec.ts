@@ -24,6 +24,7 @@ test("adding a second branch changes nothing in the first", async ({ newClient }
   const read = async () => ({
     branches: (await (await owner.get(PATH)).json()).branches,
     warehouses: (await (await owner.get("/api/v1/warehouses")).json()).warehouses,
+    series: (await (await owner.get("/api/v1/document-series")).json()).series,
   });
   const before = await read();
   const { branch } = await (await owner.post(PATH, { data: NORTH })).json();
@@ -31,6 +32,9 @@ test("adding a second branch changes nothing in the first", async ({ newClient }
   expect(after.branches).toEqual([...before.branches, branch]);
   expect(after.warehouses.slice(0, 1)).toEqual(before.warehouses);
   expect(after.warehouses.slice(1)).toMatchObject([{ branchId: branch.id, isDefault: true, active: true }]);
+  expect(after.series.slice(0, 5)).toEqual(before.series);
+  const codes = after.series.slice(5).map((row: { series: string }) => row.series);
+  expect(codes).toEqual(["B002", "BC02", "F002", "FC02", "T002"]);
 });
 
 test("rejects invalid data", async ({ newClient }) => {
@@ -132,6 +136,18 @@ test("two requests cannot deactivate the last two branches", async ({ newClient 
   );
   expect(statuses.sort()).toEqual([200, 409]);
   expect((await (await owner.get(PATH)).json()).branches).toHaveLength(1);
+});
+
+test("branches created at the same time get different series", async ({ newClient }) => {
+  const { owner } = await createCompany(newClient);
+  const statuses = await Promise.all(
+    [1, 2, 3, 4].map(async (n) =>
+      (await owner.post(PATH, { data: { name: `S${n}`, establishmentCode: `000${n}` } })).status(),
+    ),
+  );
+  expect(statuses).toEqual([201, 201, 201, 201]);
+  const { series } = await (await owner.get("/api/v1/document-series")).json();
+  expect(new Set(series.map((row: { series: string }) => row.series)).size).toBe(25);
 });
 
 test("a repeated request creates one branch", async ({ newClient }) => {

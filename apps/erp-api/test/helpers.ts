@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { type Database, schema } from "@ticketya/erp-db";
 import { afterAll, inject } from "vitest";
+import { type AuditEntry, recordAudit } from "../src/lib/audit";
 import { openDb } from "../src/lib/db";
+import { inTransaction } from "../src/lib/transaction";
+import type { Write } from "../src/lib/write";
 import type { Bindings } from "../src/types";
 
 export const env: Bindings = {
@@ -26,4 +29,12 @@ export async function createTenant(db: Database) {
     .returning();
   if (!company) throw new Error("no company");
   return { tenantId, company };
+}
+
+/** Calls a service like `write` does, without a request. */
+export function writeAs<T>(db: Database, tenantId: string, run: (w: Write) => Promise<T>) {
+  return inTransaction(db, (tx) => {
+    const audit = (entry: AuditEntry) => recordAudit(tx, { tenantId, userId: "u" }, entry);
+    return run({ tx, tenantId, userId: "u", audit });
+  });
 }

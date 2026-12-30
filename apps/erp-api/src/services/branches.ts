@@ -4,6 +4,7 @@ import { conflicts, fail } from "../lib/errors";
 import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import type { BranchResponse, CreateBranchRequest, UpdateBranchRequest } from "../schemas/branches";
+import { addDefaultSeries } from "./document-series";
 import { addWarehouse, assertWarehouseCanClose, WAREHOUSE_NOT_FOUND } from "./warehouses";
 
 const { branch, company, warehouse } = schema;
@@ -76,10 +77,11 @@ export async function holdActiveWarehouse(tx: Transaction, tenantId: string, id:
   return row;
 }
 
-/** A branch with what it needs to work: its default warehouse. */
+/** A branch with what it needs to work: its default warehouse and its series. */
 export async function createBranch(w: Write, input: CreateBranchRequest) {
   const { tx, tenantId, audit } = w;
-  const [owner] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
+  // Locked, so that two new branches do not choose the same series.
+  const [owner] = await tx.select().from(company).where(eq(company.tenantId, tenantId)).for("no key update");
   if (!owner) fail(409, "Primero registra los datos de tu empresa.");
   const [row] = await tx
     .insert(branch)
@@ -89,6 +91,7 @@ export async function createBranch(w: Write, input: CreateBranchRequest) {
   if (!row) throw new Error("The branch was not inserted");
   await audit({ action: "branch.created", entity: "branch", entityId: row.id, after: row });
   await addWarehouse(w, { branchId: row.id, name: "Almacén principal", isDefault: true });
+  await addDefaultSeries(w, row.id);
   return toResponse(row);
 }
 
