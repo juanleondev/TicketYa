@@ -6,18 +6,34 @@ test("names actions, and shows unknown ones as they come", () => {
   expect(describeAction("stock.adjusted", "stock")).toBe("adjusted · stock");
 });
 
+const changes = (before: unknown, after: unknown, action = "company.updated") =>
+  describeChanges({ action, before, after });
+
 test("lists only the fields that changed", () => {
   const row = { id: "1", ruc: "20999999991", legalName: "Demo", updatedAt: "a" };
-  expect(describeChanges(row, { ...row, legalName: "Otra", updatedAt: "b" })).toEqual([
+  expect(changes(row, { ...row, legalName: "Otra", updatedAt: "b" })).toEqual([
     { field: "Razón social", before: "Demo", after: "Otra" },
   ]);
-  expect(describeChanges(null, row)).toEqual([
+  expect(changes(null, row)).toEqual([
     { field: "RUC", before: "—", after: "20999999991" },
     { field: "Razón social", before: "—", after: "Demo" },
   ]);
-  expect(describeChanges({ tags: ["a"], active: true }, { tags: ["b"], active: false })).toEqual([
+  expect(changes({ tags: ["a"], active: true }, { tags: ["b"], active: false })).toEqual([
     { field: "tags", before: '["a"]', after: '["b"]' },
     { field: "En uso", before: "Sí", after: "No" },
   ]);
-  expect(describeChanges(null, null)).toEqual([]);
+  expect(changes(null, null)).toEqual([]);
+});
+
+test("says what was deleted or is back, though the row stays the same", () => {
+  const row = { id: "1", percentage: "10.50", validFrom: "2027-01-01" };
+  const deleted = { ...row, deletedAt: "2026-12-30T05:00:00Z" };
+  expect(changes(row, deleted, "igv_rate.deleted")).toEqual([
+    { field: "Porcentaje", before: "10.50", after: "—" },
+    { field: "Vigente desde", before: "2027-01-01", after: "—" },
+  ]);
+  expect(changes(deleted, row, "igv_rate.restored")).toEqual([
+    { field: "Porcentaje", before: "—", after: "10.50" },
+    { field: "Vigente desde", before: "—", after: "2027-01-01" },
+  ]);
 });

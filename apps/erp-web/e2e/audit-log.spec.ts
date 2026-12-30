@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { Download, Page } from "@playwright/test";
 import { formatLimaDateTime, toLimaDateString } from "@ticketya/shared";
 import { strFromU8, unzipSync } from "fflate";
-import { COMPANY, expect, test } from "./helpers";
+import { COMPANY, expect, type Tenant, test } from "./helpers";
 
 const PATH = "/settings/audit-log";
 /** Registering the company also creates its first branch, warehouse and series. */
@@ -16,10 +16,7 @@ async function sheetOf(file: Download): Promise<string> {
 }
 
 /** The company and as many changes as asked, the last one named "Cambio <count>". */
-async function changes(
-  tenant: { write: (method: "POST" | "PATCH", path: string, data: unknown) => Promise<void> },
-  count: number,
-) {
+async function changes(tenant: Tenant, count: number) {
   await tenant.write("POST", "/api/v1/company", COMPANY);
   for (let i = 1; i <= count; i++) await tenant.write("PATCH", "/api/v1/company", { legalName: `Cambio ${i}` });
 }
@@ -35,6 +32,20 @@ test("opens from the settings and shows each change", async ({ page, tenant }) =
   await expect(dialog.getByRole("row", { name: `Razón social ${COMPANY.legalName} Cambio 1` })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+});
+
+test("says what was deleted", async ({ page, tenant }) => {
+  await tenant.write("POST", "/api/v1/company", COMPANY);
+  const { rate } = await tenant.write<{ rate: { id: string } }>("POST", "/api/v1/igv-rates", {
+    validFrom: "2099-01-01",
+    percentage: "10.50",
+  });
+  await tenant.write("DELETE", `/api/v1/igv-rates/${rate.id}`);
+  await page.goto(`${PATH}?entity=igv_rate`);
+  await expect(rows(page).first()).toContainText("Eliminó · IGV");
+  await expect(rows(page).first()).toContainText("Porcentaje: 10.50");
+  await rows(page).first().getByRole("button", { name: "Ver" }).click();
+  await expect(page.getByRole("dialog").getByRole("row", { name: "Porcentaje 10.50 —" })).toBeVisible();
 });
 
 test("says when there is nothing yet", async ({ page, tenant }) => {
