@@ -19,6 +19,8 @@ export type PastAttempt = {
   retryable?: boolean;
   /** Of `already_registered`. */
   invalid?: boolean;
+  /** With which to ask about it later, for what SUNAT does not answer at once. */
+  ticket?: string;
 };
 
 /** A send that got no answer may still be on its way for this long. */

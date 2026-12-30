@@ -97,6 +97,11 @@ export function Ticket({ data }: { data: TicketData }) {
       )}
       <Divider />
       <footer className="space-y-1 text-center">
+        {data.requestedDocument && (
+          <p className="font-bold">
+            {data.requestedDocument} solicitada. Número de esta nota: {data.number}
+          </p>
+        )}
         {data.footer && <p className="whitespace-pre-line">{data.footer}</p>}
         <p className="text-[0.9em]">Documento no válido como comprobante de pago</p>
       </footer>

@@ -9,6 +9,7 @@ export const ENTITIES: Record<string, string> = {
   company: "Empresa",
   company_logo: "Logo",
   branch: "Sucursal",
+  collection: "Cobro",
   warehouse: "Almacén",
   document_series: "Serie",
   igv_rate: "IGV",
@@ -165,6 +166,9 @@ const FIELDS: Record<string, string> = {
   amount: "Importe",
   paid: "Pagado",
   dueDate: "Vence",
+  customer: "Cliente",
+  method: "Medio de pago",
+  documents: "Comprobantes",
   solUser: "Usuario SOL",
   validTo: "Vigente hasta",
   namesRuc: "El certificado dice el RUC",
@@ -185,6 +189,14 @@ const VALUES: Record<string, Record<string, string>> = {
     despatch_guide: "Guía de remisión",
   },
   documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },
+  method: {
+    cash: "Efectivo",
+    wallet: "Billetera digital",
+    card: "Tarjeta",
+    transfer: "Transferencia",
+    other: "Otro",
+    retention: "Retención",
+  },
   paymentCondition: { cash: "Al contado", credit: "Al crédito" },
   status: {
     sent: "En camino",
@@ -207,8 +219,11 @@ const VALUES: Record<string, Record<string, string>> = {
   },
 };
 
-/** `allBranches` says the same as `branches`, and whoever resumed is the user of the entry. */
-const HIDDEN = new Set<string>([...AUDIT_HIDDEN_FIELDS, "allBranches", "resumedBy"]);
+/**
+ * `allBranches` says the same as `branches`, and whoever resumed is the user of the entry. The customer is
+ * shown by the name that comes with it.
+ */
+const HIDDEN = new Set<string>([...AUDIT_HIDDEN_FIELDS, "allBranches", "resumedBy", "customerId"]);
 
 /** `company.updated`: "Cambió · Empresa". */
 export function describeAction(action: string, entity: string): string {
