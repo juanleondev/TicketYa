@@ -85,10 +85,12 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
   const [scanning, setScanning] = useState<string | null>(null);
   const [opened, setOpened] = useState<Product | null>(null);
   const { add: addDocument, clearPrinted, setBusy } = useSaleDocuments();
-  // A register that the server does not take cannot ask for a document.
   const { unauthorized } = useSyncState();
   const deactivated = useDeactivated();
-  const canAskDocument = online && !unauthorized && !deactivated;
+  /** Someone has to look at these before they have a document. */
+  const needsReview = cartTotals(cart).total === 0 || hasFreeLine(cart.items);
+  // A register that the server does not take cannot ask for it.
+  const documentComesNow = online && !unauthorized && !deactivated && !needsReview;
 
   const working = query !== "" || scanning !== null || opened !== null || customerOpen || paymentOpen;
   useEffect(() => {
@@ -222,8 +224,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       toast.error("La nota tiene datos inválidos. Revisa cantidades, precios y descuentos.");
       return;
     }
-    // Someone has to look at these before they have a document.
-    const needsReview = cartTotals(cart).total === 0 || hasFreeLine(cart.items);
+    const comesNow = documentComesNow;
     try {
       const note = await issueSaleNote(draft, {
         sellerName: seller.name,
@@ -235,7 +236,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       toast.success(`Nota ${formatSaleNoteNumber(note.series, note.number)} emitida`);
       const { requestedDocument } = note;
       // The customer takes the boleta or factura. When it cannot come now, the note, which says what was asked for.
-      if (requestedDocument && canAskDocument && !needsReview) addDocument({ ...note, requestedDocument }, seller.id);
+      if (requestedDocument && comesNow) addDocument({ ...note, requestedDocument }, seller.id);
       else {
         clearPrinted();
         print(note);
@@ -359,7 +360,8 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
         request={request}
         onRequestChange={(next) => dispatch({ type: "setRequest", request: next })}
         customer={cart.customer}
-        hasFreeLine={total === 0 || hasFreeLine(cart.items)}
+        hasFreeLine={needsReview}
+        documentComesNow={documentComesNow}
         onConfirm={issue}
       />
       <CustomerDialog

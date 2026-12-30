@@ -238,10 +238,13 @@ test("the panel shows the number and the state that the ERP gave each document",
   await expect(page.locator(".pos-print-area")).toContainText("B001-7");
   await expect(paper).toBeHidden();
   await page.emulateMedia({ media: "screen" });
-  // A browser that no longer prints by itself after a slow answer: one more touch, without giving it again.
-  await page.evaluate(() =>
-    Object.defineProperty(navigator, "userActivation", { value: { isActive: false }, configurable: true }),
-  );
+  // A browser that does not open the dialog after a slow answer: one more touch, without giving it again.
+  await page.evaluate(() => {
+    const print = window.print;
+    window.print = () => {
+      window.print = print;
+    };
+  });
   await paper.getByRole("button", { name: "Imprimir" }).click();
   await expect(paper.getByRole("button", { name: "Imprimir ahora" })).toBeVisible();
   expect(await printCalls(page)).toBe(1);

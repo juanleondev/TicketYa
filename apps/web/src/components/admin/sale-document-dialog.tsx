@@ -134,10 +134,7 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
           </Button>
           {blocked ? (
             <Button
-              onClick={() => {
-                setBlocked(false);
-                window.print();
-              }}
+              onClick={() => window.print()}
             >
               <Printer aria-hidden />
               Imprimir ahora
@@ -150,26 +147,33 @@ export function SaleDocumentDialog({ note, onClose }: { note: SaleNoteSummary; o
           )}
         </DialogFooter>
       </DialogContent>
-      {printing ? <PrintedPaper data={printing} onBlocked={() => setBlocked(true)} /> : null}
+      {printing ? <PrintedPaper data={printing} onBlocked={setBlocked} /> : null}
     </Dialog>
   );
 }
 
 /** Prints it once for each `data`. It stays: some browsers draw the paper after `print()` returned. */
-function PrintedPaper({ data, onBlocked }: { data: DocumentTicketData; onBlocked: () => void }) {
+function PrintedPaper({ data, onBlocked }: { data: DocumentTicketData; onBlocked: (blocked: boolean) => void }) {
   const areaRef = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another copy is another `data`.
   useEffect(() => {
     let cancelled = false;
+    let hasOpened = false;
+    const opened = () => {
+      hasOpened = true;
+      onBlocked(false);
+    };
+    window.addEventListener("beforeprint", opened);
     const images = [...(areaRef.current?.querySelectorAll("img") ?? [])];
     Promise.all(images.map((image) => image.decode().catch(() => undefined))).then(() => {
       if (cancelled) return;
-      // Browsers only let a page print just after a touch, and Safari is the strictest.
-      if (navigator.userActivation?.isActive === false) onBlocked();
-      else window.print();
+      window.print();
+      // Safari does not open it long after a touch, or asks first. Only an open dialog counts.
+      if (!hasOpened) onBlocked(true);
     });
     return () => {
       cancelled = true;
+      window.removeEventListener("beforeprint", opened);
     };
   }, [data]);
   return createPortal(

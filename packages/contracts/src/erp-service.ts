@@ -10,12 +10,14 @@ export const erpIdentitySchema = z.object({
 });
 export type ErpIdentity = z.infer<typeof erpIdentitySchema>;
 
-/** Someone of the tenant who can sign in to TicketYa. Sellers with only a PIN are left out. */
+/** Someone of the tenant. */
 export const erpMemberSchema = z.object({
   id: idSchema,
   name: z.string(),
   email: z.string(),
   isOwner: z.boolean(),
+  /** A seller of the registers who cannot sign in to TicketYa, nor to the ERP. */
+  onlyPin: z.boolean().default(false),
 });
 export type ErpMember = z.infer<typeof erpMemberSchema>;
 

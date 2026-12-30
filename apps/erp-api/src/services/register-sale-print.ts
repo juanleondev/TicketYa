@@ -23,7 +23,7 @@ const refused = (reason: string): PrintDocumentAnswer => ({ status: "refused", r
  */
 export const printRegisterDocument = (
   db: Database,
-  { tenantId, saleNoteId, userId }: PrintDocumentRequest,
+  { tenantId, saleNoteId, userId, onlyCheck = false }: PrintDocumentRequest,
   { preview = false } = {},
 ): Promise<PrintDocumentAnswer> =>
   asSystem(db, tenantId, async (hold) => {
@@ -45,13 +45,13 @@ export const printRegisterDocument = (
       if (!sale.documentProblem) return PENDING;
       return refused(`No se pudo emitir. ${sale.documentProblemDetail ?? "Alguien tiene que revisarlo en el ERP."}`);
     }
-    return printLocked(hold, sale.documentId, { userId, preview });
+    return printLocked(hold, sale.documentId, { userId, onlyCheck, preview });
   });
 
 async function printLocked(
   hold: Hold,
   documentId: string,
-  { userId, preview }: { userId: string; preview: boolean },
+  { userId, onlyCheck, preview }: { userId: string; onlyCheck: boolean; preview: boolean },
 ): Promise<PrintDocumentAnswer> {
   const { tx, tenantId, branches } = hold;
   // Whoever voids it locks it too, and then looks for its deliveries.
@@ -73,6 +73,11 @@ async function printLocked(
   if (problem === "void") return refused("Este comprobante tiene una anulación en curso, así que no se entrega.");
   const hash = await getSignature(tx, tenantId, branches, documentId);
   if (!hash) return PENDING;
+  const document = toPrintable(toResponse(await readSalesDocument(tx, tenantId, branches, documentId)), hash);
+  if (onlyCheck) {
+    const { type, series, number } = document;
+    return { status: "available", type, series, number };
+  }
 
   const [given] = await tx
     .select({ id: documentDelivery.id })
@@ -85,8 +90,7 @@ async function printLocked(
     const audit: Hold["audit"] = (...entries) => recordAudit(tx, { tenantId, userId }, ...entries);
     await saveDelivery({ tx, tenantId, userId, audit }, documentId, "80mm");
   }
-  const document = toResponse(await readSalesDocument(tx, tenantId, branches, documentId));
-  return { status: "ready", document: toPrintable(document, hash) };
+  return { status: "ready", document };
 }
 
 function toPrintable(document: SalesDocument, hash: string): PrintableDocument {

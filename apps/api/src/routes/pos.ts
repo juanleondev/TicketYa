@@ -113,6 +113,7 @@ export const posRoutes = new Hono<AppEnv>()
       registerId: c.get("registerId"),
       saleNoteId: c.req.param("id"),
       userId: c.req.valid("json").sellerId,
+      onlyCheck: c.req.valid("json").onlyCheck,
     });
     return c.json(body);
   })

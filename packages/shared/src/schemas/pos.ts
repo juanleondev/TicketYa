@@ -127,6 +127,8 @@ export type PosLiveProductsRequest = z.infer<typeof posLiveProductsRequestSchema
 export const posPrintDocumentRequestSchema = z.strictObject({
   /** Who gives it to the customer. */
   sellerId: z.string().min(1),
+  /** Only to know if it can be printed. It does not count as given. */
+  onlyCheck: z.boolean().optional(),
 });
 export type PosPrintDocumentRequest = z.infer<typeof posPrintDocumentRequestSchema>;
 

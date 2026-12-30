@@ -27,8 +27,12 @@ async function setUp() {
   const base = await setUpSales(db);
   const { tenantId, drill, sale, receive, saved } = base;
   const sunat = new FakeProvider();
-  const print = async (message: SaleMessage, business = tenantId, preview = false) => {
-    const request = { tenantId: business, saleNoteId: message.data.saleNoteId, userId: SELLER };
+  const print = async (
+    message: SaleMessage,
+    business = tenantId,
+    { onlyCheck, preview }: { onlyCheck?: boolean; preview?: boolean } = {},
+  ) => {
+    const request = { tenantId: business, saleNoteId: message.data.saleNoteId, userId: SELLER, onlyCheck };
     const answer = await printRegisterDocument(db, request, { preview });
     expect(printDocumentAnswerSchema.parse(answer)).toEqual(answer);
     return answer;
@@ -100,11 +104,22 @@ it("gives everything the paper needs, and saves once that the customer got it", 
 it("a preview gives the same paper without counting it as given", async () => {
   const { tenantId, print, ready, deliveries } = await setUp();
   const { message, documentId } = await ready();
-  const seen = await print(message, tenantId, true);
+  const seen = await print(message, tenantId, { preview: true });
   expect(seen).toMatchObject({ status: "ready" });
   expect(await deliveries(documentId)).toEqual([]);
   expect(await print(message)).toEqual(seen);
   expect(await deliveries(documentId)).toHaveLength(1);
+});
+
+it("only to know if it can be printed, it saves nothing", async () => {
+  const { tenantId, print, newSale, ready, issue, deliveries } = await setUp();
+  const unsigned = newSale();
+  await issue(unsigned);
+  expect(await print(unsigned, tenantId, { onlyCheck: true })).toEqual({ status: "pending" });
+  const { message, documentId } = await ready();
+  const answer = await print(message, tenantId, { onlyCheck: true });
+  expect(answer).toEqual({ status: "available", type: "factura", series: "F001", number: expect.any(Number) });
+  expect(await deliveries(documentId)).toEqual([]);
 });
 
 it("two first prints at once save one delivery", async () => {
