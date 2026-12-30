@@ -91,6 +91,31 @@ test("a document with its lines, payment and stock, as SUNAT accepts it", async 
   await expect(page.getByRole("list", { name: "Pagos" })).toContainText("Billetera digital · N.º 0099");
 });
 
+test("a credit note is taken off what was sold, and leads to what it credits", async ({ page, tenant }) => {
+  const { inDollars } = await setUp(tenant);
+  type Status = { document: { status: string } };
+  await expect
+    .poll(async () => (await tenant.read<Status>(`/api/v1/sales-documents/${inDollars}`)).document.status, {
+      timeout: 20_000,
+    })
+    .toBe("accepted");
+  await tenant.write("POST", `/api/v1/sales-documents/${inDollars}/credit-notes`, {
+    reasonCode: "07",
+    reason: "Devolvió uno",
+    returnsGoods: true,
+    lines: [{ position: 1, quantity: "1" }],
+  });
+  await page.goto("/sales");
+  await expect(row(page, "FC01-1")).toContainText("Nota de crédito");
+  await expect(row(page, "FC01-1")).toContainText(/-.*10\.00/);
+  await expect(totals(page)).toContainText("Vendido en dólaresUS$ 40.00");
+  await page.getByRole("link", { name: "FC01-1" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Nota de crédito de factura FC01-1" })).toBeVisible();
+  await expect(page.getByText("Devolvió uno")).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: "F001-2" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Factura F001-2" })).toBeVisible();
+});
+
 test("what is not there, or not theirs, and a list that fails", async ({ page, tenant }) => {
   const { onCredit } = await setUp(tenant);
   await page.goto("/sales/x");

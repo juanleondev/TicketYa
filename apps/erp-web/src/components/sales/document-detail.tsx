@@ -20,14 +20,14 @@ import { documentNumber, isInvalid, isMoving, paymentStatus } from "@/lib/docume
 import { fetchAllRows } from "@/lib/list";
 import { DOC_TYPES } from "@/lib/parties";
 import { COLLECTION_METHODS, CONDITIONS } from "@/lib/payment";
-import { DOCUMENT_TYPES } from "@/lib/sales-document";
+import { ALL_DOCUMENT_TYPES } from "@/lib/sales-document";
 import { describeReason, formatChange, namePlaces } from "@/lib/stock";
 import { StatusBadge } from "./status-badge";
 import { nameOfUser, useUserNames } from "./user-names";
 
 const LOADING = <Skeleton className="h-64 w-full" role="status" aria-label="Cargando" />;
 
-/** A factura or a boleta as it was issued, and everything that happened to it. */
+/** A factura, a boleta or a credit note as it was issued, and everything that happened to it. */
 export function DocumentDetail({ id }: { id: string }) {
   const { api } = useWorkspace();
   const isId = z.uuid().safeParse(id).success;
@@ -70,12 +70,12 @@ function Detail({ document }: { document: SalesDocument }) {
   const { api } = useWorkspace();
   const users = useUserNames();
   const places = useQuery(placesQuery(api));
-  const { customer, currency, payment } = document;
+  const { customer, currency, credits, payment } = document;
   const money = (amount: string) => formatMoney(amount, currency);
   return (
     <>
       <PageHeader
-        title={`${DOCUMENT_TYPES[document.type]} ${documentNumber(document)}`}
+        title={`${ALL_DOCUMENT_TYPES[document.type]} ${documentNumber(document)}`}
         description={`Emitida el ${formatLimaDateTime(document.issuedAt)}`}
         actions={<StatusBadge status={document.status} />}
       />
@@ -129,35 +129,53 @@ function Detail({ document }: { document: SalesDocument }) {
               <p className="mt-3 text-destructive text-sm">Este comprobante no tiene validez para SUNAT.</p>
             ) : null}
           </Section>
-          <Section title="Pago">
-            <dl className="grid gap-1.5 text-sm tabular-nums">
-              <Row label={CONDITIONS[payment.condition]}>{paymentStatus(document)}</Row>
-              <Row label="Pagado">{money(payment.paid)}</Row>
-              {Number(payment.balance) > 0 ? <Row label="Saldo">{money(payment.balance)}</Row> : null}
-            </dl>
-            {payment.instalments.length > 0 ? (
-              <Dated
-                title="Cuotas"
-                rows={payment.instalments.map(({ amount, dueDate }) => ({
-                  key: dueDate,
-                  text: `Vence el ${formatDate(dueDate)}`,
-                  amount: money(amount),
-                }))}
-              />
-            ) : null}
-            {payment.payments.length > 0 ? (
-              <Dated
-                title="Pagos"
-                rows={payment.payments.map(({ method, amount, reference, paidAt }, index) => ({
-                  key: `${paidAt} ${index}`,
-                  text: [COLLECTION_METHODS[method], reference && `N.º ${reference}`, formatLimaDateTime(paidAt)]
-                    .filter(Boolean)
-                    .join(" · "),
-                  amount: money(amount),
-                }))}
-              />
-            ) : null}
-          </Section>
+          {credits ? (
+            <Section title="Qué acredita">
+              <dl className="grid gap-1.5 text-sm">
+                <Row label="Comprobante">
+                  <Link
+                    href={`/sales/${credits.id}`}
+                    className="font-medium text-primary tabular-nums underline-offset-4 hover:underline"
+                  >
+                    {credits.series}-{credits.number}
+                  </Link>
+                </Row>
+                <Row label="Motivo">{credits.reason}</Row>
+                <Row label="Mercadería">{credits.returnsGoods ? "Vuelve al almacén" : "No vuelve"}</Row>
+              </dl>
+            </Section>
+          ) : null}
+          {payment ? (
+            <Section title="Pago">
+              <dl className="grid gap-1.5 text-sm tabular-nums">
+                <Row label={CONDITIONS[payment.condition]}>{paymentStatus(document)}</Row>
+                <Row label="Pagado">{money(payment.paid)}</Row>
+                {Number(payment.balance) > 0 ? <Row label="Saldo">{money(payment.balance)}</Row> : null}
+              </dl>
+              {payment.instalments.length > 0 ? (
+                <Dated
+                  title="Cuotas"
+                  rows={payment.instalments.map(({ amount, dueDate }) => ({
+                    key: dueDate,
+                    text: `Vence el ${formatDate(dueDate)}`,
+                    amount: money(amount),
+                  }))}
+                />
+              ) : null}
+              {payment.payments.length > 0 ? (
+                <Dated
+                  title="Pagos"
+                  rows={payment.payments.map(({ method, amount, reference, paidAt }, index) => ({
+                    key: `${paidAt} ${index}`,
+                    text: [COLLECTION_METHODS[method], reference && `N.º ${reference}`, formatLimaDateTime(paidAt)]
+                      .filter(Boolean)
+                      .join(" · "),
+                    amount: money(amount),
+                  }))}
+                />
+              ) : null}
+            </Section>
+          ) : null}
         </div>
       </div>
     </>

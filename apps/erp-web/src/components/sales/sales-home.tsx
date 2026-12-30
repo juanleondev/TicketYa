@@ -19,7 +19,7 @@ import { DOCUMENT_STATUSES, documentNumber, isInvalid, paymentStatus } from "@/l
 import type { Column, ListQuery } from "@/lib/list";
 import { DOC_TYPES } from "@/lib/parties";
 import { CONDITIONS } from "@/lib/payment";
-import { canIssue, DOCUMENT_TYPES } from "@/lib/sales-document";
+import { ALL_DOCUMENT_TYPES, canIssue } from "@/lib/sales-document";
 import { cn } from "@/lib/utils";
 import { StatusBadge } from "./status-badge";
 import { useIssuing } from "./use-issuing";
@@ -32,6 +32,9 @@ const columnsOf = (
   branches: Readonly<Record<string, string>> | null,
 ): Column<SalesDocumentSummary>[] => {
   const decimal = (value: string) => ({ type: "decimal", value }) as const;
+  /** What a credit note takes off, so that a column adds up to the totals. */
+  const signed = ({ credits }: SalesDocumentSummary, value: string) =>
+    credits && Number(value) !== 0 ? `-${value}` : value;
   const seller = ({ issuedBy }: SalesDocumentSummary) => nameOfUser(users, issuedBy);
   const branchOf = ({ branchId }: SalesDocumentSummary) => branches?.[branchId] ?? "—";
   return [
@@ -53,13 +56,15 @@ const columnsOf = (
           >
             {documentNumber(row)}
           </Link>
-          <span className="block text-muted-foreground">{DOCUMENT_TYPES[row.type]}</span>
+          <span className="block text-muted-foreground">
+            {row.credits ? "Nota de crédito" : ALL_DOCUMENT_TYPES[row.type]}
+          </span>
         </>
       ),
       excel: documentNumber,
       width: 16,
     },
-    { header: "Tipo", excel: ({ type }) => DOCUMENT_TYPES[type], width: 10 },
+    { header: "Tipo", excel: ({ type }) => ALL_DOCUMENT_TYPES[type], width: 26 },
     {
       header: "Cliente",
       cell: ({ customer }) =>
@@ -80,12 +85,12 @@ const columnsOf = (
     { header: "Documento del cliente", excel: ({ customer }) => customer?.docNumber ?? "", width: 22 },
     {
       header: "Total",
-      cell: ({ total, currency, status }) => (
-        <span className={cn("font-medium tabular-nums", isInvalid(status) && "text-muted-foreground line-through")}>
-          {formatMoney(total, currency)}
+      cell: (row) => (
+        <span className={cn("font-medium tabular-nums", isInvalid(row.status) && "text-muted-foreground line-through")}>
+          {formatMoney(signed(row, row.total), row.currency)}
         </span>
       ),
-      excel: ({ total }) => decimal(total),
+      excel: (row) => decimal(signed(row, row.total)),
       width: 14,
       className: "text-right",
     },
@@ -94,7 +99,7 @@ const columnsOf = (
       cell: (row) => (
         <>
           {paymentStatus(row)}
-          {row.payment.nextDueDate ? (
+          {row.payment?.nextDueDate ? (
             <span className="block text-muted-foreground">Vence {formatDate(row.payment.nextDueDate)}</span>
           ) : null}
         </>
@@ -120,13 +125,13 @@ const columnsOf = (
       width: 24,
     },
     ...(branches ? [{ header: "Sucursal", excel: branchOf, width: 24 }] : []),
-    { header: "Condición", excel: ({ payment }) => CONDITIONS[payment.condition], width: 14 },
+    { header: "Condición", excel: ({ payment }) => (payment ? CONDITIONS[payment.condition] : ""), width: 14 },
     { header: "Moneda", excel: ({ currency }) => currency, width: 10 },
-    { header: "Gravado", excel: ({ taxed }) => decimal(taxed), width: 14 },
-    { header: "Exonerado", excel: ({ exempt }) => decimal(exempt), width: 14 },
-    { header: "Inafecto", excel: ({ unaffected }) => decimal(unaffected), width: 14 },
-    { header: "IGV", excel: ({ igv }) => decimal(igv), width: 14 },
-    { header: "Saldo", excel: ({ payment }) => decimal(payment.balance), width: 14 },
+    { header: "Gravado", excel: (row) => decimal(signed(row, row.taxed)), width: 14 },
+    { header: "Exonerado", excel: (row) => decimal(signed(row, row.exempt)), width: 14 },
+    { header: "Inafecto", excel: (row) => decimal(signed(row, row.unaffected)), width: 14 },
+    { header: "IGV", excel: (row) => decimal(signed(row, row.igv)), width: 14 },
+    { header: "Saldo", excel: ({ payment }) => (payment ? decimal(payment.balance) : null), width: 14 },
   ];
 };
 
@@ -137,7 +142,7 @@ export function SalesHome() {
     <>
       <PageHeader
         title="Ventas"
-        description="Facturas y boletas emitidas."
+        description="Facturas, boletas y notas de crédito emitidas."
         actions={
           canIssue(session.roles) ? (
             <Link
@@ -208,7 +213,7 @@ function SalesList() {
       rowKey={({ id }) => id}
       search="Buscar por número o cliente"
       selects={{
-        type: { label: "Tipo", options: DOCUMENT_TYPES },
+        type: { label: "Tipo", options: ALL_DOCUMENT_TYPES },
         status: { label: "SUNAT", options: DOCUMENT_STATUSES },
         unpaid: { label: "Pago", options: PAYMENT_FILTER },
         issuedBy: { label: "Vendedor", options: users },

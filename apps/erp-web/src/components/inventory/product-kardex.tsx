@@ -3,7 +3,6 @@
 import { type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProductStock } from "@ticketya/erp-api/schemas/stock";
 import { formatLimaDateTime, toLimaExcelSerial } from "@ticketya/shared";
-import { ArrowLeftIcon } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useMemo } from "react";
 import { z } from "zod";
@@ -27,8 +26,10 @@ import {
   statusOf,
   wasLate,
 } from "@/lib/stock";
+import { cn } from "@/lib/utils";
+import { BackLink } from "./back-link";
 import { useBranchNotice } from "./branch-notice";
-import { placesQuery, refreshPlaces } from "./places";
+import { type Places, placesQuery, refreshPlaces } from "./places";
 import { Quantity } from "./quantity";
 
 const LOADING = <Skeleton className="h-64 w-full" role="status" aria-label="Cargando" />;
@@ -53,12 +54,7 @@ export function ProductKardex({ id }: { id: string }) {
   const product = useQuery({ ...productQuery(api, queryClient, id), enabled: isId });
   return (
     <>
-      <Link
-        href="/inventory/stock"
-        className="mb-3 inline-flex items-center gap-1 text-muted-foreground text-sm underline-offset-4 hover:text-foreground hover:underline"
-      >
-        <ArrowLeftIcon className="size-4" aria-hidden /> Stock
-      </Link>
+      <BackLink href="/inventory/stock">Stock</BackLink>
       {content()}
     </>
   );
@@ -119,6 +115,21 @@ function CurrentStock({ stock, places }: { stock: ProductStock; places: readonly
   );
 }
 
+const SCREENS: Partial<Record<string, string>> = { transfer: "/inventory/transfers", sales_document: "/sales" };
+
+/** Links the document once it has a screen. */
+function SourceDocument({ source }: Pick<Movement, "source">) {
+  const className = "block text-muted-foreground tabular-nums";
+  const name = describeSource(source);
+  const screen = SCREENS[source.type];
+  if (!screen) return <span className={className}>{name}</span>;
+  return (
+    <Link href={`${screen}/${source.id}`} className={cn(className, "text-primary underline-offset-4 hover:underline")}>
+      {name}
+    </Link>
+  );
+}
+
 const columnsOf = (places: readonly Place[], seesCost: boolean): Column<Movement>[] => {
   const placeOf = ({ warehouseId }: Movement) => places.find(({ id }) => id === warehouseId)?.name ?? "—";
   const decimal = (value: string) => ({ type: "decimal", value }) as const;
@@ -153,17 +164,7 @@ const columnsOf = (places: readonly Place[], seesCost: boolean): Column<Movement
       cell: (row) => (
         <>
           <span className="block font-medium">{describeReason(row)}</span>
-          {row.source.document ? (
-            <span className="block text-muted-foreground tabular-nums">
-              {row.source.type === "sales_document" ? (
-                <Link href={`/sales/${row.source.id}`} className="text-primary underline-offset-4 hover:underline">
-                  {describeSource(row.source)}
-                </Link>
-              ) : (
-                describeSource(row.source)
-              )}
-            </span>
-          ) : null}
+          {row.source.document ? <SourceDocument source={row.source} /> : null}
         </>
       ),
       excel: describeReason,
@@ -194,11 +195,6 @@ const columnsOf = (places: readonly Place[], seesCost: boolean): Column<Movement
     ...(seesCost ? [cost] : []),
   ];
 };
-
-type Places =
-  Parameters<typeof namePlaces> extends [infer Branches, infer Warehouses, ...unknown[]]
-    ? { branches: Branches; warehouses: Warehouses }
-    : never;
 
 function Movements({ stock, places }: { stock: ProductStock; places: Places }) {
   const { api, session, branch, branchFilter } = useWorkspace();

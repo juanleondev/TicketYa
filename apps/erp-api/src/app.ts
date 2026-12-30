@@ -22,6 +22,8 @@ import { purchaseRoutes } from "./routes/purchases";
 import { receivableRoutes } from "./routes/receivables";
 import { salesDocumentRoutes } from "./routes/sales-documents";
 import { stockRoutes } from "./routes/stock";
+import { stockAdjustmentRoutes } from "./routes/stock-adjustments";
+import { stockCountRoutes } from "./routes/stock-counts";
 import { stockTransferRoutes } from "./routes/stock-transfers";
 import { storeRoutes } from "./routes/stores";
 import { sunatAccountRoutes } from "./routes/sunat-account";
@@ -58,6 +60,8 @@ const app = new Hono<AppEnv>()
   .route("/v1/receivables", receivableRoutes)
   .route("/v1/sales-documents", salesDocumentRoutes)
   .route("/v1/stock", stockRoutes)
+  .route("/v1/stock-adjustments", stockAdjustmentRoutes)
+  .route("/v1/stock-counts", stockCountRoutes)
   .route("/v1/stock-transfers", stockTransferRoutes)
   .route("/v1/stores", storeRoutes)
   .route("/v1/sunat-account", sunatAccountRoutes)
