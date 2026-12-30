@@ -721,3 +721,75 @@ test.describe("sending", () => {
     expect((await stranger.post(`${PATH}/${id}/sending/retry`)).status()).toBe(404);
   });
 });
+
+test.describe("close by hand", () => {
+  const close = (client: APIRequestContext, id: string, data: object = {}) =>
+    client.post(`${PATH}/${id}/close`, {
+      data: { as: "voided", reason: "El camión no llegó a salir", checkedInSunat: true, goods: "returned", ...data },
+    });
+
+  test("voided in SUNAT's portal: the goods come back and its number is not used again", async ({ newClient }) => {
+    const { owner, nail, guide, stockOf } = await setUp(newClient);
+    const { id } = (await issued(owner, guide())).guide;
+    await until(owner, id, "accepted");
+    const response = await close(owner, id);
+    expect(response.status(), await response.text()).toBe(200);
+    expect((await response.json()).guide).toMatchObject({ id, status: "voided", number: 1 });
+    expect(await stockOf(nail.id)).toBe("0.0000");
+    expect((await close(owner, id)).status()).toBe(409);
+    expect((await issued(owner, guide())).guide.number).toBe(2);
+    expect(await stockOf(nail.id)).toBe("-2.0000");
+    const { entries } = await (await owner.get(`/api/v1/audit-log?entityId=${id}`)).json();
+    expect(entries[0]).toMatchObject({
+      action: "despatch_guide.voided",
+      after: { reason: "El camión no llegó a salir" },
+    });
+  });
+
+  test("not one that its factura already invoices, until that one is over", async ({ newClient }) => {
+    const { owner, main, business, nail, guide, stockOf } = await setUp(newClient);
+    const { id } = (await issued(owner, guide())).guide;
+    await until(owner, id, "accepted");
+    const factura = await post(owner, "sales-documents", {
+      branchId: main.id,
+      type: "factura",
+      customerId: business.id,
+      lines: [{ guide: { id, position: 1 }, quantity: "2", unitPrice: "10" }],
+      payment: { condition: "cash", payments: [{ method: "cash" }] },
+    });
+    expect(await errorOf(await close(owner, id))).toEqual([
+      409,
+      "La guía ya está en el comprobante F001-1, así que no se puede anular.",
+    ]);
+    const path = `/api/v1/sales-documents/${factura.id}`;
+    const statusOf = async () => (await (await owner.get(path)).json()).document.status;
+    await expect.poll(statusOf, { timeout: 20_000 }).toBe("accepted");
+    await post(owner, `sales-documents/${factura.id}/void`, {
+      reason: "Se cobró dos veces",
+      notDelivered: true,
+      goodsLeft: false,
+    });
+    const voidOf = async () => (await (await owner.get(path)).json()).document.void.status;
+    await expect.poll(voidOf, { timeout: 20_000 }).toBe("processing");
+    // SUNAT is asked for its answer a minute later: this does not wait for it.
+    expect((await owner.post(`${path}/void/sending/retry`)).status()).toBe(202);
+    await expect.poll(statusOf, { timeout: 20_000 }).toBe("voided");
+    expect(await stockOf(nail.id)).toBe("-2.0000");
+    expect((await close(owner, id)).status()).toBe(200);
+    expect(await stockOf(nail.id)).toBe("0.0000");
+  });
+
+  test("only the owner, and only of their business", async ({ newClient, request }) => {
+    const { owner, tenantId, guide } = await setUp(newClient);
+    const { id } = (await issued(owner, guide())).guide;
+    expect((await close(request, id)).status()).toBe(401);
+    for (const role of ["sales", "warehouse", "accountant"] as const) {
+      expect((await close(await newClient(tenantId, role), id)).status()).toBe(403);
+    }
+    expect((await close((await setUp(newClient)).owner, id)).status()).toBe(404);
+    expect((await close(owner, UNKNOWN)).status()).toBe(404);
+    for (const bad of [{ as: "x" }, { reason: "" }, { goods: "x" }, { other: 1 }]) {
+      expect((await close(owner, id, bad)).status()).toBe(400);
+    }
+  });
+});
