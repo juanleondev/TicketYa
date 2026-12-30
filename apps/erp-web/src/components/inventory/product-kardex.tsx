@@ -26,6 +26,8 @@ import {
   statusOf,
   wasLate,
 } from "@/lib/stock";
+import { ADJUSTMENTS_PATH } from "@/lib/stock-adjustments";
+import { COUNTS_PATH } from "@/lib/stock-counts";
 import { cn } from "@/lib/utils";
 import { BackLink } from "./back-link";
 import { useBranchNotice } from "./branch-notice";
@@ -115,7 +117,12 @@ function CurrentStock({ stock, places }: { stock: ProductStock; places: readonly
   );
 }
 
-const SCREENS: Partial<Record<string, string>> = { transfer: "/inventory/transfers", sales_document: "/sales" };
+const SCREENS: Partial<Record<string, string>> = {
+  transfer: "/inventory/transfers",
+  adjustment: ADJUSTMENTS_PATH,
+  stock_count: COUNTS_PATH,
+  sales_document: "/sales",
+};
 
 /** Links the document once it has a screen. */
 function SourceDocument({ source }: Pick<Movement, "source">) {

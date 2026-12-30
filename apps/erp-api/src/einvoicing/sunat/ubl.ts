@@ -1,7 +1,7 @@
 /** Facturas, boletas, credit notes and voids in SUNAT's XML (UBL 2.1; notices still use 2.0). */
 import { decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
+import { amountInWords } from "../../lib/amount-in-words";
 import type { Customer, IssueLine, IssueRequest, Issuer, VoidRequest } from "../request";
-import { amountInWords } from "./words";
 import { type Child, el, namespaces, text } from "./xml";
 
 /** Id of the signature inside the document. */
@@ -351,11 +351,12 @@ export function buildVoid(request: VoidRequest): Unsigned {
 
 type VoidedBoleta = Extract<VoidRequest, { type: "boleta" }>["documents"][number];
 
-function summaryLine({ series, number, customer, totals }: VoidedBoleta, currency: string, index: number): string {
+function summaryLine(boleta: VoidedBoleta, currency: string, index: number): string {
+  const { series, number, customer, igvPercentage, totals } = boleta;
   const money = { currencyID: currency };
   // Here SUNAT's guide writes a hyphen as the type of a customer who gave no document.
   const id = customer ? customerId(customer) : { type: "-", number: "-" };
-  // Catalog 11.
+  // Catalog 11, without its 05: SUNAT refuses here what was given away (2256).
   const paid = (code: string, value: string) =>
     !decimal(value).eq("0") &&
     el("sac:BillingPayment", text("cbc:PaidAmount", value, money), text("cbc:InstructionID", code));
@@ -375,11 +376,14 @@ function summaryLine({ series, number, customer, totals }: VoidedBoleta, currenc
     paid("01", totals.taxed),
     paid("02", totals.exempt),
     paid("03", totals.unaffected),
-    paid("05", totals.free),
     el(
       "cac:TaxTotal",
       text("cbc:TaxAmount", totals.igv, money),
-      el("cac:TaxSubtotal", text("cbc:TaxAmount", totals.igv, money), el("cac:TaxCategory", taxScheme("taxed"))),
+      el(
+        "cac:TaxSubtotal",
+        text("cbc:TaxAmount", totals.igv, money),
+        el("cac:TaxCategory", text("cbc:Percent", trimmed(igvPercentage)), taxScheme("taxed")),
+      ),
     ),
   );
 }

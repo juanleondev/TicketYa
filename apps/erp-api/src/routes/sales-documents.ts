@@ -4,6 +4,11 @@ import { validate } from "../lib/validator";
 import { write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
+import {
+  addDeliveryRequestSchema,
+  type DeliveriesResponse,
+  type DeliveryResponse,
+} from "../schemas/document-deliveries";
 import { idParamSchema } from "../schemas/fields";
 import {
   issueCreditNoteRequestSchema,
@@ -18,6 +23,7 @@ import {
 import { closeVoidRequestSchema, type DocumentSendingResponse } from "../schemas/sunat-sending";
 import { closeVoid } from "../services/close-void";
 import { issueCreditNote } from "../services/credit-notes";
+import { addDelivery, listDeliveries } from "../services/document-deliveries";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
 import { requestVoid } from "../services/sales-voids";
 import {
@@ -119,6 +125,25 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
       const sending = await getVoidSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
       const body: DocumentSendingResponse = { sending };
       return c.json(body);
+    },
+  )
+  .get("/:id/deliveries", validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const deliveries = await listDeliveries(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    const body: DeliveriesResponse = { deliveries };
+    return c.json(body);
+  })
+  .post(
+    "/:id/deliveries",
+    requireRole("sales", "accountant"),
+    validate("param", idParamSchema),
+    validate("json", addDeliveryRequestSchema),
+    async (c) => {
+      const delivery = await write(c, (w) => addDelivery(w, c.req.valid("param").id, c.req.valid("json")), {
+        requireKey: true,
+      });
+      const body: DeliveryResponse = { delivery };
+      return c.json(body, 201);
     },
   )
   .get("/:id/sending", requireRole("sales", "accountant"), validate("param", idParamSchema), async (c) => {

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { SalesDocument } from "@ticketya/erp-api/schemas/sales-documents";
 import type { DocumentSending as Sending } from "@ticketya/erp-api/schemas/sunat-sending";
 import { branchScope } from "@ticketya/erp-api/session";
@@ -9,13 +9,14 @@ import { ErrorState } from "@/components/common";
 import { Section } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
 import { RetrySending } from "@/components/sunat/retry-sending";
-import { DOCUMENT_SENDING_KEY, useAttention } from "@/components/sunat/use-attention";
+import { useAttention } from "@/components/sunat/use-attention";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiErrorMessage, parseResponse } from "@/lib/api";
-import { type DocumentStatus, documentNumber, isMoving } from "@/lib/document-status";
+import { type DocumentStatus, documentNumber } from "@/lib/document-status";
 import { saveFile } from "@/lib/files";
 import { canRetry, describeAttempt, describeDeadline, describeIssues, describeSituation } from "@/lib/sunat-attention";
+import { readsSending, useSending } from "./use-sending";
 
 const UNSETTLED = ["pending", "sending", "processing", "unknown", "needs_fix", "conflict", "rejected"] as const;
 /** A first send is answered well before. After it, something is wrong and there is something to say. */
@@ -27,22 +28,14 @@ const statusOf = ({ status }: Sending) => status as DocumentStatus;
 
 /** What happened with SUNAT, and the files of a document. Not for the warehouse: the API refuses it. */
 export function DocumentSending({ document }: { document: SalesDocument }) {
-  const { api, session } = useWorkspace();
+  const { session } = useWorkspace();
   const sells = session.roles.some((role) => role === "owner" || role === "sales");
   const { write } = branchScope(session);
   const mayRetry = sells && (write === "all" || write.includes(document.branchId));
-  const mayRead = sells || session.roles.includes("accountant");
+  const mayRead = readsSending(session.roles);
   const { id, status } = document;
   const queryClient = useQueryClient();
-  const query = useQuery({
-    // The document is read again until its state changes, and this follows.
-    queryKey: [...DOCUMENT_SENDING_KEY, id, status],
-    queryFn: async () => (await parseResponse(api["sales-documents"][":id"].sending.$get({ param: { id } }))).sending,
-    enabled: mayRead,
-    placeholderData: (before) => before,
-    refetchInterval: ({ state }) =>
-      isMoving(state.data ? statusOf(state.data) : status) && state.dataUpdateCount < 20 ? 10_000 : false,
-  });
+  const query = useSending(document);
   // The document may have stopped being read again, and this knows more.
   const newer = query.data && !query.isPlaceholderData && query.data.status !== status ? query.data.status : null;
   useEffect(() => {

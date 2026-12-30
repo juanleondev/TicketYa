@@ -8,6 +8,10 @@ import type { Registered, SendOutcome, StatusOutcome, VoidOutcome } from "./prov
 /** Days after the issue date to send each type and its credit notes: R1 and R2 in docs/erp/einvoicing.md. */
 export const DAYS_TO_SEND = { factura: 3, boleta: 5, factura_credit_note: 3, boleta_credit_note: 5 };
 
+/** Last Lima day on which SUNAT takes a document. In SQL, `lastDay` of `services/sunat-deadlines.ts`. */
+export const lastDayOf = ({ type, issueDate }: { type: keyof typeof DAYS_TO_SEND; issueDate: string }) =>
+  new Date(Date.parse(issueDate) + DAYS_TO_SEND[type] * 86_400_000).toISOString().slice(0, 10);
+
 /** States the sending works on. In the others there is nothing to do, or a person must act. */
 export const WAITING_STATUSES = ["pending", "sending", "processing", "unknown"] as const;
 export type WaitingStatus = (typeof WAITING_STATUSES)[number];

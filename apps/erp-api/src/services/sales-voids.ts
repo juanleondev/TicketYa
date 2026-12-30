@@ -22,7 +22,7 @@ import { hasOpenVoid, undoSale } from "./credit-notes";
 import { readSalesDocument, type SavedDocument, toIssueRequest, toVoid } from "./sales-documents";
 import type { BaseFacts, Context, Kind, Sendable } from "./sendable";
 
-const { CREDIT_NOTE_TYPES, salesDocument, salesVoid, sunatNoticeCount, UNRESOLVED_STATUSES } = schema;
+const { CREDIT_NOTE_TYPES, documentDelivery, salesDocument, salesVoid, sunatNoticeCount, UNRESOLVED_STATUSES } = schema;
 export type SalesVoidRow = typeof salesVoid.$inferSelect;
 type Reader = Pick<Database, "select">;
 
@@ -48,6 +48,14 @@ export async function requestVoid(
   if (document.status !== "accepted") fail(409, "Solo puedes anular un comprobante que SUNAT aceptó.");
   if (!canVoidOn(toLimaDateString(new Date()), document.issueDate)) {
     fail(409, `Ya pasaron los ${VOID_DAYS} días para anularlo. Emite una nota de crédito.`);
+  }
+  // Whoever prints it locks the document too. What was given before we saved it, only the owner knows.
+  const given = and(eq(documentDelivery.tenantId, tenantId), eq(documentDelivery.documentId, documentId));
+  if ((await tx.$count(documentDelivery, given)) > 0) {
+    fail(
+      409,
+      "Este comprobante ya se imprimió para el cliente, así que no se puede anular. Emite una nota de crédito.",
+    );
   }
   if (await hasOpenVoid(tx, tenantId, documentId)) fail(409, "Este comprobante ya tiene una anulación en curso.");
   if (await hasCreditNote(tx, tenantId, documentId)) {
@@ -144,7 +152,7 @@ export function salesVoids(
     needsNewFile: (on, signedWithCurrentAccount) => needsNewNotice(situationOf(on), signedWithCurrentAccount),
     async prepare({ provider, facts: { saved, reason }, progress }, tx) {
       const { document } = saved;
-      const { issuer, customer, totals, currency } = toIssueRequest(saved);
+      const { issuer, customer, igvPercentage, totals, currency } = toIssueRequest(saved);
       const { series, number, issueDate, tenantId } = document;
       const type = document.type === "factura" ? "factura" : "boleta";
       const noticeDate = toLimaDateString(progress.now);
@@ -153,7 +161,7 @@ export function salesVoids(
       return provider.prepareVoid(
         type === "factura"
           ? { type, ...notice, documents: [{ series, number, reason }] }
-          : { type, ...notice, currency, documents: [{ series, number, customer, totals }] },
+          : { type, ...notice, currency, documents: [{ series, number, customer, igvPercentage, totals }] },
       );
     },
     async send({ provider, facts, progress }, payload) {

@@ -1,7 +1,9 @@
-import { ContractError, parseMessage } from "@ticketya/contracts";
+import { ContractError, parseMessage, type Message as TicketyaMessage } from "@ticketya/contracts";
 import { z } from "zod";
 import { openDb } from "../lib/db";
 import { describeError } from "../lib/errors";
+import { trySendSoon } from "../lib/send-queue";
+import { issueRequestedDocuments } from "../services/register-sale-documents";
 import { isSaleMessage, receiveSaleMessage } from "../services/register-sales";
 import type { Bindings } from "../types";
 
@@ -15,6 +17,18 @@ function idOf(body: unknown): string {
   return envelope.success ? `${envelope.data.id} (${envelope.data.tenantId})` : "without an id";
 }
 
+/** A message too big for the queue comes as a notice, and TicketYa gives the whole one. */
+async function wholeMessage(message: TicketyaMessage, env: Bindings): Promise<TicketyaMessage> {
+  if (message.type !== "message.large") return message;
+  const { id, tenantId } = message;
+  const whole = parseMessage(await env.TICKETYA.readMessage(env.ERP_SERVICE_SECRET ?? "", tenantId, id));
+  if (whole.id !== id || whole.tenantId !== tenantId) throw new Error("TicketYa gave another message");
+  return whole;
+}
+
+/** What a batch saved, by business. */
+type Saved = Map<string, { ids: string[]; messages: Message<unknown>[]; saleNoteIds: string[] }>;
+
 /** Between one try and the next. After the last one, TicketYa gets it back in its dead-letter queue. */
 const RETRY_SECONDS = 60;
 
@@ -25,15 +39,18 @@ const RETRY_SECONDS = 60;
  */
 export async function handleSales(batch: MessageBatch<unknown>, env: Bindings): Promise<void> {
   const { db, close } = openDb(env);
-  const saved = new Map<string, { ids: string[]; messages: Message<unknown>[] }>();
+  const saved: Saved = new Map();
   try {
     for (const message of batch.messages) {
       try {
-        const sale = parseMessage(message.body);
+        const sale = await wholeMessage(parseMessage(message.body), env);
         if (!isSaleMessage(sale)) throw new ContractError("unknown_type", `Nobody reads "${sale.type}" here`, sale.id);
         await receiveSaleMessage(db, sale);
-        const { ids, messages } = saved.get(sale.tenantId) ?? { ids: [], messages: [] };
-        saved.set(sale.tenantId, { ids: [...ids, sale.id], messages: [...messages, message] });
+        const ofTenant = saved.get(sale.tenantId) ?? { ids: [], messages: [], saleNoteIds: [] };
+        saved.set(sale.tenantId, ofTenant);
+        ofTenant.ids.push(sale.id);
+        ofTenant.messages.push(message);
+        ofTenant.saleNoteIds.push(sale.data.saleNoteId);
       } catch (error) {
         // The message of a `ContractError` has no values, which could be personal data.
         const reason = error instanceof ContractError ? error.message : describeError(error);
@@ -41,9 +58,19 @@ export async function handleSales(batch: MessageBatch<unknown>, env: Bindings): 
         message.retry({ delaySeconds: RETRY_SECONDS });
       }
     }
+    await confirm(saved, env);
+    // The sales are safe and confirmed. What fails here is left for the scheduled run.
+    for (const [tenantId, { saleNoteIds }] of saved) {
+      await trySendSoon(env, await issueRequestedDocuments(db, { tenantId, saleNoteIds }));
+    }
+  } catch (error) {
+    console.error(`Documents of register sales were left for the scheduled run: ${describeError(error)}`);
   } finally {
     await close();
   }
+}
+
+async function confirm(saved: Saved, env: Bindings): Promise<void> {
   for (const [tenantId, { ids, messages }] of saved) {
     try {
       await env.TICKETYA.confirmMessages(env.ERP_SERVICE_SECRET ?? "", tenantId, ids);

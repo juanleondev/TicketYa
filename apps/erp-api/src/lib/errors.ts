@@ -7,8 +7,20 @@ class ApiError extends HTTPException {
 }
 
 /** Throws a JSON `{ error }` response; messages users may see are in Spanish. `details` go beside it, for the screen. */
-export function fail(status: 400 | 401 | 403 | 404 | 409 | 422 | 503, message: string, details?: object): never {
+export function fail(status: 400 | 401 | 403 | 404 | 409 | 412 | 422 | 503, message: string, details?: object): never {
   throw Object.assign(new ApiError(status, { message }), { details });
+}
+
+/** A refusal about amounts that will be the same however many times it is tried. */
+export class AmountError extends ApiError {
+  constructor(message: string) {
+    super(409, { message });
+  }
+}
+
+/** What we answered with `fail`, or undefined for any other error: a bug, or something that is down. */
+export function refusalOf(error: unknown): string | undefined {
+  return error instanceof ApiError && error.status < 500 ? error.message : undefined;
 }
 
 interface PostgresError extends Error {

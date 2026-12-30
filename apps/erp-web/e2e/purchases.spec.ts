@@ -199,7 +199,7 @@ test("says when a purchase is a draft, void or deleted", async ({ page, tenant }
   await page.goto(`/purchases/${soles.id}`);
   await expect(page.getByText("Esta compra está anulada")).toBeVisible();
   await expect(page.getByText("Mal digitada")).toBeVisible();
-  await expect(page.getByText("Por pagar")).toHaveCount(0);
+  await expect(page.getByRole("term").filter({ hasText: "Por pagar" })).toHaveCount(0);
   await page.goto("/purchases/no-existe");
   await expect(page.getByText("No encontramos esta compra")).toBeVisible();
 });

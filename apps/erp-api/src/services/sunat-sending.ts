@@ -5,9 +5,9 @@ import { createProvider } from "../einvoicing/create";
 import type { FakeStore } from "../einvoicing/fake";
 import { type EInvoicingProvider, InvalidRequestError, type Issue, type Payload } from "../einvoicing/provider";
 import {
-  DAYS_TO_SEND,
   decidingAnswer,
   IN_FLIGHT_MS,
+  lastDayOf,
   nextTry,
   type PastAttempt,
   WAITING_STATUSES,
@@ -602,7 +602,7 @@ export async function getDocumentSending(
   const sending = await describeSending(db, tenantId, row, attempts, fileId);
   return {
     ...sending,
-    lastDay: daysAfter(row.issueDate, DAYS_TO_SEND[row.type]),
+    lastDay: lastDayOf(row),
     files: { xml: sending.hash !== null, cdr: answerId !== null },
   };
 }

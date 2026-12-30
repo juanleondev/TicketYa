@@ -23,6 +23,11 @@ export const saveCountLinesRequestSchema = z.strictObject({
         quantity: quantitySchema.nullable(),
         /** When it was counted, if it was typed later: for example, from paper. By default, now. */
         countedAt: isoDateTimeSchema.optional(),
+        /**
+         * What the count had of it, as shown to who is counting: null if nothing. If it has something else, because
+         * someone else counted it meanwhile, nothing is saved: 412. Without it, whatever there was is replaced.
+         */
+        replaces: quantitySchema.nullable().optional(),
       }),
     )
     .min(1)

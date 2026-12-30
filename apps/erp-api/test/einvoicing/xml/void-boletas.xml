@@ -56,6 +56,7 @@
 <cac:TaxSubtotal>
 <cbc:TaxAmount currencyID="PEN">18.00</cbc:TaxAmount>
 <cac:TaxCategory>
+<cbc:Percent>18</cbc:Percent>
 <cac:TaxScheme>
 <cbc:ID>1000</cbc:ID>
 <cbc:Name>IGV</cbc:Name>
@@ -85,15 +86,12 @@
 <cbc:PaidAmount currencyID="PEN">5.00</cbc:PaidAmount>
 <cbc:InstructionID>03</cbc:InstructionID>
 </sac:BillingPayment>
-<sac:BillingPayment>
-<cbc:PaidAmount currencyID="PEN">1.00</cbc:PaidAmount>
-<cbc:InstructionID>05</cbc:InstructionID>
-</sac:BillingPayment>
 <cac:TaxTotal>
 <cbc:TaxAmount currencyID="PEN">0.00</cbc:TaxAmount>
 <cac:TaxSubtotal>
 <cbc:TaxAmount currencyID="PEN">0.00</cbc:TaxAmount>
 <cac:TaxCategory>
+<cbc:Percent>18</cbc:Percent>
 <cac:TaxScheme>
 <cbc:ID>1000</cbc:ID>
 <cbc:Name>IGV</cbc:Name>
