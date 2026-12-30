@@ -72,6 +72,17 @@ function describe(error: z.ZodError): string {
 }
 
 /**
+ * What Postgres refuses in any text: NUL, which old databases use to pad names, and half an emoji, left when a
+ * text is cut. Without this, one such character would keep a whole sale out of the ERP for good.
+ */
+function clean(value: unknown): unknown {
+  if (typeof value === "string") return value.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "\ufffd");
+  if (Array.isArray(value)) return value.map(clean);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, clean(inner)]));
+}
+
+/**
  * Checks a message of any type. Throws `ContractError`. Fields the schema does
  * not know are dropped.
  */
@@ -93,7 +104,7 @@ export function parseMessage(input: unknown): Message {
     const known = Object.keys(versions).join(", ");
     throw new ContractError("unknown_version", `Unknown version ${version} of "${type}" (known: ${known})`, id);
   }
-  const parsed = schema.safeParse(data);
+  const parsed = schema.safeParse(clean(data));
   if (!parsed.success) {
     throw new ContractError("invalid_data", `Invalid "${type}" v${version}: ${describe(parsed.error)}`, id);
   }

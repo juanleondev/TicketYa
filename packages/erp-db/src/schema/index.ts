@@ -14,6 +14,7 @@ export * from "./product";
 export * from "./product-catalogs";
 export * from "./purchase";
 export * from "./receivable";
+export * from "./register-sale";
 export * from "./sales-document";
 export * from "./stock";
 export * from "./stock-transfer";

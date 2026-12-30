@@ -30,6 +30,7 @@
   ],
   // Documents to send to SUNAT. Without a dead letter queue: Postgres has the state of each document,
   // and the scheduled run finds those whose message was lost.
+  // The other queue brings the sales of TicketYa, which creates it (apps/api) and reads its dead letters.
   "queues": {
     "producers": [{ "binding": "ERP_SENDS", "queue": "ticketya-erp-sends-dev" }],
     "consumers": [
@@ -38,6 +39,14 @@
         "max_batch_size": 10,
         "max_batch_timeout": 1,
         "max_retries": 10,
+        "max_concurrency": 5
+      },
+      {
+        "queue": "ticketya-sales-dev",
+        "max_batch_size": 10,
+        "max_batch_timeout": 1,
+        "max_retries": 5,
+        "dead_letter_queue": "ticketya-sales-dlq-dev",
         "max_concurrency": 5
       }
     ]
@@ -64,6 +73,14 @@
             "max_batch_timeout": 1,
             "max_retries": 10,
             "max_concurrency": 5
+          },
+          {
+            "queue": "ticketya-sales-staging",
+            "max_batch_size": 10,
+            "max_batch_timeout": 1,
+            "max_retries": 5,
+            "dead_letter_queue": "ticketya-sales-dlq-staging",
+            "max_concurrency": 5
           }
         ]
       }
@@ -85,6 +102,14 @@
             "max_batch_size": 10,
             "max_batch_timeout": 1,
             "max_retries": 10,
+            "max_concurrency": 5
+          },
+          {
+            "queue": "ticketya-sales",
+            "max_batch_size": 10,
+            "max_batch_timeout": 1,
+            "max_retries": 5,
+            "dead_letter_queue": "ticketya-sales-dlq",
             "max_concurrency": 5
           }
         ]
@@ -109,6 +134,14 @@
             "max_batch_size": 10,
             "max_batch_timeout": 1,
             "max_retries": 10,
+            "max_concurrency": 5
+          },
+          {
+            "queue": "ticketya-sales-pr-xxx",
+            "max_batch_size": 10,
+            "max_batch_timeout": 1,
+            "max_retries": 5,
+            "dead_letter_queue": "ticketya-sales-dlq-pr-xxx",
             "max_concurrency": 5
           }
         ]

@@ -159,8 +159,15 @@
     {
       "idx": 22,
       "version": "7",
-      "when": 1798623904591,
-      "tag": "20261230094504_sunat_guide_account",
+      "when": 1798622688889,
+      "tag": "20261230092448_register_sales",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798624301230,
+      "tag": "20261230095141_sunat_guide_account",
       "breakpoints": true
     }
   ]
