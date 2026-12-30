@@ -97,16 +97,17 @@ export async function takeNumber(
 /** A number that was given before the backup that was restored, and that its document takes again. */
 export type GivenNumber = { series: string; number: number; issuedAt: Date | null };
 
-/** `takeNumber` for one that has its number. The series is past it: see "Raise the series" in docs/erp/backups.md. */
+/**
+ * `takeNumber` for one that has its number, from the branch where it was issued: the store may be linked to another by
+ * now. Also a series that is inactive or was deleted. It has to be past the number: see "Raise the series" in docs/erp/backups.md.
+ */
 export async function takeAgain(
   { tx, tenantId }: Pick<Write, "tx" | "tenantId">,
-  branchId: string,
   type: DocumentType,
   { series, number }: GivenNumber,
 ) {
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId)).for("share");
   if (!issuer) fail(409, "Primero registra los datos de tu empresa.");
-  // Also one that is inactive, deleted or of a branch that the store left: the number is what counts.
   const [row] = await tx
     .select()
     .from(documentSeries)
@@ -114,9 +115,24 @@ export async function takeAgain(
     .for("no key update");
   const name = `${series}-${number}`;
   if (!row) fail(409, `Esta venta ya tenía el comprobante ${name}, y falta crear la serie ${series} en su sucursal.`);
-  if (row.branchId !== branchId) fail(409, `Esta venta ya tenía el comprobante ${name}, de otra sucursal.`);
   if (number >= row.nextNumber) fail(409, `La serie ${series} todavía no pasa del número ${number}, que ya se usó.`);
+  // One created again by hand: it has been used, so nobody can move it back.
+  if (row.lastNumber === null) {
+    await tx
+      .update(documentSeries)
+      .set({ lastNumber: row.nextNumber - 1 })
+      .where(eq(documentSeries.id, row.id));
+  }
   return { ruc: issuer.ruc, seriesId: row.id, series, number };
+}
+
+/** The branch of a series, also of a deleted one. */
+export async function branchOfSeries({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, series: string) {
+  const [row] = await tx
+    .select({ branchId: documentSeries.branchId })
+    .from(documentSeries)
+    .where(and(eq(documentSeries.tenantId, tenantId), eq(documentSeries.series, series)));
+  return row?.branchId;
 }
 
 /** Whether the company has given a number to any document. */

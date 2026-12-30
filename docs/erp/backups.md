@@ -132,7 +132,7 @@ point the ERP to it. The damaged one stays, to look for what the copy does not h
      pnpm --filter @ticketya/erp-db exec tsx scripts/backup.ts restore ~/erp-restore/copy
    ```
 
-   It prints **when the copy started**. Everything after that moment is missing; write it down.
+   It prints **when the copy started**, also in UTC. Everything after that moment is missing; write it down.
 
 5. Apply the migrations that the copy lacks, from the code of the release in production:
 
@@ -196,11 +196,12 @@ opens, and before anyone issues with them:
 1. If its branch is missing too, create it **without its TicketYa store**. The ERP gives it its series by itself, from 1.
 2. With "Cambiar número", put each series of that branch at the number that the command gave, and the ones it did not name at 1001 or more.
    Create the ones that are still missing with that number.
-3. Only then link the store: from that moment its sales get their documents by themselves.
+3. If its whole business was missing, run [Get the documents again](#get-the-documents-again) once more: it skipped them.
+4. Only then link the store: from that moment its sales get their documents by themselves.
 
 #### Get the documents again
 
-TicketYa keeps the last status of the document of each register sale. With the UTC time at which the copy started, from `apps/api`:
+TicketYa keeps the last status of the document of each register sale. With the UTC time at which the copy started, as the restore printed it, from `apps/api`:
 
 ```sh
 npx wrangler d1 execute DB --remote --env production --json \
@@ -213,6 +214,13 @@ After raising the series, with the same `ERP_RESTORE_DATABASE_URL`, and again wi
 pnpm --filter @ticketya/erp-api after-restore documents --sales ~/erp-restore/documents.json
 ```
 
+The list says what happens with each one, and ends with an error if any has to be looked at before the ERP opens:
+
+- `NOT LOADED`: its business is not in the copy. Follow "Series created after the copy".
+- `CHECK: in the copy its sale has another document`: the one in the copy was voided or closed, and replaced. Look at both in SUNAT's portal,
+  and close the old one by hand in the ERP. The sale then waits in "Ventas de caja", and whoever issues it gives it the number that it had.
+- `CHECK: the copy has it as valid`: it was voided after the copy. Record it in the ERP before anyone credits it.
+
 It saves them in `recovered_document` and issues nothing yet. Each sale takes its own from there when it comes again, or in the next scheduled run if the
 copy has it without one:
 
@@ -223,7 +231,9 @@ copy has it without one:
 - One that was rejected, closed or voided is not issued again. Its sale waits for a person in "Ventas de caja", unless its void comes.
 - One that a person had issued with another customer comes back with the customer of the sale, or waits in "Ventas de caja" if it was a
   factura and the sale had no RUC. TicketYa does not know who it was for: look at the printed one.
-- A credit note made by hand is not repeated. If its sale is voided, the sale waits for a person.
+- A sale with a product that the copy does not have waits for a person, who knows if it had IGV.
+- **A credit note made by hand** has to be issued again from its document, for the same total: it takes the number that it had. Until
+  then, the void of its sale waits.
 
 What TicketYa had not been told when the database failed is not in the file. Look for it in the damaged database.
 

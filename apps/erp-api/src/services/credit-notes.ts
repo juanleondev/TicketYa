@@ -18,9 +18,10 @@ import {
   type SalesDocumentResponse,
 } from "../schemas/sales-documents";
 import { holdActiveBranch } from "./branches";
-import { type GivenNumber, takeAgain, takeNumber } from "./document-series";
+import { takeAgain, takeNumber } from "./document-series";
 import { holdProducts } from "./products";
 import { creditReceivable, isCredited } from "./receivables";
+import { recoveredNoteFor, takeRecovered } from "./recovered-documents";
 import { isRegisterMoney } from "./register-sale-money";
 import {
   assertSunatTakesIt,
@@ -145,8 +146,6 @@ export async function issueCreditNote(
   w: Write,
   affectedId: string,
   input: IssueCreditNoteRequest,
-  /** The number that it already had, instead of a new one. */
-  given?: GivenNumber,
 ): Promise<SalesDocumentResponse> {
   const { tx, tenantId, userId } = w;
   const affected = await lockBranchRow(w, salesDocument, affectedId, "Comprobante no encontrado.");
@@ -161,15 +160,17 @@ export async function issueCreditNote(
   // Goods sold by a branch may come back after it was closed.
   const place = await holdActiveBranch(w, affected.branchId, { includeInactive: true });
   const type = `${affectedType}_credit_note` as const;
+  const amounts = priceCredits(credits, affected.igvPercentage);
+  const totals = totalsOf(amounts);
+  const given = await recoveredNoteFor(w, affectedId, totals.total);
   const { ruc, seriesId, series, number } = given
-    ? await takeAgain(w, affected.branchId, type, given)
+    ? await takeAgain(w, type, given)
     : await takeNumber(w, affected.branchId, type, { includeInactive: true });
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
   if (!issuer) throw new Error("The company is missing");
 
-  const amounts = priceCredits(credits, affected.igvPercentage);
   const id = newId();
-  const issuedAt = given?.issuedAt ?? new Date();
+  const issuedAt = new Date();
   const { customerId, customerDocType, customerDocNumber, customerName, customerAddress } = affected;
   const [document] = await tx
     .insert(salesDocument)
@@ -195,7 +196,7 @@ export async function issueCreditNote(
       currency: affected.currency,
       exchangeRate: affected.exchangeRate,
       igvPercentage: affected.igvPercentage,
-      ...totalsOf(amounts),
+      ...totals,
       movesStock: input.returnsGoods,
     })
     .returning();
@@ -231,6 +232,7 @@ export async function issueCreditNote(
     entityId: id,
     after: { affected: `${affected.series}-${affected.number}`, ...after },
   });
+  if (given) await takeRecovered(w, given, id);
   return { document: toResponse(saved) };
 }
 

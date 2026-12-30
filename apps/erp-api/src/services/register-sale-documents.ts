@@ -12,6 +12,7 @@ import {
   type IssueSalesDocumentRequest,
   issueSalesDocumentRequestSchema,
 } from "../schemas/sales-documents";
+import { branchOfSeries } from "./document-series";
 import { createParty } from "./parties";
 import { recoveredOf, takeRecovered } from "./recovered-documents";
 import { findMessage, getRegisterSale, readItems, SALE_NOT_FOUND } from "./register-sale-reads";
@@ -93,10 +94,11 @@ export async function tryToIssue(
       if (sale?.status !== "to_invoice" || !sale.requestedDocument) return null;
       // Issued, rejected and open again meanwhile: with the same data it would end the same.
       if (sale.documentProblem && sale.documentProblem !== "other") return null;
-      const known = await recoveredOf(hold, sale.saleNoteId);
-      if (known?.problem) throw new SaleProblem("document", known.problem);
+      const { given, problem } = await recoveredOf(hold, sale.saleNoteId);
+      if (problem) throw new SaleProblem("document", problem);
+      if (given) await assertSameTaxes(hold, sale);
       // Somebody had changed what the customer asked for.
-      return issueFor(hold, sale, { type: known?.type ?? sale.requestedDocument });
+      return issueFor(hold, sale, { type: given?.type ?? sale.requestedDocument });
     });
   } catch (error) {
     const message = error instanceof SaleProblem ? error.message : refusalOf(error);
@@ -119,20 +121,31 @@ async function noteProblem(db: Database, tenantId: string, id: string, documentP
   });
 }
 
+/** A product created after the backup is not here to say if it had IGV, and SUNAT already has the document. */
+async function assertSameTaxes(hold: Hold, sale: Sale): Promise<void> {
+  const items = await readItems(hold.tx, hold.tenantId, sale);
+  const unknown = items.find(({ problem }) => problem === "unknown_product");
+  if (!unknown) return;
+  throw new SaleProblem(
+    "amounts",
+    `"${unknown.description}" no está en el respaldo que se restauró. Si se vendió con IGV, emite el comprobante desde aquí y conserva su número. Si no, saldría distinto al que tiene SUNAT: revísalo antes con tu contador.`,
+  );
+}
+
 /**
  * The void of a sale that had a document before the backup that was restored: the document comes first, or the goods
  * would come back while SUNAT has it. Throws when it cannot be issued yet, so that the void is tried again later.
  */
 export async function recoverBeforeVoid(db: Database, tenantId: string, saleNoteId: string): Promise<SendJob[]> {
-  const known = await recoveredOf({ tx: db, tenantId }, saleNoteId);
-  if (!known || known.problem) return [];
+  const { given } = await recoveredOf({ tx: db, tenantId }, saleNoteId);
+  if (!given) return [];
   const [sale] = await db
     .select()
     .from(registerSale)
     .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.saleNoteId, saleNoteId)));
   if (sale?.voidedAt || sale?.documentId) return [];
   const documentId = sale ? await tryToIssue(db, sale) : null;
-  if (!documentId) throw new Error(`The void of sale ${saleNoteId} waits for ${known.series}-${known.number}`);
+  if (!documentId) throw new Error(`The void of sale ${saleNoteId} waits for ${given.series}-${given.number}`);
   return [{ tenantId, documentId }];
 }
 
@@ -172,9 +185,8 @@ async function issueFor(
   before: Sale,
   { type, customerId }: { type: DocumentType; customerId?: string | null | undefined },
 ): Promise<string> {
-  const known = await recoveredOf(hold, before.saleNoteId);
-  // One that does not stand keeps its number, and the sale gets another.
-  const given = known?.problem ? undefined : known;
+  // One that did not stand keeps its number, and the sale gets another.
+  const { given } = await recoveredOf(hold, before.saleNoteId);
   if (given && given.type !== type) {
     throw new SaleProblem(
       "document",
@@ -184,7 +196,7 @@ async function issueFor(
   const data = await findMessage(hold.tx, hold.tenantId, before.saleNoteId);
   if (!data || !before.branchId || !before.soldAt || !before.total) throw new Error("The sale is not complete");
   const input = issueSalesDocumentRequestSchema.safeParse({
-    branchId: before.branchId,
+    branchId: (given && (await branchOfSeries(hold, given.series))) ?? before.branchId,
     type,
     customerId: customerId === undefined ? await findOrAddCustomer(hold, type, data) : customerId,
     lines: await linesOf(hold, before, data),

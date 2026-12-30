@@ -205,7 +205,7 @@ export async function issueSalesDocument(
   }
 
   const { ruc, seriesId, series, number } = given
-    ? await takeAgain(w, branchId, type, given)
+    ? await takeAgain(w, type, given)
     : await takeNumber(w, branchId, type, { includeInactive: alreadyLeft });
   // `takeNumber` holds the company, so this is still the one of that RUC.
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));

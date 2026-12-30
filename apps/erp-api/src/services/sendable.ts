@@ -3,7 +3,6 @@
  * call before making it, the retries and the pause are the same for all: see `services/sunat-sending.ts`.
  */
 import { schema, type Transaction } from "@ticketya/erp-db";
-import { and, eq } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { FakeStore } from "../einvoicing/fake";
 import type { EInvoicingProvider, Issue, Payload, Receipt, SendOutcome, StatusOutcome } from "../einvoicing/provider";
@@ -21,6 +20,7 @@ import { systemBranches } from "../lib/branch-access";
 import type { SystemWrite } from "../lib/write";
 import type { Bindings } from "../types";
 import { applyCreditNote } from "./credit-notes";
+import { isRecovered } from "./recovered-documents";
 import { readSalesDocument, type SavedDocument, toIssueRequest } from "./sales-documents";
 
 /** The columns by which something waits in line, with the same meaning as in `sales_document`. */
@@ -105,9 +105,7 @@ export function salesDocuments(
     connect,
     async load(tx, tenantId, id) {
       const saved = await readSalesDocument(tx, tenantId, systemBranches(), id);
-      const { recoveredDocument } = schema;
-      const own = and(eq(recoveredDocument.tenantId, tenantId), eq(recoveredDocument.documentId, id));
-      const recovered = (await tx.$count(recoveredDocument, own)) > 0;
+      const recovered = await isRecovered({ tx, tenantId }, id);
       return { issuerRuc: saved.document.issuerRuc, pausedBy: { documentId: id }, saved, recovered };
     },
     firstStep: (on) => firstStep(situationOf(on)),

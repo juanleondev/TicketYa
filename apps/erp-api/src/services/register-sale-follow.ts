@@ -9,7 +9,7 @@ import { INVALID_STATUSES, type IssueCreditNoteRequest } from "../schemas/sales-
 import type { Bindings } from "../types";
 import { hasOpenVoid, issueCreditNote, whatIsLeft } from "./credit-notes";
 import { holdProducts } from "./products";
-import { recoveredNoteOf, takeRecovered } from "./recovered-documents";
+import { recoveredNotesOf } from "./recovered-documents";
 import { readItems } from "./register-sale-reads";
 import { asSystem, changeSale, type Hold, lockSale, notInTheFuture, type Sale } from "./register-sales";
 import { nameOf } from "./sales-documents";
@@ -227,16 +227,15 @@ async function creditRest(hold: Hold, sale: Sale, document: DocumentRow): Promis
         lines: rest.map(({ line: { position }, quantity }) => ({ position, quantity: toQuantity(quantity) })),
       };
   // The user of the system is nobody, as in the documents of the registers.
-  const given = await recoveredNoteOf(hold, sale.saleNoteId);
-  const issued = await issueCreditNote(hold as Write, document.id, input, given);
-  if (given) {
-    if (issued.document.total !== given.total) {
-      fail(
-        409,
-        `Esta venta ya tenía la nota ${nameOf(given)} por S/ ${given.total}, que alguien hizo en el ERP. Revísala.`,
-      );
-    }
-    await takeRecovered(hold, given, issued.document.id);
+  const had = await recoveredNotesOf(hold, sale.saleNoteId);
+  const issued = await issueCreditNote(hold as Write, document.id, input);
+  // It took the number of one of them, or the rest was credited by hand before the backup that was restored.
+  if (had.length > 0 && !had.some((note) => nameOf(note) === nameOf(issued.document))) {
+    const names = had.map((note) => `${nameOf(note)} por S/ ${note.total}`).join(" y ");
+    fail(
+      409,
+      `Esta venta ya tenía notas de crédito hechas en el ERP: ${names}. Emítelas otra vez desde el comprobante.`,
+    );
   }
   await changeSale(hold, sale, { documentProblem: null, documentProblemDetail: null, documentTriedAt: new Date() });
   return { status: sale.status, job: { tenantId, documentId: issued.document.id } };

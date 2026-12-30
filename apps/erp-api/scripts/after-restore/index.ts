@@ -4,7 +4,7 @@ import { createDb, type Database } from "@ticketya/erp-db";
 import { Client, Pool } from "pg";
 import { describeError } from "../../src/lib/errors";
 import { MAX_DOCUMENT_NUMBER } from "../../src/schemas/document-series";
-import { loadDocuments } from "./documents";
+import { isUrgent, loadDocuments, WHAT } from "./documents";
 import { numbersIn, raiseSeries } from "./numbers";
 import { markSent } from "./sent";
 import { parseNumbers, parseStatuses, type UsedNumber } from "./ticketya";
@@ -103,12 +103,6 @@ async function numbers(args: string[]) {
   process.exitCode = 2;
 }
 
-const WHAT = {
-  again: "its sale gets it again",
-  person: "not valid: its sale waits for a person",
-  "no business": "NOT LOADED: its business is not in the copy",
-} as const;
-
 async function documents(args: string[]) {
   const { values } = parseArgs({
     args,
@@ -118,8 +112,10 @@ async function documents(args: string[]) {
   const statuses = parseStatuses(readFileSync(values.sales, "utf8"));
   const known = await withDb("ERP_RESTORE_DATABASE_URL", (db) => loadDocuments(db, statuses, values));
   console.table(known.map(({ tenantId, name, total, what }) => ({ tenant: tenantId, name, total, what: WHAT[what] })));
-  console.log(`${known.length} documents that the copy does not have. ${values.apply ? "Loaded." : NOT_APPLIED}`);
-  if (known.some(({ what }) => what === "no business")) process.exitCode = 2;
+  console.log(
+    `${known.length} documents that the copy does not have as TicketYa. ${values.apply ? "Loaded." : NOT_APPLIED}`,
+  );
+  if (known.some(isUrgent)) process.exitCode = 2;
 }
 
 async function sent(args: string[]) {

@@ -3,9 +3,10 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { recordAudit } from "../../src/lib/audit";
 import { inTransaction } from "../../src/lib/transaction";
 import { DESPATCH_GUIDE } from "../../src/services/guide-sending";
+import { markAsSent } from "../../src/services/recovered-documents";
 import { SALES_VOID } from "../../src/services/sales-voids";
 import { SALES_DOCUMENT } from "../../src/services/sendable";
-import { attemptsOf, markAsSent } from "../../src/services/sunat-sending";
+import { attemptsOf } from "../../src/services/sunat-sending";
 
 const { despatchGuide, salesDocument, salesVoid, sunatFile } = schema;
 
@@ -46,7 +47,7 @@ export async function markSent(db: Database, { apply }: { apply: boolean }): Pro
           .where(and(eq(sunatFile.tenantId, tenantId), eq(sunatFile[kind.owner], id)))
           .orderBy(desc(sunatFile.id))
           .limit(1);
-        await markAsSent(tx, { kind, tenantId, id }, { fileId: file?.id });
+        await markAsSent({ tx, tenantId }, kind, id, file?.id);
         await recordAudit(
           tx,
           { tenantId, userId: null },

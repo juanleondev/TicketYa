@@ -217,8 +217,9 @@ export const recoveredDocument = pgTable(
     /** The sale may not have come again yet, so it points to it only by its id in TicketYa. */
     saleNoteId: uuid("sale_note_id").notNull(),
     type: text("type", { enum: ["factura", "boleta", "factura_credit_note", "boleta_credit_note"] }).notNull(),
-    series: text("series").notNull(),
-    number: integer("number").notNull(),
+    /** Null when the sale had already lost it: TicketYa only knows the problem. */
+    series: text("series"),
+    number: integer("number"),
     /** Null in a credit note: TicketYa does not know it. */
     issuedAt: instant("issued_at"),
     total: amount("total").notNull(),
@@ -231,6 +232,7 @@ export const recoveredDocument = pgTable(
   (t) => [
     unique("recovered_document_tenant_id_key").on(t.tenantId, t.id),
     uniqueIndex("recovered_document_number_idx").on(t.tenantId, t.series, t.number),
+    uniqueIndex("recovered_document_problem_idx").on(t.tenantId, t.saleNoteId).where(sql`${t.number} is null`),
     uniqueIndex("recovered_document_document_idx").on(t.tenantId, t.documentId),
     index("recovered_document_sale_idx").on(t.tenantId, t.saleNoteId),
     foreignKey({
@@ -243,6 +245,10 @@ export const recoveredDocument = pgTable(
       sql`${t.type} in ('factura', 'boleta', 'factura_credit_note', 'boleta_credit_note')`,
     ),
     check("recovered_document_number_check", sql`${t.number} > 0 and ${t.total} >= 0`),
+    check(
+      "recovered_document_problem_check",
+      sql`num_nulls(${t.series}, ${t.number}) = 0 or (num_nulls(${t.series}, ${t.number}) = 2 and ${t.problem} is not null)`,
+    ),
   ],
 );
 

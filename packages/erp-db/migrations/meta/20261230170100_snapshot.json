@@ -1,5 +1,5 @@
 {
-  "id": "2dfce173-8861-49a5-9aca-a9df41945de3",
+  "id": "3a4c8856-43c7-4bf1-a493-4a5b89ae95d9",
   "prevId": "a2f308b1-6495-48c1-aa8c-685a6894bacd",
   "version": "7",
   "dialect": "postgresql",
@@ -5717,13 +5717,13 @@
           "name": "series",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "number": {
           "name": "number",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "issued_at": {
           "name": "issued_at",
@@ -5788,6 +5788,28 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "recovered_document_problem_idx": {
+          "name": "recovered_document_problem_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sale_note_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"recovered_document\".\"number\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5885,6 +5907,10 @@
         "recovered_document_number_check": {
           "name": "recovered_document_number_check",
           "value": "\"recovered_document\".\"number\" > 0 and \"recovered_document\".\"total\" >= 0"
+        },
+        "recovered_document_problem_check": {
+          "name": "recovered_document_problem_check",
+          "value": "num_nulls(\"recovered_document\".\"series\", \"recovered_document\".\"number\") = 0 or (num_nulls(\"recovered_document\".\"series\", \"recovered_document\".\"number\") = 2 and \"recovered_document\".\"problem\" is not null)"
         }
       },
       "isRLSEnabled": false

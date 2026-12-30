@@ -7,6 +7,7 @@ import { loadDocuments } from "../scripts/after-restore/documents";
 import { parseStatuses } from "../scripts/after-restore/ticketya";
 import { FakeProvider } from "../src/einvoicing/fake";
 import { handleSales } from "../src/queues/sales";
+import { issueCreditNote } from "../src/services/credit-notes";
 import { invoiceSale, issueRequestedDocuments } from "../src/services/register-sale-documents";
 import { followDocuments } from "../src/services/register-sale-follow";
 import type { SaleMessage } from "../src/services/register-sales";
@@ -168,6 +169,91 @@ describe("a sale that had its document", () => {
   });
 });
 
+describe("what the copy has in another way", () => {
+  it("the document is of the branch that issued it, though the store has another by now", async () => {
+    const { newSale, statusOf, load, deliver, documents, centro, norte, change, saved } = await setUp();
+    const message = newSale();
+    await load(statusOf(message));
+    await change(centro, { storeId: null });
+    await change(norte, { storeId: "store-centro" });
+    await deliver(message);
+    expect(await documents()).toMatchObject([{ series: "B001", number: 7, branchId: centro }]);
+    expect(await saved(message)).toMatchObject({ status: "invoiced", branchId: norte });
+  });
+
+  it("a series that was created again counts as used", async () => {
+    const { newSale, statusOf, load, deliver, tenantId } = await setUp();
+    const own = and(eq(documentSeries.tenantId, tenantId), eq(documentSeries.series, "B009"));
+    const [old] = await db.select().from(documentSeries).where(eq(documentSeries.tenantId, tenantId));
+    await db
+      .insert(documentSeries)
+      .values({
+        tenantId,
+        branchId: old?.branchId ?? "",
+        type: "boleta",
+        series: "B009",
+        nextNumber: 50,
+        active: false,
+      });
+    const message = newSale();
+    await load(statusOf(message, { series: "B009" }));
+    await deliver(message);
+    expect(await db.select().from(documentSeries).where(own)).toMatchObject([{ nextNumber: 50, lastNumber: 49 }]);
+  });
+
+  it("waits for a person when a product is not in the copy, who knows if it had IGV", async () => {
+    const { sale, statusOf, load, deliver, saved, as, names } = await setUp();
+    const message = sale([{ productId: randomUUID(), quantity: 1, unitPrice: 11800 }], { requestedDocument: "boleta" });
+    await load(statusOf(message));
+    await deliver(message);
+    const row = await saved(message);
+    expect(row).toMatchObject({ status: "to_invoice", documentProblem: "amounts" });
+    expect(row?.documentProblemDetail).toContain("no está en el respaldo");
+    await as((w) => invoiceSale(w, row?.id ?? "", {}));
+    expect(await names()).toEqual(["B001-7"]);
+  });
+
+  it("a sale that had lost its document waits for a person, and one that stands goes first", async () => {
+    const { newSale, statusOf, load, deliver, saved, names } = await setUp();
+    const message = newSale();
+    const reason = "Se anuló la boleta B001-5. Revisa los datos y emite otra.";
+    const lost = { series: null, number: null, issuedAt: null, state: "in_review" as const, reason };
+    expect(await load(statusOf(message, lost))).toMatchObject([{ name: "(none)", what: "person" }]);
+    await load(statusOf(message, lost));
+    await deliver(message);
+    expect(await names()).toEqual([]);
+    expect(await saved(message)).toMatchObject({ documentProblem: "document", documentProblemDetail: reason });
+    const other = newSale();
+    await load(statusOf(other, { number: 9 }));
+    await load(statusOf(other, lost));
+    await deliver(other);
+    expect(await names()).toEqual(["B001-9"]);
+  });
+
+  it("says when the sale has another document, or SUNAT voided the one it has", async () => {
+    const { newSale, statusOf, load, receive, documents, tenantId, send, as, saved } = await setUp();
+    const [message, blocked] = [newSale(), newSale({ requestedDocument: "factura", customer: null })];
+    await receive(message);
+    await receive(blocked);
+    await issueRequestedDocuments(db, { tenantId });
+    await send((await documents())[0]?.id ?? "");
+    expect(await load(statusOf(message, { number: 1008 }))).toMatchObject([
+      { name: "B001-1008 (B001-1001)", what: "other" },
+    ]);
+    expect(await load(statusOf(message, { number: 1001, state: "voided" }, { void: VOID }))).toMatchObject([
+      { name: "B001-1001", what: "invalid" },
+    ]);
+    // In the copy it waits for a person, who had corrected it.
+    const corrected = { type: "boleta" as const, number: 20 };
+    expect(await load(statusOf(blocked, corrected, { creditNotes: [creditNote()] }))).toMatchObject([
+      { name: "B001-20", what: "person" },
+      { name: "BC01-3", what: "by_hand" },
+    ]);
+    await as(async (w) => invoiceSale(w, (await saved(blocked))?.id ?? "", { type: "boleta" }));
+    expect((await documents()).at(-1)).toMatchObject({ series: "B001", number: 20 });
+  });
+});
+
 describe("a sale that was void", () => {
   const acceptAll = async (documentIds: string[], send: (id: string) => Promise<void>) => {
     for (const id of documentIds) await send(id);
@@ -223,7 +309,31 @@ describe("a sale that was void", () => {
     expect(await followDocuments(db, tenantId)).toEqual([]);
     expect(await names()).toEqual(["B001-7"]);
     expect(await saved(message)).toMatchObject({ status: "void_pending", documentProblem: "other" });
-    expect((await saved(message))?.documentProblemDetail).toContain("ya tenía la nota BC01-3 por S/ 59.00");
+    expect((await saved(message))?.documentProblemDetail).toContain("hechas en el ERP: BC01-3 por S/ 59.00");
+  });
+
+  it("a credit note made by hand keeps its number when somebody issues it again", async () => {
+    const { newSale, voidOf, statusOf, load, deliver, documents, names, saved, send, tenantId, as } = await setUp();
+    const message = newSale();
+    const notes = [creditNote({ amount: 5900 }), creditNote({ number: 4, amount: 5900 })];
+    await load(statusOf(message, {}, { void: VOID, creditNotes: notes }));
+    await deliver(message, voidOf(message));
+    const [document] = await documents();
+    await send(document?.id ?? "");
+    await followDocuments(db, tenantId);
+    expect((await saved(message))?.documentProblemDetail).toContain("BC01-3 por S/ 59.00 y BC01-4 por S/ 59.00");
+    const lines = [{ position: 1, quantity: "1" }];
+    const reason = "Devolvió una unidad";
+    const issued = await as((w) =>
+      issueCreditNote(w, document?.id ?? "", { reasonCode: "07", reason, lines, returnsGoods: true }),
+    );
+    await send(issued.document.id);
+    const [job] = await followDocuments(db, tenantId);
+    // The rest is the one of the void.
+    expect(await names()).toEqual(["B001-7", "BC01-3", "BC01-4"]);
+    await acceptAll(job && "documentId" in job ? [job.documentId] : [], send);
+    await followDocuments(db, tenantId);
+    expect(await saved(message)).toMatchObject({ status: "voided" });
   });
 
   it("without a valid document its goods come back by themselves", async () => {
@@ -248,7 +358,7 @@ it("says which documents are of a business that the copy does not have, and chan
     ],
     { apply: false },
   );
-  expect(known.map(({ what }) => what)).toEqual(["again", "no business"]);
+  expect(known.map(({ what }) => what)).toEqual(["again", "no_business"]);
   expect(await db.$count(recoveredDocument, eq(recoveredDocument.tenantId, tenantId))).toBe(0);
   expect(() => parseStatuses("[]")).toThrow("is not the answer to documents.sql");
 });
