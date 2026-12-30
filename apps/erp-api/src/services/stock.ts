@@ -533,7 +533,8 @@ export async function reverseStock(
     tx,
     tenantId,
     originals.map((row) => row.productId),
-    { includeInactive: true },
+    // With `neverMoved` it looks for counts below: one that is being saved would not be seen.
+    { includeInactive: true, lock: neverMoved ? "no key update" : "share" },
   );
   await holdWarehouses(
     hold,

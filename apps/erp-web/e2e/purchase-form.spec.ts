@@ -451,7 +451,7 @@ test("asks whether a count already had the goods", async ({ page, tenant }) => {
     lines: [{ productId: nail, quantity: "10" }],
   });
   await tenant.write("POST", `/api/v1/stock-counts/${started.id}/apply`);
-  const dialog = page.getByRole("dialog", { name: "¿Ya había llegado cuando lo contaron?" });
+  const dialog = page.getByRole("dialog", { name: "¿El conteo ya incluía estos productos?" });
   const fill = async (number: string) => {
     await openForm(page);
     await pick(page, "importadora", /Importadora/);
@@ -462,16 +462,15 @@ test("asks whether a count already had the goods", async ({ page, tenant }) => {
     await pick(page, "clavo", /Clavo/);
     await enter(page, "10", "2");
     await page.getByRole("button", { name: "Registrar compra" }).click();
-    await expect(dialog.getByText("Conteo N.º 1")).toBeVisible();
+    await expect(dialog.getByText(/se contó en el conteo 1/)).toBeVisible();
   };
   await fill("1");
-  await dialog.getByLabel("Sí, ya estaba").check();
+  await dialog.getByLabel(/Clavo/).check();
   await dialog.getByRole("button", { name: "Registrar" }).click();
   await expect(heading(page, "Factura F001-1")).toBeVisible();
   expect(await stock()).toBe(10);
   // Those that came after it do add up.
   await fill("2");
-  await dialog.getByLabel("No, todavía no").check();
   await dialog.getByRole("button", { name: "Registrar" }).click();
   await expect(heading(page, "Factura F001-2")).toBeVisible();
   expect(await stock()).toBe(20);
