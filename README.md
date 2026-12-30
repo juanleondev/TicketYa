@@ -20,6 +20,7 @@ described in [docs/ERP.md](docs/ERP.md).
 | `packages/shared`    | Zod schemas, money helpers (integer céntimos), PIN hashing, IDs and the sync protocol.                                               |
 | `packages/search`    | Text normalization shared by local (browser) and server search.                                                                      |
 | `packages/contracts` | Versioned messages between TicketYa and the ERP, with samples for the tests of both.                                                 |
+| `packages/erp-db`    | Postgres schema, migrations and seed of the ERP. See [its README](packages/erp-db/README.md).                                        |
 | `packages/config`    | Shared `tsconfig` bases.                                                                                                             |
 
 > **Next.js is pinned to `~16.4.6`.** Next 16.5 adds a dynamic `require()` of
@@ -31,6 +32,8 @@ described in [docs/ERP.md](docs/ERP.md).
 
 - Node.js 22 (`.nvmrc`) with Corepack enabled (`corepack enable`), which provides the pinned pnpm version.
 - Bun, only to build the store agent.
+- Docker (or any Postgres 16 on `127.0.0.1:5432`), only for the ERP: `pnpm --filter @ticketya/erp-db db:up`.
+  `pnpm test` needs it running.
 - A Cloudflare account is **not** needed for local development: D1, R2, KV and
   Queues run in Miniflare. Workers AI and Vectorize are only bound in staging
   and production (see [Semantic search](#semantic-search)).
