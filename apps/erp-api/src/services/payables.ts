@@ -90,6 +90,46 @@ export async function movePayables({ tx, tenantId, userId }: Write, movements: M
     );
 }
 
+/**
+ * A supplier gave money back because it owed it. Undoing the payment or the credit note behind that would leave a
+ * refund of nothing: the refund is voided first.
+ */
+async function assertRefundsStand(
+  { tx, tenantId }: Write,
+  debts: PayableRow[],
+  originals: ReadonlyMap<string, Pick<typeof payableMovement.$inferSelect, "amount">>,
+): Promise<void> {
+  const owedAgain = debts.filter(({ id, balance }) =>
+    decimal(balance)
+      .minus(decimal(originals.get(id)?.amount ?? "0"))
+      .gt("0"),
+  );
+  if (owedAgain.length === 0) return;
+  const [refunded] = await tx
+    .select({ series: purchase.series, number: purchase.number })
+    .from(payableMovement)
+    .innerJoin(payable, and(eq(payable.tenantId, payableMovement.tenantId), eq(payable.id, payableMovement.payableId)))
+    .innerJoin(purchase, and(eq(purchase.tenantId, payable.tenantId), eq(purchase.id, payable.purchaseId)))
+    .where(
+      and(
+        eq(payableMovement.tenantId, tenantId),
+        eq(payableMovement.reason, "supplier_refund"),
+        inArray(
+          payableMovement.payableId,
+          owedAgain.map(({ id }) => id),
+        ),
+      ),
+    )
+    .groupBy(purchase.id, purchase.series, purchase.number)
+    // The void ones add up to zero.
+    .having(gt(total(payableMovement.amount), "0"))
+    .limit(1);
+  if (refunded) {
+    const name = [refunded.series, refunded.number].filter(Boolean).join("-");
+    fail(409, `El proveedor ya devolvió dinero por la compra ${name}. El dueño debe anular ese reembolso primero.`);
+  }
+}
+
 /** Undoes what a document did to every debt it changed, when it is voided. Both movements stay. */
 export async function reversePayables(
   w: Write,
@@ -113,6 +153,7 @@ export async function reversePayables(
     w,
     rows.map(({ purchaseId }) => purchaseId),
   );
+  await assertRefundsStand(w, debts, originals);
   await movePayables(
     w,
     debts.map((before) => {
