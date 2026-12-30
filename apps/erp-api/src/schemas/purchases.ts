@@ -2,6 +2,7 @@ import { type DecimalInput, decimal, sum, toAmount } from "@ticketya/erp-db/deci
 import { isoDateTimeSchema, limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
 import { exchangeRateValueSchema } from "./exchange-rates";
+import { countedProductIdsSchema } from "./fields";
 import { IGV_TYPES } from "./products";
 
 const uuid = z.uuid().toLowerCase();
@@ -73,6 +74,8 @@ const savePurchaseFields = z.strictObject({
   /** The one printed on the document, when it is not the calculated one: up to `IGV_TOLERANCE` away. */
   igv: amountSchema.nullable().default(null),
   lines: z.array(purchaseLineRequestSchema).max(300),
+  /** Only to register it. */
+  countedProductIds: countedProductIdsSchema,
 });
 
 function checkPurchase(value: z.infer<typeof savePurchaseFields>, ctx: z.RefinementCtx) {
@@ -158,6 +161,7 @@ export const supplierCreditNoteRequestSchema = z.strictObject({
   /** The ones printed on the note, when they are not the calculated ones: up to `IGV_TOLERANCE` away. */
   base: amountSchema.nullable().default(null),
   igv: amountSchema.nullable().default(null),
+  countedProductIds: countedProductIdsSchema,
   lines: z
     .array(z.strictObject({ purchaseLineId: uuid, quantity: quantitySchema }))
     .min(1)

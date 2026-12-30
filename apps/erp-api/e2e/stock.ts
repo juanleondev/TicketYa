@@ -23,9 +23,9 @@ export async function createStock(newClient: Parameters<typeof createTwoBranches
   const [from, to] = [warehouseOf(main), warehouseOf(north)];
   const { units } = await (await owner.get("/api/v1/units")).json();
   const unit = units.find((row: { sunatCode: string }) => row.sunatCode === "NIU");
-  const add = async (name: string) => {
+  const add = async (name: string, more: object = {}) => {
     const headers = { "Idempotency-Key": randomUUID() };
-    const response = await owner.post("/api/v1/products", { data: { name, unitId: unit.id }, headers });
+    const response = await owner.post("/api/v1/products", { data: { name, unitId: unit.id, ...more }, headers });
     expect(response.status()).toBe(201);
     return (await response.json()).product as { id: string; code: string; name: string };
   };
@@ -38,6 +38,16 @@ export async function createStock(newClient: Parameters<typeof createTwoBranches
       const source = { type: "purchase", id: randomUUID() } as const;
       await moveStock(w, source, [{ line: "1", productId, warehouseId, reason: "purchase", quantity, unitCost }]);
     });
+  /** What a register sold, maybe before the ERP knew. */
+  const sell = (productId: string, quantity: string, occurredAt = new Date()) =>
+    inTransaction(db, (tx) =>
+      moveStock(
+        { tx, tenantId, userId: "e2e", branches: systemBranches() },
+        { type: "sale_note", id: randomUUID(), occurredAt },
+        [{ line: "1", productId, warehouseId: from.id, reason: "sale", quantity }],
+        { alreadyHappened: true },
+      ),
+    );
   await buy(nail.id, "100");
   await buy(pipe.id, "10.5");
 
@@ -85,7 +95,7 @@ export async function createStock(newClient: Parameters<typeof createTwoBranches
       );
     return toQuantity(sum([...balances, ...onTheRoad].map((row) => row.quantity)));
   };
-  return { ...tenant, from, to, nail, pipe, buy, balance, movements, total };
+  return { ...tenant, from, to, nail, pipe, add, buy, sell, balance, movements, total };
 }
 
 /** POST with a key of its own. */

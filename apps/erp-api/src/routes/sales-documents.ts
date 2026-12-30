@@ -6,12 +6,14 @@ import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
 import { idParamSchema } from "../schemas/fields";
 import {
+  issueCreditNoteRequestSchema,
   issueSalesDocumentRequestSchema,
   type SalesDocumentResponse,
   type SalesDocumentsResponse,
   salesDocumentListQuerySchema,
 } from "../schemas/sales-documents";
 import type { DocumentSendingResponse } from "../schemas/sunat-sending";
+import { issueCreditNote } from "../services/credit-notes";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
 import { getDocumentSending, retryDocument } from "../services/sunat-sending";
 import type { AppEnv } from "../types";
@@ -39,6 +41,19 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     await trySendSoon(c.env, [{ tenantId: c.get("tenantId"), documentId: body.document.id }]);
     return c.json(body, 201);
   })
+  .post(
+    "/:id/credit-notes",
+    requireRole("owner"),
+    validate("param", idParamSchema),
+    validate("json", issueCreditNoteRequestSchema),
+    async (c) => {
+      const body = await write(c, (w) => issueCreditNote(w, c.req.valid("param").id, c.req.valid("json")), {
+        requireKey: true,
+      });
+      await trySendSoon(c.env, [{ tenantId: c.get("tenantId"), documentId: body.document.id }]);
+      return c.json(body, 201);
+    },
+  )
   .get("/:id/sending", requireRole("sales"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);

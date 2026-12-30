@@ -160,10 +160,10 @@ export const guideRequestSchema = z
 export type GuideRequestInput = z.input<typeof guideRequestSchema>;
 export type GuideRequest = z.output<typeof guideRequestSchema>;
 
-/** SUNAT only gives a ticket. The rest of the outcomes mean that there is none. */
+/** SUNAT gives a ticket, and then nothing else is known. The rest of the outcomes mean that there is none. */
 export type GuideSendOutcome =
   | { kind: "received"; ticket: string }
-  | Extract<SendOutcome, { kind: "not_reported" | "account_blocked" | "unknown" }>;
+  | Exclude<SendOutcome, { kind: "accepted" | "processing" }>;
 
 /** What became of a ticket. `not_found`: SUNAT does not know it. */
 export type GuideTicketOutcome = SendOutcome | { kind: "not_found"; issues: Issue[] };
