@@ -191,7 +191,8 @@ slow, change prices or add products.
   `register.device_token_hash`; the POS sends the token as
   `Authorization: Bearer` on every device request. Re-activating a register
   replaces the hash, so the previous device gets 401. Inactive registers
-  (`active = false`) also get 401.
+  (`active = false`) can only send the notes, cash movements and vouchers they
+  already recorded; everything else gets 403 and the POS stops selling.
 - **Seller PIN.** A PIN is 4 to 6 digits. It is hashed with PBKDF2-SHA256
   (20,000 iterations, random salt) in `packages/shared` (`hashPin`,
   `verifyPin`) and stored as `pbkdf2$<iterations>$<salt>$<hash>`.
@@ -202,7 +203,8 @@ slow, change prices or add products.
   against the hash. A 4-digit PIN has only 10,000 possibilities, so the PBKDF2
   cost (20,000 iterations) is the only brake. Each successful bootstrap replaces
   the cached hashes. Recommended: prefer 6-digit PINs for sellers who handle
-  cash, re-activate a lost device to cut off its sync, and revisit the model
+  cash, activate the register of a lost device on another one to
+  cut off its sync (deactivating the register only stops it from selling), and revisit the model
   before the public launch (see the risks in `docs/STACK.md`).
 
 ## Semantic search

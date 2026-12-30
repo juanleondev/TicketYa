@@ -42,7 +42,8 @@ export interface TicketData {
 
 export interface TicketContext {
   settings: TicketSettings;
-  storeAddress?: string | null;
+  /** The register's store: its address and phone replace the business ones when set. */
+  store?: { address: string | null; phone?: string | null } | null;
   logoDataUrl?: string | null;
 }
 
@@ -63,8 +64,8 @@ export function buildTicketData(
     logoDataUrl: settings.hasLogo ? (context.logoDataUrl ?? null) : null,
     businessName: settings.businessName,
     ruc: settings.ruc,
-    address: settings.address ?? context.storeAddress ?? null,
-    phone: settings.phone,
+    address: context.store?.address ?? settings.address,
+    phone: context.store?.phone ?? settings.phone,
     number: formatSaleNoteNumber(note.series, note.number),
     issuedAt: formatLimaDateTime(note.issuedAt),
     sellerName: note.printInfo?.sellerName ?? null,

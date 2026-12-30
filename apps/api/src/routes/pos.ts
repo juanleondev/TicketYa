@@ -53,7 +53,7 @@ export const posRoutes = new Hono<AppEnv>()
         findSettings(db, tenantId),
         db.query.store.findFirst({
           where: and(eq(schema.store.tenantId, tenantId), eq(schema.store.id, c.get("storeId"))),
-          columns: { id: true, name: true, address: true },
+          columns: { id: true, name: true, address: true, phone: true },
         }),
         db.query.register.findFirst({
           where: and(eq(schema.register.tenantId, tenantId), eq(schema.register.id, c.get("registerId"))),

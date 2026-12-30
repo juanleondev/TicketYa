@@ -80,7 +80,7 @@ describe("buildTicketData", () => {
   it("formats every printed field", () => {
     const ticket = buildTicketData(
       { ...note, printInfo: { sellerName: "Luis", paymentMethodNames: { cash: "Efectivo" }, change: 600 } },
-      { settings, storeAddress: "Av. Example 123", logoDataUrl: "data:image/png;base64,AA==" },
+      { settings, store: { address: "Av. Example 123", phone: null }, logoDataUrl: "data:image/png;base64,AA==" },
     );
     expect(ticket).toMatchObject({
       width: "58",
@@ -100,6 +100,19 @@ describe("buildTicketData", () => {
     expect(ticket.payments).toEqual([{ id: "pay1", name: "Efectivo", amount: "S/ 64.00", reference: null }]);
     expect(ticket.tendered).toBe("S/ 70.00");
     expect(ticket.change).toBe("S/ 6.00");
+  });
+
+  it("prints the store's address and phone, with the business ones as fallback", () => {
+    const business = { ...settings, address: "Av. Business 1" };
+    const build = (store?: { address: string | null; phone?: string | null } | null) => {
+      const { address, phone } = buildTicketData(note, { settings: business, store });
+      return [address, phone];
+    };
+    expect(build({ address: "Jr. Store 2", phone: "01 222" })).toEqual(["Jr. Store 2", "01 222"]);
+    expect(build({ address: null, phone: null })).toEqual(["Av. Business 1", "01 555 1234"]);
+    // A bootstrap cached before stores had a phone.
+    expect(build({ address: "Jr. Store 2" })).toEqual(["Jr. Store 2", "01 555 1234"]);
+    expect(build(null)).toEqual(["Av. Business 1", "01 555 1234"]);
   });
 
   it("works for notes without print info or logo", () => {
