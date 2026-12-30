@@ -80,7 +80,7 @@ const situationOf = ({ provider, facts, progress }: On): Situation => {
   return { ...progress, canLookUp: provider.canLookUp({ series }), total, issueDate, customerId: customerDocNumber };
 };
 
-/** Facturas and boletas. Their rules are in `einvoicing/sending.ts`. */
+/** Facturas, boletas and their credit notes. Their rules are in `einvoicing/sending.ts`. */
 export function salesDocuments(
   connect: Sendable<EInvoicingProvider, On["facts"], SendOutcome | StatusOutcome>["connect"],
 ): Sendable<EInvoicingProvider, On["facts"], SendOutcome | StatusOutcome> {
@@ -97,7 +97,8 @@ export function salesDocuments(
     send: ({ provider }, payload) => provider.issue(payload),
     lookUp: ({ provider, facts }) => {
       const { issuerRuc, type, series, number } = facts.saved.document;
-      return provider.getStatus({ issuerRuc, type, series, number });
+      const kind = type === "factura" || type === "boleta" ? type : "credit_note";
+      return provider.getStatus({ issuerRuc, type: kind, series, number });
     },
     decide: (step, outcome, on) =>
       step === "send" ? afterSend(outcome as SendOutcome, situationOf(on)) : afterLookup(outcome, situationOf(on)),

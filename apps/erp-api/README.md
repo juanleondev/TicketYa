@@ -92,9 +92,10 @@ answer is 409 and nothing is read or saved.
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
 | GET    | `/api/v1/payables`                                | warehouse  | What is owed, the first due first. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. Also for the accountant. |
-| GET    | `/api/v1/sales-documents`                         | all        | Facturas and boletas, newest first. Filters: branch, type, status, customer, number, dates, `unpaid`.                                    |
+| GET    | `/api/v1/sales-documents`                         | all        | With credit notes, newest first. Filters: branch, type, status, customer, number, dates, `unpaid`, `affectedId`.                         |
 | GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments and payments.                                                                                           |
 | POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                                |
+| POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
 | GET    | `/api/v1/collections`                             | sales      | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
 | POST   | `/api/v1/collections`                             | sales      | For one or several documents of a customer, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
 | POST   | `/api/v1/collections/:id/void`                    | owner      | `{ reason }`. The documents owe again. Nothing is erased.                                                                                |
@@ -345,8 +346,20 @@ transfer alone never changes the total of the company, transit included, and wha
 sends works in the first branch and whoever receives in the second: neither needs access to the other. A warehouse
 with a transfer on the road, from it or to it, cannot be deactivated.
 
-**Adjustments** (`src/services/stock-adjustments.ts`) are a ledger: one moves the stock when it is created and is
-never changed.
+### Credit notes
+
+`issueCreditNote(w, affectedId, input)` (`src/services/credit-notes.ts`). It is a row of `sales_document` with its own
+types, `affected_id`, a reason and an explanation, so it is numbered, frozen, read and sent like a sale.
+
+- **Whatever reads `sales_document` must say what it does with a credit note**: its amounts are positive, it has no
+  `receivable`, and `moves_stock` says whether the goods come back.
+- **Nothing moves until SUNAT accepts it**: neither the stock nor the debt.
+- **It never credits more than the document has**, by line, counting its other notes that are accepted or not
+  resolved yet. The document stays locked while it checks.
+- `CREDIT_NOTE_REASONS` has the codes that can be issued, what each one credits and if the goods may come back.
+  Whoever issues it always says whether they do.
+  **Adjustments** (`src/services/stock-adjustments.ts`) are a ledger: one moves the stock when it is created and is
+  never changed.
 
 **Counts** (`src/services/stock-counts.ts`) stop nobody from selling. Each product is compared with the stock at the
 moment it was counted (`countedAt`): the balance of now without the goods that moved after that. So a sale
