@@ -210,7 +210,7 @@ describe("the queue", () => {
     const newer = { ...one, id: randomUUID(), version: 2 };
     const unknown = { ...one, id: randomUUID(), type: "sale_note.paid" };
     const wrong = { ...one, id: randomUUID(), data: { ...one.data, series: "Rosa Peña" } };
-    const link = { ...samples.itemLinked, id: randomUUID(), tenantId: a.tenantId } satisfies Message;
+    const link = { ...samples.documentAccepted, id: randomUUID(), tenantId: a.tenantId } satisfies Message;
     const { results, confirmed, errors } = await consume([one, newer, unknown, wrong, link, "x", two, other]);
     expect(results).toEqual([ACK, RETRY, RETRY, RETRY, RETRY, RETRY, ACK, ACK]);
     expect(confirmed).toEqual([

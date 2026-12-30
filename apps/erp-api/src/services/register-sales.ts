@@ -1,7 +1,8 @@
-import type { Message, SaleIssuedV1, SaleVoidedV1 } from "@ticketya/contracts";
+import type { Message, SaleIssuedV1, SaleItemLinkedV1, SaleVoidedV1 } from "@ticketya/contracts";
 import { type Database, schema } from "@ticketya/erp-db";
 import { centsToAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { type AuditEntry, recordAudit } from "../lib/audit";
 import { systemBranches } from "../lib/branch-access";
 import { describeError, fail } from "../lib/errors";
@@ -11,19 +12,29 @@ import { isServiceUnit } from "../schemas/product-catalogs";
 import type { RegisterSale } from "../schemas/register-sales";
 import { holdActiveBranch } from "./branches";
 import { holdProducts } from "./products";
-import { getRegisterSale, SALE_NOT_FOUND } from "./register-sale-reads";
+import { getRegisterSale, readItems, SALE_NOT_FOUND, type SaleItem } from "./register-sale-reads";
 import { defaultWarehouse } from "./sales-documents";
 import { moveStock, reverseStock } from "./stock";
 
-const { branch, product, registerSale, registerSaleItem, salesDocument, ticketyaMessage } = schema;
+const {
+  branch,
+  product,
+  registerSale,
+  registerSaleItem,
+  registerSaleLink,
+  salesDocument,
+  stockMovement,
+  ticketyaMessage,
+} = schema;
 export type Sale = typeof registerSale.$inferSelect;
-type Item = typeof registerSaleItem.$inferSelect;
 /** The `w` of a write, also of one made by the system. */
 export type Hold = Omit<Write, "userId"> & { userId: string | null };
 
-export type SaleMessage = Message<"sale_note.issued" | "sale_note.voided">;
+export type SaleMessage = Message<"sale_note.issued" | "sale_note.voided" | "sale_note.item_linked">;
 export const isSaleMessage = (message: Message): message is SaleMessage =>
-  message.type === "sale_note.issued" || message.type === "sale_note.voided";
+  message.type === "sale_note.issued" ||
+  message.type === "sale_note.voided" ||
+  message.type === "sale_note.item_linked";
 
 export function asSystem<T>(db: Database, tenantId: string, run: (hold: Hold) => Promise<T>): Promise<T> {
   return inTransaction(db, (tx) => {
@@ -39,6 +50,8 @@ export function asSystem<T>(db: Database, tenantId: string, run: (hold: Hold) =>
 export async function receiveSaleMessage(db: Database, message: SaleMessage): Promise<void> {
   const { id: messageId, type, version, tenantId, occurredAt, data } = message;
   await asSystem(db, tenantId, async (hold) => {
+    // One message of a sale at a time: a link that comes before its sale has no row to lock.
+    await hold.tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`${tenantId} ${data.saleNoteId}`}, 0))`);
     const [saved] = await hold.tx
       .insert(ticketyaMessage)
       .values({
@@ -54,7 +67,8 @@ export async function receiveSaleMessage(db: Database, message: SaleMessage): Pr
       .returning({ id: ticketyaMessage.id });
     if (!saved) return;
     if (type === "sale_note.issued") await addSale(hold, data as SaleIssuedV1);
-    else await voidSale(hold, data as SaleVoidedV1);
+    else if (type === "sale_note.voided") await voidSale(hold, data as SaleVoidedV1);
+    else await linkItem(hold, messageId, data as SaleItemLinkedV1);
   });
 }
 
@@ -124,11 +138,11 @@ async function addSale(hold: Hold, data: SaleIssuedV1): Promise<void> {
     await hold.audit({ ...entry, action: "register_sale.received", before: sale, after });
     return;
   }
-  const items = await addItems(hold, sale, data);
-  await hold.audit({ ...entry, action: "register_sale.received", after: await takeStock(hold, sale, items) });
+  await addItems(hold, sale, data);
+  await hold.audit({ ...entry, action: "register_sale.received", after: await takeStock(hold, sale) });
 }
 
-async function addItems({ tx, tenantId }: Hold, sale: Sale, data: SaleIssuedV1): Promise<Item[]> {
+async function addItems({ tx, tenantId }: Hold, sale: Sale, data: SaleIssuedV1): Promise<void> {
   const wanted = data.items.flatMap(({ productId }) => productId ?? []);
   const known = new Set(
     wanted.length === 0
@@ -141,29 +155,26 @@ async function addItems({ tx, tenantId }: Hold, sale: Sale, data: SaleIssuedV1):
             .where(and(eq(product.tenantId, tenantId), inArray(product.id, wanted)))
         ).map(({ id }) => id),
   );
-  return tx
-    .insert(registerSaleItem)
-    .values(
-      data.items.map((item, index) => {
-        const productId = item.productId?.toLowerCase() ?? null;
-        const isKnown = productId !== null && known.has(productId);
-        const problem = { erp: "unknown_product", free_text: "free_text", other: "other_catalog" } as const;
-        return {
-          tenantId,
-          registerSaleId: sale.id,
-          itemId: item.id,
-          position: index + 1,
-          productId: isKnown ? productId : null,
-          problem: isKnown ? null : problem[item.source],
-          description: item.description,
-          quantity: toQuantity(String(item.quantity)),
-          unitPrice: toUnitPrice(centsToAmount(item.unitPrice)),
-          discount: centsToAmount(item.discount),
-          total: centsToAmount(item.total),
-        };
-      }),
-    )
-    .returning();
+  await tx.insert(registerSaleItem).values(
+    data.items.map((item, index) => {
+      const productId = item.productId?.toLowerCase() ?? null;
+      const isKnown = productId !== null && known.has(productId);
+      const problem = { erp: "unknown_product", free_text: "free_text", other: "other_catalog" } as const;
+      return {
+        tenantId,
+        registerSaleId: sale.id,
+        itemId: item.id,
+        position: index + 1,
+        productId: isKnown ? productId : null,
+        problem: isKnown ? null : problem[item.source],
+        description: item.description,
+        quantity: toQuantity(String(item.quantity)),
+        unitPrice: toUnitPrice(centsToAmount(item.unitPrice)),
+        discount: centsToAmount(item.discount),
+        total: centsToAmount(item.total),
+      };
+    }),
+  );
 }
 
 /** The branch of a TicketYa store, also when it is closed: the goods left from there. */
@@ -179,22 +190,112 @@ async function findBranch({ tx, tenantId }: Hold, storeId: string): Promise<stri
 export const notInTheFuture = (date: Date) => new Date(Math.min(date.getTime(), Date.now()));
 
 /** Takes the goods of a locked sale from its branch. Without one, the sale stays as it was: waiting. */
-async function takeStock(hold: Hold, sale: Sale, items: Item[]): Promise<Sale> {
+async function takeStock(hold: Hold, sale: Sale): Promise<Sale> {
   const { tx, tenantId } = hold;
   const branchId = await findBranch(hold, sale.storeId);
   if (!branchId) return sale;
-  const ids = items.flatMap(({ productId }) => productId ?? []);
-  const products = await holdProducts(tx, tenantId, ids, { includeInactive: true });
   await holdActiveBranch(hold, branchId, { includeInactive: true });
   const warehouseId = await defaultWarehouse(hold, branchId);
-  const lines = items.flatMap(({ productId, itemId, quantity }) => {
+  await moveItems(hold, sale, warehouseId, await readItems(tx, tenantId, sale));
+  return changeSale(hold, sale, { status: "to_invoice", waitingReason: null, branchId, warehouseId });
+}
+
+/** Takes these lines out of a warehouse. Those that are not a product, or are a service, move nothing. */
+async function moveItems(hold: Hold, sale: Sale, warehouseId: string, items: SaleItem[]): Promise<void> {
+  const { tx, tenantId } = hold;
+  const ids = items.flatMap(({ productId }) => productId ?? []);
+  const products = await holdProducts(tx, tenantId, ids, { includeInactive: true });
+  const lines = items.flatMap(({ productId, stockLine, quantity }) => {
     const held = productId && products.get(productId);
     if (!held || isServiceUnit(held.unit.sunatCode)) return [];
-    return [{ line: itemId, productId: held.id, warehouseId, reason: "sale" as const, quantity }];
+    return [{ line: stockLine, productId: held.id, warehouseId, reason: "sale" as const, quantity }];
   });
   const occurredAt = notInTheFuture(sale.soldAt ?? new Date());
   await moveStock(hold, { type: "sale_note", id: sale.saleNoteId, occurredAt }, lines, { alreadyHappened: true });
-  return changeSale(hold, sale, { status: "to_invoice", waitingReason: null, branchId });
+}
+
+/** Someone said later what a free-text line was. Only the newest link of a line counts, whatever the order they come in. */
+async function linkItem(hold: Hold, messageId: string, data: SaleItemLinkedV1): Promise<void> {
+  const { tx, tenantId } = hold;
+  const { saleNoteId, source, linkedAt } = data;
+  const itemId = data.itemId.toLowerCase();
+  const [sale] = await tx
+    .select()
+    .from(registerSale)
+    .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.saleNoteId, saleNoteId)))
+    .for("no key update");
+  const find = async () => (sale ? (await readItems(tx, tenantId, sale)).find(({ id }) => id === itemId) : undefined);
+  const before = await find();
+  const [known] = data.productId
+    ? await tx
+        .select({ id: product.id })
+        .from(product)
+        .where(and(eq(product.tenantId, tenantId), eq(product.id, data.productId)))
+    : [];
+  await tx.insert(registerSaleLink).values({
+    ...{ tenantId, messageId, saleNoteId, itemId, source },
+    productId: known?.id ?? null,
+    linkedAt: new Date(linkedAt),
+  });
+  const after = await find();
+  // Its sale has not come, and will find the link; or there is a newer link, or the line is a product already.
+  if (!sale || !before || !after || after.stockLine === before.stockLine) return;
+  // Before its goods leave it is enough to save it, and those of a void sale are back.
+  if (sale.warehouseId && ["to_invoice", "invoiced", "void_pending"].includes(sale.status)) {
+    // As the row has it: the source of a movement is text, and the message may have it in capitals.
+    const out = await lineStillOut(hold, sale.saleNoteId, itemId);
+    if (out?.productId !== after.productId) {
+      // That product never left: who counted it since then already saw it on the shelf.
+      if (out) await reverseStock(hold, { type: "sale_note", id: sale.saleNoteId }, [out.line], { neverMoved: true });
+      if (after.productId) await moveItems(hold, sale, sale.warehouseId, [after]);
+    }
+  }
+  const summaryOf = async (item: SaleItem) => ({
+    problem: item.problem,
+    product: item.productId ? await nameOf(hold, item.productId) : null,
+  });
+  await hold.audit({
+    action: "register_sale.item_linked",
+    entity: "register_sale",
+    entityId: sale.id,
+    before: await summaryOf(before),
+    after: { item: after.description, ...(await summaryOf(after)), series: sale.series, number: sale.number },
+  });
+}
+
+async function nameOf({ tx, tenantId }: Hold, productId: string): Promise<string | null> {
+  const [row] = await tx
+    .select({ name: product.name })
+    .from(product)
+    .where(and(eq(product.tenantId, tenantId), eq(product.id, productId)));
+  return row?.name ?? null;
+}
+
+/** The movement of an earlier link of the line that nobody has undone. */
+async function lineStillOut({ tx, tenantId }: Hold, saleNoteId: string, itemId: string) {
+  const undone = alias(stockMovement, "undone");
+  const [row] = await tx
+    .select({ line: stockMovement.sourceLine, productId: stockMovement.productId })
+    .from(stockMovement)
+    .innerJoin(
+      registerSaleLink,
+      and(
+        eq(registerSaleLink.tenantId, stockMovement.tenantId),
+        eq(sql`${registerSaleLink.id}::text`, stockMovement.sourceLine),
+      ),
+    )
+    .leftJoin(undone, and(eq(undone.tenantId, stockMovement.tenantId), eq(undone.reversesId, stockMovement.id)))
+    .where(
+      and(
+        eq(stockMovement.tenantId, tenantId),
+        eq(stockMovement.sourceType, "sale_note"),
+        eq(stockMovement.sourceId, saleNoteId),
+        isNull(stockMovement.reversesId),
+        eq(registerSaleLink.itemId, itemId),
+        isNull(undone.id),
+      ),
+    );
+  return row;
 }
 
 /** Whether a document has no value any more, and never will: there is nothing left to void at SUNAT. */
@@ -324,16 +425,10 @@ export async function retrySale(w: Write, id: string): Promise<RegisterSale> {
 
 /** Whether it took the stock of a sale that was waiting. */
 async function settle(hold: Hold, id: string): Promise<boolean> {
-  const { tx, tenantId } = hold;
   const sale = await lockSale(hold, id);
   // Voided or settled meanwhile.
   if (sale?.status !== "waiting") return false;
-  const items = await tx
-    .select()
-    .from(registerSaleItem)
-    .where(and(eq(registerSaleItem.tenantId, tenantId), eq(registerSaleItem.registerSaleId, id)))
-    .orderBy(asc(registerSaleItem.position));
-  const after = await takeStock(hold, sale, items);
+  const after = await takeStock(hold, sale);
   if (after.status === "waiting") return false;
   await hold.audit({ action: "register_sale.settled", entity: "register_sale", entityId: id, before: sale, after });
   return true;

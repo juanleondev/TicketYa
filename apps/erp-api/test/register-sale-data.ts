@@ -15,6 +15,9 @@ const { auditLog, registerSale, registerSaleItem, stockBalance, stockMovement } 
 
 type Item = Partial<SaleIssuedV1["items"][number]> & Pick<SaleIssuedV1["items"][number], "quantity" | "unitPrice">;
 
+/** A sale or its void. */
+export type NoteMessage = Exclude<SaleMessage, { type: "sale_note.item_linked" }>;
+
 /** A business with two branches, each linked to a store, and two products. */
 export async function setUpSales(db: Database) {
   const { tenantId } = await createTenant(db);
@@ -30,7 +33,7 @@ export async function setUpSales(db: Database) {
     (await as((w) => createProduct(w, ["owner"], { name, unitId }))).id;
   const [drill, cable, cut] = [await add("Taladro"), await add("Cable"), await add("Corte", service.id)];
 
-  const sale = (items: Item[], more: Partial<SaleIssuedV1> = {}): SaleMessage => {
+  const sale = (items: Item[], more: Partial<SaleIssuedV1> = {}): NoteMessage => {
     const lines = items.map((item) => {
       const discount = item.discount ?? 0;
       const total = Math.round(item.quantity * item.unitPrice) - discount;
@@ -54,9 +57,9 @@ export async function setUpSales(db: Database) {
       payments: [{ id: randomUUID(), kind: "cash", methodName: "Efectivo", amount: total, reference: null }],
       ...more,
     };
-    return parseMessage({ ...samples.saleWithoutDocument, id: randomUUID(), tenantId, data }) as SaleMessage;
+    return parseMessage({ ...samples.saleWithoutDocument, id: randomUUID(), tenantId, data }) as NoteMessage;
   };
-  const voidOf = ({ data }: SaleMessage): SaleMessage => {
+  const voidOf = ({ data }: NoteMessage): NoteMessage => {
     const { saleNoteId, series, number, store } = data;
     const change = { saleNoteId, series, number, store };
     return parseMessage({
@@ -64,7 +67,22 @@ export async function setUpSales(db: Database) {
       id: randomUUID(),
       tenantId,
       data: { ...samples.saleVoided.data, ...change },
-    }) as SaleMessage;
+    }) as NoteMessage;
+  };
+  /** Links a line, by its index. Without a product, it says that it has none. `minute` is when. */
+  const linkOf = ({ data }: NoteMessage, index: number, productId: string | null, minute = 0): SaleMessage => {
+    if (!("items" in data)) throw new Error("Not a sale");
+    const { saleNoteId, store, items } = data;
+    const linkedAt = new Date(Date.UTC(2026, 11, 20, 10, minute)).toISOString();
+    const link = {
+      saleNoteId,
+      store,
+      itemId: items[index]?.id,
+      source: productId ? "erp" : "none",
+      productId,
+      linkedAt,
+    };
+    return parseMessage({ ...samples.itemLinked, id: randomUUID(), tenantId, data: link }) as SaleMessage;
   };
   const receive = (message: SaleMessage) => receiveSaleMessage(db, message);
   const saved = async ({ data }: SaleMessage) => {
@@ -94,7 +112,7 @@ export async function setUpSales(db: Database) {
   const change = (id: string, input: Parameters<typeof updateBranch>[2]) => as((w) => updateBranch(w, id, input));
   const store = (id: string) => ({ store: { id, name: "Tienda" } });
   return {
-    ...{ tenantId, as, centro, norte, drill, cable, cut, sale, voidOf, receive },
+    ...{ tenantId, as, centro, norte, drill, cable, cut, sale, voidOf, linkOf, receive },
     ...{ saved, itemsOf, movements, left, actions, drop, change, store },
   };
 }

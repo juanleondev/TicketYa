@@ -66,13 +66,18 @@ const VERBS: Record<string, string> = {
   resumed: "Reanudó",
   credited: "Acreditó",
   settled: "Descontó el stock",
+  closed: "Cerró",
   delivered: "Imprimió",
   invoiced: "Emitió el comprobante",
+  item_linked: "Concilió un ítem",
   held: "No pudo emitir el comprobante",
   void_requested: "Pidió anular",
 };
 
 const FIELDS: Record<string, string> = {
+  checkedInSunat: "Revisado en el portal de SUNAT",
+  goods: "Productos",
+  returnedAt: "Volvieron al almacén",
   ruc: "RUC",
   legalName: "Razón social",
   name: "Nombre",
@@ -181,6 +186,9 @@ const FIELDS: Record<string, string> = {
   pricesIncludeIgv: "Precios con IGV",
   requestedDocument: "Comprobante pedido",
   documentProblem: "Por qué no se emitió",
+  item: "Ítem",
+  product: "Producto",
+  problem: "Por qué no descuenta stock",
   documentProblemDetail: "Detalle",
   documentTriedAt: "Último intento de emitirlo",
   waitingReason: "Motivo de la espera",
@@ -263,6 +271,7 @@ const VALUES: Record<string, Record<string, string>> = {
     despatch_guide: "Guía de remisión",
   },
   reasonCode: Object.fromEntries(Object.entries(CREDIT_NOTE_REASONS).map(([code, { name }]) => [code, name])),
+  goods: { never_left: "No llegaron a salir", returned: "Volvieron" },
   reason: { sale: "Venta", branch_transfer: "Traslado entre sucursales", other: "Otro" },
   weightUnit: { KGM: "Kilogramos", TNE: "Toneladas" },
   documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },
@@ -295,6 +304,11 @@ const VALUES: Record<string, Record<string, string>> = {
   },
   waitingReason: { no_branch: "Su tienda no está enlazada a una sucursal" },
   documentProblem: { customer: "Datos del cliente", amounts: "Importes", other: "Otro" },
+  problem: {
+    free_text: "Escrito a mano",
+    other_catalog: "De otro catálogo",
+    unknown_product: "Su producto no está en el ERP",
+  },
   requestedDocument: { factura: "Factura", boleta: "Boleta" },
 };
 

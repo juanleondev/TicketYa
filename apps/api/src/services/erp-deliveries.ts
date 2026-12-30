@@ -3,6 +3,7 @@ import {
   type DecideErpDeliveriesRequest,
   type ErpDeliveriesQuery,
   type ErpDeliveriesResponse,
+  type ErpDelivery,
   type ErpDeliverySummary,
   type ErpDeliveryView,
   newId,
@@ -10,7 +11,8 @@ import {
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, or, type SQL, sql } from "drizzle-orm";
 import { fail } from "../lib/errors";
 import { filterOnly } from "../lib/sql";
-import { ISSUED, undelivered, VOIDED } from "./erp-delivery";
+import { DELIVERED, FOLLOWERS, ISSUED, undelivered, VOIDED } from "./erp-delivery";
+import { ITEM_LINKED } from "./erp-messages";
 import { storeLabel } from "./stores";
 
 const { auditLog, domainEvent, saleNote, store, tenantSettings } = schema;
@@ -31,17 +33,20 @@ export async function requireErp(db: Database, tenantId: string): Promise<Date> 
   return (await findEnabledAt(db, tenantId)) ?? fail(409, "Este negocio no tiene el ERP.");
 }
 
+const KINDS: Record<string, ErpDelivery["kind"]> = { [ISSUED]: "sale", [VOIDED]: "void", [ITEM_LINKED]: "link" };
+
 const isPending = and(undelivered, isNotNull(domainEvent.nextDeliveryAt));
 
 /** The history of before the ERP is not shown, except its sales voided after, whose goods may have come back. */
 function viewCondition(tenantId: string, view: ErpDeliveryView, enabledAt: Date): SQL | undefined {
   const tenant = eq(domainEvent.tenantId, tenantId);
-  const ofTenant = and(tenant, inArray(domainEvent.type, [ISSUED, VOIDED]));
+  const ofTenant = and(tenant, inArray(domainEvent.type, DELIVERED));
   if (view === "pending") return and(ofTenant, isPending);
   if (view === "review") return and(ofTenant, eq(domainEvent.deliveryHold, "review"));
   // The tenant goes in each part so that SQLite looks each one up in the index.
   return or(
-    and(tenant, eq(domainEvent.deliveryHold, "left_out")),
+    // Links are left out of the list: there is nothing to decide or to do about them.
+    and(tenant, eq(domainEvent.deliveryHold, "left_out"), inArray(domainEvent.type, [ISSUED, VOIDED])),
     and(
       tenant,
       eq(domainEvent.deliveryHold, "skipped"),
@@ -53,7 +58,7 @@ function viewCondition(tenantId: string, view: ErpDeliveryView, enabledAt: Date)
 
 export async function getDeliverySummary(db: Database, tenantId: string): Promise<ErpDeliverySummary> {
   if (!(await findEnabledAt(db, tenantId))) return { enabled: false, pending: 0, review: 0, attention: 0 };
-  const ofTenant = and(eq(domainEvent.tenantId, tenantId), inArray(domainEvent.type, [ISSUED, VOIDED]));
+  const ofTenant = and(eq(domainEvent.tenantId, tenantId), inArray(domainEvent.type, DELIVERED));
   const [[pending], [review]] = await Promise.all([
     db
       .select({
@@ -116,7 +121,7 @@ export async function listDeliveries(
     deliveries: rows.map(({ event, status, issuedAt, receivedAt, ...sale }) => ({
       ...sale,
       id: event.id,
-      kind: event.type === VOIDED ? "void" : "sale",
+      kind: KINDS[event.type] ?? "sale",
       saleNoteId: event.aggregateId,
       saleNoteStatus: status,
       issuedAt: issuedAt.toISOString(),
@@ -140,7 +145,7 @@ async function requireEvents(db: Database, tenantId: string, ids: string[]): Pro
       and(
         filterOnly(domainEvent.tenantId, tenantId),
         inArray(domainEvent.id, ids),
-        inArray(domainEvent.type, [ISSUED, VOIDED]),
+        inArray(domainEvent.type, DELIVERED),
       ),
     );
   if (found?.value !== ids.length) fail(404, "Venta no encontrada.");
@@ -222,14 +227,14 @@ export async function decideDeliveries(
       .set(send ? { deliveryHold: null, nextDeliveryAt: new Date() } : { deliveryHold: "left_out" })
       .where(and(inArray(domainEvent.id, ids), decidable))
       .returning({ id: domainEvent.id }),
-    // A void left out with its sale goes out with it too: it is classified again.
+    // A void or a link left out with its sale goes out with it too: it is classified again.
     db
       .update(domainEvent)
       .set({ deliveryHold: null })
       .where(
         and(
           eq(domainEvent.tenantId, tenantId),
-          eq(domainEvent.type, VOIDED),
+          inArray(domainEvent.type, FOLLOWERS),
           eq(domainEvent.deliveryHold, "left_out"),
           inArray(domainEvent.aggregateId, decided),
         ),

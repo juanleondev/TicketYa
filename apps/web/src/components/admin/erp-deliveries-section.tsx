@@ -51,6 +51,8 @@ const ERRORS: Record<NonNullable<ErpDelivery["error"]>, string> = {
   dead_letter: "El ERP no pudo procesarla.",
 };
 
+const DATES: Record<ErpDelivery["kind"], string> = { sale: "Vendida", void: "Anulada", link: "Conciliado" };
+
 function noteNumber({ series, number }: ErpDelivery) {
   return `${series}-${String(number).padStart(8, "0")}`;
 }
@@ -75,7 +77,7 @@ function Status({ delivery, view }: { delivery: ErpDelivery; view: ErpDeliveryVi
   );
 }
 
-/** Sales and voids the ERP does not have yet, and why. */
+/** Sales, voids and links the ERP does not have yet, and why. */
 export function ErpDeliveriesSection() {
   const queryClient = useQueryClient();
   const summary = useErpDeliverySummary();
@@ -207,14 +209,17 @@ export function ErpDeliveriesSection() {
                         <Badge variant="destructive" className="ml-1">
                           Anulación
                         </Badge>
+                      ) : row.kind === "link" ? (
+                        <Badge variant="secondary" className="ml-1">
+                          Ítem conciliado
+                        </Badge>
                       ) : row.saleNoteStatus === "voided" ? (
                         <Badge variant="outline" className="ml-1">
                           Anulada
                         </Badge>
                       ) : null}
                       <span className="block text-muted-foreground text-xs">
-                        {row.kind === "void" ? "Anulada" : "Vendida"}:{" "}
-                        {formatLimaDateTime(row.kind === "void" ? row.createdAt : row.issuedAt)}
+                        {DATES[row.kind]}: {formatLimaDateTime(row.kind === "sale" ? row.issuedAt : row.createdAt)}
                       </span>
                       {view === "review" ? (
                         <span className="block text-muted-foreground text-xs">
