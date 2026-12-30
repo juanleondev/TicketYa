@@ -47,12 +47,14 @@ const COLUMNS: Column<CollectionSummary>[] = [
     cell: ({ method, reference }) => (
       <>
         {COLLECTION_METHODS[method]}
-        {reference ? <span className="block text-muted-foreground">{reference}</span> : null}
+        {reference ? (
+          <span className="wrap-anywhere block max-w-56 whitespace-normal text-muted-foreground">{reference}</span>
+        ) : null}
       </>
     ),
     excel: ({ method }) => COLLECTION_METHODS[method],
     width: 18,
-    className: "max-w-56 whitespace-normal wrap-anywhere",
+    className: "min-w-40",
   },
   { header: "N.º de operación", excel: ({ reference }) => reference, width: 24 },
   {

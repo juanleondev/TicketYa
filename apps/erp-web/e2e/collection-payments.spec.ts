@@ -180,6 +180,8 @@ test("the list of payments is empty, and roles that only look or see nothing", a
   await tenant.signIn("accountant");
   await page.goto("/collections/payments");
   await expect(page.getByRole("cell", { name: "Transferencia BCP 7" })).toBeVisible();
+  // Two lines each: no column is squeezed by the name of the customer.
+  expect((await page.getByRole("row").last().boundingBox())?.height).toBeLessThan(80);
   await page.getByRole("link", { name: shown(daysAgo(0)) }).click();
   await expect(page.getByRole("heading", { level: 1, name: /Cobro de/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Anular cobro" })).toHaveCount(0);
