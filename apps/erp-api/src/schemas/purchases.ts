@@ -10,6 +10,7 @@ import { z } from "zod";
 import { exchangeRateValueSchema } from "./exchange-rates";
 import { cleanText, countedAnswer } from "./fields";
 import { IGV_TYPES } from "./products";
+import { amountSchema as positiveAmountSchema } from "./sales-documents";
 
 const uuid = z.uuid().toLowerCase();
 /** A day typed for a document. Years typed with two digits arrive as 0026. */
@@ -81,6 +82,27 @@ export const supplierPaymentWaySchema = z.strictObject({
   reference: cleanText(100).nullable().default(null),
 });
 export type PurchasePayment = z.infer<typeof supplierPaymentWaySchema>;
+
+export const supplierRefundRequestSchema = supplierPaymentWaySchema.extend({
+  /** In the currency of the purchase, as text: `"12.50"`. Never more than what the supplier owes for it. */
+  amount: positiveAmountSchema,
+  /** Day in Lima when the money came in. Today by default. */
+  refundedDate: typedDaySchema.optional(),
+});
+export type SupplierRefundRequest = z.infer<typeof supplierRefundRequestSchema>;
+export const supplierRefundParamSchema = z.object({ id: uuid, refundId: uuid });
+export const supplierRefundSchema = z.object({
+  id: z.uuid(),
+  amount: z.string(),
+  method: supplierPaymentWaySchema.shape.method,
+  reference: z.string().nullable(),
+  refundedDate: limaDateSchema,
+  createdAt: isoDateTimeSchema,
+  /** With a date, it no longer counts. */
+  voidedAt: isoDateTimeSchema.nullable(),
+  voidReason: z.string().nullable(),
+});
+export type SupplierRefund = z.infer<typeof supplierRefundSchema>;
 
 const savePurchaseFields = z.strictObject({
   /** `true` only keeps it to finish it later; `false` registers it, and then it cannot be changed. */
@@ -316,7 +338,9 @@ export const purchaseSchema = purchaseSummarySchema.extend({
       voidReason: z.string().nullable(),
     }),
   ),
-  /** What is owed for it. Null in a draft; 0 when it is void. */
+  /** Money that the supplier gave back, by its day, the void ones too. */
+  refunds: z.array(supplierRefundSchema),
+  /** What is owed for it. Null in a draft; 0 when it is void. Below zero, the supplier owes it. */
   payable: z.object({ id: z.uuid(), dueDate: limaDateSchema, amount: z.string(), balance: z.string() }).nullable(),
 });
 export type Purchase = z.infer<typeof purchaseSchema>;

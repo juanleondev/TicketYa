@@ -1,9 +1,17 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatLimaDateTime, formatPEN, type SaleNoteStatus, type SaleNoteStoreTotal } from "@ticketya/shared";
-import { useState } from "react";
+import {
+  formatLimaDateTime,
+  formatPEN,
+  type SaleNoteStatus,
+  type SaleNoteStoreTotal,
+  type SaleNoteSummary,
+  type SaleNotesQuery,
+} from "@ticketya/shared";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { DocumentStateBadge } from "@/components/sale-document-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,10 +27,13 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
+import { DOCUMENT_NAMES, documentNotice, documentNumber } from "@/lib/sale-document";
 import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, Field, LoadingRows, limaToday, PageHeader, Spinner } from "./common";
-import { CASH_SUMMARY_KEY, useSellers } from "./queries";
+import { CASH_SUMMARY_KEY, useErpDeliverySummary, useSellers } from "./queries";
 import { StoreFilter, StoresError, useStoreOptions } from "./store-filter";
+
+type DocumentFilter = NonNullable<SaleNotesQuery["document"]>;
 
 export const DOC_LABEL = { dni: "DNI", ruc: "RUC", ce: "CE", passport: "Pasaporte" } as const;
 
@@ -34,6 +45,54 @@ function StatusBadge({ status }: { status: SaleNoteStatus }) {
   );
 }
 
+/** While the ERP or SUNAT is still working on something that is on the screen. */
+const POLL_MS = 15_000;
+/** What waits for a person can take days: after this many answers, only on focus or reload. */
+const MAX_POLLS = 40;
+/** The ERP may not know yet that the note was voided here. */
+const isVoidPending = ({ document, status }: SaleNoteSummary) =>
+  document?.void === "pending" || (document?.void === null && status === "voided");
+const isMoving = (note: SaleNoteSummary) =>
+  note.document
+    ? note.document.state === "pending" || isVoidPending(note)
+    : note.requestedDocument !== null && note.status === "issued";
+
+/** The boleta or factura of a note in the list: its number and state, or only what was asked for. */
+function NoteDocument({ note: { document, requestedDocument } }: { note: SaleNoteSummary }) {
+  if (!document) return requestedDocument ? `${DOCUMENT_NAMES[requestedDocument]} pedida` : "—";
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className={documentNumber(document) ? "font-mono" : undefined}>
+        {documentNumber(document) ?? DOCUMENT_NAMES[document.type]}
+      </span>
+      <DocumentStateBadge state={document.state} />
+    </div>
+  );
+}
+
+function DocumentPanel({ note }: { note: SaleNoteSummary }) {
+  const { document } = note;
+  if (!document) return null;
+  const notice = documentNotice({ ...document, void: isVoidPending(note) ? "pending" : document.void });
+  return (
+    <section aria-label="Comprobante" className="grid gap-1 rounded-lg border p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="font-medium">
+          {DOCUMENT_NAMES[document.type]} <span className="font-mono">{documentNumber(document)}</span>
+        </h3>
+        <DocumentStateBadge state={document.state} />
+      </div>
+      {notice ? <p className="text-muted-foreground">{notice}</p> : null}
+      {document.creditNotes.map((credit) => (
+        <p key={documentNumber(credit)} className="text-muted-foreground">
+          Nota de crédito <span className="font-mono">{documentNumber(credit)}</span> por {formatPEN(credit.amount)}
+          {credit.state === "pending" ? ". SUNAT todavía no responde." : null}
+        </p>
+      ))}
+    </section>
+  );
+}
+
 export function SaleNotesSection() {
   const [from, setFrom] = useState(() => limaToday(-6));
   const [to, setTo] = useState(() => limaToday());
@@ -41,15 +100,17 @@ export function SaleNotesSection() {
   const [sellerId, setSellerId] = useState("");
   const [status, setStatus] = useState<"" | SaleNoteStatus>("");
   const [exported, setExported] = useState<"" | "yes" | "no">("");
+  const [document, setDocument] = useState<"" | DocumentFilter>("");
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const sellers = useSellers();
   const stores = useStoreOptions();
   const manyStores = stores.length > 0;
+  const hasErp = useErpDeliverySummary().data?.enabled === true;
 
   const rangeInvalid = Boolean(from && to && from > to);
   const notes = useQuery({
-    queryKey: ["admin", "sale-notes", { from, to, storeId, sellerId, status, exported, page }],
+    queryKey: ["admin", "sale-notes", { from, to, storeId, sellerId, status, exported, document, page }],
     queryFn: () =>
       parseResponse(
         adminApi.api.v1.admin["sale-notes"].$get({
@@ -61,11 +122,14 @@ export function SaleNotesSection() {
             ...(sellerId ? { sellerId } : {}),
             ...(status ? { status } : {}),
             ...(exported ? { exported } : {}),
+            ...(document ? { document } : {}),
           },
         }),
       ),
     enabled: !rangeInvalid,
     placeholderData: (previous) => previous,
+    refetchInterval: ({ state }) =>
+      state.dataUpdateCount < MAX_POLLS && state.data?.saleNotes.some(isMoving) ? POLL_MS : false,
   });
 
   const resetPage =
@@ -75,6 +139,11 @@ export function SaleNotesSection() {
       setPage(1);
     };
   const totalPages = notes.data ? Math.max(1, Math.ceil(notes.data.total / notes.data.pageSize)) : 1;
+  // Documents that leave the chosen state can empty the last page: go back to the new last one.
+  const lastPage = notes.data && !notes.isPlaceholderData ? totalPages : null;
+  useEffect(() => {
+    if (lastPage !== null && page > lastPage) setPage(lastPage);
+  }, [page, lastPage]);
 
   return (
     <>
@@ -86,7 +155,7 @@ export function SaleNotesSection() {
       <form
         className={cn(
           "mb-4 grid gap-3 sm:grid-cols-2",
-          manyStores ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5",
+          hasErp ? "lg:grid-cols-4" : manyStores ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5",
         )}
         onSubmit={(e) => e.preventDefault()}
       >
@@ -150,6 +219,22 @@ export function SaleNotesSection() {
             <NativeSelectOption value="yes">Exportadas</NativeSelectOption>
           </NativeSelect>
         </Field>
+        {hasErp ? (
+          <Field label="Boleta o factura" htmlFor="f-document">
+            <NativeSelect
+              id="f-document"
+              className="w-full"
+              value={document}
+              onChange={(e) => resetPage(setDocument)(e.target.value as "" | DocumentFilter)}
+            >
+              <NativeSelectOption value="">Todas</NativeSelectOption>
+              <NativeSelectOption value="pending">Pendientes</NativeSelectOption>
+              <NativeSelectOption value="accepted">Aceptadas</NativeSelectOption>
+              <NativeSelectOption value="review">Por revisar o rechazadas</NativeSelectOption>
+              <NativeSelectOption value="voided">Anuladas o canceladas</NativeSelectOption>
+            </NativeSelect>
+          </Field>
+        ) : null}
       </form>
 
       <StoresError />
@@ -180,6 +265,7 @@ export function SaleNotesSection() {
                   <TableHead>Cliente</TableHead>
                   <TableHead className="text-right">Total</TableHead>
                   <TableHead>Estado</TableHead>
+                  {hasErp ? <TableHead>Boleta o factura</TableHead> : null}
                   <TableHead className="sr-only">Acciones</TableHead>
                 </TableRow>
               </TableHeader>
@@ -201,6 +287,11 @@ export function SaleNotesSection() {
                         {note.hasPendingUnlisted ? <Badge variant="outline">Por conciliar</Badge> : null}
                       </div>
                     </TableCell>
+                    {hasErp ? (
+                      <TableCell>
+                        <NoteDocument note={note} />
+                      </TableCell>
+                    ) : null}
                     <TableCell>
                       <Button variant="outline" size="sm" onClick={() => setSelectedId(note.id)}>
                         Ver detalle
@@ -282,6 +373,8 @@ function SaleNoteDialog({ id, showStore, onClose }: { id: string | null; showSto
     queryKey: ["admin", "sale-note", id],
     queryFn: () => parseResponse(adminApi.api.v1.admin["sale-notes"][":id"].$get({ param: { id: id ?? "" } })),
     enabled: id !== null,
+    refetchInterval: ({ state }) =>
+      state.dataUpdateCount < MAX_POLLS && state.data && isMoving(state.data.saleNote) ? POLL_MS : false,
   });
 
   const voidNote = useMutation({
@@ -293,7 +386,7 @@ function SaleNoteDialog({ id, showStore, onClose }: { id: string | null; showSto
         }),
       ),
     onSuccess: (data) => {
-      queryClient.setQueryData(["admin", "sale-note", id], data);
+      queryClient.setQueryData(["admin", "sale-note", data.saleNote.id], data);
       queryClient.invalidateQueries({ queryKey: ["admin", "sale-notes"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "unlisted-items"] });
       queryClient.invalidateQueries({ queryKey: CASH_SUMMARY_KEY });
@@ -338,8 +431,8 @@ function SaleNoteDialog({ id, showStore, onClose }: { id: string | null; showSto
               {note.exportedAt ? (
                 <Badge variant="outline">Exportada {formatLimaDateTime(note.exportedAt)}</Badge>
               ) : null}
-              {note.requestedDocument ? (
-                <Badge variant="outline">{note.requestedDocument === "factura" ? "Factura" : "Boleta"} pedida</Badge>
+              {note.requestedDocument && note.requestedDocument !== note.document?.type ? (
+                <Badge variant="outline">{DOCUMENT_NAMES[note.requestedDocument]} pedida</Badge>
               ) : null}
               {note.customerName || note.customerDocNumber ? (
                 <span className="text-sm">
@@ -357,6 +450,8 @@ function SaleNoteDialog({ id, showStore, onClose }: { id: string | null; showSto
                 {note.voidedByName ? ` por ${note.voidedByName}` : ""}. Motivo: {note.voidReason}
               </p>
             ) : null}
+
+            <DocumentPanel note={note} />
 
             <div className="overflow-x-auto rounded-lg border">
               <Table>

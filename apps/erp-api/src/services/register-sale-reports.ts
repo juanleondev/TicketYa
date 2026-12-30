@@ -195,7 +195,8 @@ async function readStatuses(tx: Transaction, tenantId: string, due: Due[]) {
         ? {
             requestId: requestOf.get(sale.saleNoteId) ?? null,
             state: isVoid ? "accepted" : "pending",
-            reason: null,
+            // What stopped it, while it waits for someone.
+            reason: isVoid ? null : sale.documentProblemDetail,
           }
         : null,
       creditNotes,

@@ -1,6 +1,7 @@
 import { type DocumentStatusV1, MAX_STATUSES, type Message, parseMessage } from "@ticketya/contracts";
 import { type Database, schema } from "@ticketya/db";
-import { and, inArray, sql } from "drizzle-orm";
+import type { SaleDocument, SaleNotesQuery } from "@ticketya/shared";
+import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
 import { filterOnly } from "../lib/sql";
 
 const { saleDocument, saleNote } = schema;
@@ -96,4 +97,41 @@ export async function documentStatuses(
     for (const { saleNoteId, status } of rows) found.set(saleNoteId, status as DocumentStatusV1);
   }
   return found;
+}
+
+/** What the panel and the register show of a status. Null when the sale has no document. */
+export function toSaleDocument(status: DocumentStatusV1 | undefined): SaleDocument | null {
+  if (!status?.document) return null;
+  const { type, series, number, state, reason } = status.document;
+  return {
+    ...{ type, series, number, state },
+    reason: reason ?? status.void?.reason ?? null,
+    void: status.void?.state ?? null,
+    creditNotes: status.creditNotes.flatMap((note) =>
+      note.state !== "rejected" && note.series !== null && note.number !== null
+        ? [{ series: note.series, number: note.number, amount: note.amount, state: note.state }]
+        : [],
+    ),
+  };
+}
+
+const FILTERS: Record<NonNullable<SaleNotesQuery["document"]>, SaleDocument["state"][]> = {
+  pending: ["pending"],
+  accepted: ["accepted"],
+  review: ["in_review", "rejected"],
+  voided: ["voided", "cancelled"],
+};
+
+/** Sale notes whose document is in one of the states of a filter. `pending` has those asked for that the ERP does not have yet. */
+export function hasDocument(tenantId: string, filter: keyof typeof FILTERS): SQL {
+  const exists = (state: SQL) =>
+    sql`exists (select 1 from ${saleDocument} where ${and(
+      eq(saleDocument.saleNoteId, saleNote.id),
+      filterOnly(saleDocument.tenantId, tenantId),
+      state,
+    )})`;
+  const inState = exists(inArray(saleDocument.state, FILTERS[filter]));
+  if (filter !== "pending") return inState;
+  const asked = and(isNotNull(saleNote.requestedDocument), eq(saleNote.status, "issued"));
+  return sql`(${inState} or (${asked} and not ${exists(isNotNull(saleDocument.state))}))`;
 }

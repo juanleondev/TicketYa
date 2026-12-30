@@ -48,8 +48,8 @@ export const payable = pgTable(
   ],
 );
 
-/** What changed a debt. A purchase adds to it; the others take from it. */
-export const PAYABLE_REASONS = ["purchase", "supplier_credit_note", "supplier_payment"] as const;
+/** What changed a debt. Purchases and refunds add to it; credit notes and payments take from it. */
+export const PAYABLE_REASONS = ["purchase", "supplier_credit_note", "supplier_payment", "supplier_refund"] as const;
 export type PayableReason = (typeof PAYABLE_REASONS)[number];
 
 /** Append-only: a void adds the opposite movement. Written only by `apps/erp-api/src/services/payables.ts`. */
@@ -92,7 +92,7 @@ export const payableMovement = pgTable(
     }).onDelete("restrict"),
     check(
       "payable_movement_reason_check",
-      sql`${t.reason} in ('purchase', 'supplier_credit_note', 'supplier_payment')`,
+      sql`${t.reason} in ('purchase', 'supplier_credit_note', 'supplier_payment', 'supplier_refund')`,
     ),
   ],
 );

@@ -108,6 +108,8 @@ for this machine.
 | POST   | `/api/v1/purchases/:id/void`                      | warehouse  | `{ reason }`. Undoes stock, debt and last cost. `shortages`: what was already sold.                                                      |
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
+| POST   | `/api/v1/purchases/:id/refunds`                   | warehouse  | Money that the supplier gave back. Needs `Idempotency-Key`. 409 for more than what the supplier owes.                                    |
+| POST   | `/api/v1/purchases/:id/refunds/:refundId/void`    | owner      | `{ reason }`. The supplier owes it again. Nothing is erased.                                                                             |
 | GET    | `/api/v1/payables`                                | warehouse  | Owed, the first due first, with `totals`. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. And accountant.   |
 | GET    | `/api/v1/supplier-payments`                       | warehouse  | Newest first. `branchId`, `supplierId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.                           |
 | POST   | `/api/v1/supplier-payments`                       | warehouse  | For one or several purchases of a supplier, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
@@ -369,6 +371,8 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
   without it, it is owed until someone records its payment. Only the owner voids a payment, and a purchase with
   payments that are not void cannot be voided. If goods go back after paying, the debt is below zero: the supplier
   owes it.
+- **A refund** (`supplier_refund`, `src/services/supplier-refunds.ts`) is the money that the supplier gives back then:
+  it brings the debt up, never above zero. Only the owner voids it, and before the payment or the credit note behind it.
 - **A supplier credit note** (`src/services/supplier-credit-notes.ts`) returns goods of one purchase: out of its
   warehouse with the net cost they had, and off its debt. Never more than what was bought and not returned yet. Its
   amounts are the share of what it returns, or the ones printed on it (`base`, `igv`) up to 0.05 away. What it
@@ -460,8 +464,8 @@ types, `affected_id`, a reason and an explanation, so it is numbered, frozen, re
   stands: its goods and its debt come back, and then the sale is issued again as a new one. The document that replaces
   another without moving anything twice is not built. So what was paid for the first one stays as money to
   give back, and until the second one exists the stock has goods that already left: issue it at once.
-  What left with a guide does not come back here. The document of a register sale cannot be closed yet, because the
-  sale would stay linked to it, and one that was given to the customer cannot be `cancelled`.
+  What left with a guide does not come back here. That of a register sale moves no goods, and
+  `followDocuments` tells the sale. One that was given to the customer cannot be `cancelled`.
 - **It never credits more than the document has**, by line, counting its other notes that are accepted or not
   resolved yet. The document stays locked while it checks.
 - `CREDIT_NOTE_REASONS` has the codes that can be issued, what each one credits and if the goods may come back.
@@ -519,6 +523,15 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
   is saved and confirmed. The sale stays locked, so it never has two documents, nor one after its void.
 - What stops the document stays in `document_problem`, with its words in `document_problem_detail`. `customer` and `amounts` wait for
   someone; `other`, such as a branch without a series, is tried again by the scheduled run.
+  `document` means that SUNAT rejected its document or its credit note, or that somebody voided or closed it: with the same data another would
+  end the same, so it waits for someone too.
+- **What happens to the document later** reaches the sale through `followDocuments` (`src/services/register-sale-follow.ts`).
+  Call `tryFollow` after anything that changes a document, once it is saved: the sale is locked before its document.
+  The scheduled run looks for any left behind.
+- A void waits while its document, its credit note or a void asked for by hand is on its way. If one of them needs
+  someone (`needs_fix`, `conflict`), the sale says so in `document_problem`.
+- `register_sale.document_id` is the document that counts now. All those it ever had are in the ledger
+  `register_sale_document`: pending refunds leave out the money of those that were replaced, and of the sales void at the register, which gives it back.
 - Documents have no discounts yet, so each line carries the price that was really paid. If the total is not exactly that of
   the sale, or a line ends at S/ 0.00, nothing is issued.
 

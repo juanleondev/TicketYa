@@ -191,6 +191,24 @@ it("a void waits a day for its document, and is in progress until then", async (
   await isSame();
 });
 
+it("does not wait a day for a void that is known to be stuck, and says why", async () => {
+  const { tenantId, sale, receiveBoth, receive, voidOf, reset, inRegisters, setSale, find, now, isVoid } =
+    await setUp();
+  const message = await receiveBoth(sale([{ quantity: 1, unitPrice: 1000 }], { ...now(), ...boleta }));
+  await issueRequestedDocuments(db, { tenantId });
+  await receive(voidOf(message));
+  reset();
+  inRegisters(message, isVoid());
+  expect((await find()).differences).toEqual([]);
+  await setSale(message, {
+    documentProblem: "other",
+    documentProblemDetail: "Falta la serie de las notas de crédito.",
+  });
+  expect((await find()).differences).toMatchObject([
+    { kind: "voided_in_registers", problem: "Falta la serie de las notas de crédito." },
+  ]);
+});
+
 it("does not say of a void that did not arrive why its document was not issued", async () => {
   const { tenantId, sale, receiveBoth, find, now, isVoid } = await setUp();
   const customer = { docType: "ruc" as const, docNumber: "123", name: "Sin RUC" };

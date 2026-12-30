@@ -10,6 +10,7 @@ import { inTransaction } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import { isServiceUnit } from "../schemas/product-catalogs";
 import type { RegisterSale } from "../schemas/register-sales";
+import { INVALID_STATUSES } from "../schemas/sales-documents";
 import { holdActiveBranch } from "./branches";
 import { holdProducts } from "./products";
 import { getRegisterSale, readItems, SALE_NOT_FOUND, type SaleItem } from "./register-sale-reads";
@@ -305,8 +306,7 @@ async function isOver({ tx, tenantId }: Hold, documentId: string): Promise<boole
     .from(salesDocument)
     .where(and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, documentId)))
     .for("share");
-  // Not `superseded`: the one that took its place is valid.
-  return row !== undefined && ["rejected", "expired", "cancelled", "voided"].includes(row.status);
+  return INVALID_STATUSES.some((status) => status === row?.status);
 }
 
 async function voidSale(hold: Hold, data: SaleVoidedV1): Promise<void> {
@@ -328,7 +328,7 @@ async function voidSale(hold: Hold, data: SaleVoidedV1): Promise<void> {
   }
   // Two people can void the same sale at once: the first one counts.
   if (sale.voidedAt) return;
-  // With a valid document the void has to go through SUNAT first. Until then the goods are still out.
+  // With a valid document the void has to go through SUNAT first: see `followDocuments`. Until then the goods are out.
   if (sale.documentId && !(await isOver(hold, sale.documentId))) {
     const after = await changeSale(hold, sale, { ...voided, status: "void_pending" });
     await hold.audit({ ...entry, action: "register_sale.void_requested", before: sale, after });

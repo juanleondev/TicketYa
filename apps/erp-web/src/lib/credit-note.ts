@@ -138,7 +138,7 @@ export interface CreditNoteEffect {
   /** The debt before, once the other notes on their way take their part, and after this one. */
   owed: string;
   owes: string;
-  /** Already paid: money of the customer. */
+  /** Already paid: money of the customer, unless the register gave it back. */
   toReturn: string;
 }
 
@@ -147,7 +147,7 @@ export function creditNoteEffect(
   values: CreditNoteValues,
   lines: readonly CreditableLine[],
   { payment, currency }: Pick<SalesDocument, "payment" | "currency">,
-  { pending }: Pick<CreditableResponse, "pending">,
+  { pending, returnedAtRegister }: Pick<CreditableResponse, "pending" | "returnedAtRegister">,
 ): CreditNoteEffect {
   const rows = taken(values, lines, currency).flatMap(({ line, quantity, total }) =>
     total === null ? [] : [{ line, quantity, total }],
@@ -180,6 +180,6 @@ export function creditNoteEffect(
     undecided: asks && !values.returnsGoods,
     owed: toAmount(owed),
     owes: toAmount(owed.minus(reduces)),
-    toReturn: toAmount(total.minus(reduces)),
+    toReturn: returnedAtRegister ? "0.00" : toAmount(total.minus(reduces)),
   };
 }

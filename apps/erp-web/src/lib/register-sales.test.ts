@@ -15,6 +15,8 @@ describe("register sales", () => {
       { ...sale, status: "invoiced", requestedDocument: "boleta" } as const,
       { ...sale, status: "invoiced", document: { ...document, status: "accepted" } } as const,
       { ...sale, status: "invoiced", document: { ...document, status: "rejected" } } as const,
+      { ...sale, status: "void_pending", document: { ...document, status: "accepted" } } as const,
+      { ...sale, status: "void_pending", documentProblem: problem } as const,
       // Its problem stays when it is voided, and is nobody's any more.
       { ...sale, status: "voided", requestedDocument: "factura", documentProblem: problem } as const,
     ];
@@ -25,6 +27,8 @@ describe("register sales", () => {
       ["Con comprobante", "good"],
       ["Con comprobante", "good"],
       ["Comprobante sin valor", "bad"],
+      ["Anulación pendiente", "waiting"],
+      ["Anulación por resolver", "bad"],
       ["Anulada", "over"],
     ]);
   });
