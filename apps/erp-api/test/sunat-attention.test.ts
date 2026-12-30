@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { FakeProvider } from "../src/einvoicing/fake";
 import { systemBranches } from "../src/lib/branch-access";
 import { createBranch } from "../src/services/branches";
+import { issueCreditNote } from "../src/services/credit-notes";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { issueSalesDocument } from "../src/services/sales-documents";
@@ -55,10 +56,25 @@ async function setUp() {
   };
   const reasonsOf = async (...when: Parameters<typeof list>) =>
     Object.fromEntries((await list(...when)).documents.map(({ id, reason }) => [id, reason]));
-  return { tenantId, main, north, issue, age, list, reasonsOf };
+  const credit = async (id: string) => {
+    const note = { reasonCode: "06", reason: "Devolvió todo", returnsGoods: false } as const;
+    return (await as((w) => issueCreditNote(w, id, note))).document.id;
+  };
+  return { tenantId, main, north, issue, credit, age, list, reasonsOf };
 }
 
 describe("when a document needs attention", () => {
+  it.each([
+    ["factura", 3],
+    ["boleta", 5],
+  ] as const)("the credit note of a %s has the same days", async (type, days) => {
+    const { issue, credit, list } = await setUp();
+    const id = await credit(await issue(type, "accepted"));
+    const [document] = (await list(days)).documents;
+    expect(document).toMatchObject({ id, type: `${type}_credit_note`, reason: "due_soon" });
+    expect((await list(days + 1)).documents[0]?.reason).toBe("late");
+  });
+
   it("a new one does not, and after an hour without an answer it does", async () => {
     const { tenantId, issue } = await setUp();
     await issue("factura");

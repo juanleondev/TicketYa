@@ -2,24 +2,24 @@
 
 import { useQuery } from "@tanstack/react-query";
 import type { ExchangeRate } from "@ticketya/erp-api/schemas/exchange-rates";
-import { toLimaDateString, toLimaExcelSerial } from "@ticketya/shared";
+import { toLimaDateString } from "@ticketya/shared";
 import { PlusIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { ErrorState, PageHeader } from "@/components/common";
 import { DateInput } from "@/components/form/date-input";
 import { Field, FormDialog, TextField } from "@/components/form/fields";
+import { type Confirmation, ConfirmDialog, useSave } from "@/components/form/save-dialog";
 import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type Api, apiErrorMessage, apiErrorStatus, InputError, parseResponse } from "@/lib/api";
-import { formatDate, isIsoDate } from "@/lib/dates";
+import { excelDate, formatDate, isIsoDate } from "@/lib/dates";
 import { parseRates } from "@/lib/exchange-rates";
 import { text } from "@/lib/forms";
 import type { Column, ListQuery } from "@/lib/list";
 import { useSaveKey } from "@/lib/save-key";
-import { type Confirmation, ConfirmDialog, useSave } from "./branch-dialogs";
 
 const SOURCES: Record<ExchangeRate["source"], string> = { sunat: "SUNAT", manual: "A mano" };
 const both = ({ buy, sell }: ExchangeRate) => `compra ${buy}, venta ${sell}`;
@@ -65,7 +65,7 @@ export function ExchangeRates() {
       {
         header: "Fecha",
         cell: ({ date }) => <span className="font-medium tabular-nums">{formatDate(date)}</span>,
-        excel: ({ date }) => ({ type: "date", value: toLimaExcelSerial(`${date}T00:00:00-05:00`) }),
+        excel: ({ date }) => excelDate(date),
         width: 18,
       },
       {

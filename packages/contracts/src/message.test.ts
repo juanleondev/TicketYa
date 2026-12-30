@@ -43,6 +43,20 @@ describe("samples", () => {
   });
 });
 
+it("takes out of the texts what a database would refuse", () => {
+  const [item, ...items] = sale.data.items;
+  const dirty = withData(sale, {
+    note: "Entregar\0 hoy \ud83d",
+    customer: { ...sale.data.customer, name: "\0Ana" },
+    items: [{ ...item, description: "Taladro\0\0" }, ...items],
+  });
+  expect(parseMessage(dirty).data).toMatchObject({
+    note: "Entregar hoy \ufffd",
+    customer: { name: "Ana" },
+    items: [{ description: "Taladro" }, {}, {}],
+  });
+});
+
 describe("envelope", () => {
   it("rejects an unknown version with a clear error that keeps the id", () => {
     const error = failure({ ...sale, version: 2 });

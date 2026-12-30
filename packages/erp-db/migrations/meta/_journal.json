@@ -155,6 +155,41 @@
       "when": 1798620892512,
       "tag": "20261230085452_collections",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798622688889,
+      "tag": "20261230092448_register_sales",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798623427032,
+      "tag": "20261230093707_stock_adjustments",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798623599203,
+      "tag": "20261230093959_stock_counts",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798624008282,
+      "tag": "20261230094648_credit_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798625505498,
+      "tag": "20261230101145_sunat_guide_account",
+      "breakpoints": true
     }
   ]
 }

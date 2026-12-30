@@ -39,6 +39,7 @@ const SHARED_BY_THE_COMPANY: Record<string, string> = {
   "product-groups": "product catalog",
   products: "one catalog and one price list; what each branch has of them is stock",
   "sunat-account": "one per business, owners only",
+  "sunat-guide-account": "the same",
   "sunat-sending": "the pause of the whole business, owners only",
   stores: "owners only",
   units: "product catalog",
@@ -48,6 +49,7 @@ const SHARED_BY_THE_COMPANY: Record<string, string> = {
 
 /** Services that use tables with a branch without checking it. */
 const UNCHECKED_SERVICES: Record<string, string> = {
+  "audit-log.ts": "owners only, who see every branch; only reads the names of branches and warehouses",
   "branches.ts": "the branches themselves, and what checks them",
   "catalog-feed.ts": "asked by TicketYa, not by a user, and only for what everyone may read: the stock",
   "parties.ts": "shared by the company, see above; only asks whether a draft uses one",
@@ -56,6 +58,7 @@ const UNCHECKED_SERVICES: Record<string, string> = {
   "sendable.ts": "only for the queue, which acts for the whole business",
   "users.ts": "gives the access",
   "warehouses.ts": "shared by the company, see above",
+  "stock-count-import.ts": "`lockOpenCount` checks the branch of the count before anything is read",
 };
 
 describe("no endpoint can forget the branch", () => {

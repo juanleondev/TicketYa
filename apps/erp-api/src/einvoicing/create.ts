@@ -1,6 +1,10 @@
 import type { Bindings } from "../types";
 import { FakeProvider, type FakeStore } from "./fake";
+import { FakeGuideProvider } from "./fake-guide";
+import type { GuideProvider } from "./guide";
 import type { EInvoicingProvider } from "./provider";
+import { type GuideAccount, SunatGuideProvider } from "./sunat/guide-provider";
+import type { GuideEndpoints } from "./sunat/guide-rest";
 import { type SunatAccount, type SunatEndpoints, SunatProvider } from "./sunat/provider";
 
 const TEST: SunatEndpoints = {
@@ -10,6 +14,12 @@ const TEST: SunatEndpoints = {
 const PRODUCTION: SunatEndpoints = {
   bill: "https://e-factura.sunat.gob.pe/ol-ti-itcpfegem/billService",
   consult: "https://e-factura.sunat.gob.pe/ol-it-wsconscpegem/billConsultService",
+};
+/** SUNAT has no other service of guides: nothing was found to test them with. */
+const GUIDES: GuideEndpoints = {
+  login: "https://api-seguridad.sunat.gob.pe/v1/clientessol/",
+  guides: "https://api-cpe.sunat.gob.pe/v1/contribuyente/gem/comprobantes/",
+  scope: "https://api-cpe.sunat.gob.pe",
 };
 
 /**
@@ -38,4 +48,18 @@ export function createProvider(
     default:
       return null;
   }
+}
+
+/**
+ * The same for guides, with a switch of their own: ERP_SUNAT_PRODUCTION does not let them out. In staging
+ * it is null, because the only service there is is the real one.
+ */
+export function createGuideProvider(
+  env: Pick<Bindings, "ERP_ENV" | "ERP_SUNAT_GUIDES_PRODUCTION">,
+  account: GuideAccount | null,
+  fakeStore: FakeStore,
+): GuideProvider | null {
+  if (env.ERP_ENV === "development" || env.ERP_ENV === "preview") return new FakeGuideProvider(fakeStore);
+  if (!account || env.ERP_ENV !== "production" || env.ERP_SUNAT_GUIDES_PRODUCTION !== "on") return null;
+  return new SunatGuideProvider(account, GUIDES);
 }
