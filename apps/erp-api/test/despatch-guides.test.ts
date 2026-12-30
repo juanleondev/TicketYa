@@ -1,0 +1,152 @@
+import { schema } from "@ticketya/erp-db";
+import { toLimaDateString } from "@ticketya/shared";
+import { and, eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import { guideRequestSchema } from "../src/einvoicing/guide";
+import { systemBranches } from "../src/lib/branch-access";
+import type { Write } from "../src/lib/write";
+import type { IssueDespatchGuideRequest } from "../src/schemas/despatch-guides";
+import { createBranch, updateBranch } from "../src/services/branches";
+import { issueDespatchGuide, readDespatchGuide, toGuideRequest } from "../src/services/despatch-guides";
+import { addInitialIgvRate } from "../src/services/igv-rates";
+import { createParty } from "../src/services/parties";
+import { units } from "../src/services/product-catalogs";
+import { createProduct } from "../src/services/products";
+import { issueSalesDocument } from "../src/services/sales-documents";
+import { createTenant, useDb, writeAs } from "./helpers";
+
+const { despatchGuide, despatchGuideLine, salesDocument, stockBalance } = schema;
+const db = useDb();
+const today = toLimaDateString(new Date());
+
+async function setUp() {
+  const { tenantId } = await createTenant(db);
+  const as = <T>(run: (w: Write) => Promise<T>) => writeAs(db, tenantId, run);
+  await as(addInitialIgvRate);
+  const place = { address: "Av. Principal 100", ubigeo: "150101" };
+  const main = (await as((w) => createBranch(w, { name: "Centro", establishmentCode: "0000", ...place }))).id;
+  // A business cannot be left without branches.
+  await as((w) => createBranch(w, { name: "Norte", establishmentCode: "0001" }));
+  const unit = await as((w) => units.create(w, { name: "Unidad", sunatCode: "NIU" }));
+  const nail = (await as((w) => createProduct(w, ["owner"], { name: "Clavo", unitId: unit.id }))).id;
+  const customer = await as((w) =>
+    createParty(w, ["owner"], { docType: "ruc", docNumber: "20999999027", name: "Cliente S.A.", isCustomer: true }),
+  );
+  const input = (more: Partial<IssueDespatchGuideRequest> = {}): IssueDespatchGuideRequest => ({
+    branchId: main,
+    recipientId: customer.id,
+    reason: { kind: "sale" },
+    transportDate: today,
+    transport: { kind: "public", carrier: { ruc: "20999999001", name: "Transportes", mtcNumber: null } },
+    grossWeight: { value: "10", unit: "KGM" },
+    packages: 1,
+    destination: { address: "Jr. Obra 5", ubigeo: "150102" },
+    lines: [{ productId: nail, quantity: "2" }],
+    ...more,
+  });
+  const issue = (more?: Partial<IssueDespatchGuideRequest>) => as((w) => issueDespatchGuide(w, input(more)));
+  const sell = (movesStock = true) =>
+    as((w) =>
+      issueSalesDocument(
+        w,
+        {
+          branchId: main,
+          type: "factura",
+          customerId: customer.id,
+          currency: "PEN",
+          lines: [{ productId: nail, quantity: "2", unitPrice: "1.5" }],
+          payment: { condition: "cash", payments: [{ method: "cash" }] },
+        },
+        { movesStock },
+      ),
+    );
+  return { tenantId, as, main, nail, issue, sell };
+}
+
+it("what the sending needs comes from the saved copies", async () => {
+  const { tenantId, issue, sell } = await setUp();
+  const { document } = await sell();
+  const { guide } = await issue({ salesDocumentId: document.id, note: "Frágil" });
+  const request = toGuideRequest(await readDespatchGuide(db, tenantId, systemBranches(), guide.id));
+  expect(guideRequestSchema.parse(request)).toMatchObject({
+    issuer: { ruc: "20999999991", establishmentCode: "0000" },
+    series: "T001",
+    number: 1,
+    issueDate: today,
+    recipient: { idType: "ruc", idNumber: "20999999027", name: "Cliente S.A." },
+    reason: { kind: "sale" },
+    transport: { kind: "public", handoverDate: today, carrier: { ruc: "20999999001" } },
+    grossWeight: { value: "10.000", unit: "KGM" },
+    origin: { ubigeo: "150101", address: "Av. Principal 100", establishmentCode: "0000" },
+    destination: { ubigeo: "150102", establishmentCode: null },
+    lines: [{ code: "000001", description: "Clavo", unit: "NIU", quantity: "2.0000" }],
+    relatedDocuments: [{ type: "factura", series: "F001", number: 1 }],
+    note: "Frágil",
+  });
+});
+
+it("30 guides at once get 30 consecutive numbers, and the stock of all of them", async () => {
+  const { nail, issue } = await setUp();
+  const results = await Promise.all(Array.from({ length: 30 }, () => issue()));
+  const numbers = results.map(({ guide }) => guide.number).sort((a, b) => a - b);
+  expect(numbers).toEqual(Array.from({ length: 30 }, (_, index) => index + 1));
+  const [balance] = await db.select().from(stockBalance).where(eq(stockBalance.productId, nail));
+  expect(balance?.quantity).toBe("-60.0000");
+});
+
+describe("of a sales document", () => {
+  it("not when it does not stand, nor when its goods left with another guide", async () => {
+    const { issue, sell } = await setUp();
+    const { document } = await sell();
+    await db.update(salesDocument).set({ status: "rejected" }).where(eq(salesDocument.id, document.id));
+    await expect(issue({ salesDocumentId: document.id })).rejects.toMatchObject({
+      status: 409,
+      message: "El comprobante F001-1 no es válido: no puede tener una guía.",
+    });
+    const { document: invoiced } = await sell(false);
+    await expect(issue({ salesDocumentId: invoiced.id })).rejects.toMatchObject({
+      status: 409,
+      message: "Los productos del comprobante F001-2 ya salieron con otra guía.",
+    });
+  });
+
+  it("a guide that SUNAT refused gives its goods back to the next one", async () => {
+    const { issue, sell } = await setUp();
+    const { document } = await sell();
+    const { guide } = await issue({ salesDocumentId: document.id });
+    await expect(issue({ salesDocumentId: document.id })).rejects.toMatchObject({ status: 409 });
+    await db.update(despatchGuide).set({ status: "rejected" }).where(eq(despatchGuide.id, guide.id));
+    expect((await issue({ salesDocumentId: document.id })).guide.number).toBe(2);
+  });
+});
+
+it("is never edited or deleted, only its state with SUNAT changes", async () => {
+  const { tenantId, issue } = await setUp();
+  const { guide } = await issue();
+  const mine = and(eq(despatchGuide.tenantId, tenantId), eq(despatchGuide.id, guide.id));
+  await expect(db.update(despatchGuide).set({ packages: 2 }).where(mine)).rejects.toThrow();
+  await expect(
+    db
+      .update(despatchGuide)
+      .set({ transport: { kind: "private_light" } })
+      .where(mine),
+  ).rejects.toThrow();
+  await expect(db.delete(despatchGuide).where(mine)).rejects.toThrow();
+  const lines = eq(despatchGuideLine.guideId, guide.id);
+  await expect(db.update(despatchGuideLine).set({ quantity: "1" }).where(lines)).rejects.toThrow();
+  await expect(db.delete(despatchGuideLine).where(lines)).rejects.toThrow();
+  await db.update(despatchGuide).set({ status: "sending", sendNextAt: null, sendTries: 1 }).where(mine);
+});
+
+it("keeps its branch open until it is resolved", async () => {
+  const { as, main, issue } = await setUp();
+  // Without stock, which would keep it open too.
+  const { guide } = await issue({ lines: [{ description: "Muestras", quantity: "1" }] });
+  const close = () => as((w) => updateBranch(w, main, { active: false }));
+  await expect(close()).rejects.toMatchObject({
+    status: 409,
+    message: "Esta sucursal tiene guías de remisión que SUNAT todavía no aceptó. Resuélvelas antes de desactivarla.",
+  });
+  await db.update(despatchGuide).set({ status: "accepted" }).where(eq(despatchGuide.id, guide.id));
+  await close();
+});

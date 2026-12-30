@@ -99,6 +99,8 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments and payments.                                                                                           |
 | POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                                |
 | POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
+| GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `status`, `number`, `from`, `to`. Also `/:id`, with its lines.               |
+| POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
 | GET    | `/api/v1/collections`                             | sales      | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
 | POST   | `/api/v1/collections`                             | sales      | For one or several documents of a customer, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
 | POST   | `/api/v1/collections/:id/void`                    | owner      | `{ reason }`. The documents owe again. Nothing is erased.                                                                                |
@@ -340,6 +342,20 @@ or a boleta: stock, number, document, lines and receivable in one transaction. `
   `receivable_payment`: whoever adds a payment locks the customer first and changes both.
 - **The credit limit is of the whole company**, in soles: what the customer owes in every branch, each debt at the
   rate of its document. The customer stays locked until the commit, so two sales at once cannot both fit in it.
+
+### Despatch guides
+
+`issueDespatchGuide` (`src/services/despatch-guides.ts`) issues a sender's guide for a sale or another reason. It
+works like a sales document: a number, copies of everything it prints, born `pending`, never edited or deleted.
+**Nothing sends it yet.** Transfers between branches, and issuing the factura of a guide, are not built either.
+
+- **The goods leave the stock once.** A guide without a sales document takes them out, from the default warehouse of
+  its branch. With `salesDocumentId` they already left with that factura or boleta, so the guide moves nothing, and all
+  the guides of a document together cannot take more than it sold. For `other` reasons whoever issues it says it.
+  Until the factura of a guide can be issued from it, a factura made by hand for the same goods takes them out again.
+- Weight and packages are always asked for: there is no default.
+- The freeze trigger covers every column except the state of the sending, also those added later.
+- `toGuideRequest(saved)` builds what SUNAT gets, and issuing checks it before the commit.
 
 **Transfers** (`src/services/stock-transfers.ts`) have two steps. Sending takes the goods out of the first
 warehouse (`transfer_out`); while the status is `sent` they are on the road, in the balance of no warehouse. What is

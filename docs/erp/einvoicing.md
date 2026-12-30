@@ -235,6 +235,7 @@ What this asks of the code:
 > schema: no test environment was found for guides, so SUNAT has not seen one.
 > The client of SUNAT's service of guides (`sunat/guide-provider.ts`, `sunat/guide-rest.ts`) is tested only with answers
 > written by us from its manual. Nothing uses it yet, and it has its own switch, `ERP_SUNAT_GUIDES_PRODUCTION`.
+> Guides of a sale or of another reason can be issued (`services/despatch-guides.ts`), and stay `pending`.
 > What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`).
 > Voids, credit notes, the queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
 
