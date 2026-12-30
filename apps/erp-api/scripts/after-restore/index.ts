@@ -3,15 +3,16 @@ import { parseArgs } from "node:util";
 import { createDb, type Database } from "@ticketya/erp-db";
 import { Client, Pool } from "pg";
 import { describeError } from "../../src/lib/errors";
-import { numbersIn, numbersOf, raiseSeries, type UsedNumber } from "./numbers";
-import { parseKnownSales } from "./ticketya";
+import { MAX_DOCUMENT_NUMBER } from "../../src/schemas/document-series";
+import { numbersIn, raiseSeries } from "./numbers";
+import { parseNumbers, type UsedNumber } from "./ticketya";
 
 /**
  * What to do after loading a backup and before the ERP opens again, following docs/erp/backups.md. Without
  * `--apply` it only says what it would do.
  */
 const USAGE = `Usage: pnpm --filter @ticketya/erp-api after-restore numbers --sales <file> [options]
-  --sales <file>            what TicketYa knows, from the query in docs/erp/backups.md
+  --sales <file>            the answer of TicketYa to numbers.sql, see docs/erp/backups.md
   --seen <tenant>/F001-250  a number on a printed document or in SUNAT's portal; can be repeated
   --skip <n>                numbers to skip in every series for the documents nobody saw (1000)
   --apply                   write the changes
@@ -24,11 +25,20 @@ async function withDb<T>(name: string, run: (db: Database) => Promise<T>): Promi
     throw new Error(`Set ${name} to a direct connection string (a valid URL, without "-pooler").`);
   }
   const pool = new Pool({ connectionString: url, max: 1 });
+  // Without these a connection that breaks ends the process with a trace. Its query fails anyway.
+  pool.on("error", () => {});
+  pool.on("connect", (client) => client.on("error", () => {}));
   try {
     return await run(createDb(pool));
   } finally {
     await pool.end();
   }
+}
+
+/** The same database can be written in many ways. */
+function placeOf(url: string): string {
+  const { host, port, database } = new Client({ connectionString: url });
+  return `${host}:${port}/${database}`;
 }
 
 function parseSeen(text: string): UsedNumber {
@@ -51,21 +61,36 @@ async function main() {
   if (positionals.join() !== "numbers" || !values.sales || !/^\d{1,6}$/.test(values.skip)) throw new Error(USAGE);
 
   const { ERP_DAMAGED_DATABASE_URL: damaged, ERP_RESTORE_DATABASE_URL: restored } = process.env;
-  if (damaged && damaged === restored) throw new Error("The damaged database and the new one are the same.");
+  if (damaged && restored && placeOf(damaged) === placeOf(restored))
+    throw new Error("The damaged database and the new one are the same.");
   const used = [
-    ...numbersOf(parseKnownSales(readFileSync(values.sales, "utf8"))),
+    ...parseNumbers(readFileSync(values.sales, "utf8")),
     ...values.seen.map(parseSeen),
     ...(damaged ? await withDb("ERP_DAMAGED_DATABASE_URL", numbersIn) : []),
   ];
   const { raised, missing } = await withDb("ERP_RESTORE_DATABASE_URL", (db) =>
     raiseSeries(db, used, { skip, apply: values.apply }),
   );
-  console.table(raised.map(({ lastSeen, from, to, ...row }) => ({ ...row, "last seen": lastSeen, from, to })));
+  console.table(
+    raised.map(({ tenantId, series, lastSeen, from, to, restored }) => ({
+      tenant: tenantId,
+      series,
+      "last seen": lastSeen,
+      from,
+      to,
+      note: restored ? "was deleted: comes back inactive" : "",
+    })),
+  );
   console.log(values.apply ? `Raised ${raised.length} series.` : "Nothing was changed. Add --apply to do it.");
   if (missing.length === 0) return;
-  console.error("These series were created after the copy. Create them again, before issuing, from this number on:");
+  console.error(
+    'Created after the copy. Follow "Series created after the copy" in docs/erp/backups.md, from these numbers on:',
+  );
   for (const { tenantId, series, number } of missing) {
-    console.error(`- ${series} of ${tenantId}: ${number + 1 + skip}`);
+    const next = number + 1 + skip;
+    console.error(
+      `- ${series} of ${tenantId}: ${next > MAX_DOCUMENT_NUMBER ? "used up, choose another series" : next}`,
+    );
   }
   process.exitCode = 2;
 }

@@ -168,11 +168,11 @@ part needs before the ERP opens again:
 
 #### Raise the series
 
-First, what TicketYa knows, from `apps/api`. The file has data of customers: keep it in `~/erp-restore`, which is deleted at the end.
+First, the largest number of each series that TicketYa knows, from `apps/api`:
 
 ```sh
 npx wrangler d1 execute DB --remote --env production --json \
-  --command "SELECT tenant_id, status FROM sale_document" > ~/erp-restore/sales.json
+  --command "$(cat ../erp-api/scripts/after-restore/numbers.sql)" > ~/erp-restore/sales.json
 ```
 
 Then, from the repository, see what would change, and run it again with `--apply`:
@@ -183,11 +183,18 @@ export ERP_DAMAGED_DATABASE_URL='<the damaged one, owner role>'   # only if it c
 pnpm --filter @ticketya/erp-api after-restore numbers --sales ~/erp-restore/sales.json
 ```
 
-It moves each series past the largest number that TicketYa, its credit notes or the damaged database have, and skips 1,000 more in
-**every** series, guides too, for the documents typed in the ERP that nobody else saw. If more than that could have been issued since
-the copy, use `--skip`. Add with `--seen <tenant>/F001-250` what a printed document or SUNAT's portal shows. Each
-run with `--apply` skips again, which does no harm. If it names series created after the copy, create them again in the ERP, from the number it says,
-before anyone issues.
+It moves each series past the largest number that TicketYa or the damaged database have, and skips 1,000 more in **every** series,
+guides too, for the documents typed in the ERP that nobody else saw. If more than that could have been issued since the copy, use
+`--skip`. Add with `--seen <tenant>/F001-250` what a printed document or SUNAT's portal shows. The numbers skipped count as given: the
+series cannot go back, and its company cannot change its RUC. Each run with `--apply` skips again, which does no harm.
+
+**Series created after the copy** are not in it. The command names the ones it knows, and ends with an error so that nobody misses them. When the ERP
+opens, and before anyone issues with them:
+
+1. If its branch is missing too, create it **without its TicketYa store**. The ERP gives it its series by itself, from 1.
+2. With "Cambiar número", put each series of that branch at the number that the command gave, and the ones it did not name at 1001 or more.
+   Create the ones that are still missing with that number.
+3. Only then link the store: from that moment its sales get their documents by themselves.
 
 #### Get the sales again
 

@@ -3,33 +3,19 @@ import { and, asc, eq } from "drizzle-orm";
 import { recordAudit } from "../../src/lib/audit";
 import { inTransaction } from "../../src/lib/transaction";
 import { MAX_DOCUMENT_NUMBER } from "../../src/schemas/document-series";
-import type { KnownSale } from "./ticketya";
+import type { UsedNumber } from "./ticketya";
 
 const { documentSeries } = schema;
-
-/** A number that was given to a document, wherever it was seen. */
-export interface UsedNumber {
-  tenantId: string;
-  series: string;
-  number: number;
-}
 
 export interface RaisedSeries {
   tenantId: string;
   series: string;
-  /** The largest number seen anywhere. Null when nobody knows of any. */
+  /** The largest number seen anywhere but in the copy. Null when nobody knows of any. */
   lastSeen: number | null;
   from: number;
   to: number;
-}
-
-/** The numbers of the documents that TicketYa knows, with their credit notes. */
-export function numbersOf(sales: readonly KnownSale[]): UsedNumber[] {
-  return sales.flatMap(({ tenantId, status: { document, creditNotes } }) =>
-    [document, ...creditNotes].flatMap((item) =>
-      item?.series && item.number ? [{ tenantId, series: item.series, number: item.number }] : [],
-    ),
-  );
+  /** It was deleted in the copy and somebody saw its numbers: it comes back, inactive. */
+  restored: boolean;
 }
 
 /** Those of the database that was damaged, if it can still be read. */
@@ -43,7 +29,8 @@ export async function numbersIn(damaged: Database): Promise<UsedNumber[]> {
 /**
  * After loading a backup, moves every series past the numbers given since the copy: past the largest one seen,
  * and `skip` more for those that nobody saw. All of them, because the ERP gives numbers that TicketYa never hears of.
- * A gap is legal and a repeated number is not. All or nothing.
+ * A gap is legal and a repeated number is not. The numbers skipped count as given, so that nobody can lower or delete the
+ * series, nor change the RUC of its company. All or nothing.
  */
 export async function raiseSeries(
   db: Database,
@@ -62,20 +49,25 @@ export async function raiseSeries(
       .orderBy(asc(documentSeries.tenantId), asc(documentSeries.series))
       .for("update");
     const raised: RaisedSeries[] = [];
+    // Of this try: after a deadlock all of this runs again.
+    const found = new Set<string>();
     for (const before of rows) {
       const { id, tenantId, series, nextNumber } = before;
       const key = `${tenantId} ${series}`;
       const seen = lastSeen.get(key)?.number ?? null;
       // A deleted one never gave a number in the copy. If nobody saw one since, it stays as it is.
       if (before.deletedAt && seen === null) continue;
-      lastSeen.delete(key);
+      found.add(key);
       // One more than the largest number is a series that is used up.
       const to = Math.min(Math.max(nextNumber, (seen ?? 0) + 1) + skip, MAX_DOCUMENT_NUMBER + 1);
-      raised.push({ tenantId, series, lastSeen: seen, from: nextNumber, to });
-      if (!apply || to === nextNumber) continue;
+      const restored = before.deletedAt !== null;
+      const lastNumber = to > 1 ? to - 1 : null;
+      if (to === nextNumber && lastNumber === before.lastNumber && !restored) continue;
+      raised.push({ tenantId, series, lastSeen: seen, from: nextNumber, to, restored });
+      if (!apply) continue;
       const [after] = await tx
         .update(documentSeries)
-        .set({ nextNumber: to })
+        .set({ nextNumber: to, lastNumber, ...(restored && { active: false, deletedAt: null, deletedBy: null }) })
         .where(and(eq(documentSeries.tenantId, tenantId), eq(documentSeries.id, id)))
         .returning();
       await recordAudit(
@@ -84,6 +76,6 @@ export async function raiseSeries(
         { action: "document_series.updated", entity: "document_series", entityId: id, before, after },
       );
     }
-    return { raised, missing: [...lastSeen.values()] };
+    return { raised, missing: [...lastSeen].flatMap(([key, seen]) => (found.has(key) ? [] : [seen])) };
   });
 }

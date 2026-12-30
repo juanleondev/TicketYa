@@ -1,29 +1,44 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { samples } from "@ticketya/contracts/samples";
 import { createDb, type Database, schema } from "@ticketya/erp-db";
 import { createTestDatabase, type TestDatabase } from "@ticketya/erp-db/testing";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Pool } from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseKnownSales } from "../scripts/after-restore/ticketya";
+import { raiseSeries } from "../scripts/after-restore/numbers";
+import { parseNumbers } from "../scripts/after-restore/ticketya";
 import { systemBranches } from "../src/lib/branch-access";
 import { inTransaction } from "../src/lib/transaction";
 import type { DocumentType } from "../src/schemas/document-series";
 import { createBranch } from "../src/services/branches";
-import { deleteSeries, takeNumber } from "../src/services/document-series";
+import { deleteSeries, takeNumber, updateSeries } from "../src/services/document-series";
 import { createTenant, writeAs } from "./helpers";
 
 const { auditLog, documentSeries } = schema;
 
-/** The answer of `wrangler d1 execute --json`. */
-const answerOf = (rows: { tenant_id: string; status: object }[]) =>
-  JSON.stringify([
-    { results: rows.map((row) => ({ ...row, status: JSON.stringify(row.status) })), success: true, meta: {} },
-  ]);
+type Row = { tenant_id: string; status: object };
+const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
+
+/** What `wrangler d1 execute --json` answers to numbers.sql, with the real table of TicketYa. */
+function answerOf(rows: Row[]) {
+  const d1 = new DatabaseSync(":memory:");
+  const table =
+    read("../../../packages/db/migrations/0015_sale_documents.sql").split("--> statement-breakpoint")[0] ?? "";
+  d1.exec(`pragma foreign_keys = off; ${table}`);
+  for (const { tenant_id, status } of rows) {
+    d1.prepare(
+      "insert into sale_document (sale_note_id, tenant_id, revision, status, created_at, updated_at) values (?, ?, 1, ?, 0, 0)",
+    ).run(randomUUID(), tenant_id, JSON.stringify(status));
+  }
+  const results = d1.prepare(read("../scripts/after-restore/numbers.sql")).all();
+  return JSON.stringify([{ results, success: true, meta: {} }]);
+}
 
 describe("after-restore numbers", () => {
   // These change every business of the database, so each test has its own.
@@ -59,6 +74,11 @@ describe("after-restore numbers", () => {
       ]),
     );
 
+  const seriesOf = async (tenantId: string, series: string) => {
+    const mine = and(eq(documentSeries.tenantId, tenantId), eq(documentSeries.series, series));
+    return (await db.select().from(documentSeries).where(mine))[0];
+  };
+
   /** The command itself, as a person runs it. */
   function run(args: string[], env: Record<string, string> = {}) {
     const cwd = fileURLToPath(new URL("..", import.meta.url));
@@ -71,7 +91,7 @@ describe("after-restore numbers", () => {
       );
     });
   }
-  function salesFile(rows: { tenant_id: string; status: object }[]) {
+  function salesFile(rows: Row[]) {
     const file = path.join(dir, "sales.json");
     writeFileSync(file, answerOf(rows));
     return file;
@@ -102,6 +122,11 @@ describe("after-restore numbers", () => {
     expect(await run([...args, "--apply"])).toMatchObject({ code: 0 });
     // B001 and BC01 too: the ERP may have given numbers that nobody saw.
     expect(await nextOf(one.tenantId)).toEqual({ F001: 142, FC01: 108, T001: 110, B001: 101, BC01: 101 });
+    // Nobody can go back to the numbers that were skipped, nor delete their series.
+    const boletas = await seriesOf(one.tenantId, "B001");
+    expect(boletas).toMatchObject({ lastNumber: 100 });
+    const lower = writeAs(db, one.tenantId, (w) => updateSeries(w, boletas?.id ?? "", { nextNumber: 1 }));
+    await expect(lower).rejects.toThrow("no puede bajar");
     // What was seen of one business says nothing of another.
     expect(await nextOf(two.tenantId)).toEqual({ F001: 101, FC01: 101, T001: 101, B001: 101, BC01: 101 });
     expect(await one.take("factura")).toMatchObject({ series: "F001", number: 142 });
@@ -136,16 +161,46 @@ describe("after-restore numbers", () => {
 
   it("names the series that the copy does not have, and leaves alone a deleted one that nobody saw", async () => {
     const { tenantId } = await business();
-    const [guides] = await db
-      .select()
-      .from(documentSeries)
-      .where(and(eq(documentSeries.tenantId, tenantId), eq(documentSeries.series, "T001")));
-    await writeAs(db, tenantId, (w) => deleteSeries(w, guides?.id ?? ""));
+    for (const series of ["T001", "B001"]) {
+      const row = await seriesOf(tenantId, series);
+      await writeAs(db, tenantId, (w) => deleteSeries(w, row?.id ?? ""));
+    }
     const file = salesFile([{ tenant_id: tenantId, status: issued("F0A9", 30) }]);
-    const { code, output } = await run(["numbers", "--sales", file, "--skip", "10", "--apply"]);
+    const { code, output } = await run([
+      "numbers",
+      "--sales",
+      file,
+      "--skip",
+      "10",
+      "--seen",
+      `${tenantId}/B001-5`,
+      "--apply",
+    ]);
     expect(code).toBe(2);
     expect(output).toContain(`F0A9 of ${tenantId}: 41`);
     expect(await nextOf(tenantId)).toMatchObject({ T001: 1, F001: 11 });
+    // Used again after the copy. Creating it once more would start it at 1.
+    expect(await seriesOf(tenantId, "T001")).toMatchObject({ deletedAt: expect.any(Date) });
+    expect(await seriesOf(tenantId, "B001")).toMatchObject({ nextNumber: 16, active: false, deletedAt: null });
+  });
+
+  it("does not forget what was seen when the database makes it start again", async () => {
+    const { tenantId } = await business();
+    const real = db.transaction.bind(db);
+    let tries = 0;
+    db.transaction = ((run: Parameters<typeof real>[0], ...rest: []) =>
+      real(
+        async (tx) => {
+          const result = await run(tx);
+          if (++tries === 1) await tx.execute(sql`do $$ begin raise exception using errcode = '40P01'; end $$`);
+          return result;
+        },
+        ...rest,
+      )) as typeof db.transaction;
+    const used = [{ tenantId, series: "B001", number: 5000 }];
+    const { missing } = await raiseSeries(db, used, { skip: 10, apply: true });
+    expect([tries, missing]).toEqual([2, []]);
+    expect(await nextOf(tenantId)).toMatchObject({ B001: 5011 });
   });
 
   it("stops at the last number SUNAT accepts", async () => {
@@ -157,16 +212,23 @@ describe("after-restore numbers", () => {
 
   it("changes nothing with a file it cannot read, and never prints the connection or what the file says", async () => {
     const { tenantId } = await business();
-    const file = salesFile([{ tenant_id: tenantId, status: { ...data, document: { name: "Rosa Secreta" } } }]);
+    const file = salesFile([]);
+    writeFileSync(
+      file,
+      JSON.stringify([{ success: true, results: [{ tenant_id: tenantId, series: "Rosa", number: 1 }] }]),
+    );
     const wrong = await run(["numbers", "--sales", file, "--apply"]);
-    expect(wrong).toMatchObject({ code: 1, output: expect.stringContaining("Row 1") });
+    expect(wrong).toMatchObject({ code: 1, output: expect.stringContaining("not the answer") });
     expect(wrong.output).not.toContain("Rosa");
+    const same = { ERP_DAMAGED_DATABASE_URL: `${database.url.replace("postgres:", "postgresql:")}?application_name=x` };
+    const twice = await run(["numbers", "--sales", salesFile([]), "--apply"], same);
+    expect(twice).toMatchObject({ code: 1, output: expect.stringContaining("are the same") });
     const url = "postgres://someone:hidden@127.0.0.1:1/erp";
     const down = await run(["numbers", "--sales", salesFile([]), "--apply"], { ERP_RESTORE_DATABASE_URL: url });
     expect(down.code).toBe(1);
     expect(down.output).not.toContain("hidden");
     expect(await run(["numbers"])).toMatchObject({ code: 1, output: expect.stringContaining("Usage") });
     expect(await nextOf(tenantId)).toMatchObject({ F001: 1 });
-    expect(() => parseKnownSales("[]")).toThrow("not the answer");
+    for (const text of ["", "[]", "✘ [ERROR] too large"]) expect(() => parseNumbers(text)).toThrow("not the answer");
   });
 });
