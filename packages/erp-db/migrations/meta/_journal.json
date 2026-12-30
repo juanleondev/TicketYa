@@ -204,6 +204,13 @@
       "when": 1798627508841,
       "tag": "20261230104508_register_sale_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798628899283,
+      "tag": "20261230110819_register_sale_links",
+      "breakpoints": true
     }
   ]
 }

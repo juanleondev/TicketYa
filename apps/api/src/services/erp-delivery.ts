@@ -4,7 +4,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, lte, or, type SQL, sql } from
 import { alias } from "drizzle-orm/sqlite-core";
 import { filterOnly } from "../lib/sql";
 import type { Bindings } from "../types";
-import { buildMessage, loadSales } from "./erp-messages";
+import { buildMessage, ITEM_LINKED, loadSales } from "./erp-messages";
 
 const { domainEvent, saleNote, tenantSettings } = schema;
 
@@ -14,6 +14,10 @@ type DeliveryEnv = Pick<Bindings, "DB" | "SALES_QUEUE">;
 
 export const ISSUED = "sale_note.issued";
 export const VOIDED = "sale_note.voided";
+/** What follows its sale: it waits with it, and is not sent if the sale never will be. */
+export const FOLLOWERS = [VOIDED, ITEM_LINKED];
+/** Everything the ERP gets. */
+export const DELIVERED = [ISSUED, ...FOLLOWERS];
 
 /** Events read, built and queued together. */
 const BATCH_SIZE = 25;
@@ -58,7 +62,7 @@ export const undelivered = and(isNull(domainEvent.confirmedAt), isNull(domainEve
  * Decides, once per event, whether the ERP has to get it (docs/ERP.md, section 4):
  * - A sale received before the ERP was enabled is not sent: its goods left before the opening count.
  * - One received later but issued before waits for someone to decide.
- * - A void follows its sale: it waits with it, and is not sent if the sale never will be.
+ * - A void or a link follows its sale: it waits with it, and is not sent if the sale never will be.
  */
 async function classify(db: Database, tenantId: string, enabledAt: Date): Promise<void> {
   const enabled = enabledAt.getTime();
@@ -91,7 +95,7 @@ async function classify(db: Database, tenantId: string, enabledAt: Date): Promis
       .where(and(inArray(domainEvent.id, unclassified(ISSUED)), eq(saleNote.id, domainEvent.aggregateId)));
     if (meta.changes < CLASSIFY_SIZE) break;
   }
-  // Voids of sales still to be decided stay here, so all of them are looked at: they are few.
+  // Those of sales still to be decided stay here, so all of them are looked at: they are few.
   await db
     .update(domainEvent)
     .set({
@@ -102,7 +106,7 @@ async function classify(db: Database, tenantId: string, enabledAt: Date): Promis
     .where(
       and(
         eq(domainEvent.tenantId, tenantId),
-        eq(domainEvent.type, VOIDED),
+        inArray(domainEvent.type, FOLLOWERS),
         undelivered,
         isNull(domainEvent.nextDeliveryAt),
         eq(issue.tenantId, tenantId),
@@ -126,7 +130,7 @@ async function claim(db: Database, tenantId: string): Promise<EventRow[]> {
     .where(
       and(
         eq(domainEvent.tenantId, tenantId),
-        inArray(domainEvent.type, [ISSUED, VOIDED]),
+        inArray(domainEvent.type, DELIVERED),
         undelivered,
         lte(domainEvent.nextDeliveryAt, new Date(now)),
       ),
@@ -199,17 +203,17 @@ export async function readDelivery(db: Database, tenantId: string, id: string): 
     where: and(
       eq(domainEvent.tenantId, tenantId),
       eq(domainEvent.id, id),
-      inArray(domainEvent.type, [ISSUED, VOIDED]),
+      inArray(domainEvent.type, DELIVERED),
       // Not what someone decided to keep out of the ERP.
       isNull(domainEvent.deliveryHold),
     ),
   });
-  return event ? buildMessage(event, await loadSales(db, tenantId, [event.aggregateId])) : null;
+  return event ? buildMessage(event, await loadSales(db, tenantId, [event])) : null;
 }
 
 /** Returns false when the queue refused something: the rest would only fail too. */
 async function publish(env: DeliveryEnv, db: Database, tenantId: string, events: EventRow[]): Promise<boolean> {
-  const sales = await loadSales(db, tenantId, [...new Set(events.map((event) => event.aggregateId))]);
+  const sales = await loadSales(db, tenantId, events);
   const ready: Message[] = [];
   const invalid: string[] = [];
   for (const event of events) {

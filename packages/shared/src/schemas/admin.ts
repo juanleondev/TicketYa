@@ -626,7 +626,8 @@ export type ErpDeliveryError = z.infer<typeof erpDeliveryErrorSchema>;
 
 export const erpDeliverySchema = z.object({
   id: z.string(),
-  kind: z.enum(["sale", "void"]),
+  /** `link`: a free-text item linked to a product later. */
+  kind: z.enum(["sale", "void", "link"]),
   saleNoteId: z.string(),
   series: z.string(),
   number: z.number().int(),
@@ -636,7 +637,7 @@ export const erpDeliverySchema = z.object({
   saleNoteStatus: saleNoteStatusSchema,
   issuedAt: isoDateTimeSchema,
   receivedAt: isoDateTimeSchema,
-  /** When the sale or the void was recorded. */
+  /** When the sale, the void or the link was recorded. */
   createdAt: isoDateTimeSchema,
   attempts: z.number().int().nonnegative(),
   /** Last time it was queued. Without an error, only the ERP's confirmation is missing. */
