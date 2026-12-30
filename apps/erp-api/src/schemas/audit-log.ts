@@ -1,10 +1,17 @@
-import { isoDateTimeSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
+import { isoDateTimeSchema, limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
 
-export const auditLogQuerySchema = pageQuerySchema.extend({
-  entity: z.string().min(1).optional(),
-  entityId: z.string().min(1).optional(),
-});
+export const auditLogQuerySchema = pageQuerySchema
+  .extend({
+    entity: z.string().min(1).optional(),
+    entityId: z.string().min(1).optional(),
+    /** Text in the values before or after the change. */
+    q: z.string().trim().min(1).max(100).optional(),
+    /** Lima days, both included. */
+    from: limaDateSchema.optional(),
+    to: limaDateSchema.optional(),
+  })
+  .refine(({ from, to }) => !from || !to || from <= to, { path: ["to"] });
 export type AuditLogQuery = z.infer<typeof auditLogQuerySchema>;
 
 export const auditLogResponseSchema = pageInfoSchema.extend({
