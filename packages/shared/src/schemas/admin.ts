@@ -588,6 +588,74 @@ export const reconcileItemResponseSchema = z.object({ item: unlistedItemSchema }
 export type ReconcileItemResponse = z.infer<typeof reconcileItemResponseSchema>;
 
 // ---------------------------------------------------------------------------
+// Sales delivered to the ERP
+
+/**
+ * `pending`: on their way, or failing. `review`: sold before the ERP was enabled and received later,
+ * someone has to decide. `skipped`: they will not be sent, by decision or because their sale was not.
+ */
+export const erpDeliveryViewSchema = z.enum(["pending", "review", "skipped"]);
+export type ErpDeliveryView = z.infer<typeof erpDeliveryViewSchema>;
+
+export const erpDeliveriesQuerySchema = pageQuerySchema.extend({ view: erpDeliveryViewSchema.default("pending") });
+export type ErpDeliveriesQuery = z.infer<typeof erpDeliveriesQuerySchema>;
+
+export const erpDeliveryErrorSchema = z.enum(["queue_failed", "invalid", "too_large", "dead_letter"]);
+export type ErpDeliveryError = z.infer<typeof erpDeliveryErrorSchema>;
+
+export const erpDeliverySchema = z.object({
+  id: z.string(),
+  kind: z.enum(["sale", "void"]),
+  saleNoteId: z.string(),
+  series: z.string(),
+  number: z.number().int(),
+  /** Ends in " (desactivada)" if the store is. */
+  storeName: z.string(),
+  total: centsSchema,
+  saleNoteStatus: saleNoteStatusSchema,
+  issuedAt: isoDateTimeSchema,
+  receivedAt: isoDateTimeSchema,
+  /** When the sale or the void was recorded. */
+  createdAt: isoDateTimeSchema,
+  attempts: z.number().int().nonnegative(),
+  /** Last time it was queued. Without an error, only the ERP's confirmation is missing. */
+  publishedAt: isoDateTimeSchema.nullable(),
+  /** Null while it is held. */
+  nextAttemptAt: isoDateTimeSchema.nullable(),
+  error: erpDeliveryErrorSchema.nullable(),
+  /** Whether an admin can still send it: it is in review, or was skipped by decision. */
+  canSend: z.boolean(),
+});
+export type ErpDelivery = z.infer<typeof erpDeliverySchema>;
+
+/** Oldest first, except `skipped`, newest first. */
+export const erpDeliveriesResponseSchema = pageInfoSchema.extend({ deliveries: z.array(erpDeliverySchema) });
+export type ErpDeliveriesResponse = z.infer<typeof erpDeliveriesResponseSchema>;
+
+export const erpDeliverySummarySchema = z.object({
+  /** False for a business without the ERP: everything else is 0. */
+  enabled: z.boolean(),
+  pending: z.number().int().nonnegative(),
+  review: z.number().int().nonnegative(),
+  /** Those in review, failing, or not confirmed by the ERP after a day. */
+  attention: z.number().int().nonnegative(),
+});
+export type ErpDeliverySummary = z.infer<typeof erpDeliverySummarySchema>;
+
+const erpDeliveryIdsSchema = z.array(z.string().min(1)).min(1).max(50);
+
+export const resendErpDeliveriesRequestSchema = z.object({ ids: erpDeliveryIdsSchema });
+export type ResendErpDeliveriesRequest = z.infer<typeof resendErpDeliveriesRequestSchema>;
+
+/** `send: false` leaves them out; it can be changed later. Sending cannot be undone. */
+export const decideErpDeliveriesRequestSchema = z.object({ ids: erpDeliveryIdsSchema, send: z.boolean() });
+export type DecideErpDeliveriesRequest = z.infer<typeof decideErpDeliveriesRequestSchema>;
+
+/** How many changed. Those someone else changed first are left out. */
+export const erpDeliveriesChangedResponseSchema = z.object({ changed: z.number().int().positive() });
+export type ErpDeliveriesChangedResponse = z.infer<typeof erpDeliveriesChangedResponseSchema>;
+
+// ---------------------------------------------------------------------------
 // Excel exports
 
 /** Filters as stored in `export_batch.filters` (the parsed create request). */

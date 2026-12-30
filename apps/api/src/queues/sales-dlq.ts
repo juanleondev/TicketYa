@@ -11,7 +11,7 @@ const letterSchema = z.object({ id: z.string(), tenantId: z.string() });
 export const isSalesDeadLetterQueue = (queue: string) => queue.startsWith("ticketya-sales-dlq");
 
 /**
- * Notes in the outbox what the ERP could not process, so that it can be shown. Nothing is lost
+ * Notes in the outbox what the ERP could not process, so the admin panel shows it. Nothing is lost
  * when a message leaves this queue: the outbox still has the event and sends it again.
  */
 export async function handleSalesDeadLetters(batch: MessageBatch<unknown>, env: Bindings) {

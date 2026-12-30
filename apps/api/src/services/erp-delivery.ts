@@ -12,8 +12,8 @@ type EventRow = typeof domainEvent.$inferSelect;
 type DeliveryError = NonNullable<EventRow["deliveryError"]>;
 type DeliveryEnv = Pick<Bindings, "DB" | "SALES_QUEUE">;
 
-const ISSUED = "sale_note.issued";
-const VOIDED = "sale_note.voided";
+export const ISSUED = "sale_note.issued";
+export const VOIDED = "sale_note.voided";
 
 /** Events read, built and queued together. */
 const BATCH_SIZE = 25;
@@ -52,7 +52,7 @@ function outcome({ first, max }: { first: number; max: number }, startsAgain: SQ
 const wasQueued = sql`(${domainEvent.deliveryError} is null or ${domainEvent.deliveryError} = 'dead_letter')`;
 
 /** Events that are still to be delivered, in the words of `domain_event_delivery_idx`. */
-const undelivered = and(isNull(domainEvent.confirmedAt), isNull(domainEvent.deliveryHold));
+export const undelivered = and(isNull(domainEvent.confirmedAt), isNull(domainEvent.deliveryHold));
 
 /**
  * Decides, once per event, whether the ERP has to get it (docs/ERP.md, section 4):
