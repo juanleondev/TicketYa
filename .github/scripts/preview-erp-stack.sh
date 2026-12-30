@@ -25,7 +25,16 @@ app_role=erp_app
 retry_delay=${RETRY_DELAY:-2}
 
 errors=$(mktemp)
-trap 'rm -f "$errors"' EXIT
+new_branch=""
+# A copy of staging that never got to work is deleted, even if the job is cancelled: the next run
+# would reuse it, without what was missing in staging.
+finish() {
+  local status=$?
+  rm -f "$errors"
+  [ -z "$new_branch" ] || neon DELETE "/branches/$new_branch" >/dev/null || true
+  exit "$status"
+}
+trap finish EXIT
 
 fail() { echo "::error title=ERP preview::$1" >&2; exit 1; }
 
@@ -110,6 +119,7 @@ create_branch() {
   fi
   response=$(neon POST /branches "$(jq -n --arg name "pr-$pr" '{branch: {name: $name}, endpoints: [{type: "read_write"}]}')") ||
     fail "Neon did not create the branch pr-$pr."
+  new_branch=$(jq -r .branch.id <<<"$response")
   for operation in $(jq -r '.operations[].id' <<<"$response"); do
     for _ in $(seq 60); do
       status=$(neon GET "/operations/$operation" | jq -r .operation.status)
@@ -138,19 +148,24 @@ prepare_database() {
   echo "::add-mask::${password%%@*}"
 }
 
-migrate() { ERP_DATABASE_URL_PREVIEW=$uri pnpm --filter @ticketya/erp-db run db:migrate:preview; }
+# `--dir` and not `--filter`, which would hide the exit code.
+migrate() { ERP_DATABASE_URL_PREVIEW=$uri pnpm --dir "$root/packages/erp-db" run db:migrate:preview "$@"; }
 
 up() {
-  local uri existing password host origin config id app
+  local uri existing password host origin config id app status=0
   existing=$(branch_id "$pr")
   prepare_database
-  if ! migrate; then
-    [ -n "$existing" ] || fail "The migrations failed on a new copy of staging."
-    # The pull request changed a migration that this preview already had.
+  # A new copy may have migrations of staging that this checkout lacks; a preview that already
+  # worked must match the pull request exactly.
+  migrate ${existing:+--exact} || status=$?
+  if [ -n "$existing" ] && [ "$status" -eq 3 ]; then
+    # The pull request changed or removed a migration that this preview already had.
     echo "::warning title=ERP preview::The migrations do not fit the preview's database. Starting again from a copy of staging; what was entered in this preview is lost."
     neon DELETE "/branches/$existing" >/dev/null
     prepare_database
     migrate
+  elif [ "$status" -ne 0 ]; then
+    fail "The migrations failed. The database of the preview was not touched."
   fi
 
   # The API connects with the role that cannot delete, as in staging. A branch inherits its
@@ -173,6 +188,7 @@ up() {
     id=$(cloudflare POST /hyperdrive/configs "$config" | jq -r .result.id) ||
       fail "Cloudflare did not create the Hyperdrive configuration. The Free plan allows 10 per account."
   fi
+  new_branch=""
 
   # The API goes first: the web Worker's service binding points at it.
   for app in erp-api erp-web; do

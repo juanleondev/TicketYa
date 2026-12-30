@@ -1,10 +1,13 @@
 import { Client } from "pg";
 import { databaseUrl, type Environment } from "../src/environments";
-import { applyMigrations } from "../src/migrate";
+import { applyMigrations, MigrationMismatchError } from "../src/migrate";
 
+// `--exact` also rejects applied migrations that are no longer in the files. Previews use it to know
+// when to start again. Exit code 3: the database does not match the files. Any other error: 1.
+const exact = process.argv.includes("--exact");
 const environment = process.argv[2] as Environment;
 if (!["local", "staging", "production", "preview"].includes(environment)) {
-  console.error("Usage: tsx scripts/migrate.ts <local|staging|production|preview>");
+  console.error("Usage: tsx scripts/migrate.ts <local|staging|production|preview> [--exact]");
   process.exit(1);
 }
 
@@ -26,7 +29,7 @@ async function createLocalDatabase(connectionString: string) {
 try {
   const url = databaseUrl(environment);
   if (environment === "local") await createLocalDatabase(url);
-  const applied = await applyMigrations(url);
+  const applied = await applyMigrations(url, undefined, exact);
   console.log(
     applied.length > 0 ? `Applied to ${environment}: ${applied.join(", ")}` : `${environment} is up to date.`,
   );
@@ -34,5 +37,5 @@ try {
   // Drizzle's message has only the statement; the reason is in the cause. Never print the whole
   // error: it may carry the connection string.
   for (let e = error; e instanceof Error; e = e.cause) console.error(e.message || (e as { code?: string }).code);
-  process.exit(1);
+  process.exit(error instanceof MigrationMismatchError ? 3 : 1);
 }
