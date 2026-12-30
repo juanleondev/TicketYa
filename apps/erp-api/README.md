@@ -110,6 +110,83 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/stores`                                  | owner      | TicketYa stores of the business, `active: false` ones too, to link each one to a branch.                                                            |
 | GET    | `/api/v1/users`                                   | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.                                          |
 | PUT    | `/api/v1/users/:userId/roles`                     | owner      | Replaces roles and, if sent, `branches` (ids or `"all"`). No roles: no access. 404 before the company exists.                                       |
+| Method | Path                                              | Roles      | Notes                                                                                                                                    |
+| ------ | ------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/health`                                     | —          | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails).                           |
+| GET    | `/api/auth/login`                                 | —          | The browser navigates here to sign in; it ends at `/?signed-in=1`.                                                                       |
+| GET    | `/api/auth/callback`                              | —          | Where TicketYa sends the browser back. To `/login?error=` `expired` or `unavailable` when it fails.                                      |
+| GET    | `/api/auth/ticketya`                              | —          | To the admin panel of TicketYa.                                                                                                          |
+| POST   | `/api/auth/sign-out`                              | —          | Ends the TicketYa session too. Can be repeated. The browser then posts a form to `next`.                                                 |
+| GET    | `/api/v1/me`                                      | all        | The session: tenant, user, roles and branches (`"all"` or their ids).                                                                    |
+| GET    | `/api/v1/company`                                 | all        | 404 before it is created.                                                                                                                |
+| POST   | `/api/v1/company`                                 | owner      | 201, or 409 when it exists. Also creates its first branch, warehouse, series, IGV rate and units.                                        |
+| PATCH  | `/api/v1/company`                                 | owner      | Partial. 409 to a new RUC once a document was issued.                                                                                    |
+| GET    | `/api/v1/company/logo`                            | all        | The file. `company.logoId` changes with it.                                                                                              |
+| PUT    | `/api/v1/company/logo`                            | owner      | `{ contentType, data }`: PNG or JPEG in base64, 256 KB at most.                                                                          |
+| DELETE | `/api/v1/company/logo`                            | owner      | Soft delete.                                                                                                                             |
+| GET    | `/api/v1/sunat-account`                           | owner      | SOL user, validity of the certificate and its `problem`. Never a secret. 404 without one.                                                |
+| PUT    | `/api/v1/sunat-account`                           | owner      | `{ certificate: { data, password }, sol: { user, password } }`: the PFX in base64, 64 KB at most. Later either one can go alone.         |
+| DELETE | `/api/v1/sunat-account`                           | owner      | Soft delete. Nothing can be sent until there is a new one.                                                                               |
+| GET    | `/api/v1/branches`                                | all        | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                                                      |
+| POST   | `/api/v1/branches`                                | owner      | Also creates its default warehouse and series.                                                                                           |
+| PATCH  | `/api/v1/branches/:id`                            | owner      | Partial. `storeId` links a TicketYa store, only one branch each. `active: false` answers 409 for the last active one.                    |
+| GET    | `/api/v1/warehouses`                              | all        | Filter `branchId`; `includeInactive` as above.                                                                                           |
+| POST   | `/api/v1/warehouses`                              | owner      | The branch never changes afterwards.                                                                                                     |
+| PATCH  | `/api/v1/warehouses/:id`                          | owner      | `isDefault: true` replaces the default of the branch, which cannot be deactivated.                                                       |
+| GET    | `/api/v1/document-series`                         | all        | Filters as in warehouses. Only of the branches they read.                                                                                |
+| POST   | `/api/v1/document-series`                         | owner      | One active series per branch and type. Unique in the company.                                                                            |
+| PATCH  | `/api/v1/document-series/:id`                     | owner      | `nextNumber` and `active`. Once used, the number only goes up.                                                                           |
+| DELETE | `/api/v1/document-series/:id`                     | owner      | Soft delete, only while unused. Creating it again restores it.                                                                           |
+| GET    | `/api/v1/igv-rates`                               | all        | `current` is the one that applies today in Lima.                                                                                         |
+| POST   | `/api/v1/igv-rates`                               | owner      | From today on: past days keep their rate.                                                                                                |
+| DELETE | `/api/v1/igv-rates/:id`                           | owner      | Soft delete, until the day it starts.                                                                                                    |
+| GET    | `/api/v1/exchange-rates`                          | all        | Newest first. `from`, `to`, `page`, `pageSize`.                                                                                          |
+| GET    | `/api/v1/exchange-rates/:date`                    | all        | The rate for a day, or the last one with a `notice`. See [exchange-rate.md](../../docs/erp/exchange-rate.md).                            |
+| PUT    | `/api/v1/exchange-rates/:date`                    | accountant | Types or corrects a rate.                                                                                                                |
+| DELETE | `/api/v1/exchange-rates/:date`                    | accountant | Soft delete.                                                                                                                             |
+| POST   | `/api/v1/parties/search`                          | all        | Customers and suppliers. Words `q`, `role`, `page`, `pageSize`, in the body.                                                             |
+| POST   | `/api/v1/parties/lookup`                          | all        | Data behind a RUC or DNI: `registered`, `found`, `not_found` or `unavailable`.                                                           |
+| POST   | `/api/v1/parties`                                 | all        | 409 when the document exists. Credit (`paymentTermDays`, `creditLimit`): owner and accountant.                                           |
+| GET    | `/api/v1/parties/:id`                             | all        | With its delivery addresses. Also finds deleted ones (`deletedAt`).                                                                      |
+| PATCH  | `/api/v1/parties/:id`                             | all        | Partial; the document changes with `document`. `isSupplier: true` makes a customer a supplier too.                                       |
+| DELETE | `/api/v1/parties/:id`                             | accountant | Soft delete. 409 once it has operations.                                                                                                 |
+| POST   | `/api/v1/parties/:id/addresses`                   | all        | Needs `Idempotency-Key`. `PATCH` and `DELETE` on `/:addressId`.                                                                          |
+| GET    | `/api/v1/product-families`                        | all        | Also `/product-groups` (filter `familyId`), `/brands` and `/units`. Not paged.                                                           |
+| POST   | the same four                                     | warehouse  | A group needs `familyId`; a unit, `sunatCode` (`SUNAT_UNITS`).                                                                           |
+| PATCH  | the same, `/:id`                                  | warehouse  | Partial. A group never changes its family.                                                                                               |
+| DELETE | the same, `/:id`                                  | warehouse  | Soft delete. 409 while something uses it.                                                                                                |
+| GET    | `/api/v1/products`                                | all        | `q`, `familyId`, `groupId`, `brandId`, `supplierId`, `includeInactive`, `page`, `pageSize`; also `/:id`.                                 |
+| POST   | `/api/v1/products`                                | warehouse  | Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.                                                              |
+| PATCH  | `/api/v1/products/:id`                            | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                                                        |
+| DELETE | `/api/v1/products/:id`                            | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                                                   |
+| GET    | `/api/v1/purchases`                               | warehouse  | Drafts first. `branchId`, `supplierId`, `status`, `currency`, `number`, `from`, `to`. Also `/:id`, and for the accountant.               |
+| POST   | `/api/v1/purchases`                               | warehouse  | Needs `Idempotency-Key`. `draft: true` only keeps it. 409 when that document is already saved.                                           |
+| PUT    | `/api/v1/purchases/:id`                           | warehouse  | Saves a draft again, whole, or registers it. 409 if its `updatedAt` is not the last one.                                                 |
+| DELETE | `/api/v1/purchases/:id`                           | warehouse  | Soft delete, only a draft.                                                                                                               |
+| POST   | `/api/v1/purchases/:id/void`                      | warehouse  | `{ reason }`. Undoes stock, debt and last cost. `shortages`: what was already sold.                                                      |
+| POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
+| POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
+| GET    | `/api/v1/payables`                                | warehouse  | What is owed, the first due first. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. Also for the accountant. |
+| GET    | `/api/v1/sales-documents`                         | all        | Facturas and boletas, newest first. Filters: branch, type, status, customer, number, dates, `unpaid`.                                    |
+| GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments and payments.                                                                                           |
+| POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                                |
+| GET    | `/api/v1/stock`                                   | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                        |
+| GET    | `/api/v1/stock/:id`                               | all        | The same of one product, by its id, also if it was deleted.                                                                              |
+| GET    | `/api/v1/stock/movements`                         | all        | Newest first. `productId`, `branchId`, `warehouseId`, `from`, `to`. Only of the branches they read.                                      |
+| GET    | `/api/v1/stock-transfers`                         | branches   | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.                             |
+| GET    | `/api/v1/stock-transfers/:id`                     | branches   | With its lines: what was sent and what arrived.                                                                                          |
+| POST   | `/api/v1/stock-transfers`                         | warehouse  | Sends. Needs `Idempotency-Key` and to work in the branch it leaves. Answers `shortages` too.                                             |
+| POST   | `…/:id/receive`                                   | warehouse  | Of the branch it goes to. Every line; a `note` if something differs. 409 if it is not on the road.                                       |
+| POST   | `…/:id/cancel`                                    | warehouse  | Of the branch it left, with a `reason`: the goods go back. 409 if it is not on the road.                                                 |
+| GET    | `/api/v1/sales-documents/:id/sending`             | sales      | Where it is with SUNAT: every attempt, what it answered and when it is tried again.                                                      |
+| POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
+| GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
+| POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
+| GET    | `/api/v1/audit-log`                               | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.                                     |
+| POST   | `/api/v1/audit-log/search`                        | owner      | The same with everything in the body, plus `q`: text in the values before or after.                                                      |
+| GET    | `/api/v1/stores`                                  | owner      | TicketYa stores of the business, `active: false` ones too, to link each one to a branch.                                                 |
+| GET    | `/api/v1/users`                                   | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.                               |
+| PUT    | `/api/v1/users/:userId/roles`                     | owner      | Replaces roles and, if sent, `branches` (ids or `"all"`). No roles: no access. 404 before the company exists.                            |
 
 Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role,
 no role at all or a branch that is not theirs, 404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data, 503 TicketYa does not answer.
@@ -319,6 +396,14 @@ or a boleta: stock, number, document, lines and receivable in one transaction. `
   `receivable_payment`: whoever adds a payment locks the customer first and changes both.
 - **The credit limit is of the whole company**, in soles: what the customer owes in every branch, each debt at the
   rate of its document. The customer stays locked until the commit, so two sales at once cannot both fit in it.
+
+**Transfers** (`src/services/stock-transfers.ts`) have two steps. Sending takes the goods out of the first
+warehouse (`transfer_out`); while the status is `sent` they are on the road, in the balance of no warehouse. What is
+in transit is the sum of the lines of those transfers. Receiving puts in the second one everything that was sent
+(`transfer_in`), and the difference with what arrived is an `adjustment` there, with the same source and line. So a
+transfer alone never changes the total of the company, transit included, and what was lost stays in sight. Whoever
+sends works in the first branch and whoever receives in the second: neither needs access to the other. A warehouse
+with a transfer on the road, from it or to it, cannot be deactivated.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
