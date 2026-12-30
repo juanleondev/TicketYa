@@ -307,6 +307,7 @@ describe("ErpService", () => {
         () => erp.signOut(secret, "x"),
         () => erp.listMembers(secret, tenantId),
         () => erp.listStores(secret, tenantId),
+        () => erp.confirmMessages(secret, tenantId, ["x"]),
       ]) {
         expect(await errorOf(call)).toBe("Wrong ERP_SERVICE_SECRET");
       }

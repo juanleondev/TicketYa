@@ -247,7 +247,10 @@ async function holdCustomer({ tx, tenantId }: Write, id: string, late: boolean) 
 }
 
 /** The sales of a branch take their stock from here. Its branch is held, so it cannot change. */
-async function defaultWarehouse({ tx, tenantId }: Write, branchId: string): Promise<string> {
+export async function defaultWarehouse(
+  { tx, tenantId }: Pick<Write, "tx" | "tenantId">,
+  branchId: string,
+): Promise<string> {
   const [row] = await tx
     .select({ id: warehouse.id })
     .from(warehouse)

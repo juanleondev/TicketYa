@@ -63,7 +63,7 @@ hyperdrive_id() {
 
 queue_id() {
   cloudflare GET "/queues?per_page=100" |
-    jq -r --arg name "ticketya-erp-sends-pr-$1" '.result[] | select(.queue_name == $name) | .queue_id'
+    jq -r --arg name "$1" '.result[] | select(.queue_name == $name) | .queue_id'
 }
 
 # Deletes something; already gone is fine.
@@ -102,14 +102,16 @@ delete_branch() {
 # Safe to run again. The web Worker goes first, because it is bound to the API; the
 # configuration goes after the Worker that uses it.
 down() {
-  local n=$1 failed=0 id queue consumer consumers
+  local n=$1 failed=0 id name queue consumer consumers
   remove cloudflare DELETE "/workers/scripts/ticketya-erp-web-pr-$n?force=true" || failed=1
   # Cloudflare refuses to delete the consumer of a queue, and a queue bound to a Worker.
-  queue=$(queue_id "$n") || failed=1
-  if [ -n "$queue" ]; then
+  # The queue of the sales is TicketYa's, which deletes it later: here it only loses its consumer.
+  for name in "ticketya-sales-pr-$n" "ticketya-erp-sends-pr-$n"; do
+    queue=$(queue_id "$name") || failed=1
+    [ -n "$queue" ] || continue
     consumers=$(cloudflare GET "/queues/$queue/consumers" | jq -r '.result[].consumer_id') || failed=1
     for consumer in $consumers; do remove cloudflare DELETE "/queues/$queue/consumers/$consumer" || failed=1; done
-  fi
+  done
   remove cloudflare DELETE "/workers/scripts/ticketya-erp-api-pr-$n?force=true" || failed=1
   [ -z "$queue" ] || remove cloudflare DELETE "/queues/$queue" || failed=1
   if id=$(hyperdrive_id "$n"); then
@@ -186,7 +188,7 @@ up() {
       fail "Cloudflare did not create the Hyperdrive configuration. The Free plan allows 10 per account."
   fi
 
-  if [ -z "$(queue_id "$pr")" ]; then
+  if [ -z "$(queue_id "ticketya-erp-sends-pr-$pr")" ]; then
     cloudflare POST /queues "{\"queue_name\": \"ticketya-erp-sends-pr-$pr\"}" >/dev/null ||
       fail "Cloudflare did not create the queue ticketya-erp-sends-pr-$pr."
   fi

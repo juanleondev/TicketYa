@@ -8,11 +8,13 @@ import type { Write } from "../src/lib/write";
 import { createBranch, updateBranch } from "../src/services/branches";
 import { units } from "../src/services/product-catalogs";
 import { createProduct, deleteProduct, recordLastCosts, updateProduct } from "../src/services/products";
-import { moveStock, reverseStock, type StockLine, type StockSource } from "../src/services/stock";
+import { movedBetween, moveStock, reverseStock, type StockLine, type StockSource } from "../src/services/stock";
+import { applyCount, saveCountLines, startCount } from "../src/services/stock-counts";
+import { checkStock } from "../src/services/stock-reads";
 import { updateWarehouse } from "../src/services/warehouses";
 import { createTenant, useDb, writeAs } from "./helpers";
 
-const { company, stockBalance, stockMovement, warehouse } = schema;
+const { company, stockBalance, stockCountLine, stockMovement, warehouse } = schema;
 const db = useDb();
 
 async function setUp() {
@@ -453,5 +455,68 @@ describe("what has stock or movements", () => {
     await expect(db.insert(stockMovement).values(wrong)).rejects.toMatchObject({
       cause: { constraint: "stock_movement_reason_check" },
     });
+  });
+});
+
+describe("goods that were already counted", () => {
+  it("does not change the balance for what moved before the count, nor for its void", async () => {
+    const { as, a, main, line, document, move, buy, left, history, verify } = await setUp();
+    await buy("10");
+    const warehouseId = main.warehouseId;
+    const { id } = await as((w) => startCount(w, { warehouseId, familyId: null, note: null }));
+    await as((w) => saveCountLines(w, id, { lines: [{ productId: a, quantity: "8" }] }));
+    await as((w) => applyCount(w, id));
+    const occurredAt = new Date(Date.now() - 60_000);
+    const sale = { ...document("sale_note"), occurredAt };
+    const lines = [line("sale", "2"), line("sale", "1", { line: "2" })];
+    expect((await move(sale, lines, { alreadyHappened: true })).shortages).toEqual([]);
+    expect(await left()).toBe("8.0000");
+    // Undone before the count too: the goods were back on the shelf.
+    await as((w) => reverseStock(w, sale, ["1"]));
+    expect(await left()).toBe("8.0000");
+    // They come back now.
+    await as((w) => reverseStock(w, { type: sale.type, id: sale.id }));
+    expect(await left()).toBe("9.0000");
+    expect((await history()).map(({ reason, quantity }) => [reason, Number(quantity)])).toEqual([
+      ["purchase", 10],
+      ["count", -2],
+      ["sale", -2],
+      ["count", 2],
+      ["sale", -1],
+      ["count", 1],
+      ["sale", 2],
+      ["count", -2],
+      ["sale", 1],
+    ]);
+    await verify();
+  });
+
+  it("leaves the daily check in peace when it finds nothing of what never moved", async () => {
+    const { as, b, main } = await setUp();
+    const { id } = await as((w) => startCount(w, { warehouseId: main.warehouseId, familyId: null, note: null }));
+    await as((w) => saveCountLines(w, id, { lines: [{ productId: b, quantity: "0" }] }));
+    expect(await as((w) => applyCount(w, id))).toMatchObject({ counted: 1, different: 0 });
+    await checkStock(db);
+  });
+
+  it("asks about a day without its hour, and dates each product with the answer", async () => {
+    const { as, a, b, main } = await setUp();
+    const { warehouseId } = main;
+    const { id } = await as((w) => startCount(w, { warehouseId, familyId: null, note: null }));
+    await as((w) => saveCountLines(w, id, { lines: [{ productId: a, quantity: "5" }] }));
+    // Counted yesterday.
+    const day = 24 * 60 * 60_000;
+    const [since, countedAt, until] = [36, 30, 12].map((hours) => new Date(Date.now() - hours * 60 * 60_000));
+    if (!since || !countedAt || !until) throw new Error("no dates");
+    await db.update(stockCountLine).set({ countedAt }).where(eq(stockCountLine.countId, id));
+    const range = { warehouseId, productIds: [a, b], since, until };
+    const ask = (counted?: string[]) => as((w) => movedBetween(w, range, counted, since));
+    await expect(ask()).rejects.toThrow("Indica si ese conteo ya incluía este movimiento.");
+    const [included, not] = [await ask([a]), await ask([])];
+    expect([included(a), included(b)]).toEqual([since, since]);
+    expect([not(a), not(b)]).toEqual([until, since]);
+    // Nobody counted it then.
+    const before = { ...range, since: new Date(since.getTime() - day), until: since };
+    expect((await as((w) => movedBetween(w, before)))(a)).toEqual(since);
   });
 });
