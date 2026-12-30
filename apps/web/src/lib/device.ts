@@ -34,6 +34,7 @@ export async function saveDeviceRegistration(input: Omit<DeviceRegistration, "ac
           localDb.meta.bulkDelete(REGISTER_SCOPED_META),
         ]);
       }
+      await localDb.meta.delete("deactivated");
       await localDb.meta.put({ key: "device", value: registration });
     },
   );

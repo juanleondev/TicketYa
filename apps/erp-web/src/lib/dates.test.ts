@@ -19,6 +19,8 @@ test("never guesses", () => {
     "3/13/2026",
     "0/1/2026",
     "5326",
+    "31/12/9999",
+    "1/1/0050",
     "ayer",
   ]) {
     expect(parseDate(text)).toBeNull();

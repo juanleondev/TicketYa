@@ -280,7 +280,11 @@ describe("buildCashVoucherData", () => {
   };
 
   it("adds a signature line for whoever receives the money", () => {
-    const loanVoucher = buildCashVoucherData(loan(), { settings, storeAddress: "Av. Lima 1", registerName: "Caja 1" });
+    const loanVoucher = buildCashVoucherData(loan(), {
+      settings,
+      store: { address: "Av. Lima 1", phone: null },
+      registerName: "Caja 1",
+    });
     expect(loanVoucher).toMatchObject({
       title: "SALIDA DE CAJA",
       reason: "Préstamo",

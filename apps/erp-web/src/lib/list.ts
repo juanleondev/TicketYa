@@ -15,7 +15,8 @@ export interface ListPage<Row> {
 
 export interface Column<Row> {
   header: string;
-  cell: (row: Row) => ReactNode;
+  /** Leave it out for columns that are only in Excel. */
+  cell?: (row: Row) => ReactNode;
   /** The same data in Excel. Leave it out for columns that are only buttons. */
   excel?: (row: Row) => XlsxCell;
   /** Width in Excel, in characters. */

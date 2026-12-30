@@ -22,7 +22,7 @@ interface DataListProps<Row> {
   fetchPage: (query: ListQuery) => Promise<ListPage<Row>>;
   columns: readonly Column<Row>[];
   rowKey: (row: Row) => string;
-  /** What the search looks in: "Buscar por nombre o RUC". It arrives as `q`. */
+  /** What the search looks in: "Buscar por nombre o RUC". It arrives as `q`: send it in a body, never in an address. */
   search?: string;
   /** Lists of options, by the name of their filter in the API. */
   selects?: Readonly<Record<string, SelectFilterProps>>;
@@ -55,9 +55,12 @@ function DataListContent<Row>({
   exportName,
   empty,
 }: DataListProps<Row>) {
-  const names = [...(search ? ["q"] : []), ...Object.keys(selects), ...(dates ? ["from", "to"] : [])];
+  const names = [...Object.keys(selects), ...(dates ? ["from", "to"] : [])];
   const source = JSON.stringify(queryKey);
-  const { filters, latestFilters, page, resetKey, setPage, setFilters, clearFilters } = useListState(names, source);
+  const { filters, latestFilters, resetKey, page, setPage, setFilter, setSearch, clearFilters } = useListState(
+    names,
+    source,
+  );
   const filtered = Object.keys(filters).length > 0;
   const wrongDates = Boolean(filters.from && filters.to && filters.from > filters.to);
 
@@ -78,19 +81,19 @@ function DataListContent<Row>({
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Fragment key={resetKey}>
-          {search ? <SearchFilter label={search} value={filters.q ?? ""} onChange={(q) => setFilters({ q })} /> : null}
+          {search ? <SearchFilter label={search} onChange={setSearch} /> : null}
           {Object.entries(selects).map(([name, select]) => (
             <SelectFilter
               key={name}
               {...select}
               value={filters[name] ?? ""}
-              onChange={(value) => setFilters({ [name]: value })}
+              onChange={(value) => setFilter(name, value)}
             />
           ))}
           {dates ? (
             <>
-              <DateFilter label="Desde" value={filters.from ?? ""} onChange={(from) => setFilters({ from })} />
-              <DateFilter label="Hasta" value={filters.to ?? ""} onChange={(to) => setFilters({ to })} />
+              <DateFilter label="Desde" initial={latestFilters().from} onChange={(day) => setFilter("from", day)} />
+              <DateFilter label="Hasta" initial={latestFilters().to} onChange={(day) => setFilter("to", day)} />
             </>
           ) : null}
         </Fragment>
@@ -129,6 +132,7 @@ function DataListContent<Row>({
       );
     }
     const { rows } = list.data;
+    const shown = columns.flatMap(({ cell, ...column }) => (cell ? [{ ...column, cell }] : []));
     const pages = Math.ceil(total / PAGE_SIZE);
     const first = (list.data.page - 1) * PAGE_SIZE + 1;
     return (
@@ -143,7 +147,7 @@ function DataListContent<Row>({
           <Table>
             <TableHeader>
               <TableRow>
-                {columns.map(({ header, className }) => (
+                {shown.map(({ header, className }) => (
                   <TableHead key={header} className={cn("px-3", className)}>
                     {header}
                   </TableHead>
@@ -153,7 +157,7 @@ function DataListContent<Row>({
             <TableBody>
               {rows.map((row) => (
                 <TableRow key={rowKey(row)}>
-                  {columns.map(({ header, cell, className }) => (
+                  {shown.map(({ header, cell, className }) => (
                     <TableCell key={header} className={cn("px-3", className)}>
                       {cell(row)}
                     </TableCell>
