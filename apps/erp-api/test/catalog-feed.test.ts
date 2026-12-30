@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import { DEV_SESSION_HEADER } from "../src/lib/session";
 import { listCatalogChanges } from "../src/services/catalog-feed";
-import { createProduct, deleteProduct, recordLastCost, updateProduct } from "../src/services/products";
+import { createProduct, deleteProduct, recordLastCosts, updateProduct } from "../src/services/products";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
 const db = useDb();
@@ -48,7 +48,9 @@ describe("catalog changes", () => {
       familyId: family?.id,
       brandId: brand?.id,
     });
-    await writeAs(db, tenantId, (w) => recordLastCost(w, product.id, { pen: "987.6543210", usd: "263.1" }));
+    await writeAs(db, tenantId, (w) =>
+      recordLastCosts(w, new Map([[product.id, { pen: "987.6543210", usd: "263.1" }]])),
+    );
 
     const page = await changes();
     expect(page).toMatchObject({ hasMore: false });
@@ -108,7 +110,7 @@ describe("catalog changes", () => {
     const { tenantId, add, changes } = await setup();
     const product = await add("Broca");
     const { cursor } = await changes();
-    await writeAs(db, tenantId, (w) => recordLastCost(w, product.id, { pen: "3.21", usd: null }));
+    await writeAs(db, tenantId, (w) => recordLastCosts(w, new Map([[product.id, { pen: "3.21", usd: null }]])));
     await writeAs(db, tenantId, (w) => updateProduct(w, ["owner"], product.id, { minPrice: "10.00" }));
     expect((await changes(cursor)).products).toEqual([]);
   });
