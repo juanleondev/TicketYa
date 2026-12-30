@@ -48,7 +48,7 @@ export const voidStatusSchema = z.object({
   requestId: z.uuid().nullable(),
   /** `accepted` is the only state in which the sale is void. After `rejected` it stays valid in both products. */
   state: z.enum(["pending", "accepted", "rejected"]),
-  /** Why it was rejected, in Spanish: the user reads it. */
+  /** Why it was rejected, or what a pending one waits for, in Spanish: the user reads it. */
   reason: reasonSchema.nullable(),
 });
 
