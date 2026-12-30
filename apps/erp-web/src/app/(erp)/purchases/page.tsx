@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
-import { ComingSoon } from "@/components/common";
+import { PageHeader } from "@/components/common";
+import { PurchaseList } from "@/components/purchases/purchase-list";
 
 export const metadata: Metadata = { title: "Compras" };
 
 export default function PurchasesPage() {
-  return <ComingSoon title="Compras" description="Lo que compras a tus proveedores y lo que les debes." />;
+  return (
+    <>
+      <PageHeader title="Compras" description="Lo que compras a tus proveedores." />
+      <PurchaseList />
+    </>
+  );
 }

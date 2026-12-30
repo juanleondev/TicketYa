@@ -3,12 +3,12 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Party, PartyResponse } from "@ticketya/erp-api/schemas/parties";
 import { formatLimaDateTime } from "@ticketya/shared";
-import { ArrowLeftIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
+import { Item, Notice, Section } from "@/components/detail";
 import { useWorkspace } from "@/components/shell/workspace";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
@@ -156,33 +156,5 @@ function EditParty({ party, kind }: { party: Party; kind: PartyKind }) {
       </Button>
       {editing ? <PartyDialog kind={kind} party={party} onDone={close} onClose={close} /> : null}
     </>
-  );
-}
-
-function Notice({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <Alert className="border-warning/40 bg-warning/10">
-      <TriangleAlertIcon className="text-warning!" />
-      <AlertTitle className="text-warning">{title}</AlertTitle>
-      <AlertDescription>{children}</AlertDescription>
-    </Alert>
-  );
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="rounded-xl border bg-card p-4 shadow-sm">
-      <h2 className="font-medium">{title}</h2>
-      <dl className="mt-3 grid gap-3 text-sm">{children}</dl>
-    </section>
-  );
-}
-
-function Item({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="wrap-anywhere">{children || "—"}</dd>
-    </div>
   );
 }
