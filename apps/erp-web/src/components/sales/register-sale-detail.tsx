@@ -184,9 +184,13 @@ function WhatIsLeft({ sale }: { sale: RegisterSale }) {
       <Notice key="waiting" title="Todavía no descuenta stock">
         <p>
           La tienda «{sale.store.name}» no está enlazada con una sucursal.{" "}
-          <Link href="/settings/branches" className={link}>
-            Enlázala en Configuración
-          </Link>{" "}
+          {session.roles.includes("owner") ? (
+            <Link href="/settings/branches" className={link}>
+              Enlázala en Configuración
+            </Link>
+          ) : (
+            "Pídele al dueño que la enlace"
+          )}{" "}
           y se descuenta solo.
         </p>
         {solves ? <Retry sale={sale} /> : null}
@@ -242,15 +246,17 @@ function WhatIsLeft({ sale }: { sale: RegisterSale }) {
 
 function Retry({ sale }: { sale: RegisterSale }) {
   const { api } = useWorkspace();
-  const changed = useSaleChanged();
+  const { show, refresh } = useSaleChanged();
   const [done, setDone] = useState(false);
   const retry = useMutation({
     mutationFn: async () =>
       (await parseResponse(api["register-sales"][":id"].retry.$post({ param: { id: sale.id } }))).sale,
     onSuccess: (after) => {
       setDone(true);
-      changed(after);
+      return show(after);
     },
+    // It may have been settled meanwhile, or by this try whose answer was lost.
+    onError: () => refresh(sale.id),
   });
   return (
     <div className="mt-2 grid justify-items-start gap-2">
@@ -290,7 +296,9 @@ function Items({ sale }: { sale: RegisterSale }) {
               ) : (
                 item.description
               )}
-              {item.problem ? <span className="block text-warning">{LINE_PROBLEMS[item.problem]}</span> : null}
+              {item.problem && !sale.void ? (
+                <span className="block text-warning">{LINE_PROBLEMS[item.problem]}</span>
+              ) : null}
             </TableCell>
             <TableCell className="text-right tabular-nums">{formatQuantity(item.quantity)}</TableCell>
             <TableCell className="text-right tabular-nums">{formatUnitPrice(item.unitPrice, "PEN")}</TableCell>

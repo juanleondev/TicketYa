@@ -17,7 +17,6 @@ import { documentNumber } from "@/lib/document-status";
 import type { Column, ListQuery } from "@/lib/list";
 import {
   describeStatus,
-  hasNoBranch,
   REGISTER_SALE_STATUSES,
   REGISTER_SALES_PATH,
   requestedName,
@@ -148,7 +147,8 @@ function SalesList() {
         api["register-sales"].$get({
           query: {
             ...(query as object),
-            ...(hasNoBranch(query.status) ? {} : branchFilter),
+            // The waiting ones have no branch, and the filter would hide them.
+            ...(query.status === "waiting" ? {} : branchFilter),
             ...(number && { number }),
             ...(todo === "document" && { awaitingDocument: "true" as const }),
             ...(todo === "items" && { needsReview: "true" as const }),
@@ -184,7 +184,7 @@ function SalesList() {
         fetchPage={fetchPage}
         columns={columns}
         rowKey={({ id }) => id}
-        search="Buscar por nota de venta"
+        search="Buscar nota de venta, como NV01-123"
         selects={{
           status: { label: "Estado", options: REGISTER_SALE_STATUSES },
           todo: { label: "Por resolver", options: TODO },
@@ -212,18 +212,21 @@ function WithoutBranch() {
   });
   if (!data?.total) return null;
   const several = data.total > 1;
+  const isOwner = session.roles.includes("owner");
   return (
     <Notice title={several ? `${data.total} ventas no tienen sucursal` : "Una venta no tiene sucursal"}>
       <p>
         {several
           ? "Son de tiendas que no están enlazadas con una sucursal, y todavía no descuentan stock."
           : `Es de «${data.sales[0]?.store.name}», que no está enlazada con una sucursal, y todavía no descuenta stock.`}{" "}
-        Enlaza la tienda y se descuenta solo.
+        {isOwner ? "Enlaza la tienda y se descuenta solo." : "Pídele al dueño que la enlace y se descuenta solo."}
       </p>
       <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-        <Link href="/settings/branches" className={link}>
-          Enlazar la tienda
-        </Link>
+        {isOwner ? (
+          <Link href="/settings/branches" className={link}>
+            Enlazar la tienda
+          </Link>
+        ) : null}
         <Link href={`${REGISTER_SALES_PATH}?status=waiting`} className={link}>
           {several ? "Ver las ventas" : "Ver la venta"}
         </Link>

@@ -2,7 +2,8 @@ import type { Session } from "@ticketya/erp-api/session";
 import { describe, expect, it } from "vitest";
 import { canSolve, describeStatus, toNumberFilter, toneOf } from "./register-sales";
 
-const sale = { status: "to_invoice", requestedDocument: null, documentProblem: null } as const;
+const sale = { status: "to_invoice", requestedDocument: null, documentProblem: null, document: null } as const;
+const document = { id: "d", type: "boleta", series: "B001", number: 1 } as const;
 const problem = { code: "customer", message: "El RUC del cliente no es válido." } as const;
 
 describe("register sales", () => {
@@ -12,6 +13,8 @@ describe("register sales", () => {
       { ...sale, requestedDocument: "boleta" } as const,
       { ...sale, requestedDocument: "factura", documentProblem: problem } as const,
       { ...sale, status: "invoiced", requestedDocument: "boleta" } as const,
+      { ...sale, status: "invoiced", document: { ...document, status: "accepted" } } as const,
+      { ...sale, status: "invoiced", document: { ...document, status: "rejected" } } as const,
       // Its problem stays when it is voided, and is nobody's any more.
       { ...sale, status: "voided", requestedDocument: "factura", documentProblem: problem } as const,
     ];
@@ -20,6 +23,8 @@ describe("register sales", () => {
       ["Por emitir", "waiting"],
       ["No se pudo emitir", "bad"],
       ["Con comprobante", "good"],
+      ["Con comprobante", "good"],
+      ["Comprobante sin valor", "bad"],
       ["Anulada", "over"],
     ]);
   });

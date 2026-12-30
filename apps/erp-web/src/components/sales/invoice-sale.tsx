@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import type { Party } from "@ticketya/erp-api/schemas/parties";
 import type { InvoiceRegisterSaleRequest, RegisterSale } from "@ticketya/erp-api/schemas/register-sales";
 import { isValidRuc } from "@ticketya/shared";
@@ -9,7 +9,7 @@ import { FormDialog } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { formatMoney } from "@/lib/amounts";
-import { apiErrorStatus, InputError, parseResponse } from "@/lib/api";
+import { InputError, parseResponse } from "@/lib/api";
 import { DOCUMENT_TYPES, type DocumentType } from "@/lib/sales-document";
 import { useSaveKey } from "@/lib/save-key";
 import { Choice } from "./choice";
@@ -33,13 +33,18 @@ export function InvoiceSale({ sale }: { sale: RegisterSale }) {
 
 function InvoiceDialog({ sale, onClose }: { sale: RegisterSale; onClose: () => void }) {
   const { api } = useWorkspace();
-  const queryClient = useQueryClient();
-  const changed = useSaleChanged();
+  const { show, refresh } = useSaleChanged();
   const saveKey = useSaveKey();
-  const typed = [sale.customer?.name, sale.customer?.docNumber].filter(Boolean).join(" · ");
+  // A name without its document is not a customer: the document would go out without one.
+  const typed = sale.customer?.docNumber
+    ? [sale.customer.name, sale.customer.docNumber].filter(Boolean).join(" · ")
+    : null;
   const [type, setType] = useState<DocumentType>(sale.requestedDocument ?? "boleta");
-  // What the seller typed is what did not work.
-  const [source, setSource] = useState<Source>(typed && sale.documentProblem?.code !== "customer" ? "typed" : "other");
+  const [source, setSource] = useState<Source>(() => {
+    // What the seller typed is what did not work.
+    if (sale.documentProblem?.code === "customer") return "other";
+    return typed ? "typed" : "none";
+  });
   const [customer, setCustomer] = useState<Party | null>(null);
   const chosen = type === "factura" && source === "none" ? "other" : source;
   const issue = useMutation({
@@ -62,13 +67,11 @@ function InvoiceDialog({ sale, onClose }: { sale: RegisterSale; onClose: () => v
     },
     onSuccess: (after) => {
       onClose();
-      changed(after);
+      return show(after);
     },
     onError: (error) => {
-      // Someone else may have issued or voided it.
-      if (apiErrorStatus(error) === 409) {
-        void queryClient.invalidateQueries({ queryKey: ["register-sale", sale.id] });
-      }
+      // Someone else may have issued or voided it, or this try did and its answer was lost.
+      if (!(error instanceof InputError)) refresh(sale.id);
     },
   });
   const sources: Partial<Record<Source, string>> = {
@@ -86,21 +89,30 @@ function InvoiceDialog({ sale, onClose }: { sale: RegisterSale; onClose: () => v
       onSubmit={() => issue.mutate()}
       submitLabel={`Emitir ${DOCUMENT_TYPES[type].toLowerCase()}`}
     >
-      <Choice legend="Tipo" name="type" options={DOCUMENT_TYPES} value={type} onChange={setType} />
-      <Choice
-        legend="Cliente"
-        name="source"
-        options={sources as Record<Source, string>}
-        value={chosen}
-        onChange={setSource}
-      />
-      {chosen === "typed" ? <p className="text-sm">{typed}</p> : null}
-      {chosen === "other" ? (
-        // The form of a new customer opens from here, and what it sends would also reach this one.
-        <div onSubmit={(event) => event.stopPropagation()}>
-          <CustomerPicker customer={customer} optional={false} onChange={setCustomer} />
-        </div>
-      ) : null}
+      <fieldset disabled={issue.isPending} onChange={() => issue.reset()} className="grid min-w-0 gap-4">
+        <Choice legend="Tipo" name="type" options={DOCUMENT_TYPES} value={type} onChange={setType} />
+        <Choice
+          legend="Cliente"
+          name="source"
+          options={sources as Record<Source, string>}
+          value={chosen}
+          onChange={setSource}
+        />
+        {chosen === "typed" ? <p className="text-sm">{typed}</p> : null}
+        {chosen === "other" ? (
+          // The form of a new customer opens from here, and what it sends would also reach this one.
+          <div onSubmit={(event) => event.stopPropagation()}>
+            <CustomerPicker
+              customer={customer}
+              optional={false}
+              onChange={(party) => {
+                issue.reset();
+                setCustomer(party);
+              }}
+            />
+          </div>
+        ) : null}
+      </fieldset>
     </FormDialog>
   );
 }
