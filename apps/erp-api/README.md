@@ -127,6 +127,7 @@ for this machine.
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
 | GET    | `…/:id/sending`                                   | all        | As that of a sales document: where it is with SUNAT. Its `/xml` and `/cdr` download. The goods leave only once it is `accepted`.         |
 | POST   | `…/:id/sending/retry`                             | sales      | Tries it now, also after fixing what SUNAT did not take. 409 while paused or once settled. Also for the warehouse.                       |
+| POST   | `…/:id/close`                                     | owner      | `{ as, reason, checkedInSunat, goods, returnedAt }`: voided in SUNAT, or what the sending cannot settle. The goods come back, once.      |
 | GET    | `/api/v1/carriers`                                | sales      | Also `/drivers` and `/vehicles`: saved to fill in guides. Not paged. Also for the warehouse, like the rest.                              |
 | POST   | the same three                                    | sales      | With the fields of a guide. 409 if it repeats the RUC, the identity document or the plate.                                               |
 | PATCH  | the same, `/:id`                                  | sales      | Partial. The `idType` and `idNumber` of a driver change together. `DELETE` is a soft delete, always allowed.                             |
@@ -414,6 +415,10 @@ The queue sends it, but only to the fake: the real SUNAT is still switched off.
 - **Between branches the guide belongs to a transfer** (`saveTransferGuide`), which moves the stock. Its recipient is the
   company itself, and it has at most one guide that stands. Cancelling the transfer cancels a guide that nobody sent;
   if SUNAT may have it, it must be voided there first.
+- **A person settles what SUNAT does not** (`src/services/close-guide.ts`): a guide voided in SUNAT's portal, one that cannot
+  be sent, one in conflict, or one that ended `rejected` or `expired` and still has its goods out. The goods that the guide
+  took come back once, or never left; those of a transfer are of the transfer. The next guide takes them out again. One that
+  a standing factura or boleta invoices cannot be voided.
 - Saved carriers, drivers and vehicles (`src/services/transport.ts`) only fill in the form. The guide copies what is typed
   and does not point to them, so changing or deleting one changes no guide.
 - Weight and packages are always asked for: there is no default.

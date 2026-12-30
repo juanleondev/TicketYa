@@ -7,7 +7,9 @@ import { FakeProvider } from "../src/einvoicing/fake";
 import { FakeGuideProvider } from "../src/einvoicing/fake-guide";
 import { systemBranches } from "../src/lib/branch-access";
 import type { SendJob } from "../src/lib/send-queue";
+import type { CloseGuideRequest } from "../src/schemas/despatch-guides";
 import { createBranch } from "../src/services/branches";
+import { closeGuide } from "../src/services/close-guide";
 import { issueDespatchGuide } from "../src/services/despatch-guides";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
@@ -266,4 +268,128 @@ it("without a service of guides nothing leaves, and it waits", async () => {
   const staging = { ...env, ERP_ENV: "staging" as const };
   expect(await dispatchJob(db, staging, { tenantId, guideId })).toBeNull();
   expect(await sendingOf(guideId)).toMatchObject({ status: "pending", attempts: [], nextTryAt: expect.any(String) });
+});
+
+describe("the owner closes one", () => {
+  async function setUpToClose() {
+    const tenant = await setUp();
+    const { as, now, stock } = tenant;
+    const close = (id: string, how: CloseGuideRequest["as"], more: Partial<CloseGuideRequest> = {}) =>
+      as((w) =>
+        closeGuide(
+          w,
+          id,
+          { as: how, reason: "El camión no llegó a salir", checkedInSunat: true, goods: "returned", ...more },
+          now(),
+        ),
+      );
+    const refused = async (...args: Parameters<typeof close>) => {
+      const before = await stock();
+      const error = await close(...args).then(
+        () => null,
+        ({ status, message }: { status: number; message: string }) => ({ status, message }),
+      );
+      expect(await stock()).toBe(before);
+      return error;
+    };
+    return { ...tenant, close, refused };
+  }
+
+  it("voided in SUNAT's portal: its goods come back once, and the history says why", async () => {
+    const { tenantId, issue, follow, close, refused, stock } = await setUpToClose();
+    const id = await issue();
+    await follow(id);
+    expect(await refused(id, "cancelled")).toMatchObject({ status: 409 });
+    expect(await refused(id, "voided", { checkedInSunat: false })).toMatchObject({ status: 409 });
+    expect(await refused(id, "voided", { goods: undefined })).toMatchObject({ status: 400 });
+    expect(await refused(id, "voided", { reason: "Error" })).toMatchObject({ status: 400 });
+    const both = await Promise.allSettled([close(id, "voided"), close(id, "voided")]);
+    expect(both.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(await stock()).toBe("0.0000");
+    const [entry] = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "despatch_guide.voided")));
+    expect(entry).toMatchObject({
+      userId: expect.any(String),
+      before: { status: "accepted" },
+      after: { document: "T001-1", status: "voided", reason: "El camión no llegó a salir", goods: "returned" },
+    });
+  });
+
+  it.each<[FakeScenario, string]>([
+    ["rejected", "rejected"],
+    ["invalid", "needs_fix"],
+  ])("one that SUNAT did not take (%s) gives its goods back", async (scenario, status) => {
+    const { sunat, issue, follow, close, refused, stock } = await setUpToClose();
+    sunat.next(scenario);
+    const id = await issue();
+    expect((await follow(id)).status).toBe(status);
+    for (const how of ["voided", "accepted", "expired"] as const) {
+      expect(await refused(id, how)).toMatchObject({ status: 409 });
+    }
+    await close(id, "superseded", { checkedInSunat: false });
+    expect(await stock()).toBe("0.0000");
+    expect(await refused(id, "cancelled")).toMatchObject({ status: 409 });
+  });
+
+  it("one that nobody sent in time, with its goods still out", async () => {
+    const { issue, follow, pass, close, stock } = await setUpToClose();
+    const id = await issue();
+    pass(2);
+    expect((await follow(id)).status).toBe("expired");
+    expect(await stock()).toBe("-2.0000");
+    await close(id, "cancelled", { goods: "never_left" });
+    expect(await stock()).toBe("0.0000");
+  });
+
+  it("one that SUNAT may have waits for its last day, and for someone to look it up", async () => {
+    const { sunat, issue, follow, pass, close, refused, sendingOf } = await setUpToClose();
+    sunat.next("timeout_before_arriving");
+    const id = await issue();
+    await follow(id, 1);
+    expect(await refused(id, "cancelled")).toMatchObject({
+      status: 409,
+      message: expect.stringContaining("SUNAT puede tener esta guía"),
+    });
+    pass(2);
+    expect(await refused(id, "expired", { checkedInSunat: false })).toMatchObject({ status: 409 });
+    await close(id, "expired");
+    expect(await sendingOf(id)).toMatchObject({ status: "expired", nextTryAt: null });
+    expect((await follow(id)).calls).toEqual(["send:unknown"]);
+  });
+
+  it("a conflict is replaced, or confirmed as ours without moving stock", async () => {
+    const { sunat, issue, follow, close, refused, sendingOf, stock } = await setUpToClose();
+    sunat.next("conflict", "conflict");
+    const [replaced, ours] = [await issue(), await issue()];
+    for (const id of [replaced, ours]) expect((await follow(id)).status).toBe("conflict");
+    expect(await refused(replaced, "cancelled")).toMatchObject({ status: 409 });
+    expect(await refused(replaced, "superseded", { checkedInSunat: false })).toMatchObject({ status: 409 });
+    await close(replaced, "superseded");
+    expect(await stock()).toBe("-2.0000");
+    await close(ours, "accepted", { goods: undefined });
+    expect(await stock()).toBe("-2.0000");
+    expect((await sendingOf(ours)).status).toBe("accepted");
+  });
+
+  it("not while a worker waits for SUNAT", async () => {
+    const { sunat, issue, run, tenantId, refused, sendingOf } = await setUpToClose();
+    const id = await issue();
+    const send = sunat.send.bind(sunat);
+    sunat.send = async (payload) => {
+      expect(await refused(id, "cancelled")).toMatchObject({ message: expect.stringContaining("unos minutos") });
+      return send(payload);
+    };
+    await run({ tenantId, guideId: id });
+    expect((await sendingOf(id)).status).toBe("accepted");
+  });
+
+  it("the time when the goods came back is between the guide and now", async () => {
+    const { issue, refused } = await setUpToClose();
+    const id = await issue();
+    for (const returnedAt of ["2020-01-01T00:00:00.000Z", new Date(Date.now() + 86_400_000).toISOString()]) {
+      expect(await refused(id, "cancelled", { returnedAt })).toMatchObject({ status: 400 });
+    }
+  });
 });

@@ -25,6 +25,7 @@ import { inTransaction, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import type { DocumentSending, SunatSending } from "../schemas/sunat-sending";
 import type { Bindings } from "../types";
+import { GUIDE_NOT_FOUND } from "./despatch-guides";
 import { DESPATCH_GUIDE, despatchGuides } from "./guide-sending";
 import { readVoid, SALES_VOID, salesVoids } from "./sales-voids";
 import {
@@ -56,7 +57,6 @@ const {
 type Reader = Pick<Database, "select">;
 
 const NOT_FOUND = "Comprobante no encontrado.";
-const GUIDE_NOT_FOUND = "Guía no encontrada.";
 /** Longer than any call. Once it passes, whoever held the document is gone, and what it sent had time to arrive. */
 const LEASE_MS = IN_FLIGHT_MS;
 /** How often it looks again at a business that cannot send: no certificate, or production still off. */

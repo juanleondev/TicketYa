@@ -259,7 +259,7 @@ What this asks of the code:
 > the ERP yet: that is what a provider of emails would read.
 > Voids of facturas and boletas are built (`voiding.ts`) and tested with the fake adapter only. Closing a document by hand
 > is built too (`services/close-document.ts`): it gives back the goods and the debt, and then the sale can be issued again.
-> Still a design: alerts of voids, closing a void or a guide by hand, the alerts of guides, the document that replaces another without
+> Still a design: alerts of voids, closing a void by hand, the alerts of guides, the document that replaces another without
 > moving stock again (below), and checking a closed one again during the 7 days after.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
@@ -336,7 +336,8 @@ and only then becomes `voided`.
   unresolved or accepted, no void. Before issuing a credit note, check **under a lock** that it plus
   the document's other credit notes, accepted or unresolved, do not exceed the document, by line and in total. Otherwise
   SUNAT could reverse the same sale twice.
-- For a guide, a user with permission voids it in SUNAT's portal and records it here as `done`.
+- A guide is voided in SUNAT's portal, by a user with permission. The owner records it here (`services/close-guide.ts`) and
+  the guide becomes `voided`, unless a standing factura or boleta invoices it.
 
 If a lookup finds `voided` a document that we did not void (somebody used SUNAT's portal), create its void as `done` and
 alert: a person says whether the sale stands and needs a new document. Reversals follow from that void as usual.
@@ -438,7 +439,8 @@ A void follows the same steps with `getVoidStatus`. SUNAT answers voids and summ
   with a problem of the account pauses them too, and after resuming the file is sent again.
 - Guides pause and resume apart from the other documents.
 - **SUNAT's answer moves no stock.** The goods of a guide that was refused stay out until a person says what became of
-  them. That action is not built yet, nor the void of a guide, its alerts and the contingency guide.
+  them. The owner does it when closing the guide (`services/close-guide.ts`). Its alerts and the
+  contingency guide are not built yet.
 
 ### Void or credit note? (D4, E6)
 
