@@ -11,6 +11,7 @@ import { createBranch, updateBranch } from "../src/services/branches";
 import { closeDocument } from "../src/services/close-document";
 import { recordCollection, voidCollection } from "../src/services/collections";
 import { applyCreditNote, issueCreditNote, undoSale } from "../src/services/credit-notes";
+import { addDelivery } from "../src/services/document-deliveries";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty, deleteParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
@@ -860,6 +861,20 @@ describe("credit notes", () => {
     expect(await stockOf(nail)).toEqual(["12.0000"]);
     const lines = [{ productId: nail, quantity: "10", countedAt }];
     await expect(as((w) => saveCountLines(w, late, { lines }))).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("one that the customer has is not cancelled by hand, unless SUNAT rejected it", async () => {
+    const { as, issue, status } = await withNotes();
+    const { document } = await issue();
+    await as((w) => addDelivery(w, document.id, { method: "a4" }));
+    const how = { as: "cancelled", reason: "No se llegó a vender", checkedInSunat: false, goods: "returned" } as const;
+    const close = () => as((w) => closeDocument(w, document.id, how));
+    await expect(close()).rejects.toMatchObject({
+      status: 409,
+      message: "Este comprobante ya se entregó al cliente: no se puede cancelar.",
+    });
+    await status(document.id, "rejected");
+    await close();
   });
 
   it("a credit note in conflict that a person confirms has its effect, and one closed has none", async () => {

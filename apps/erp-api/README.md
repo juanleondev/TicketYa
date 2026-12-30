@@ -428,7 +428,8 @@ types, `affected_id`, a reason and an explanation, so it is numbered, frozen, re
   stands: its goods and its debt come back, and then the sale is issued again as a new one. The document that replaces
   another without moving anything twice is not built. So what was paid for the first one stays as money to
   give back, and until the second one exists the stock has goods that already left: issue it at once.
-  What left with something else, such as a guide or a sale of the register, does not come back here.
+  What left with a guide does not come back here. The document of a register sale cannot be closed yet, because the
+  sale would stay linked to it, and one that was given to the customer cannot be `cancelled`.
 - **It never credits more than the document has**, by line, counting its other notes that are accepted or not
   resolved yet. The document stays locked while it checks.
 - `CREDIT_NOTE_REASONS` has the codes that can be issued, what each one credits and if the goods may come back.

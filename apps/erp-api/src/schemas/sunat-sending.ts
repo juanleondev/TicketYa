@@ -39,7 +39,7 @@ export type DocumentSendingResponse = { sending: DocumentSending };
 export const closeDocumentRequestSchema = z.strictObject({
   /**
    * `expired`: its days to be sent are over. `cancelled`: the sale was cancelled and the customer never got the
-   * document. `superseded`, for a `conflict`, one with wrong data or one that SUNAT rejected: the sale stands, and is
+   * document, or SUNAT rejected it. `superseded`, for a `conflict`, one with wrong data or one that SUNAT rejected: the sale stands, and is
    * issued again under a new number. `accepted`, only for a `conflict`: what SUNAT has is this document.
    */
   as: z.enum(["expired", "cancelled", "superseded", "accepted"]),

@@ -234,7 +234,8 @@ export async function undoSale(
     tx,
     tenantId,
     moved.map(({ productId }) => productId),
-    { includeInactive: true },
+    // `reverseStock` asks for the same: raising it after the customer could deadlock.
+    { includeInactive: true, lock: neverMoved ? "no key update" : "share" },
   );
   await creditReceivable(w, sale, sale.id);
   await reverseStock(w, { ...source, occurredAt: backAt }, undefined, { neverMoved });

@@ -1,14 +1,19 @@
 import { schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
-import { IN_FLIGHT_MS, lastSendingDay, mayStillBeThere, type PastAttempt } from "../einvoicing/sending";
+import { and, eq } from "drizzle-orm";
+import { IN_FLIGHT_MS, lastDayOf, mayStillBeThere, type PastAttempt } from "../einvoicing/sending";
 import { lockBranchRow } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import type { CloseDocumentRequest } from "../schemas/sunat-sending";
 import { applyCreditNote, undoSale } from "./credit-notes";
+import { listDeliveries } from "./document-deliveries";
 import type { SalesDocumentRow } from "./sales-documents";
 import { SALES_DOCUMENT } from "./sendable";
 import { attemptsOf, isWaiting, toPast, update } from "./sunat-sending";
+
+/** The clock of whoever says when the goods came back may be ahead of ours. */
+const CLOCK_SLACK_MS = 5 * 60_000;
 
 /**
  * A person settles a document that the sending cannot: nobody will send it again, and its number is never
@@ -31,8 +36,17 @@ export async function closeDocument(
   const undone = as !== "accepted" && row.affectedId === null;
   if (undone && !goods) fail(400, "Indica si los productos llegaron a salir del almacén.");
   const backAt = goods === "returned" && returnedAt ? new Date(returnedAt) : undefined;
-  if (backAt && (backAt < row.soldAt || backAt > now)) {
+  if (backAt && (backAt < row.soldAt || backAt.getTime() > now.getTime() + CLOCK_SLACK_MS)) {
     fail(400, "La hora en que volvieron los productos debe estar entre la venta y ahora.");
+  }
+  if (undone && (await isOfRegisterSale(w, documentId))) {
+    // Its goods left with the sale of the register, which stays linked to this document. E6 will settle both.
+    fail(409, "Este comprobante es de una venta de caja y todavía no se puede cerrar a mano.");
+  }
+  // The customer has a paper that nobody would send. One that SUNAT rejected has no value either way.
+  if (as === "cancelled" && row.status !== "rejected") {
+    const given = await listDeliveries(w.tx, w.tenantId, w.branches, documentId);
+    if (given.length > 0) fail(409, "Este comprobante ya se entregó al cliente: no se puede cancelar.");
   }
   const target = { kind: SALES_DOCUMENT, tenantId: w.tenantId, id: documentId };
   const past = toPast(await attemptsOf(w.tx, target));
@@ -58,18 +72,25 @@ export async function closeDocument(
       status: as,
       reason,
       checkedInSunat,
-      ...(undone && { goods, returnedAt }),
+      ...(undone && { goods, returnedAt: backAt?.toISOString() }),
     },
   });
-  if (undone) await undoSale(w, row, { neverMoved: goods === "never_left", backAt });
+  if (undone)
+    await undoSale(w, row, { neverMoved: goods === "never_left", backAt: backAt && backAt > now ? now : backAt });
   // It does nothing with a sale.
   else if (as === "accepted") await applyCreditNote(w, row);
+}
+
+async function isOfRegisterSale({ tx, tenantId }: Write, documentId: string): Promise<boolean> {
+  const { registerSale } = schema;
+  const mine = and(eq(registerSale.tenantId, tenantId), eq(registerSale.documentId, documentId));
+  return (await tx.$count(registerSale, mine)) > 0;
 }
 
 /** SUNAT already said the last word: the document has no validity. */
 function assertFitsRejected(as: CloseDocumentRequest["as"]): void {
   if (as !== "cancelled" && as !== "superseded") {
-    fail(409, "SUNAT rechazó este comprobante. Ciérralo como anulado, o reemplázalo por uno nuevo.");
+    fail(409, "SUNAT rechazó este comprobante. Ciérralo como cancelado, o reemplázalo por uno nuevo.");
   }
 }
 
@@ -101,7 +122,7 @@ function assertCanStop(
   if (as === "superseded" && row.status !== "needs_fix") {
     fail(409, "Este comprobante todavía espera a SUNAT: no se puede reemplazar por uno nuevo.");
   }
-  const lastDay = lastSendingDay(row);
+  const lastDay = lastDayOf(row);
   const shown = lastDay.split("-").reverse().join("/");
   const inTime = toLimaDateString(now) <= lastDay;
   if (as === "expired" && inTime) fail(409, `Este comprobante todavía se puede enviar hasta el ${shown}.`);

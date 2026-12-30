@@ -65,12 +65,6 @@ const mayArrive = ({ kind, outcome }: PastAttempt) =>
   kind === "send" && (outcome === null || ["unknown", "processing", "accepted"].includes(outcome));
 const lastSend = (past: PastAttempt[]) => past.findLast(({ kind }) => kind === "send");
 
-/** Last day to send it, in Lima (R1 and R2): what goes later is not a factura or a boleta. */
-export function lastSendingDay({ series, issueDate }: { series: string; issueDate: string }): string {
-  const days = series.startsWith("F") ? 3 : 5;
-  return new Date(Date.parse(issueDate) + days * 86_400_000).toISOString().slice(0, 10);
-}
-
 /** One of our files may be what SUNAT has under the number. */
 const mayBeOurs = (past: PastAttempt[]) => past.some(mayArrive);
 
@@ -121,7 +115,14 @@ export function winningSend(past: PastAttempt[]): number {
  * of something else: a refused resend, or whoever else has the number.
  */
 export function decidingAnswer(status: string, past: PastAttempt[]): number {
-  const wanted = { accepted: "accepted", voided: "accepted", rejected: "rejected", superseded: "rejected" }[status];
+  const wanted = {
+    accepted: "accepted",
+    voided: "accepted",
+    rejected: "rejected",
+    // Closed by hand after it.
+    superseded: "rejected",
+    cancelled: "rejected",
+  }[status];
   return wanted ? past.findLastIndex(({ outcome }) => outcome === wanted) : -1;
 }
 
