@@ -15,6 +15,8 @@ const positive = (format: RegExp) =>
 
 export const SALES_DOCUMENT_TYPES = ["factura", "boleta"] as const;
 export const CURRENCIES = ["PEN", "USD"] as const;
+/** Soles. Above it, SUNAT wants to know who bought (R8 of docs/erp/einvoicing.md). */
+export const ANONYMOUS_LIMIT = "700";
 const UNIT_CODES = Object.keys(SUNAT_UNITS) as (keyof typeof SUNAT_UNITS)[];
 
 const lineRequestSchema = z
@@ -64,6 +66,7 @@ export const salesDocumentLineSchema = z.object({
   igv: z.string(),
   total: z.string(),
 });
+export type SalesDocumentLine = z.infer<typeof salesDocumentLineSchema>;
 
 export const salesDocumentSchema = z.object({
   id: z.uuid(),

@@ -146,7 +146,9 @@ Every write goes through `write` (`src/lib/write.ts`):
   whoever has the database guess the password.
 - **`Idempotency-Key`** (8 to 100 letters, digits, `-` or `_`; a UUID is fine): repeating the
   request returns the first answer, with `Idempotency-Replayed: true`, and changes nothing. Use
-  `requireKey` when a retry would duplicate something.
+  `requireKey` when a retry would duplicate something. An error with `Idempotency-Not-Saved: true` means that
+  nothing was saved with that key, so it is safe to correct the data and send it with another one. After a lost
+  answer, an error without it proves nothing: repeat the same request.
 
 ### Access per branch
 
