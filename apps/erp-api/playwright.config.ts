@@ -7,6 +7,8 @@ if (!databaseUrl) throw new Error("Run the e2e tests with `pnpm test:e2e`, which
 const PORT = 8788;
 /** The same Worker with the production configuration, to check what it must refuse. */
 const PRODUCTION_PORT = 8798;
+/** A Worker made for the tests, with what no endpoint uses yet. See e2e/sunat. */
+const SUNAT_PORT = 8796;
 /** TicketYa's API, where the users of the sign-in specs are. */
 const TICKETYA_PORT = 8797;
 const TICKETYA_STATE = ".wrangler/e2e-erp";
@@ -40,6 +42,7 @@ export default defineConfig({
   metadata: {
     productionUrl: `http://127.0.0.1:${PRODUCTION_PORT}`,
     ticketyaUrl: `http://127.0.0.1:${TICKETYA_PORT}`,
+    sunatUrl: `http://127.0.0.1:${SUNAT_PORT}`,
   },
   webServer: [
     {
@@ -57,5 +60,6 @@ export default defineConfig({
     },
     server("api", PORT, ""),
     server("production", PRODUCTION_PORT, "--env production"),
+    server("sunat", SUNAT_PORT, "--config e2e/sunat/wrangler.jsonc"),
   ],
 });
