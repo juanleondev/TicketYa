@@ -21,7 +21,9 @@ const {
   purchase,
   registerSale,
   salesDocument,
+  stockAdjustment,
   stockBalance,
+  stockCount,
   stockMovement,
   supplierCreditNote,
   unit,
@@ -204,6 +206,22 @@ const DOCUMENTS: Partial<
       .from(registerSale)
       .where(and(eq(registerSale.tenantId, tenantId), inArray(saleNoteId, ids)));
     return rows.map((row) => ({ ...row, type: "sale_note", number: String(row.number) }));
+  },
+  adjustment: async (db, tenantId, ids) => {
+    const { id, number } = stockAdjustment;
+    const rows = await db
+      .select({ id, number })
+      .from(stockAdjustment)
+      .where(and(eq(stockAdjustment.tenantId, tenantId), inArray(id, ids)));
+    return rows.map((row) => ({ id: row.id, type: "adjustment", series: null, number: String(row.number) }));
+  },
+  stock_count: async (db, tenantId, ids) => {
+    const { id, number } = stockCount;
+    const rows = await db
+      .select({ id, number })
+      .from(stockCount)
+      .where(and(eq(stockCount.tenantId, tenantId), inArray(id, ids)));
+    return rows.map((row) => ({ id: row.id, type: "stock_count", series: null, number: String(row.number) }));
   },
 };
 

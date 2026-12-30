@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { PRODUCTS_PATH } from "@/lib/products";
+import { ADJUSTMENTS_PATH } from "@/lib/stock-adjustments";
 import { cn } from "@/lib/utils";
 
 const TABS = [
   { href: PRODUCTS_PATH, label: "Productos" },
   { href: "/inventory/stock", label: "Stock" },
+  { href: ADJUSTMENTS_PATH, label: "Ajustes" },
 ] as const;
 
 /** The screens of Inventario. */
