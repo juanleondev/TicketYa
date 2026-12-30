@@ -10,7 +10,12 @@ export const ENTITIES: Record<string, string> = {
   igv_rate: "Tasa de IGV",
 };
 
-const VERBS: Record<string, string> = { created: "Registró", updated: "Cambió", deleted: "Eliminó" };
+const VERBS: Record<string, string> = {
+  created: "Registró",
+  updated: "Cambió",
+  deleted: "Eliminó",
+  restored: "Restauró",
+};
 
 const FIELDS: Record<string, string> = {
   ruc: "RUC",
@@ -30,6 +35,8 @@ const FIELDS: Record<string, string> = {
   lastNumber: "Último número",
   percentage: "Tasa (%)",
   validFrom: "Rige desde",
+  contentType: "Formato",
+  bytes: "Tamaño (bytes)",
 };
 
 const HIDDEN = new Set(AUDIT_HIDDEN_FIELDS);

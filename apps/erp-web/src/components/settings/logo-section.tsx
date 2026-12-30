@@ -93,7 +93,15 @@ export function LogoSection({ logoId, canEdit }: { logoId: string | null; canEdi
               {upload.isPending ? "Subiendo…" : logoId ? "Cambiar logo" : "Subir logo"}
             </Button>
             {logoId ? (
-              <Button variant="ghost" size="lg" disabled={upload.isPending} onClick={() => setRemoving(true)}>
+              <Button
+                variant="ghost"
+                size="lg"
+                disabled={upload.isPending}
+                onClick={() => {
+                  upload.reset();
+                  setRemoving(true);
+                }}
+              >
                 Quitar
               </Button>
             ) : null}

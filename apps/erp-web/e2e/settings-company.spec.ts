@@ -43,12 +43,48 @@ test("saving does not undo what someone else changed meanwhile", async ({ page, 
   await page.goto("/settings/company");
   const form = section(page, "Datos de la empresa");
   await form.getByLabel("Ubigeo").fill("150102");
-  await tenant.write("PATCH", "/api/v1/company", { address: "Jr. Lima 1" });
+  await tenant.write("PATCH", "/api/v1/company", { legalName: "Otro Nombre S.A.C.", address: "Jr. Lima 1" });
   await form.getByRole("button", { name: "Guardar cambios" }).click();
   await expect(form.getByRole("status")).toHaveText("Datos guardados.");
-  expect(await tenant.read("/api/v1/company")).toMatchObject({
-    company: { address: "Jr. Lima 1", ubigeo: "150102" },
+  // The fields now show what the other person saved, so a second save does not undo it either.
+  await expect(form.getByLabel("Razón social")).toHaveValue("Otro Nombre S.A.C.");
+  await expect(form.getByLabel("Dirección fiscal")).toHaveValue("Jr. Lima 1");
+  await form.getByLabel("Ubigeo").fill("150103");
+  await form.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(form.getByRole("status")).toHaveText("Datos guardados.");
+  await expect
+    .poll(() => tenant.read("/api/v1/company"))
+    .toMatchObject({ company: { legalName: "Otro Nombre S.A.C.", address: "Jr. Lima 1", ubigeo: "150103" } });
+});
+
+test("a change that arrives while the form is open does not mix with it", async ({ page, tenant }) => {
+  await tenant.write("POST", "/api/v1/company", COMPANY);
+  await page.goto("/settings/company");
+  const form = section(page, "Datos de la empresa");
+  await expect(form.getByLabel("Dirección fiscal")).toHaveValue("");
+  await tenant.write("PATCH", "/api/v1/company", { legalName: "Otro Nombre S.A.C.", address: "Jr. Lima 1" });
+  // Coming back to the tab asks again, once what it has is old.
+  await page.clock.install();
+  await page.clock.fastForward("10:00");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("banner")).toContainText("Otro Nombre S.A.C.");
+  await expect(form.getByLabel("Dirección fiscal")).toHaveValue("");
+});
+
+test("nothing can be typed while it saves, so nothing is lost", async ({ page, tenant }) => {
+  await page.goto("/settings/company");
+  const form = section(page, "Datos de la empresa");
+  await page.route("**/api/v1/company", async (route) => {
+    if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
   });
+  await form.getByLabel("RUC").fill(COMPANY.ruc);
+  await form.getByLabel("Razón social").fill(COMPANY.legalName);
+  await form.getByRole("button", { name: "Registrar empresa" }).click();
+  await expect(form.getByLabel("Dirección fiscal")).toHaveAttribute("readonly");
+  await expect(form.getByRole("button", { name: "Guardar cambios" })).toBeEnabled();
+  await expect(form.getByLabel("Dirección fiscal")).toBeEditable();
+  expect(await tenant.read("/api/v1/company")).toMatchObject({ company: { legalName: COMPANY.legalName } });
 });
 
 test("says why it could not save, and keeps what was typed", async ({ page, tenant }) => {

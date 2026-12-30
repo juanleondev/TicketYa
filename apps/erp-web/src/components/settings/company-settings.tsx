@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, Fragment, useState } from "react";
 import { PageHeader } from "@/components/common";
 import { FormError, SaveButton, Section, TextField } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
@@ -35,6 +35,8 @@ function CompanyForm({ canEdit }: { canEdit: boolean }) {
   const queryClient = useQueryClient();
   // What the fields started with. The company of the workspace may be newer: another person's change.
   const [opened, setOpened] = useState(company);
+  // Each save starts the fields again with what the server has, so that they always match `opened`.
+  const [saves, setSaves] = useState(0);
   const save = useMutation({
     mutationFn: async (data: FormData) => {
       const values = {
@@ -47,9 +49,14 @@ function CompanyForm({ canEdit }: { canEdit: boolean }) {
       const json = changesFrom(opened, values);
       return json ? parseResponse(api.company.$patch({ json })) : null;
     },
+    // The company may be registered already, by someone else.
+    onError: () => queryClient.invalidateQueries({ queryKey: ["company"] }),
     // Everything: registering the company also creates its first branch.
     onSuccess: (saved) => {
-      if (saved) setOpened(saved.company);
+      if (saved) {
+        setOpened(saved.company);
+        setSaves((count) => count + 1);
+      }
       return queryClient.invalidateQueries();
     },
   });
@@ -59,6 +66,8 @@ function CompanyForm({ canEdit }: { canEdit: boolean }) {
     if (!save.isPending) save.mutate(new FormData(event.currentTarget));
   }
 
+  // Nor while saving: it would be lost when the fields start again.
+  const readOnly = !canEdit || save.isPending;
   if (!company && !canEdit) {
     return <p className="text-muted-foreground text-sm">Pide al dueño que registre los datos de la empresa.</p>;
   }
@@ -72,33 +81,35 @@ function CompanyForm({ canEdit }: { canEdit: boolean }) {
       }
     >
       <form className="grid gap-4 md:grid-cols-2" onSubmit={submit} onChange={() => save.reset()}>
-        <TextField
-          name="ruc"
-          label="RUC"
-          defaultValue={company?.ruc}
-          readOnly={!canEdit}
-          required
-          inputMode="numeric"
-          maxLength={11}
-          pattern="\d{11}"
-          title="El RUC tiene 11 dígitos."
-        />
-        <TextField
-          name="legalName"
-          label="Razón social"
-          defaultValue={company?.legalName}
-          readOnly={!canEdit}
-          required
-          maxLength={200}
-        />
-        <TextField
-          name="address"
-          label="Dirección fiscal"
-          defaultValue={company?.address ?? ""}
-          readOnly={!canEdit}
-          maxLength={300}
-        />
-        <UbigeoField defaultValue={company?.ubigeo} readOnly={!canEdit} />
+        <Fragment key={saves}>
+          <TextField
+            name="ruc"
+            label="RUC"
+            defaultValue={opened?.ruc}
+            readOnly={readOnly}
+            required
+            inputMode="numeric"
+            maxLength={11}
+            pattern="\d{11}"
+            title="El RUC tiene 11 dígitos."
+          />
+          <TextField
+            name="legalName"
+            label="Razón social"
+            defaultValue={opened?.legalName}
+            readOnly={readOnly}
+            required
+            maxLength={200}
+          />
+          <TextField
+            name="address"
+            label="Dirección fiscal"
+            defaultValue={opened?.address ?? ""}
+            readOnly={readOnly}
+            maxLength={300}
+          />
+          <UbigeoField defaultValue={opened?.ubigeo} readOnly={readOnly} />
+        </Fragment>
         {canEdit ? (
           <div className="grid gap-3 md:col-span-2">
             <FormError error={save.error} />
