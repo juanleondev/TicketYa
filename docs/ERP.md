@@ -136,7 +136,8 @@ Rules:
   product B, then to A. The receiver keeps the revision or time of the last one it applied
   and ignores anything older. Changing or removing a link reverses the earlier stock
   movement. Voiding a sale also reverses the movements of its links, and adding, changing or
-  removing a link of a voided sale moves no stock.
+  removing a link of a voided sale moves no stock. The count rule below comes first in all of
+  these.
 - **The outbox guarantees delivery, not the queue.** Queues lose what they hold after 24
   hours on the Workers Free plan (14 days at most on Paid), dead-letter queues included.
   So an outbox row counts as delivered only when the other side **confirms** it with a
@@ -157,7 +158,8 @@ Rules:
   While it waits for that decision, its voids and links wait with it.
   A branch is enabled **before** its opening count starts, so that no sale falls in between.
 - Voids and links of a sale left out for good are not sent, except the void of a sale the ERP
-  issued a document for later: that document has to be voided too. Otherwise, TicketYa tells
+  issued a document for later: that void says so, and is applied to the document at once
+  instead of waiting for the sale. Otherwise, TicketYa tells
   the user to enter the goods in the ERP if they came back after the opening count. A link
   needs nothing: those goods had left before it.
 - **A count already includes every movement of goods that happened before it.** Whatever the
