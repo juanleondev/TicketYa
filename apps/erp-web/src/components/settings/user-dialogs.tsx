@@ -30,7 +30,8 @@ function useSetAccess(user: User, onClose: () => void) {
     onSuccess: async () => {
       // Their own menus and branches depend on it.
       if (user.id === session.user.id) return window.location.reload();
-      await queryClient.invalidateQueries({ queryKey: ["users"] });
+      // The branches too: someone may have been given one that this screen does not know.
+      await Promise.all(["users", "branches"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
       onClose();
     },
   });
@@ -83,7 +84,7 @@ export function UserAccessDialog({
       onClose={onClose}
       onSubmit={submit}
     >
-      <Group legend="Qué puede hacer">
+      <Group legend="Qué puede hacer" disabled={save.isPending}>
         {ROLES.map((role) => (
           <Option
             key={role}
@@ -96,7 +97,10 @@ export function UserAccessDialog({
         ))}
       </Group>
       {asksBranches ? (
-        <Group legend={roles.includes("accountant") ? "En qué sucursales registra" : "En qué sucursales"}>
+        <Group
+          legend={roles.includes("accountant") ? "En qué sucursales registra" : "En qué sucursales"}
+          disabled={save.isPending}
+        >
           <Option
             type="radio"
             name="where"
@@ -147,9 +151,10 @@ export function RemoveAccessDialog({ user, onClose }: { user: User; onClose: () 
   );
 }
 
-function Group({ legend, children }: { legend: string; children: ReactNode }) {
+/** `disabled` while it saves: what is changed then would be lost when the dialog closes. */
+function Group({ legend, disabled, children }: { legend: string; disabled: boolean; children: ReactNode }) {
   return (
-    <fieldset className="grid gap-1">
+    <fieldset disabled={disabled} className="grid gap-1 disabled:opacity-60">
       <legend className="mb-1 font-medium text-sm">{legend}</legend>
       {children}
     </fieldset>

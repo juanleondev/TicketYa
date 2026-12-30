@@ -23,7 +23,7 @@ of the API. A deployed ERP answers 401 until A6.
 3. `useWorkspace()` also gives the session, the company and the branch the user works in, which only the
    user changes. It is null without branches, until they choose another when theirs is closed, and
    while an owner or accountant sees all of them (`allBranches`). For everything kept per branch:
-   - Lists send `branchFilter` and put it in the query key, so that changing the branch reloads the
+   - Lists send `branchFilter` and put `branchFilter?.branchId ?? "all"` in the query key, so that changing the branch reloads the
      screen. In `allBranches`, add `branchColumn()` (`src/lib/branches.ts`).
    - What creates or changes something sends `branch.id`, and is disabled while `readOnly` has a reason,
      which it shows. The API checks it again.
@@ -38,7 +38,7 @@ complete example. The endpoint takes `pageQuerySchema` plus `q`, the names of yo
 
 - The search never goes in an address, because names and documents are personal data: `DataList` keeps
   it in memory, and a list with `search` calls its endpoint with a `POST`.
-- Put whatever else decides the rows in `queryKey`, such as `branch.id`.
+- Put whatever else decides the rows in `queryKey`, such as the branch.
 - Sort by something that never ties, ending with the id: otherwise a row can be missing between pages.
 - In `excel`, send amounts and quantities as `{ type: "decimal", value }`, with the exact text of the
   API, and dates as `{ type: "date", value: toLimaExcelSerial(date) }`.

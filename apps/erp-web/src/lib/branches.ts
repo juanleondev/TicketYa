@@ -1,4 +1,4 @@
-import { type BranchScope, branchScope, type Session } from "@ticketya/erp-api/session";
+import { type Branches, type BranchScope, branchScope, type Session } from "@ticketya/erp-api/session";
 import { type ClientResponse, parseResponse } from "hono/client";
 import { z } from "zod";
 import { apiErrorStatus, sessionHeaders } from "./api";
@@ -45,17 +45,23 @@ export interface Workplace {
 }
 
 /**
- * Where the user works: their branch, or the first one if they never had any. When theirs is not in
+ * Where the user works: their branch, or the first one where they can register if they never had any. When theirs is not in
  * the list any more, none: they must choose, because their documents would go to another branch.
  */
-export function currentBranch(branches: readonly Branch[], chosen: Branch | null, seesAll = false): Workplace {
+export function currentBranch(
+  branches: readonly Branch[],
+  chosen: Branch | null,
+  seesAll = false,
+  write: Branches = "all",
+): Workplace {
   if (chosen?.id === ALL_BRANCHES.id) {
     if (seesAll) return { branch: null, allBranches: true, closedBranch: null };
     // With a single branch left there is nothing to mistake it for.
     const only = branches.length === 1 ? branches[0] : undefined;
     return { branch: only ?? null, allBranches: false, closedBranch: only ? null : chosen };
   }
-  const branch = (chosen ? branches.find(({ id }) => id === chosen.id) : branches[0]) ?? null;
+  const first = branches.find(({ id }) => write === "all" || write.includes(id)) ?? branches[0];
+  const branch = (chosen ? branches.find(({ id }) => id === chosen.id) : first) ?? null;
   return { branch, allBranches: false, closedBranch: branch ? null : chosen };
 }
 

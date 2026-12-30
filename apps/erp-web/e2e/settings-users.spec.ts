@@ -129,6 +129,28 @@ test("saves the branches on the screen, even if someone else changed them meanwh
   expect(await team.access()).toEqual({ roles: ["sales", "warehouse"], branches: [north] });
 });
 
+test("nothing can be changed while it saves, so nothing is lost", async ({ page, team }) => {
+  await page.goto("/settings/users");
+  await page.getByRole("button", { name: "Dar acceso a Luis Soto" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox", { name: /^Ventas/ }).check();
+  await dialog.getByRole("radio", { name: /^Todas/ }).check();
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/v1/users/*/roles", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await dialog.getByRole("button", { name: "Dar acceso" }).click();
+  await expect(dialog.getByRole("checkbox", { name: /^Dueño/ })).toBeDisabled();
+  await expect(dialog.getByRole("radio", { name: /^Solo algunas/ })).toBeDisabled();
+  answer();
+  await expect(dialog).toHaveCount(0);
+  expect(await team.access()).toEqual({ roles: ["sales"], branches: "all" });
+});
+
 test("someone with a role and no branch stands out", async ({ page, team }) => {
   await team.give({ roles: ["sales"], branches: [] });
   await page.goto("/settings/users");

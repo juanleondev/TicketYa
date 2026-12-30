@@ -103,9 +103,10 @@ function SessionWorkspace({
   // branch, where their next documents would be issued.
   const [chosen, setChosen] = useState(() => readSavedBranch(session));
   // With the latest session: a branch taken away disappears as soon as it is refreshed.
-  const mine = readableBranches(branches.data ?? [], branchScope(latest));
+  const scope = branchScope(latest);
+  const mine = readableBranches(branches.data ?? [], scope);
   const seesAll = canSeeAll(mine, latest);
-  const workplace = currentBranch(mine, chosen, seesAll);
+  const workplace = currentBranch(mine, chosen, seesAll, scope.write);
   const { branch, allBranches, closedBranch } = workplace;
   const current = allBranches ? ALL_BRANCHES : branch;
   const [currentId, currentName] = [current?.id, current?.name];

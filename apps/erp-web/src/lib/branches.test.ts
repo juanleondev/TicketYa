@@ -23,6 +23,11 @@ const session = (roles: Role[], branches: "all" | string[] = []) => ({
   branches,
 });
 
+test("starts where the user can register, if they read more branches than those", () => {
+  expect(currentBranch([centro, norte], null, true, ["b"]).branch).toEqual(norte);
+  expect(currentBranch([centro, norte], null, true, []).branch).toEqual(centro);
+});
+
 test("shows only the branches the user may see", () => {
   expect(readableBranches([centro, norte], { read: ["b"], write: ["b"] })).toEqual([norte]);
   expect(readableBranches([centro, norte], { read: "all", write: [] })).toEqual([centro, norte]);

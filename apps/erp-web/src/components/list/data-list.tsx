@@ -16,7 +16,7 @@ import { useListState } from "./use-list-state";
 interface DataListProps<Row> {
   /**
    * Identifies the data in the cache. Add whatever else decides which rows are shown, such as the
-   * branch: `["stock", branch.id]`.
+   * branch: `["stock", branchFilter?.branchId ?? "all"]`.
    */
   queryKey: readonly string[];
   fetchPage: (query: ListQuery) => Promise<ListPage<Row>>;
