@@ -1,6 +1,6 @@
 "use client";
 
-import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SalesDocument } from "@ticketya/erp-api/schemas/sales-documents";
 import type { Role } from "@ticketya/erp-api/session";
 import Link from "next/link";
@@ -9,7 +9,7 @@ import { ErrorState } from "@/components/common";
 import { Section } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
 import { formatMoney } from "@/lib/amounts";
-import { parseResponse } from "@/lib/api";
+import { type Api, parseResponse } from "@/lib/api";
 import { documentNumber, isMoving } from "@/lib/document-status";
 import { StatusBadge } from "./status-badge";
 
@@ -36,15 +36,20 @@ export function useAnswered(waiting: number) {
   }, [waiting]);
 }
 
+export const creditNotesQuery = (api: Api, id: string) =>
+  queryOptions({
+    queryKey: ["credit-notes", id],
+    queryFn: async () => {
+      const found = api["sales-documents"].$get({ query: { affectedId: id, pageSize: "100" } });
+      return (await parseResponse(found)).documents;
+    },
+  });
+
 /** The credit notes of a sale, if it has any. */
 export function CreditNotes({ document }: { document: SalesDocument }) {
   const { api } = useWorkspace();
   const query = useQuery({
-    queryKey: ["credit-notes", document.id],
-    queryFn: async () => {
-      const found = api["sales-documents"].$get({ query: { affectedId: document.id, pageSize: "100" } });
-      return (await parseResponse(found)).documents;
-    },
+    ...creditNotesQuery(api, document.id),
     refetchInterval: ({ state }) =>
       state.data?.some(({ status }) => isMoving(status)) && state.dataUpdateCount < 20 ? 10_000 : false,
   });

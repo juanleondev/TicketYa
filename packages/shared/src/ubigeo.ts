@@ -47,6 +47,15 @@ export const findDistrict = (code: string): District | undefined => districts.ge
 /** `Miraflores, Lima, Lima`. */
 export const formatDistrict = ({ name, province, department }: District) => `${name}, ${province}, ${department}`;
 
+/** The address with its district. A code we do not know is shown as it is. */
+export function formatAddress({ address, ubigeo }: { address: string | null; ubigeo: string | null }): string | null {
+  const district = ubigeo ? findDistrict(ubigeo) : undefined;
+  const place = district ? formatDistrict(district) : ubigeo && `ubigeo ${ubigeo}`;
+  // SUNAT's addresses already end with it: "AV. UNO 1, MIRAFLORES - LIMA - LIMA".
+  if (address && place && normalize(address).endsWith(normalize(place))) return address;
+  return [address, place].filter(Boolean).join(" · ") || null;
+}
+
 /** Districts with every word typed, or the start of it, in any order: "lima miraf". The closest names go first. */
 export function searchDistricts(query: string, limit: number): District[] {
   const text = normalize(query);

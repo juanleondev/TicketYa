@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { toLimaDateString } from "@ticketya/shared";
 import { Client } from "pg";
-import { type APIRequestContext, COMPANY, createTwoBranches, errorOf, expect, test } from "./helpers";
+import { type APIRequestContext, COMPANY, createTwoBranches, errorOf, expect, newTenantId, test } from "./helpers";
 
 const PATH = "/api/v1/despatch-guides";
 const UNKNOWN = "01900000-0000-7000-8000-00000000ffff";
@@ -417,8 +417,8 @@ test("the same request sent again gives the same guide", async ({ newClient }) =
   expect(await stockOf(nail.id)).toBe("-2.0000");
 });
 
-test("the list filters", async ({ newClient }) => {
-  const { owner, main, north, person, business, guide, guides } = await setUp(newClient);
+test("the list filters", async ({ request, newClient, newBranchClient }) => {
+  const { tenantId, owner, main, north, person, business, guide, guides } = await setUp(newClient);
   await issued(owner, guide());
   await issued(owner, guide({ recipientId: person.id }));
   const totals: [string, number][] = [
@@ -438,6 +438,30 @@ test("the list filters", async ({ newClient }) => {
   for (const query of ["status=x", "number=F001-1", `from=${inDays(1)}&to=${inDays(0)}`, "recipientId=1"]) {
     expect((await owner.get(`${PATH}?${query}`)).status(), query).toBe(400);
   }
+  const search = async (data: object, client = owner) => client.post(`${PATH}/search`, { data });
+  const found: [object, number][] = [
+    [{}, 2],
+    [{ q: "constructora" }, 1],
+    [{ q: "prueba ROSA" }, 1],
+    [{ q: "12345678" }, 1],
+    [{ q: "t001-02" }, 1],
+    [{ q: "T001" }, 2],
+    [{ q: "2" }, 1],
+    [{ q: "nadie" }, 0],
+    [{ q: "F001-2" }, 0],
+    [{ q: "%" }, 0],
+    [{ q: "rosa", status: "accepted" }, 0],
+  ];
+  for (const [data, total] of found) {
+    expect((await (await search(data)).json()).total, JSON.stringify(data)).toBe(total);
+  }
+  for (const data of [{ q: "" }, { status: "x" }, { from: inDays(1), to: inDays(0) }]) {
+    expect((await search(data)).status(), JSON.stringify(data)).toBe(400);
+  }
+  expect((await search({}, request)).status()).toBe(401);
+  const elsewhere = await newBranchClient(tenantId, [north.id], "warehouse");
+  expect((await (await search({ q: "rosa" }, elsewhere)).json()).total).toBe(0);
+  expect((await (await search({}, await newClient(newTenantId(), "owner"))).json()).total).toBe(0);
   expect((await owner.get(`${PATH}/x`)).status()).toBe(400);
   expect((await owner.get(`${PATH}/${UNKNOWN}`)).status()).toBe(404);
 });
@@ -529,6 +553,22 @@ test.describe("invoice", () => {
     expect(document.lines[1].description).toBe("Clavo de dos pulgadas");
     expect(shortages).toMatchObject([{ productId: bolt.id, balance: "-3.0000" }]);
     expect([await stockOf(nail.id), await stockOf(bolt.id)]).toEqual(["-10.0000", "-3.0000"]);
+  });
+
+  test("what travelled with the guide comes back too, next to what the factura took", async ({ newClient }) => {
+    const { owner, bolt, nail, accepted, line, invoice, stockOf } = await setUpGuide(newClient);
+    const saved = await accepted();
+    const response = await invoice([line(saved.id, "5"), { productId: bolt.id, quantity: "3", unitPrice: "1" }]);
+    expect(response.status(), await response.text()).toBe(201);
+    const read = async (id: string) => (await (await owner.get(`/api/v1/sales-documents/${id}`)).json()).document;
+    const { id } = (await response.json()).document;
+    await expect.poll(async () => (await read(id)).status, { timeout: 20_000 }).toBe("accepted");
+    const note = await post(owner, `sales-documents/${id}/credit-notes`, {
+      ...{ reasonCode: "07", reason: "Devolvió una parte", returnsGoods: true },
+      lines: [{ position: 1, quantity: "2" }],
+    });
+    await expect.poll(async () => (await read(note.id)).status, { timeout: 20_000 }).toBe("accepted");
+    expect([await stockOf(nail.id), await stockOf(bolt.id)]).toEqual(["-3.0000", "-3.0000"]);
   });
 
   test("refuse what is not a guide to invoice", async ({ newClient }) => {

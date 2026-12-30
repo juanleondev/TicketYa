@@ -1,12 +1,13 @@
 import { type Database, newId, schema } from "@ticketya/erp-db";
 import { decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { isValidRuc, toLimaDateString } from "@ticketya/shared";
-import { and, asc, desc, eq, gte, isNull, lte, not, notInArray, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte, not, notInArray, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/request";
 import type { BranchAccess } from "../lib/branch-access";
 import { isTooSmall, priceLines, totalsOf } from "../lib/document-amounts";
+import { matchesDocument } from "../lib/document-search";
 import { AmountError, fail } from "../lib/errors";
 import { inSnapshot, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
@@ -28,7 +29,6 @@ import { takeNumber } from "./document-series";
 import { rateForOperation } from "./exchange-rates";
 import { guidesOf, holdGuideLines, type InvoicedGuide } from "./guide-invoicing";
 import { findIgvRate } from "./igv-rates";
-import { normalize } from "./parties";
 import { holdProducts } from "./products";
 import {
   agreeCredit,
@@ -624,26 +624,13 @@ export async function listSalesDocuments(
   const freeText = sql<boolean>`exists (select 1 from ${salesDocumentLine}
     where ${salesDocumentLine.tenantId} = ${salesDocument.tenantId}
       and ${salesDocumentLine.documentId} = ${salesDocument.id} and ${salesDocumentLine.productId} is null)`;
-  const words = normalize(query.q ?? "")
-    .split(" ")
-    .filter(Boolean);
-  // As it is now and as it was when it was issued. `strpos`, not `like`: nothing to escape.
-  const customerText = sql`concat_ws(' ', ${party.searchText}, regexp_replace(lower(normalize(${salesDocument.customerName}, NFD)), '[\\u0300-\\u036f.''’]', '', 'g'), ${salesDocument.customerDocNumber})`;
-  const [, qSeries, qNumber] = query.q?.toUpperCase().match(/^(?:([FB][0-9A-Z]{3})-?)?0*(\d{1,8})?$/) ?? [];
-  const numbered = and(
-    qSeries ? eq(salesDocument.series, qSeries) : undefined,
-    qNumber ? eq(salesDocument.number, Number(qNumber)) : undefined,
-  );
-  // A few digits are a number: they would also be inside of many documents of customers.
-  const onlyNumber = /^\d{1,4}$/.test(query.q ?? "");
-  const found = query.q
-    ? or(
-        numbered,
-        words.length > 0 && !onlyNumber
-          ? and(...words.map((word) => sql`strpos(${customerText}, ${word}) > 0`))
-          : sql`false`,
-      )
-    : undefined;
+  const found = matchesDocument(query.q, "FB", {
+    series: salesDocument.series,
+    number: salesDocument.number,
+    name: salesDocument.customerName,
+    docNumber: salesDocument.customerDocNumber,
+    searchText: party.searchText,
+  });
   const is = (value: "true" | "false" | undefined, condition: SQL) =>
     value && (value === "true" ? condition : sql`not (${condition})`);
   const where = and(

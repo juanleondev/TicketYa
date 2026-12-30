@@ -174,10 +174,7 @@ test("a document that SUNAT rejects is issued again, and a void at the register 
   page,
   tenant,
 }, { config }) => {
-  const { sale } = await setUp(
-    tenant,
-    await addTicketyaStores(config, tenant, ["Tienda Centro", "Tienda Nueva"]),
-  );
+  const { sale } = await setUp(tenant, await addTicketyaStores(config, tenant, ["Tienda Centro", "Tienda Nueva"]));
   const party = { docType: "ruc", docNumber: "20999999108", name: "Constructora Prueba S.A.", isCustomer: true };
   await tenant.write("POST", "/api/v1/parties", party);
   const customer = { docType: "ruc", docNumber: "20999999027", name: "Cliente [sunat:rejected]" } as const;

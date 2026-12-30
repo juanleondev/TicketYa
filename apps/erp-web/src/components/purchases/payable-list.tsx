@@ -1,12 +1,11 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PayableListQuery } from "@ticketya/erp-api/schemas/payables";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useMemo } from "react";
 import { useDebtPlace } from "@/components/collections/collections-notice";
-import { Notice } from "@/components/common";
 import { useBranchNotice } from "@/components/inventory/branch-notice";
 import { placesQuery } from "@/components/inventory/places";
 import { DataList } from "@/components/list/data-list";
@@ -14,7 +13,7 @@ import { DateFilter } from "@/components/list/list-filters";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoney } from "@/lib/amounts";
-import { parseResponse } from "@/lib/api";
+import { type Api, parseResponse } from "@/lib/api";
 import { branchColumn } from "@/lib/branches";
 import { CURRENCY_NAMES } from "@/lib/collections";
 import { excelDate, formatDate } from "@/lib/dates";
@@ -22,7 +21,8 @@ import type { Column, ListQuery } from "@/lib/list";
 import { daysLate, explainDueDate, type Payable, STATUSES } from "@/lib/payables";
 import { DOCUMENT_TYPES, formatPurchase } from "@/lib/purchases";
 import { cn } from "@/lib/utils";
-import { canSeePurchases, NoPurchases, SupplierFilter } from "./purchase-list";
+import { canBuy, canSeePurchases, NoPurchases, SupplierFilter } from "./purchase-list";
+import { RegisterSupplierPayment } from "./register-supplier-payment";
 
 type Row = Payable & { today: string; branchName: string };
 
@@ -104,6 +104,16 @@ const COLUMNS: Column<Row>[] = [
 /** It wraps: on a tablet a long name would push what is owed out of sight. */
 const BRANCH: Column<Row> = { ...branchColumn<Row>(), className: "min-w-24 whitespace-normal" };
 
+/** The names of the branches of some rows, the closed ones too: what is theirs still counts. */
+export async function branchNames(client: QueryClient, api: Api, rows: readonly { branchId: string }[]) {
+  let { branches } = await client.fetchQuery(placesQuery(api));
+  if (!rows.every(({ branchId }) => branches.some(({ id }) => id === branchId))) {
+    // A branch opened with the screen on.
+    ({ branches } = await client.fetchQuery({ ...placesQuery(api), staleTime: 0 }));
+  }
+  return (id: string) => branches.find((branch) => branch.id === id)?.name ?? "—";
+}
+
 /** What is owed to the suppliers, purchase by purchase, in the branch or in all of them. */
 export function PayableList() {
   const { api, session, branch: current } = useWorkspace();
@@ -119,14 +129,7 @@ export function PayableList() {
       const { payables, total, today } = await parseResponse(
         api.payables.$get({ query: { ...filters, ...branchFilter } }),
       );
-      // Also the closed ones, whose debts are still owed. Only their column needs them.
-      let places = everywhere ? (await client.fetchQuery(placesQuery(api))).branches : [];
-      const isKnown = ({ branchId }: Payable) => places.some(({ id }) => id === branchId);
-      if (everywhere && !payables.every(isKnown)) {
-        // A branch opened with the screen on.
-        places = (await client.fetchQuery({ ...placesQuery(api), staleTime: 0 })).branches;
-      }
-      const nameOf = (id: string) => places.find((branch) => branch.id === id)?.name ?? "—";
+      const nameOf = everywhere ? await branchNames(client, api, payables) : () => "";
       return { rows: payables.map((row): Row => ({ ...row, today, branchName: nameOf(row.branchId) })), total };
     },
     [api, client, branchFilter, everywhere],
@@ -140,10 +143,6 @@ export function PayableList() {
   if (notice) return notice;
   return (
     <div className="grid gap-6">
-      <Notice title="Todavía no se registran los pagos">
-        Aquí sigue todo lo que compraste, también al contado o ya pagado. Solo lo descuentan las notas de crédito de tus
-        proveedores.
-      </Notice>
       <Totals />
       <DataList
         queryKey={["payables", place]}
@@ -212,5 +211,23 @@ function Totals() {
         </dl>
       ))}
     </section>
+  );
+}
+
+/** For the supplier of the list, or asking which one. */
+export function PaySupplier() {
+  const { session, company, readOnly, allBranches } = useWorkspace();
+  const { branchFilter } = useDebtPlace();
+  const supplierId = useSearchParams().get("supplierId") ?? undefined;
+  if (!company || !canBuy(session.roles)) return null;
+  // The form asks which branch, and only here is the debt of a closed one seen.
+  return (
+    <RegisterSupplierPayment
+      // What it said was of the supplier and the branch of before.
+      key={`${supplierId} ${branchFilter?.branchId}`}
+      supplierId={supplierId}
+      filters={{ ...branchFilter }}
+      disabledReason={allBranches ? null : readOnly}
+    />
   );
 }

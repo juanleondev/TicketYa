@@ -114,6 +114,7 @@ Rules:
 | Products, prices, stock                         | ERP → TicketYa | TicketYa asks through a service binding: changes since a cursor, a full copy at night, and the current data of a product when it is opened |
 | Sale issued, sale voided, free-text item linked | TicketYa → ERP | `domain_event` outbox → Queue → ERP                                                                                                        |
 | Document status                                 | ERP → TicketYa | Outbox → Queue → TicketYa                                                                                                                  |
+| A boleta or factura to print at the register    | ERP → TicketYa | A method of `ErpCatalog`, when the seller prints. The ERP saves that the customer got it: from then on it cannot be voided                 |
 | Receipt of a sale, void or link                 | ERP → TicketYa | A method of `ErpService`, right after the ERP commits                                                                                      |
 | Receipt of a document status                    | TicketYa → ERP | Not built (E5)                                                                                                                             |
 
