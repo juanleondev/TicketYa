@@ -12,7 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { formatChange } from "@/lib/stock";
-import { ADJUSTMENTS_PATH, canMoveStock } from "@/lib/stock-adjustments";
+import { ADJUSTMENTS_PATH } from "@/lib/stock-adjustments";
+import { canMoveStock } from "@/lib/transfers";
 
 /** Loads one. It never changes, so what was loaded stays good. */
 export function AdjustmentLoader({
@@ -49,7 +50,7 @@ export function AdjustmentDetails({ id }: { id: string }) {
 function Details({ adjustment }: { adjustment: AdjustmentDetail }) {
   const { session, branch, branches, readOnly } = useWorkspace();
   const { id, number, branchId, warehouse, reason, createdAt, lines } = adjustment;
-  const mayCorrect = canMoveStock(session) && !readOnly && branch?.id === branchId;
+  const mayCorrect = canMoveStock(session.roles) && !readOnly && branch?.id === branchId;
   return (
     <>
       <PageHeader

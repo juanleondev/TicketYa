@@ -104,11 +104,6 @@ means "it was not issued" with the header `Idempotency-Not-Saved`, or on the fir
 `formatDistrict` and `searchDistricts`. Import it only in the screens that need it: it is 27 KB.
 `DistrictInput` (`src/components/form/district-input.tsx`) is the field, controlled or with a `name`.
 
-### Products of a warehouse
-
-`StockProductSearch` (`src/components/inventory/stock-product-search.tsx`) looks for a product that is kept in stock and
-says how much there is of it in a warehouse. `canMoveStock` says who may change it.
-
 ### Customers and suppliers from another screen
 
 `PartyDialog` (`src/components/parties/party-dialog.tsx`) registers one over the screen that needs it, such

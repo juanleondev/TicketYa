@@ -46,8 +46,6 @@ const productFields = {
   id: product.id,
   code: product.code,
   sku: product.sku,
-  barcode: product.barcode,
-  previousCode: product.previousCode,
   name: product.name,
   active: product.active,
   deletedAt: product.deletedAt,

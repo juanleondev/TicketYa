@@ -17,8 +17,8 @@ test("what goes out is sent with a minus, and only a quantity above zero is", ()
 });
 
 test("says what there would be, below zero too, with exact decimals", () => {
-  expect(stockAfter(line("out", "0.1"), "0.3000")).toBe("0.2000");
-  expect(stockAfter(line("out", "5"), "3.0000")).toBe("-2.0000");
+  expect(stockAfter(line("out", "0.1"), "0.3000")).toBe("0.2");
+  expect(stockAfter(line("out", "5"), "3.0000")).toBe("-2");
   expect(stockAfter(line("in", "x"), "3.0000")).toBeNull();
   expect(stockAfter(line("in", "2"), undefined)).toBeNull();
 });

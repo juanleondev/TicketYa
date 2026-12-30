@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ProductStock } from "@ticketya/erp-api/schemas/stock";
 import type { CreateAdjustmentRequest } from "@ticketya/erp-api/schemas/stock-adjustments";
 import { Trash2Icon } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -14,25 +15,25 @@ import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { parseAmount } from "@/lib/amounts";
 import { apiErrorStatus, InputError, parseResponse } from "@/lib/api";
 import type { Branch } from "@/lib/branches";
-import { oneMore } from "@/lib/sales-document";
-import { formatQuantity, isNegative } from "@/lib/stock";
+import { formatQuantity, isNegative, subtract } from "@/lib/stock";
 import {
   ADJUSTMENTS_PATH,
   type AdjustmentLine,
   adjustmentRequest,
-  canMoveStock,
   DIRECTIONS,
   type Direction,
   MAX_LINES,
   oppositeLines,
-  signedQuantity,
   stockAfter,
 } from "@/lib/stock-adjustments";
+import { canMoveStock, checkQuantity } from "@/lib/transfers";
 import { cn } from "@/lib/utils";
 import { AdjustmentLoader } from "./adjustment-details";
-import { StockProductSearch, stockIn } from "./stock-product-search";
+import { ProductSearch } from "./product-search";
+import { refreshStock } from "./refresh-stock";
 
 interface Start {
   branchId: string;
@@ -65,7 +66,7 @@ export function NewAdjustment({ from }: { from?: string }) {
         <EmptyState title="Primero registra los datos de tu empresa" description="Están en Configuración, Empresa." />
       );
     }
-    if (!canMoveStock(session)) {
+    if (!canMoveStock(session.roles)) {
       return <EmptyState title="No puedes ajustar el stock" description="Pídeselo al dueño o a alguien de almacén." />;
     }
     if (!from) return <AdjustmentEditor />;
@@ -110,8 +111,8 @@ function useDraft(start?: Start) {
     },
     // Also after an error: it may have been saved, with only the answer lost.
     onSettled: () => {
-      client.removeQueries({ queryKey: ["list"], type: "inactive" });
-      for (const queryKey of [["list"], ["stock"], ["product-stock"]]) client.invalidateQueries({ queryKey });
+      refreshStock(client);
+      client.invalidateQueries({ queryKey: ["stock"] });
     },
   });
   const guard = useLeaveGuard(changed && !save.isSuccess);
@@ -137,6 +138,10 @@ function AdjustmentEditor({ start }: { start?: Start }) {
     return <AdjustmentForm branch={branch} draft={draft} />;
   }
 }
+
+/** What there is of a product in a warehouse. */
+const stockIn = ({ warehouses }: ProductStock, id: string) =>
+  warehouses.find(({ warehouseId }) => warehouseId === id)?.quantity ?? "0.0000";
 
 /** Waits for the warehouses, so that the stock on the screen is of the one that will move. */
 function AdjustmentForm({ branch, draft }: { branch: Branch; draft: AdjustmentDraft }) {
@@ -202,6 +207,7 @@ function AdjustmentFields({
     })),
   });
 
+  const [searching, setSearching] = useState(false);
   const saving = save.isPending || save.isSuccess;
   // Locking the fields takes the focus away.
   useEffect(() => {
@@ -223,9 +229,29 @@ function AdjustmentFields({
   const set = (productId: string, changes: Partial<AdjustmentLine>) =>
     change((current) => current.map((line) => (line.product.id === productId ? { ...line, ...changes } : line)));
 
+  /** Each reading of a code is one more unit. Chosen from the list, its quantity is typed. */
+  function add({ product: { id, code, sku, name, unit } }: ProductStock, scanned: boolean) {
+    if (saving) return;
+    if (!scanned) goTo.current = id;
+    // Several codes may arrive before the next render.
+    change((current) => {
+      const line = current.find(({ product }) => product.id === id);
+      if (!line) {
+        if (current.length >= MAX_LINES) return current;
+        const added = { id, code: sku ?? code, name, unit: unit.name };
+        // Most have several that go the same way.
+        const direction = current.at(-1)?.direction ?? "out";
+        return [...current, { product: added, direction, quantity: scanned ? "1" : "" }];
+      }
+      const typed = line.quantity.trim() === "" ? "0" : parseAmount(line.quantity, "quantity");
+      const quantity = scanned && typed !== null ? subtract(typed, "-1") : line.quantity;
+      return current.map((other) => (other === line ? { ...line, quantity } : other));
+    });
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || searching) return;
     setAttempts((count) => count + 1);
     if (!request) return;
     save.mutate(request, {
@@ -281,44 +307,25 @@ function AdjustmentFields({
           </div>
         </Section>
         <Section title="Productos">
-          <StockProductSearch
-            warehouseId={warehouse?.id}
-            inputRef={search}
-            invalid={nothing}
-            describedBy={nothing ? `${id}-nothing` : undefined}
-            onChoose={({ product }, scanned) => {
-              const existing = lines.find((line) => line.product.id === product.id);
-              const quantity = existing && signedQuantity({ direction: "in", quantity: existing.quantity });
-              // The focus stays in the search for the next code, which would otherwise be typed as a quantity.
-              if (scanned && existing && quantity) return set(product.id, { quantity: oneMore(quantity) });
-              // Two lines of the same would go unnoticed, and the API refuses them.
-              if (existing) return focusQuantity(product.id);
-              if (full) return;
-              if (!scanned) goTo.current = product.id;
-              const { id, code, sku, name, unit } = product;
-              change((current) => [
-                ...current,
-                {
-                  product: { id, code: sku ?? code, name, unit: unit.name },
-                  // Most have several that go the same way.
-                  direction: current.at(-1)?.direction ?? "out",
-                  quantity: scanned ? "1" : "",
-                },
-              ]);
-            }}
-          />
+          <Field
+            label="Agregar producto"
+            htmlFor={`${id}-search`}
+            error={nothing ? "Agrega al menos un producto." : undefined}
+            hint="Con un lector de códigos, cada lectura suma 1."
+          >
+            <ProductSearch
+              id={`${id}-search`}
+              ref={search}
+              onPick={add}
+              onBusy={setSearching}
+              aria-invalid={nothing || undefined}
+              aria-describedby={nothing ? `${id}-search-error` : undefined}
+            />
+          </Field>
           {full ? (
             <p className="mt-3 text-sm text-warning">Un ajuste tiene como máximo {MAX_LINES} productos.</p>
           ) : null}
-          {lines.length === 0 ? (
-            <p
-              id={`${id}-nothing`}
-              role={nothing ? "alert" : undefined}
-              className={cn("mt-3 text-sm", nothing ? "text-destructive" : "text-muted-foreground")}
-            >
-              {nothing ? "Agrega al menos un producto." : "Todavía no agregas productos."}
-            </p>
-          ) : (
+          {lines.length === 0 ? null : (
             <ul aria-label="Productos del ajuste" className="mt-4 divide-y border-y">
               {lines.map((line, index) => {
                 const balance = balances[index]?.data;
@@ -328,7 +335,7 @@ function AdjustmentFields({
                     line={line}
                     quantityId={quantityId(line.product.id)}
                     stock={balance && warehouse && stockIn(balance, warehouse.id)}
-                    wrong={showErrors && signedQuantity(line) === null}
+                    error={showErrors ? checkQuantity(line.quantity) : null}
                     onChange={(changes) => set(line.product.id, changes)}
                     onRemove={() => {
                       change((current) => current.filter(({ product }) => product.id !== line.product.id));
@@ -351,7 +358,9 @@ function AdjustmentFields({
           >
             Cancelar
           </Button>
-          <SaveButton pending={saving}>Guardar ajuste</SaveButton>
+          <SaveButton pending={saving} disabled={searching}>
+            Guardar ajuste
+          </SaveButton>
         </div>
       </fieldset>
     </form>
@@ -362,7 +371,7 @@ function Line({
   line,
   quantityId,
   stock,
-  wrong,
+  error,
   onChange,
   onRemove,
   onDone,
@@ -371,7 +380,7 @@ function Line({
   quantityId: string;
   /** Undefined while it loads, or if it could not be read: it only informs. */
   stock: string | undefined;
-  wrong: boolean;
+  error: string | null;
   onChange: (changes: Partial<AdjustmentLine>) => void;
   onRemove: () => void;
   onDone: () => void;
@@ -423,12 +432,12 @@ function Line({
           value={quantity}
           onChange={(quantity) => onChange({ quantity })}
           onKeyDown={enter}
-          aria-invalid={wrong || undefined}
-          aria-describedby={wrong ? `${quantityId}-error` : undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${quantityId}-error` : undefined}
         />
-        {wrong ? (
+        {error ? (
           <p id={`${quantityId}-error`} className="text-destructive text-xs">
-            Escribe una cantidad mayor que cero, con punto y hasta 4 decimales.
+            {error}
           </p>
         ) : null}
       </div>

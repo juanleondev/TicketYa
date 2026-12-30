@@ -23,8 +23,6 @@ const productStockSchema = z.object({
     id: z.uuid(),
     code: z.string(),
     sku: z.string().nullable(),
-    barcode: z.string().nullable(),
-    previousCode: z.string().nullable(),
     name: z.string(),
     active: z.boolean(),
     unit: unitSchema,

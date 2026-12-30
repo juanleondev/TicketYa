@@ -12,7 +12,8 @@ import { buttonVariants } from "@/components/ui/button";
 import { parseResponse } from "@/lib/api";
 import { branchColumn } from "@/lib/branches";
 import type { Column, ListQuery } from "@/lib/list";
-import { ADJUSTMENTS_PATH, canMoveStock } from "@/lib/stock-adjustments";
+import { ADJUSTMENTS_PATH } from "@/lib/stock-adjustments";
+import { canMoveStock } from "@/lib/transfers";
 import { useBranchNotice } from "./branch-notice";
 
 type Row = Adjustment & { branchName: string };
@@ -69,7 +70,7 @@ export function AdjustmentList() {
     },
     [api, branchFilter, branches],
   );
-  const mayAdd = company !== null && canMoveStock(session);
+  const mayAdd = company !== null && canMoveStock(session.roles);
   const add =
     mayAdd && !readOnly ? (
       <Link href={`${ADJUSTMENTS_PATH}/new`} className={buttonVariants({ size: "lg" })}>

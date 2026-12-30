@@ -73,17 +73,7 @@ test.describe("quantities", () => {
     expect(list).toMatchObject({ page: 1, pageSize: 50, total: 3 });
     const [cinta, clavo, tubo] = list.stock;
     expect(cinta).toEqual({
-      product: {
-        id: tape.id,
-        code: tape.code,
-        sku: null,
-        barcode: null,
-        previousCode: null,
-        name: "Cinta",
-        active: true,
-        unit,
-        deletedAt: null,
-      },
+      product: { id: tape.id, code: tape.code, sku: null, name: "Cinta", active: true, unit, deletedAt: null },
       quantity: "0.0000",
       warehouses: [],
     });

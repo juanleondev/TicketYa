@@ -1,12 +1,9 @@
 import type { AdjustmentDetail, CreateAdjustmentRequest } from "@ticketya/erp-api/schemas/stock-adjustments";
-import type { Session } from "@ticketya/erp-api/session";
-import { decimal, toQuantity } from "@ticketya/erp-db/decimal";
 import { formatAmount, parseAmount } from "./amounts";
+import { subtract } from "./stock";
+import { checkQuantity } from "./transfers";
 
 export const ADJUSTMENTS_PATH = "/inventory/adjustments";
-
-/** As in the API: the owner and the warehouse. */
-export const canMoveStock = ({ roles }: Session) => roles.some((role) => role === "owner" || role === "warehouse");
 
 export const DIRECTIONS = { out: "Sale", in: "Entra" } as const;
 export type Direction = keyof typeof DIRECTIONS;
@@ -25,14 +22,14 @@ export const MAX_LINES = 500;
 /** With its sign, as the API takes it. Null when what was typed is not a quantity above zero. */
 export function signedQuantity({ direction, quantity }: Pick<AdjustmentLine, "direction" | "quantity">): string | null {
   const read = parseAmount(quantity, "quantity");
-  if (read === null || Number(read) === 0 || (read.split(".")[0] ?? "").length > 10) return null;
+  if (read === null || checkQuantity(quantity)) return null;
   return direction === "out" ? `-${read}` : read;
 }
 
 /** What there would be after the line, or null while it cannot be known. */
-export function stockAfter(line: AdjustmentLine, stock: string | undefined): string | null {
-  const change = signedQuantity(line);
-  return change === null || stock === undefined ? null : toQuantity(decimal(stock).plus(change));
+export function stockAfter({ direction, quantity }: AdjustmentLine, stock: string | undefined): string | null {
+  const taken = signedQuantity({ direction: direction === "out" ? "in" : "out", quantity });
+  return taken === null || stock === undefined ? null : subtract(stock, taken);
 }
 
 /** The lines that undo an adjustment. */

@@ -83,7 +83,7 @@ test("says what is missing, and asks before losing what was typed", async ({ pag
   await pick(page, "CLA-1", "Clavo de acero");
   await page.keyboard.type("0");
   await save(page);
-  await expect(page.getByText("Escribe una cantidad mayor que cero, con punto y hasta 4 decimales.")).toBeVisible();
+  await expect(page.getByText("Debe ser más de cero.")).toBeVisible();
   await expect(quantity(page, "Clavo de acero")).toBeFocused();
   // The same product again goes to its line.
   await pick(page, "clavo", "Clavo de acero");
