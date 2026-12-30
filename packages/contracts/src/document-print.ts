@@ -7,6 +7,8 @@ export const printDocumentRequestSchema = z.object({
   saleNoteId: z.uuid(),
   /** Who gives it to the customer. TicketYa checks that they belong to the business. */
   userId: idSchema,
+  /** Only to know if it can be printed: `available` instead of `ready`, and nothing is saved. */
+  onlyCheck: z.boolean().optional(),
 });
 export type PrintDocumentRequest = z.infer<typeof printDocumentRequestSchema>;
 
@@ -61,11 +63,13 @@ export type PrintableDocument = z.infer<typeof printableDocumentSchema>;
 
 /**
  * - `ready`: from now on the ERP counts it as given to the customer, so its document can no longer be voided.
+ * - `available`: it can be printed. Only for `onlyCheck`.
  * - `pending`: it has no number or no signature yet. Ask again.
  * - `refused`: it must not be given. Asking again changes nothing until someone looks at it.
  */
 export const printDocumentAnswerSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("ready"), document: printableDocumentSchema }),
+  printableDocumentSchema.pick({ type: true, series: true, number: true }).extend({ status: z.literal("available") }),
   z.object({ status: z.literal("pending") }),
   /** In Spanish: the seller reads it. */
   z.object({ status: z.literal("refused"), reason: reasonSchema }),

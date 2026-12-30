@@ -14,6 +14,7 @@ import { type LocalSaleNote, localDb } from "@/lib/local-db";
 import { customerDocLabel } from "@/lib/pos/customer";
 import { documentLabel } from "@/lib/pos/document";
 import { OtherRegisterNotice } from "./other-register-notice";
+import { PrintDocumentButton } from "./print-document-button";
 import { usePrintNote } from "./print-provider";
 import { ResendButton } from "./resend-button";
 
@@ -142,7 +143,7 @@ function HistoryRow({ note, onReprint }: { note: LocalSaleNote; onReprint: () =>
   const { total } = computeSaleNoteTotals(note.items, note.discount);
   const status = STATUS[note.syncStatus];
   const StatusIcon = status.icon;
-  const customer = note.customer;
+  const { customer, requestedDocument } = note;
   const device = useDeviceRegistration();
 
   return (
@@ -184,9 +185,10 @@ function HistoryRow({ note, onReprint }: { note: LocalSaleNote; onReprint: () =>
           record={note}
           summary={`${formatSaleNoteNumber(note.series, note.number)} · ${formatPEN(total)} · ${formatLimaDateTime(note.issuedAt)}`}
         />
+        {requestedDocument && <PrintDocumentButton note={{ ...note, requestedDocument }} />}
         <Button variant="outline" className="h-11 px-4" onClick={onReprint}>
           <Printer aria-hidden />
-          Reimprimir
+          {requestedDocument ? "Reimprimir nota" : "Reimprimir"}
         </Button>
       </div>
     </li>

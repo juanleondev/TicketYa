@@ -42,6 +42,8 @@ interface PaymentDialogProps {
   /** Customer of the sale, offered again when the document changes. */
   customer: CartCustomer | null;
   hasFreeLine: boolean;
+  /** The boleta or factura can be printed right after charging. */
+  documentComesNow: boolean;
   /** Issues the note; resolves once it is stored (the dialog then closes). */
   onConfirm: (check: PaymentCheck) => Promise<void>;
 }
@@ -69,6 +71,7 @@ function PaymentForm({
   onRequestChange,
   customer,
   hasFreeLine,
+  documentComesNow,
   onConfirm,
   onCancel,
 }: Omit<PaymentDialogProps, "open" | "onOpenChange"> & { onCancel: () => void }) {
@@ -144,6 +147,7 @@ function PaymentForm({
           check={documentCheck}
           showErrors={showErrors}
           hasFreeLine={hasFreeLine}
+          comesNow={documentComesNow}
         />
       )}
       {total === 0 && lines.length === 0 && (

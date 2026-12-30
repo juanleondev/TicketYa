@@ -2,10 +2,23 @@ import { useMemo } from "react";
 import { encode } from "uqr";
 import { cn } from "@/lib/utils";
 
-/** QR code drawn locally as SVG (no network), dark modules on white so any camera reads it in both themes. */
-export function QrCode({ value, label, className }: { value: string; label: string; className?: string }) {
+/**
+ * QR code drawn locally as SVG (no network), dark modules on white so any camera reads it in both themes.
+ * `paper`: for a document, black, level Q and with the wide border that SUNAT asks for.
+ */
+export function QrCode({
+  value,
+  label,
+  className,
+  paper = false,
+}: {
+  value: string;
+  label: string;
+  className?: string;
+  paper?: boolean;
+}) {
   const { size, path } = useMemo(() => {
-    const { data } = encode(value, { ecc: "M", border: 2 });
+    const { data } = encode(value, paper ? { ecc: "Q", border: 4 } : { ecc: "M", border: 2 });
     const parts: string[] = [];
     data.forEach((row, y) => {
       row.forEach((dark, x) => {
@@ -13,7 +26,7 @@ export function QrCode({ value, label, className }: { value: string; label: stri
       });
     });
     return { size: data.length, path: parts.join("") };
-  }, [value]);
+  }, [value, paper]);
 
   return (
     <svg
@@ -21,9 +34,9 @@ export function QrCode({ value, label, className }: { value: string; label: stri
       role="img"
       aria-label={label}
       shapeRendering="crispEdges"
-      className={cn("rounded-lg bg-white", className)}
+      className={cn("bg-white", !paper && "rounded-lg", className)}
     >
-      <path d={path} fill="#111827" />
+      <path d={path} fill={paper ? "#000" : "#111827"} />
     </svg>
   );
 }

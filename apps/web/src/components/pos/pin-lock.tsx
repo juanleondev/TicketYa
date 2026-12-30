@@ -9,6 +9,7 @@ import { useSellers } from "@/lib/pos/hooks";
 import { clearPinAttempts, getPinAttempts, PIN_LOCKOUT_MS, recordPinFailure } from "@/lib/pos/pin-attempts";
 import { cn } from "@/lib/utils";
 import { usePosSession } from "./pos-context";
+import { useSaleDocuments } from "./sale-documents";
 
 const MAX_PIN_LENGTH = 6;
 const MIN_PIN_LENGTH = 4;
@@ -88,6 +89,11 @@ function PinPad({ seller, onBack }: { seller: LocalSeller; onBack?: () => void }
   const { unlock } = usePosSession();
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const { setBusy } = useSaleDocuments();
+  useEffect(() => {
+    setBusy(pin !== "");
+    return () => setBusy(false);
+  }, [pin, setBusy]);
   const [checking, setChecking] = useState(false);
   // Attempts are stored per seller outside this component, so remounting it does not reset the lockout.
   const [lockedUntil, setLockedUntil] = useState<number | null>(() => getPinAttempts(seller.id).lockedUntil);
