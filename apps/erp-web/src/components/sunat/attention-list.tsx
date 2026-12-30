@@ -30,6 +30,7 @@ import {
 import { explainRefusal } from "@/lib/sunat-errors";
 import { AttentionVoids } from "./attention-voids";
 import { CloseDocumentDialog } from "./close-document";
+import { IssueAgain } from "./issue-again";
 import { RetrySending } from "./retry-sending";
 import { SendingPause } from "./sending-pause";
 import { useAttention } from "./use-attention";
@@ -175,7 +176,7 @@ export function AttentionList() {
   const { api, session, company, branches, allBranches, readOnly } = useWorkspace();
   // With one branch left, those of the closed ones too: nothing else would show them.
   const { branchFilter } = useDebtPlace();
-  const { issued, seen, startAnother } = useIssuing();
+  const { addClosed } = useIssuing();
   const isOwner = session.roles.includes("owner");
   const branchId = branchFilter?.branchId;
   const here = useAttention(branchId).data;
@@ -190,7 +191,6 @@ export function AttentionList() {
   // The owner writes in every branch, also in the closed ones, and here nothing depends on the one chosen.
   const mayClose = isOwner && (allBranches || readOnly === null);
   const [closing, setClosing] = useState<Row | null>(null);
-  const [issueAgain, setIssueAgain] = useState<string[]>([]);
   const columns = useMemo(
     () => columnsOf(sending, { mayRetry, onCloseDocument: mayClose ? setClosing : null }, allBranches),
     [sending, mayRetry, mayClose, allBranches],
@@ -223,19 +223,7 @@ export function AttentionList() {
           branchName={allBranches ? nameOf : undefined}
         />
       ) : null}
-      {issueAgain.length > 0 ? (
-        <Alert className="mb-6">
-          <AlertTitle>Cerraste {new Intl.ListFormat("es", { type: "conjunction" }).format(issueAgain)}</AlertTitle>
-          <AlertDescription>
-            Si la venta todavía no tiene otro comprobante,{" "}
-            {/* The last one that was issued may be the one just closed. */}
-            <Link href="/sales/new" onClick={() => (issued && seen ? startAnother() : undefined)}>
-              emítelo ahora
-            </Link>
-            , para que el stock y la deuda queden al día.
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      <IssueAgain />
       {closing ? (
         <CloseDocumentDialog
           document={closing}
@@ -243,7 +231,7 @@ export function AttentionList() {
           onClose={() => setClosing(null)}
           onClosed={(again) => {
             const name = allBranches ? `${formatNumber(closing)} (${closing.branchName})` : formatNumber(closing);
-            if (again) setIssueAgain((names) => [...names, name]);
+            if (again) addClosed({ id: closing.id, name });
           }}
         />
       ) : null}

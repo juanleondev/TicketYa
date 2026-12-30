@@ -1,6 +1,7 @@
 import type { Transfer, TransferDetail } from "@ticketya/erp-api/schemas/stock-transfers";
 import type { Role } from "@ticketya/erp-api/session";
 import { parseAmount } from "./amounts";
+import { isInvalid } from "./document-status";
 import { subtract } from "./stock";
 
 export const TRANSFER_STATUSES: Record<Transfer["status"], string> = {
@@ -16,6 +17,10 @@ export const describeEnd = ({ branch, warehouse }: Transfer["from"]) => `${branc
 
 /** As in the API: the others only look at the stock. */
 export const canMoveStock = (roles: readonly Role[]) => roles.some((role) => role === "owner" || role === "warehouse");
+
+/** Whether a guide can be issued for it: it is on the road to another branch, and has none that counts. */
+export const lacksGuide = ({ status, from, to, guide }: Pick<TransferDetail, "status" | "from" | "to" | "guide">) =>
+  status === "sent" && from.branch.id !== to.branch.id && (!guide || isInvalid(guide.status));
 
 const WRONG_QUANTITY = "Escribe una cantidad, con 4 decimales como máximo.";
 

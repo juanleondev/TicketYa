@@ -88,7 +88,8 @@ use `GET /sunat-attention`; the reasons are in `ATTENTION_REASONS`. After an act
 user moves to another screen, never on a timer, so that a screen left open does not keep the database awake. The common
 rejections are explained in `src/lib/sunat-errors.ts`, by code; `/sales/attention/days` compares each day what was issued
 with what was accepted. The owner closes from there what the sending cannot settle: `src/lib/close-document.ts` offers only
-what fits each state, as `closeDocument` in the API does, and the API has the last word.
+what fits each state, as `closeDocument` in the API does, and the API has the last word. When the sale stands, `IssueAgain`
+fills the form of a new document with what the closed one had (`src/lib/issue-again.ts`). It is never sent by itself.
 
 ### Issuing documents
 
@@ -128,6 +129,11 @@ screen: `onSaved` gets the one that was saved.
 `/despatch-guides/new` issues one. Its rules are in `src/lib/guide-form.ts`, without React. `CarriageFields` and
 `checkCarriage` are how the goods travel, the same for any guide. A sale of the register
 already took its goods out of the stock; for another reason it is asked, never guessed.
+
+`/sales/:id/guide` is the same form for a factura or a boleta, with what `to-send` of the API says is left, and
+`/inventory/transfers/:id/guide` only asks how the goods travel. `useIssuing` and `IssueGuide` are the end of all of them:
+one key per form, the summary, and what to do after a lost answer. A line of a sale keeps what is left to send (`sold`), which
+is read again when the API refuses the guide.
 
 ## Tests
 
