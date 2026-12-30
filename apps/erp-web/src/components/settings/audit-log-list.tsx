@@ -21,12 +21,13 @@ import type { Column, ListQuery } from "@/lib/list";
 
 type Entry = AuditLogResponse["entries"][number];
 
+/** Saved again with the same data. */
+const NO_CHANGES = "Sin cambios";
+
 const summary = ({ before, after }: Entry) =>
   describeChanges(before, after)
-    .map((change) =>
-      before === null ? `${change.field}: ${change.after}` : `${change.field}: ${change.before} → ${change.after}`,
-    )
-    .join("; ");
+    .map((change) => `${change.field}: ${before === null ? "" : `${change.before} → `}${change.after}`)
+    .join("; ") || NO_CHANGES;
 
 export function AuditLogList() {
   const { api, session } = useWorkspace();
@@ -82,6 +83,7 @@ export function AuditLogList() {
 
 function ChangesDialog({ entry, user }: { entry: Entry; user: string }) {
   const title = describeAction(entry.action, entry.entity);
+  const changes = describeChanges(entry.before, entry.after);
   return (
     <Dialog>
       <DialogTrigger render={<Button variant="outline" size="sm" />}>Ver</DialogTrigger>
@@ -89,27 +91,31 @@ function ChangesDialog({ entry, user }: { entry: Entry; user: string }) {
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {formatLimaDateTime(entry.createdAt)}, por {user}
+            {formatLimaDateTime(entry.createdAt)} · {user}
           </DialogDescription>
         </DialogHeader>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Dato</TableHead>
-              <TableHead>Antes</TableHead>
-              <TableHead>Después</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {describeChanges(entry.before, entry.after).map((change) => (
-              <TableRow key={change.field}>
-                <TableCell className="font-medium">{change.field}</TableCell>
-                <TableCell className="whitespace-normal break-words">{change.before}</TableCell>
-                <TableCell className="whitespace-normal break-words">{change.after}</TableCell>
+        {changes.length === 0 ? (
+          <p>{NO_CHANGES}</p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Dato</TableHead>
+                <TableHead>Antes</TableHead>
+                <TableHead>Después</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {changes.map((change) => (
+                <TableRow key={change.field}>
+                  <TableCell className="font-medium">{change.field}</TableCell>
+                  <TableCell className="whitespace-normal break-words">{change.before}</TableCell>
+                  <TableCell className="whitespace-normal break-words">{change.after}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
       </DialogContent>
     </Dialog>
   );
