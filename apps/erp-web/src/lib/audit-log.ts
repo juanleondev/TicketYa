@@ -1,5 +1,6 @@
 import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
 import { formatLimaDateTime } from "@ticketya/shared";
+import { formatDate } from "./dates";
 import { describeRoles } from "./users";
 
 /** Spanish names of what the audit log records. Whatever is missing here is shown as it comes. */
@@ -13,6 +14,7 @@ export const ENTITIES: Record<string, string> = {
   exchange_rate: "Tipo de cambio",
   party: "Cliente o proveedor",
   party_address: "Dirección de entrega",
+  purchase: "Compra",
   product: "Producto",
   product_family: "Familia",
   product_group: "Grupo",
@@ -21,6 +23,7 @@ export const ENTITIES: Record<string, string> = {
   sales_document: "Comprobante de venta",
   sunat_account: "Conexión con SUNAT",
   sunat_pause: "Pausa del envío a SUNAT",
+  supplier_credit_note: "Nota de crédito de proveedor",
   unit: "Unidad",
   user_access: "Acceso de usuario",
 };
@@ -30,6 +33,9 @@ const VERBS: Record<string, string> = {
   updated: "Cambió",
   deleted: "Eliminó",
   restored: "Recuperó",
+  drafted: "Guardó el borrador",
+  registered: "Registró",
+  voided: "Anuló",
   loaded: "Cargó",
   reloaded: "Volvió a cargar",
   sent: "Envió a SUNAT",
@@ -94,9 +100,31 @@ const FIELDS: Record<string, string> = {
   minPrice: "Precio mínimo",
   lastCostPen: "Último costo en soles",
   lastCostUsd: "Último costo en dólares",
+  branchId: "Sucursal",
+  warehouseId: "Almacén",
+  status: "Estado",
+  documentType: "Tipo de documento",
   number: "Número",
-  issuedAt: "Emitido",
   issueDate: "Fecha de emisión",
+  receivedDate: "Fecha de ingreso",
+  returnedDate: "Fecha de devolución",
+  purchase: "Compra",
+  currency: "Moneda",
+  exchangeRate: "Tipo de cambio",
+  discount: "Descuento",
+  igvRate: "IGV (%)",
+  base: "Importe sin IGV",
+  taxableBase: "Importe que paga IGV",
+  igv: "IGV",
+  total: "Total",
+  createdBy: "Creado por",
+  registeredAt: "Registrado el",
+  registeredBy: "Registrado por",
+  voidedAt: "Anulado el",
+  voidedBy: "Anulado por",
+  voidReason: "Motivo de anulación",
+  lines: "Productos",
+  issuedAt: "Emitido",
   soldAt: "Fecha de la venta",
   issuerRuc: "RUC de la empresa",
   issuerName: "Razón social",
@@ -106,17 +134,11 @@ const FIELDS: Record<string, string> = {
   customerDocNumber: "Documento del cliente",
   customerName: "Nombre del cliente",
   customerAddress: "Dirección del cliente",
-  currency: "Moneda",
-  exchangeRate: "Tipo de cambio",
   igvPercentage: "Tasa de IGV",
   taxed: "Gravado",
   exempt: "Exonerado",
   unaffected: "Inafecto",
-  igv: "IGV",
-  total: "Total",
   movesStock: "Mueve stock",
-  status: "Estado",
-  branchId: "Sucursal",
   paymentCondition: "Forma de pago",
   document: "Comprobante",
   amount: "Importe",
@@ -140,6 +162,7 @@ const VALUES: Record<string, Record<string, string>> = {
     boleta_credit_note: "Nota de crédito de boleta",
     despatch_guide: "Guía de remisión",
   },
+  documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },
   paymentCondition: { cash: "Al contado", credit: "Al crédito" },
   status: {
     pending: "Por enviar a SUNAT",
@@ -154,6 +177,9 @@ const VALUES: Record<string, Record<string, string>> = {
     cancelled: "Cancelado",
     superseded: "Reemplazado",
     voided: "Anulado",
+    draft: "Borrador",
+    registered: "Registrada",
+    void: "Anulada",
   },
 };
 
@@ -178,6 +204,19 @@ export type BranchNames = Readonly<Record<string, string>>;
 const isRow = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** A product of a purchase or of its credit note. */
+interface Line {
+  productName: string;
+  igvType?: string | null;
+  quantity: string;
+  unitCost?: string | null;
+}
+const isLine = (value: unknown): value is Line => isRow(value) && "productName" in value && "quantity" in value;
+/** `2.5000` -> `2.5`. */
+const plain = (number: string) => (number.includes(".") ? number.replace(/\.?0+$/, "") : number);
+const lineText = ({ productName, quantity, unitCost, igvType }: Line) =>
+  `${plain(quantity)} × ${productName}${unitCost ? ` a ${plain(unitCost)}` : ""}${igvType === "exempt" || igvType === "unaffected" ? " (sin IGV)" : ""}`;
+
 function text(field: string, value: unknown, branchNames: BranchNames): string {
   if (field === "roles" && Array.isArray(value)) return describeRoles(value) || "—";
   if (field === "branches" && value === "all") return "Todas";
@@ -191,8 +230,9 @@ function text(field: string, value: unknown, branchNames: BranchNames): string {
   }
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "Sí" : "No";
+  if (Array.isArray(value) && value.every(isLine)) return value.map(lineText).join("; ") || "—";
   if (typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value)) return formatLimaDateTime(value);
-  return typeof value === "object" ? JSON.stringify(value) : String(value);
+  return typeof value === "object" ? JSON.stringify(value) : formatDate(String(value));
 }
 
 /** The fields that changed, in the order of the row. */

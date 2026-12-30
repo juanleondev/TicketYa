@@ -15,7 +15,7 @@ export interface AuditEntry {
 export async function recordAudit(
   tx: Transaction,
   actor: { tenantId: string; userId: string | null },
-  entry: AuditEntry,
+  ...entries: AuditEntry[]
 ): Promise<void> {
-  await tx.insert(schema.auditLog).values({ ...actor, ...entry });
+  if (entries.length > 0) await tx.insert(schema.auditLog).values(entries.map((entry) => ({ ...actor, ...entry })));
 }
