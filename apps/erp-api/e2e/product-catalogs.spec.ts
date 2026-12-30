@@ -87,11 +87,13 @@ for (const list of LISTS) {
       const { owner } = await createCompany(newClient);
       const extra = await extras(owner, one);
       const results = await Promise.all(
-        ["Prueba", "PRUEBA", "prueba", " Prueba "].map((name) => owner.post(path, { data: { ...extra, name } })),
+        ["Ñu dos", "ÑU DOS", "N\u0303u  dos", " Ñu\u00a0dos "].map((name) =>
+          owner.post(path, { data: { ...extra, name } }),
+        ),
       );
       expect(results.map((response) => response.status()).sort()).toEqual([201, 409, 409, 409]);
       const other = await add(owner, list, { ...extra, name: "Segunda" });
-      const [status, error] = await errorOf(await owner.patch(`${path}/${other.id}`, { data: { name: "prueba" } }));
+      const [status, error] = await errorOf(await owner.patch(`${path}/${other.id}`, { data: { name: "ñu dos" } }));
       expect([status, error]).toEqual([409, expect.stringContaining("con ese nombre")]);
       // Changing only the case of its own name is not a conflict.
       expect((await owner.patch(`${path}/${other.id}`, { data: { name: "SEGUNDA" } })).status()).toBe(200);
@@ -177,7 +179,7 @@ test("a new company has the usual units, and nothing else", async ({ newClient }
 
 test("a unit needs a SUNAT code, which can be corrected", async ({ newClient }) => {
   const { owner } = await createCompany(newClient);
-  for (const sunatCode of [undefined, "", "X", "ABCD", "N-U"]) {
+  for (const sunatCode of [undefined, "", "X", "ABCD", "N-U", "UND", "00"]) {
     expect(await errorOf(await owner.post("/api/v1/units", { data: { name: "Rollo", sunatCode } }))).toEqual([
       400,
       'Dato inválido en "sunatCode".',

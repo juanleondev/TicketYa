@@ -2,7 +2,13 @@ import { z } from "zod";
 import { changesOf } from "./fields";
 
 // Lengths are those of the catalog message to TicketYa (`@ticketya/contracts`).
-const nameSchema = z.string().trim().min(1).max(120);
+/** Names pasted from a spreadsheet: one that looks the same must be the same for the unique index. */
+const cleanName = (max: number) =>
+  z
+    .string()
+    .transform((value) => value.normalize("NFC").replace(/\s+/g, " ").trim())
+    .pipe(z.string().min(1).max(max));
+const nameSchema = cleanName(120);
 const uuid = z.uuid().toLowerCase();
 
 /** Families and brands: only a name. */
@@ -14,14 +20,57 @@ export const createGroupRequestSchema = z.object({ familyId: uuid, name: nameSch
 export const updateGroupRequestSchema = z.strictObject({ name: nameSchema });
 export const groupListQuerySchema = z.object({ familyId: uuid.optional() });
 
+/**
+ * The codes of SUNAT's Catalog 03 (UN/ECE Recommendation 20, thousands of them) that a shop uses. Only
+ * these are accepted: a made-up one, such as "UND", would be noticed when SUNAT gets the document.
+ */
+export const SUNAT_UNITS = {
+  NIU: "Unidad (bienes)",
+  ZZ: "Unidad (servicios)",
+  C62: "Pieza",
+  PR: "Par",
+  SET: "Juego",
+  KT: "Kit",
+  DZN: "Docena",
+  CEN: "Ciento",
+  MIL: "Millar",
+  BX: "Caja",
+  PK: "Paquete",
+  BG: "Bolsa",
+  BO: "Botella",
+  CA: "Lata",
+  BJ: "Balde",
+  CY: "Cilindro",
+  RM: "Resma",
+  KGM: "Kilogramo",
+  GRM: "Gramo",
+  TNE: "Tonelada",
+  LBR: "Libra",
+  ONZ: "Onza",
+  LTR: "Litro",
+  MLT: "Mililitro",
+  GLL: "Galón (EE. UU.)",
+  GLI: "Galón (inglés)",
+  MTR: "Metro",
+  CMT: "Centímetro",
+  MMT: "Milímetro",
+  KMT: "Kilómetro",
+  INH: "Pulgada",
+  FOT: "Pie",
+  YRD: "Yarda",
+  MTK: "Metro cuadrado",
+  FTK: "Pie cuadrado",
+  MTQ: "Metro cúbico",
+  HUR: "Hora",
+  DAY: "Día",
+} as const;
+
+const SUNAT_CODES = Object.keys(SUNAT_UNITS) as (keyof typeof SUNAT_UNITS)[];
+
 export const createUnitRequestSchema = z.object({
-  name: z.string().trim().min(1).max(32),
-  /** SUNAT Catalog 03: NIU, KGM, MTR... */
-  sunatCode: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .regex(/^[A-Z0-9]{2,3}$/),
+  name: cleanName(32),
+  /** A key of `SUNAT_UNITS`. */
+  sunatCode: z.string().trim().toUpperCase().pipe(z.enum(SUNAT_CODES)),
 });
 export const updateUnitRequestSchema = changesOf(createUnitRequestSchema);
 

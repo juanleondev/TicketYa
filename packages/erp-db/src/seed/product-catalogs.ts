@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import type { Database } from "../index";
 import { brand, productFamily, productGroup, unit } from "../schema";
 
@@ -14,7 +15,9 @@ export const SEED_CATALOGS = {
   meter: id("32"),
 };
 
+/** Leaves alone a business that already has families: they may have been added by hand. */
 export async function seedProductCatalogs(db: Database) {
+  if (await db.$count(productFamily, eq(productFamily.tenantId, tenantId))) return;
   const ids = SEED_CATALOGS;
   await db
     .insert(productFamily)
