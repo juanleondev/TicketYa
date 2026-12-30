@@ -1,13 +1,11 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { useWorkspace } from "@/components/shell/workspace";
-import { parseResponse } from "@/lib/api";
+import { queryOptions } from "@tanstack/react-query";
+import { type Api, parseResponse } from "@/lib/api";
 
 /** Branches and warehouses with the closed ones, whose names old stock and movements still need. */
-export function usePlaces() {
-  const { api } = useWorkspace();
-  return useQuery({
+export const placesQuery = (api: Api) =>
+  queryOptions({
     queryKey: ["places"],
     queryFn: async () => {
       const query = { includeInactive: "true" } as const;
@@ -18,4 +16,3 @@ export function usePlaces() {
       return { branches, warehouses };
     },
   });
-}

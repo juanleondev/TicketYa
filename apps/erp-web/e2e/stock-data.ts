@@ -7,7 +7,7 @@ import { COMPANY, type Tenant } from "./helpers";
 
 type Branch = { id: string; name: string };
 
-/** A company with two branches, two products and nothing in its warehouses. */
+/** A company with two branches, without products. */
 export async function openShop(tenant: Tenant) {
   await tenant.write("POST", "/api/v1/company", COMPANY);
   // The company comes with its first branch.

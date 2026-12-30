@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProductStock } from "@ticketya/erp-api/schemas/stock";
 import { useCallback, useMemo } from "react";
 import { EmptyState, ErrorState } from "@/components/common";
@@ -9,10 +9,11 @@ import { useWorkspace } from "@/components/shell/workspace";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { parseResponse } from "@/lib/api";
-import type { Column, ListQuery } from "@/lib/list";
+import { NO_BRANCH } from "@/lib/branches";
+import type { Column, ListFilters, ListQuery } from "@/lib/list";
 import { formatQuantity, isNegative, namePlaces, type Place, placeColumns, quantitiesByPlace } from "@/lib/stock";
 import { cn } from "@/lib/utils";
-import { usePlaces } from "./use-places";
+import { placesQuery } from "./places";
 
 const LEVELS = { positive: "Con stock", zero: "Sin stock", negative: "En negativo" } as const;
 
@@ -33,7 +34,7 @@ const columnsOf = (places: readonly Place[]): Column<ProductStock>[] => [
     cell: (row) => (
       <>
         <span className="flex items-center gap-2">
-          <span className="truncate font-medium">{row.product.name}</span>
+          <span className="line-clamp-3 whitespace-normal font-medium">{row.product.name}</span>
           {statusOf(row) === "Activo" ? null : <Badge variant="outline">{statusOf(row)}</Badge>}
         </span>
         <span className="block truncate text-muted-foreground tabular-nums">
@@ -82,9 +83,10 @@ const byId = (rows: readonly { id: string; name: string }[]) =>
 
 /** What there is of each product in the branch, or in all of them. */
 export function StockList() {
-  const { api, branchFilter } = useWorkspace();
+  const { api, company, branches, branch, branchFilter } = useWorkspace();
   const branchId = branchFilter?.branchId;
-  const places = usePlaces();
+  const queryClient = useQueryClient();
+  const places = useQuery(placesQuery(api));
   const catalogs = useQuery({
     queryKey: ["stock-filters"],
     queryFn: async () => {
@@ -100,20 +102,49 @@ export function StockList() {
     [places.data, branchId],
   );
   const columns = useMemo(() => columnsOf(named), [named]);
+  // The filter stays in the address when the branch changes, and it was a warehouse of the other one.
+  const chosenPlace = useCallback((warehouseId?: string) => named.find(({ id }) => id === warehouseId)?.id, [named]);
   const fetchPage = useCallback(
     async ({ warehouseId, level, ...query }: ListQuery) => {
-      // The filter stays in the address when the branch changes, and it was a warehouse of the other one.
-      const inBranch = named.some(({ id }) => id === warehouseId);
-      const place = { ...branchFilter, warehouseId: inBranch ? warehouseId : undefined };
+      const place = { ...branchFilter, warehouseId: chosenPlace(warehouseId) };
       const { stock, total } = await parseResponse(
         api.stock.$get({ query: { ...query, ...place, level: level as keyof typeof LEVELS | undefined } }),
       );
+      // A warehouse opened with this screen on: without its name, the total would not add up.
+      const known = queryClient.getQueryData(placesQuery(api).queryKey)?.warehouses ?? [];
+      const isNew = (id: string) => !known.some((warehouse) => warehouse.id === id);
+      if (stock.some((row) => row.warehouses.some((at) => Number(at.quantity) !== 0 && isNew(at.warehouseId)))) {
+        await queryClient.fetchQuery({ ...placesQuery(api), staleTime: 0 });
+      }
       return { rows: stock, total };
     },
-    [api, branchFilter, named],
+    [api, branchFilter, chosenPlace, queryClient],
   );
+  const excelColumns = useCallback(
+    ({ warehouseId }: ListFilters) => {
+      // Not `named`: the rows may have brought a new warehouse.
+      const latest = queryClient.getQueryData(placesQuery(api).queryKey);
+      const all = latest ? namePlaces(latest.branches, latest.warehouses, branchId) : named;
+      const chosen = chosenPlace(warehouseId);
+      // The API leaves out the others, which would look empty.
+      return columnsOf(chosen ? all.filter(({ id }) => id === chosen) : all);
+    },
+    [api, branchId, chosenPlace, named, queryClient],
+  );
+  if (!company) {
+    return (
+      <EmptyState
+        title="Todavía no hay stock"
+        description="Primero registra los datos de tu empresa en Configuración."
+      />
+    );
+  }
   if (!branchFilter) {
-    return <EmptyState title="Elige una sucursal" description="Aquí verás lo que hay en sus almacenes." />;
+    return branches.length === 0 ? (
+      <EmptyState title="No hay sucursales para ver" description={NO_BRANCH} />
+    ) : (
+      <EmptyState title="Elige una sucursal" description="Aquí verás lo que hay en sus almacenes." />
+    );
   }
   const failed = [places, catalogs].filter((query) => query.isError && query.data === undefined);
   if (failed[0]) {
@@ -129,11 +160,13 @@ export function StockList() {
       search="Buscar por nombre, código o marca"
       selects={{
         level: { label: "Stock", options: LEVELS },
-        ...(named.length > 1 && { warehouseId: { label: "Almacén", options: byId(named) } }),
+        // Also with a single one: «Quitar filtros» only removes the filters on offer.
+        warehouseId: { label: "Almacén", options: byId(named) },
         familyId: { label: "Familia", options: byId(catalogs.data.families) },
         brandId: { label: "Marca", options: byId(catalogs.data.brands) },
       }}
-      exportName="stock"
+      excelColumns={excelColumns}
+      exportName={`stock ${branch?.name ?? "todas las sucursales"}`}
       empty={{ title: "Todavía no hay productos", description: "Regístralos para ver cuánto hay de cada uno." }}
     />
   );

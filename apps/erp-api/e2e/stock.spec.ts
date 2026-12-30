@@ -129,6 +129,18 @@ test.describe("quantities", () => {
     expect(await names({ level: "zero" })).toEqual(["Tubo"]);
   });
 
+  test("a service is not a product without stock", async ({ newClient, db }) => {
+    const { owner, add } = await setUp(newClient, db);
+    const data = { name: "Servicio de prueba", sunatCode: "ZZ" };
+    const created = await owner.post("/api/v1/units", { data, headers: { "Idempotency-Key": randomUUID() } });
+    await add("Corte de plancha", { unitId: (await created.json()).unit.id });
+    await add("Plancha");
+    for (const params of [{}, { level: "zero" }]) {
+      const { total, stock } = await get(owner, "", params as Record<string, string>);
+      expect([total, stock.map((row: { product: { name: string } }) => row.product.name)]).toEqual([1, ["Plancha"]]);
+    }
+  });
+
   test("a deactivated product stays in the list while something of it is left", async ({ newClient, db }) => {
     const { owner, here, there, add, move } = await setUp(newClient, db);
     const [left, none, split, deleted] = [await add("A"), await add("B"), await add("C"), await add("D")];

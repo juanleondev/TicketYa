@@ -40,7 +40,7 @@ export const quantitiesByPlace = ({ warehouses }: Pick<ProductStock, "warehouses
     return found ? [{ ...place, quantity: found.quantity }] : [];
   });
 
-/** One Excel column for each place, so that they can be added and filtered. Empty where nothing was found, not zero. */
+/** One Excel column for each place, so that they can be added and filtered. Empty where the product never was. */
 export const placeColumns = (places: readonly Place[]): Column<ProductStock>[] =>
   places.map((place) => ({
     header: place.name,
@@ -48,5 +48,5 @@ export const placeColumns = (places: readonly Place[]): Column<ProductStock>[] =
       const [found] = quantitiesByPlace(row, [place]);
       return found && { type: "decimal", value: found.quantity };
     },
-    width: 20,
+    width: Math.max(14, place.name.length + 2),
   }));

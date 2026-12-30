@@ -2,9 +2,10 @@ import { type Database, schema } from "@ticketya/erp-db";
 import { sum, toQuantity } from "@ticketya/erp-db/decimal";
 import type { Role } from "@ticketya/erp-db/roles";
 import { limaDayRange } from "@ticketya/shared";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, notInArray, or, type SQL, sql } from "drizzle-orm";
 import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
+import { SERVICE_UNITS } from "../schemas/product-catalogs";
 import { COST_ROLES } from "../schemas/products";
 import type {
   ProductStock,
@@ -72,7 +73,7 @@ async function withBalances(
   });
 }
 
-/** Every active product, also without stock, and the others while something of them is left. */
+/** Every active product, also without stock, and the others while something of them is left. Services have none. */
 export async function listStock(
   db: Database,
   tenantId: string,
@@ -107,12 +108,16 @@ export async function listStock(
       const { where: found, orderBy } = await searchProducts(tx, tenantId, filter);
       const where = and(
         found,
-        or(and(eq(product.active, true), isNull(product.deletedAt)), totals.some),
+        or(
+          and(eq(product.active, true), isNull(product.deletedAt), notInArray(unit.sunatCode, SERVICE_UNITS)),
+          totals.some,
+        ),
         level && levels[level],
       );
       const [count] = await tx
         .select({ total: sql<number>`count(*)::int` })
         .from(product)
+        .innerJoin(unit, ofProduct)
         .leftJoin(totals, eq(totals.productId, product.id))
         .where(where);
       const rows = await tx

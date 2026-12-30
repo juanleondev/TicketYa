@@ -7,7 +7,7 @@ import { openShop } from "./stock-data";
 const rows = (page: Page) => page.getByRole("table").getByRole("rowgroup").nth(1).getByRole("row");
 const pickBranch = (page: Page, label: string) => page.getByLabel("Sucursal", { exact: true }).selectOption({ label });
 
-/** 12.5 nails between both branches, 3 tubes owed by Norte, and tape that never moved. */
+/** 1,012.5 nails between both branches, 3 tubes owed by Norte, and tape that never moved. */
 async function stocked(tenant: Tenant) {
   const shop = await openShop(tenant);
   const nail = await shop.add("Clavo de acero 2 pulgadas", { sku: "CLA-1" });
@@ -63,16 +63,22 @@ test("finds what is missing, below zero, or in a warehouse", async ({ page, tena
   await expect(page.getByText("No hay resultados")).toBeVisible();
 });
 
-test("exports each warehouse in its own column", async ({ page, tenant }) => {
-  await stocked(tenant);
-  await page.goto("/inventory/stock");
-  await pickBranch(page, "Todas las sucursales");
-  await expect(rows(page).filter({ hasText: "Clavo" })).toContainText("1,012.5");
+async function exported(page: Page) {
   const downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: "Exportar a Excel" }).click();
   const download = await downloading;
-  expect(download.suggestedFilename()).toBe("stock.xlsx");
-  const sheet = strFromU8(unzipSync(await readFile(await download.path()))["xl/worksheets/sheet1.xml"] as Uint8Array);
+  const files = unzipSync(await readFile(await download.path()));
+  return { name: download.suggestedFilename(), sheet: strFromU8(files["xl/worksheets/sheet1.xml"] as Uint8Array) };
+}
+
+test("exports each warehouse in its own column, and only the chosen one", async ({ page, tenant }) => {
+  await stocked(tenant);
+  await page.goto("/inventory/stock");
+  await pickBranch(page, "Todas las sucursales");
+  const nail = rows(page).filter({ hasText: "Clavo" });
+  await expect(nail).toContainText("1,012.5");
+  const all = await exported(page);
+  expect(all.name).toBe("stock todas las sucursales.xlsx");
   for (const text of [
     "Clavo de acero 2 pulgadas",
     "CLA-1",
@@ -82,8 +88,38 @@ test("exports each warehouse in its own column", async ({ page, tenant }) => {
     "1012.5000",
     "-3.0000",
   ]) {
-    expect(sheet).toContain(text);
+    expect(all.sheet).toContain(text);
   }
+  await page.getByLabel("Almacén", { exact: true }).selectOption({ index: 2 });
+  await expect(nail).not.toContainText("1,012.5");
+  const north = await exported(page);
+  expect(north.sheet).toContain("Norte, ");
+  expect(north.sheet).not.toContain("Centro, ");
+});
+
+test("removing the filters removes the warehouse of another branch too", async ({ page, tenant }) => {
+  await stocked(tenant);
+  await page.goto("/inventory/stock");
+  await pickBranch(page, "Todas las sucursales");
+  await page.getByLabel("Almacén", { exact: true }).selectOption({ index: 2 });
+  await expect(page).toHaveURL(/warehouseId=/);
+  await pickBranch(page, "Centro");
+  await page.getByRole("button", { name: "Quitar filtros" }).click();
+  await pickBranch(page, "Todas las sucursales");
+  await expect(rows(page).filter({ hasText: "Clavo" })).toContainText("1,012.5");
+});
+
+test("names a warehouse opened with the screen on", async ({ page, tenant }) => {
+  const { center, add, move } = await stocked(tenant);
+  await page.goto("/inventory/stock");
+  await expect(rows(page)).toHaveCount(3);
+  const data = { branchId: center.id, name: "Patio" };
+  const { warehouse } = await tenant.write<{ warehouse: { id: string } }>("POST", "/api/v1/warehouses", data);
+  await move(await add("Varilla"), warehouse.id, "purchase", "500");
+  await page.getByRole("searchbox").fill("varilla");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).getByRole("listitem")).toHaveText("Patio500");
+  expect((await exported(page)).sheet).toContain("Patio");
 });
 
 test("a seller sees only their branch", async ({ page, tenant }) => {
@@ -92,6 +128,15 @@ test("a seller sees only their branch", async ({ page, tenant }) => {
   await page.goto("/inventory/stock");
   await expect(rows(page).filter({ hasText: "Tubo" })).toContainText("-3");
   await expect(page.getByRole("option", { name: "Todas las sucursales" })).toHaveCount(0);
+});
+
+test("without a company or a branch it says what is missing", async ({ page, tenant }) => {
+  await page.goto("/inventory/stock");
+  await expect(page.getByText("Primero registra los datos de tu empresa")).toBeVisible();
+  await openShop(tenant);
+  await tenant.signInAt([], "sales");
+  await page.reload();
+  await expect(page.getByRole("main").getByText("No tienes una sucursal asignada.")).toBeVisible();
 });
 
 test("without products it says so, and a failure can be retried", async ({ page, tenant }) => {

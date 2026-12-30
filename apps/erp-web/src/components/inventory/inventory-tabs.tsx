@@ -20,7 +20,7 @@ export function InventoryTabs() {
           href={href}
           aria-current={pathname === href ? "page" : undefined}
           className={cn(
-            "-mb-px flex h-11 items-center whitespace-nowrap border-transparent border-b-2 px-3 text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+            "flex h-11 items-center whitespace-nowrap border-transparent border-b-2 px-3 text-muted-foreground text-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50",
             pathname === href && "border-primary font-medium text-primary",
           )}
         >
