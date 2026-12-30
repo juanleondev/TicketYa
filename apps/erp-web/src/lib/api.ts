@@ -1,5 +1,11 @@
 import type { AppType } from "@ticketya/erp-api";
-import { ACTING_AS_HEADER, actingAs, type Session } from "@ticketya/erp-api/session";
+import {
+  ACTING_AS_HEADER,
+  actingAs,
+  NOT_SAVED_HEADER,
+  SESSION_CHANGED_HEADER,
+  type Session,
+} from "@ticketya/erp-api/session";
 import { DetailedError, hc, parseResponse } from "hono/client";
 
 /**
@@ -23,6 +29,16 @@ export { parseResponse };
 /** HTTP status of a failed `parseResponse`, or undefined for network errors. */
 export function apiErrorStatus(error: unknown): number | undefined {
   return error instanceof DetailedError && typeof error.statusCode === "number" ? error.statusCode : undefined;
+}
+
+/**
+ * Whether an answer to a request with an `Idempotency-Key` says that nothing was saved. `again`: an earlier
+ * try got no answer, so an error now says nothing about that one unless the API does.
+ */
+export function provesNotSaved({ status, headers }: { status: number; headers: Headers }, again: boolean): boolean {
+  if (headers.has(NOT_SAVED_HEADER)) return true;
+  // Any other 409 may come while the same request, resent by the browser, is still being saved.
+  return !again && status >= 400 && status < 500 && (status !== 409 || headers.has(SESSION_CHANGED_HEADER));
 }
 
 /** A mistake in what the user entered, found before sending it. Its message is for them. */

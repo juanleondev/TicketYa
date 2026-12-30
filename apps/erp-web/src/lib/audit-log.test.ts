@@ -119,3 +119,15 @@ test("shows a collection with its documents", () => {
     ["Comprobantes", "F001-2: 3.00"],
   ]);
 });
+
+test("shows how the goods of a guide travel", () => {
+  const show = (transport: object) => changes(null, { transport }, "despatch_guide.created")[0]?.after;
+  const driver = { firstNames: "Luis", lastNames: "Prueba", idNumber: "87654321", licence: "Q87654321" };
+  expect(show({ kind: "private", plate: "ABC123", driver })).toBe(
+    "Privado: ABC123, Luis Prueba (87654321), licencia Q87654321",
+  );
+  expect(show({ kind: "private_light" })).toBe("Privado, en auto o moto");
+  expect(show({ kind: "public", carrier: { ruc: "20999999001", name: "Transportes" } })).toBe(
+    "Público: Transportes (20999999001)",
+  );
+});
