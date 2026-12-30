@@ -182,7 +182,11 @@ test.describe("update", () => {
   test("rejects fields it does not know, and dates that do not exist", async ({ newClient }) => {
     const { owner } = await createCompany(newClient);
     const { id } = await create(owner, CUSTOMER);
-    for (const data of [{ docNumber: "20999999035" }, { taxCheckedAt: "0000-06-01T00:00:00Z" }]) {
+    for (const data of [
+      { docNumber: "20999999035" },
+      { taxCheckedAt: "0000-06-01T00:00:00Z" },
+      { taxCheckedAt: "9999-12-31T23:59:59-23:59" },
+    ]) {
       expect((await owner.patch(`${PATH}/${id}`, { data })).status()).toBe(400);
     }
   });
@@ -278,12 +282,12 @@ test.describe("delivery addresses", () => {
 
 test("search finds by words without accents, by document and by role, in pages", async ({ newClient }) => {
   const { owner } = await createCompany(newClient);
-  await create(owner, { ...CUSTOMER, name: "Ñandú Construcción S.A.C.", tradeName: "El Águila" });
+  await create(owner, { ...CUSTOMER, name: "Ñandú Construcción S.A.C.", tradeName: "D'Águila" });
   await create(owner, SUPPLIER);
   await create(owner, { ...CUSTOMER, docNumber: "20999999035", name: "Ambos S.A.", isSupplier: true });
   const find = async (data: object) => names(await search(owner, data));
   expect(await find({ q: "construccion sac" })).toEqual(["Ñandú Construcción S.A.C."]);
-  expect(await find({ q: "AGUILA nandu" })).toEqual(["Ñandú Construcción S.A.C."]);
+  expect(await find({ q: "D´AGUILA nandu" })).toEqual(["Ñandú Construcción S.A.C."]);
   expect(await find({ q: "2099999902" })).toEqual([SUPPLIER.name]);
   expect(await find({ q: "%" })).toHaveLength(3);
   expect(await find({ q: "nadie" })).toEqual([]);
@@ -394,7 +398,11 @@ test("approved credit does not pass to another document", async ({ newClient }) 
   const document = { docType: "ruc", docNumber: "20999999035" };
   const patch = (client: APIRequestContext, data: object) => client.patch(`${PATH}/${id}`, { data });
   expect((await patch(sales, { document })).status()).toBe(403);
-  expect((await patch(sales, { document, creditLimit: "0", paymentTermDays: 0 })).status()).toBe(200);
+  // Nor can it be erased that way.
+  expect((await patch(sales, { document, creditLimit: "0", paymentTermDays: 0 })).status()).toBe(403);
+  const changed = await patch(owner, { document });
+  expect((await changed.json()).party).toMatchObject({ ...document, creditLimit: "0.00", paymentTermDays: 0 });
+  expect((await patch(sales, { document: { docType: "dni", docNumber: "12345678" } })).status()).toBe(200);
 });
 
 test("another tenant reaches nothing, and unknown ids are not found", async ({ newClient }) => {

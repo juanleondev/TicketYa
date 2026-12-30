@@ -32,7 +32,7 @@ export function isUniqueViolation(error: unknown, constraint: string): boolean {
 /** Another transaction holds the rows: deadlock, failed serialization, lock timeout. */
 export const BUSY_CODES = new Set(["40P01", "40001", "55P03"]);
 /** Values that passed the schema but do not fit the column: too long, out of range, bad UUID, NUL, bad date. */
-const BAD_VALUE_CODES = new Set(["22001", "22003", "22P02", "22021", "22P05", "22008"]);
+const BAD_VALUE_CODES = new Set(["22001", "22003", "22P02", "22021", "22P05", "22007", "22008", "22009"]);
 
 export function handleError(error: Error, c: Context): Response {
   if (error instanceof ApiError) return c.json({ error: error.message }, error.status);

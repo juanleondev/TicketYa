@@ -44,7 +44,7 @@ function toAddress({ id, label, address, ubigeo, reference }: typeof partyAddres
 export function normalize(text: string): string {
   return text
     .normalize("NFD")
-    .replace(/[\p{Diacritic}.]/gu, "")
+    .replace(/[\p{Diacritic}.'’]/gu, "")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
@@ -164,15 +164,15 @@ export async function updateParty(
   }
   const next = {
     ...before,
-    // What SUNAT said about the previous number is not true of the new one.
-    ...(newDocument && { ...newDocument, taxStatus: null, taxCondition: null, taxCheckedAt: null }),
+    // What SUNAT said about the previous number, and the credit it was given, are not of the new one.
+    ...(newDocument && { ...newDocument, ...NO_CREDIT, taxStatus: null, taxCondition: null, taxCheckedAt: null }),
     ...Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined)),
     ...(taxCheckedAt !== undefined && { taxCheckedAt: toDate(taxCheckedAt) }),
   } as PartyRow;
   if (!next.isCustomer && !next.isSupplier) fail(400, "Debe ser cliente, proveedor o ambos.");
   checkSupplier(next);
-  // Credit was approved for the old document, not for whoever the new one belongs to.
-  checkCredit(roles, newDocument ? NO_CREDIT : before, next);
+  checkCredit(roles, before, next);
+  if (newDocument) checkCredit(roles, NO_CREDIT, next);
   const { id: _id, createdAt: _c, updatedAt: _u, ...values } = next;
   const [after] = await tx
     .update(party)
