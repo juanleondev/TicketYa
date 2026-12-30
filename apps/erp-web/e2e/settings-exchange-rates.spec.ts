@@ -244,6 +244,7 @@ test("saving without changes keeps the rate as SUNAT's", async ({ page, tenant }
   await save(page);
   await expect(dialogOf(page)).toHaveCount(0);
   expect(sent).toBe(0);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("deletes a day, also when the first answer is lost", async ({ page, tenant }) => {
