@@ -47,7 +47,7 @@ jobs:
       - run: |
           ready=$(.github/scripts/erp-backup-configured.sh)
           if [ "$ready" = false ]; then exit 0; fi
-          problems=$(.github/scripts/erp-watch.sh)
+          problems=$(.github/scripts/erp-watch.sh) || problems+=$'\nThe check stopped halfway: see the run.'
           if [ -n "$problems" ]; then
             echo "$problems"
             .github/scripts/erp-alert.sh raise "$ALERT" "$problems"

@@ -1,29 +1,10 @@
 import { type Branches, type BranchScope, branchScope, type Session } from "@ticketya/erp-api/session";
-import { type ClientResponse, parseResponse } from "hono/client";
 import { z } from "zod";
-import { apiErrorStatus, sessionHeaders } from "./api";
 import type { Column } from "./list";
 
 const branchSchema = z.object({ id: z.string(), name: z.string() });
-const branchesResponseSchema = z.object({ branches: z.array(branchSchema) });
 
 export type Branch = z.infer<typeof branchSchema>;
-
-/**
- * All the branches of the company, which everyone may name. The endpoint arrives with task B1: until then it answers 404, which
- * means there are none. Replace this with `api.branches.$get()` once it exists.
- */
-export async function fetchBranches(session: Session): Promise<Branch[]> {
-  try {
-    const response = (await fetch("/api/v1/branches", {
-      headers: sessionHeaders(session),
-    })) as unknown as ClientResponse<unknown>;
-    return branchesResponseSchema.parse(await parseResponse(response)).branches;
-  } catch (error) {
-    if (apiErrorStatus(error) === 404) return [];
-    throw error;
-  }
-}
 
 /** What the user picks to see every branch at once. Saved like a branch; it is never sent to the API. */
 export const ALL_BRANCHES: Branch = { id: "all", name: "Todas las sucursales" };
@@ -98,10 +79,10 @@ export function readSavedBranch(session: Session): Branch | null {
   }
 }
 
-export function saveBranch(session: Session, branch: Branch): void {
+export function saveBranch(session: Session, { id, name }: Branch): void {
   try {
     const key = storageKey(session);
-    const value = JSON.stringify(branch);
+    const value = JSON.stringify({ id, name });
     sessionStorage.setItem(key, value);
     localStorage.setItem(key, value);
   } catch {

@@ -13,7 +13,6 @@ import {
   type Branch,
   canSeeAll,
   currentBranch,
-  fetchBranches,
   readableBranches,
   readOnlyReason,
   readSavedBranch,
@@ -98,7 +97,10 @@ function SessionWorkspace({
   const [session] = useState(latest);
   const [api] = useState(() => createApi(session));
   const company = useQuery({ queryKey: companyQueryKey, queryFn: () => fetchCompany(api) });
-  const branches = useQuery({ queryKey: ["branches"], queryFn: () => fetchBranches(session) });
+  const branches = useQuery({
+    queryKey: ["branches"],
+    queryFn: async (): Promise<Branch[]> => (await parseResponse(api.branches.$get({ query: {} }))).branches,
+  });
   // Only the user changes it. A new list, a reload or another tab must not move them to another
   // branch, where their next documents would be issued.
   const [chosen, setChosen] = useState(() => readSavedBranch(session));

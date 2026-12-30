@@ -67,8 +67,9 @@ export function UserAccessDialog({
         throw new InputError("Elige al menos una sucursal, o todas.");
     };
     save.mutate({
-      roles: [...roles], // Always what is on the screen: they may have others by now. An owner or an accountant keeps
-      // theirs, for when they have another role again.
+      roles: [...roles],
+      // Always what is on the screen: they may have others by now. An owner or an accountant keeps theirs, for when they
+      // have another role again.
       ...(asksBranches ? { branches: selected } : {}),
       check,
     });

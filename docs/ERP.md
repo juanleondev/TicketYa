@@ -146,17 +146,28 @@ Rules:
   and less often, until they get one, even weeks later. Both products send receipts. A
   receipt is not an outbox row and is never answered; a repeated message is always answered
   again, in case its receipt was lost.
+- **How TicketYa sends** (`apps/api/src/services/erp-delivery.ts`): after each sync of a register and
+  each void, once the answer has left, and every 10 minutes from the cron. Each event is reserved for
+  5 minutes, queued, and only then marked in `published_at`; a crash in between repeats it with the
+  same id. Without a receipt (`confirmed_at`, which E3 fills) it is sent again after 1, 4, 16 and 64 hours and then
+  every 7 days. If the queue refuses it, or the message cannot be built, after 5 minutes and up to
+  every 6 hours. What the ERP's consumer gives up on goes to `ticketya-sales-dlq`, which TicketYa reads
+  to show the failure (`delivery_error`); the event is still sent again on its own.
 - Queues accept at most 128 KB per message. A larger one, such as a sale with hundreds of
-  items, goes straight to the ERP through the service binding.
+  items, goes straight to the ERP through the service binding. **Pending for E3**, which creates the
+  binding: until then it stays in the outbox as `too_large`.
 - A message that cannot be processed never blocks the next one. The ERP keeps it in a
   review list with its reason and says so in the receipt. If the ERP or Neon is down, the
   sender still has the row, unconfirmed, and shows it.
 - **Sales from before the ERP was enabled for their branch are not sent.** `domain_event`
   already holds every past sale of every tenant, never marked as published; sending those
   would take their stock out again. The cut-off uses the time TicketYa **received** the sale,
-  not the register's clock. A sale received later but issued earlier is shown for someone to
+  not the register's clock. **Today the date is one for the whole business**
+  (`tenant_settings.erp_enabled_at`), so all its stores start together; starting them on different
+  days needs a date per store first. A sale received later but issued earlier is shown for someone to
   decide, never skipped in silence: it may have been offline, or that clock may be wrong.
-  While it waits for that decision, its voids and links wait with it.
+  While it waits for that decision, its voids and links wait with it. In `domain_event`,
+  `delivery_hold` is `skipped` for the first kind and `review` for the second.
   A branch is enabled **before** its opening count starts, so that no sale falls in between.
 - Voids and links of a sale left out for good are not sent, except the void of a sale the ERP
   issued a document for later: that void says so, and is applied to the document at once

@@ -61,15 +61,15 @@ export function createFakeVectorize() {
 }
 
 /** Queue producer that keeps the messages instead of delivering them. */
-export function createFakeQueue() {
-  const sent: IngestMessage[] = [];
+export function createFakeQueue<T = IngestMessage>() {
+  const sent: T[] = [];
   const queue = {
-    async send(message: IngestMessage) {
+    async send(message: T) {
       sent.push(structuredClone(message));
     },
-    async sendBatch(messages: Iterable<{ body: IngestMessage }>) {
+    async sendBatch(messages: Iterable<{ body: T }>) {
       for (const message of messages) sent.push(structuredClone(message.body));
     },
   };
-  return { queue: queue as unknown as Queue<IngestMessage>, sent };
+  return { queue: queue as unknown as Queue<T>, sent };
 }
