@@ -7,7 +7,7 @@ const PAGE_SIZE = 500;
 const MAX_PAGES = 200;
 const PAGE_TIMEOUT_MS = 20_000;
 
-function toProductInput(item: CatalogProduct): ProductInput {
+export function toProductInput(item: CatalogProduct): ProductInput {
   return {
     externalId: item.id,
     sku: item.sku,
@@ -26,10 +26,10 @@ function toProductInput(item: CatalogProduct): ProductInput {
   };
 }
 
-async function withTimeout<T>(task: Promise<T>): Promise<T> {
+async function withTimeout<T>(task: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("The ERP took too long")), PAGE_TIMEOUT_MS);
+    timer = setTimeout(() => reject(new Error("The ERP took too long")), ms);
   });
   try {
     return await Promise.race([task, timeout]);
@@ -38,10 +38,30 @@ async function withTimeout<T>(task: Promise<T>): Promise<T> {
   }
 }
 
-async function readPage({ env, tenantId }: ProviderContext, cursor: string | null) {
+function openErp({ env }: ProviderContext): { erp: ErpCatalog; secret: string } {
   if (!env.ERP_CATALOG || !env.ERP_SERVICE_SECRET) throw new ProviderNotConfiguredError();
-  const erp = env.ERP_CATALOG as ErpCatalog;
-  const answer = await withTimeout(erp.changes(env.ERP_SERVICE_SECRET, { tenantId, cursor, limit: PAGE_SIZE }));
+  return { erp: env.ERP_CATALOG as ErpCatalog, secret: env.ERP_SERVICE_SECRET };
+}
+
+/** Price and stock of each branch at this moment. Throws when the ERP does not answer in time. */
+export async function lookupErpProducts(
+  context: ProviderContext,
+  productIds: string[],
+  timeoutMs: number,
+): Promise<CatalogProduct[]> {
+  const { erp, secret } = openErp(context);
+  const { tenantId } = context;
+  const message = parseMessage(await withTimeout(erp.lookup(secret, { tenantId, productIds }), timeoutMs));
+  if (message.type !== "catalog.lookup" || message.tenantId !== tenantId) {
+    throw new Error("The ERP answered something else");
+  }
+  return message.data.products;
+}
+
+async function readPage(context: ProviderContext, cursor: string | null) {
+  const { erp, secret } = openErp(context);
+  const { tenantId } = context;
+  const answer = await withTimeout(erp.changes(secret, { tenantId, cursor, limit: PAGE_SIZE }), PAGE_TIMEOUT_MS);
   const message = parseMessage(answer);
   if (message.type !== "catalog.changes" || message.tenantId !== tenantId) {
     throw new Error("The ERP answered something else");
