@@ -4,6 +4,7 @@ import { toLimaDateString } from "@ticketya/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
+import { systemBranches } from "../src/lib/branch-access";
 import { openDb } from "../src/lib/db";
 import { createRateSource, fakeRateSource, parseSunatRate, sunatRateSource } from "../src/lib/rate-source";
 import { inTransaction } from "../src/lib/transaction";
@@ -33,7 +34,10 @@ const published =
   async () => ({ date, buy: "3.446", sell });
 const type = (tenantId: string, date: string, sell: string) =>
   inTransaction(connection.db, (tx) =>
-    saveRate({ tx, tenantId, userId: "ana", audit: async () => {} }, date, { buy: "3.4", sell }),
+    saveRate({ tx, tenantId, userId: "ana", branches: systemBranches(), audit: async () => {} }, date, {
+      buy: "3.4",
+      sell,
+    }),
   );
 
 describe("loading the rate", () => {
@@ -76,7 +80,7 @@ describe("loading the rate", () => {
     const load = () => loadExchangeRate(connection.db, published("2026-03-19"));
     const remove = () =>
       inTransaction(connection.db, (tx) =>
-        deleteRate({ tx, tenantId, userId: "ana", audit: async () => {} }, "2026-03-19"),
+        deleteRate({ tx, tenantId, userId: "ana", branches: systemBranches(), audit: async () => {} }, "2026-03-19"),
       );
     const live = async () => (await ratesOf(tenantId)).filter((row) => !row.deletedAt);
     await load();

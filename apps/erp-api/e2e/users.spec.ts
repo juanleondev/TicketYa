@@ -15,7 +15,7 @@ test("the owner gives, changes and takes away access, effective at once", async 
 
   const given = await setRoles(business, person.id, ["warehouse", "sales", "sales"]);
   expect(given.status()).toBe(200);
-  const user = { id: person.id, name: "Luis Soto", email: person.email, isTenantOwner: false };
+  const user = { id: person.id, name: "Luis Soto", email: person.email, branches: [], isTenantOwner: false };
   expect(await given.json()).toEqual({ user: { ...user, roles: ["sales", "warehouse"] } });
   expect((await (await person.erp.get("/api/v1/me")).json()).roles).toEqual(["sales", "warehouse"]);
 
@@ -24,7 +24,14 @@ test("the owner gives, changes and takes away access, effective at once", async 
   const list = await (await business.owner.erp.get(PATH)).json();
   expect(list.users).toEqual([
     { ...user, roles: ["accountant"] },
-    { id: business.owner.id, name: "Rosa Peña", email: business.owner.email, roles: ["owner"], isTenantOwner: true },
+    {
+      id: business.owner.id,
+      name: "Rosa Peña",
+      email: business.owner.email,
+      roles: ["owner"],
+      branches: "all",
+      isTenantOwner: true,
+    },
   ]);
 
   expect((await (await setRoles(business, person.id, [])).json()).user.roles).toEqual([]);
@@ -74,7 +81,14 @@ test("rejects invalid data and people of another business", async ({ newBusiness
   const [a, b] = [await newBusiness(), await newBusiness()];
   await openErp(a);
   const stranger = await newMember(b);
-  for (const data of [{}, { roles: "sales" }, { roles: ["admin"] }, { roles: [null] }]) {
+  for (const data of [
+    {},
+    { roles: "sales" },
+    { roles: ["admin"] },
+    { roles: [null] },
+    { roles: ["sales"], branches: "x" },
+    { roles: ["sales"], branches: ["x"] },
+  ]) {
     expect((await a.owner.erp.put(`${PATH}/${stranger.id}/roles`, { data })).status()).toBe(400);
   }
   for (const userId of [stranger.id, b.owner.id, "unknown"]) {
@@ -114,4 +128,105 @@ test("changes that arrive together leave one access and lose no history", async 
 test("a tenant without people in TicketYa has none here", async ({ newClient }) => {
   const owner = await newClient(newTenantId(), "owner");
   expect(await (await owner.get(PATH)).json()).toEqual({ users: [] });
+});
+
+test("branches are given and taken away, effective at once", async ({ newBusiness, newMember }) => {
+  const business = await newBusiness();
+  await openErp(business);
+  const { erp } = business.owner;
+  const north = await erp.post("/api/v1/branches", { data: { name: "Norte", establishmentCode: "0001" } });
+  expect(north.status()).toBe(201);
+  const [a, b] = (await (await erp.get("/api/v1/branches")).json()).branches.map(({ id }: { id: string }) => id);
+  const person = await newMember(business);
+  await signIn(person);
+  const set = async (data: object) => {
+    const response = await erp.put(`${PATH}/${person.id}/roles`, { data });
+    expect(response.status()).toBe(200);
+    return (await response.json()).user.branches;
+  };
+  /** Branches whose series the person sees, or the status that refuses them. */
+  const sees = async () => {
+    const response = await person.erp.get("/api/v1/document-series");
+    if (!response.ok()) return response.status();
+    return [...new Set((await response.json()).series.map((row: { branchId: string }) => row.branchId))].sort();
+  };
+  const both = [a, b].sort();
+
+  // A role without a branch enters the ERP but sees nothing kept per branch.
+  expect(await set({ roles: ["sales"] })).toEqual([]);
+  expect(await statusOf(person, "/api/v1/me")).toBe(200);
+  expect(await sees()).toBe(403);
+
+  expect(await set({ roles: ["sales"], branches: [a, a.toUpperCase()] })).toEqual([a]);
+  expect((await (await person.erp.get("/api/v1/me")).json()).branches).toEqual([a]);
+  expect(await sees()).toEqual([a]);
+  expect(await statusOf(person, `/api/v1/document-series?branchId=${b}`)).toBe(403);
+  expect(await set({ roles: ["sales"], branches: [b, a] })).toEqual(both);
+  expect(await sees()).toEqual(both);
+  // Changing the roles keeps the branches.
+  expect(await set({ roles: ["warehouse"] })).toEqual(both);
+  expect(await set({ roles: ["warehouse"], branches: [b] })).toEqual([b]);
+  expect(await sees()).toEqual([b]);
+
+  // All of them includes the ones created later.
+  expect(await set({ roles: ["sales"], branches: "all" })).toBe("all");
+  const south = await erp.post("/api/v1/branches", { data: { name: "Sur", establishmentCode: "0002" } });
+  expect(await sees()).toEqual([...both, (await south.json()).branch.id].sort());
+  expect(await set({ roles: ["sales"], branches: [] })).toEqual([]);
+  expect(await sees()).toBe(403);
+
+  // Taking the access away takes the branches too: they do not come back with a new role.
+  await set({ roles: ["sales"], branches: [a] });
+  expect(await set({ roles: [] })).toEqual([]);
+  expect(await set({ roles: ["sales"] })).toEqual([]);
+  const listed = (await (await erp.get(PATH)).json()).users.find(({ id }: { id: string }) => id === person.id);
+  expect(listed).toMatchObject({ roles: ["sales"], branches: [] });
+
+  const { entries } = await (await erp.get("/api/v1/audit-log?entity=user_access")).json();
+  expect(entries[1]).toMatchObject({
+    action: "user_access.deleted",
+    before: { branches: [a] },
+    after: { branches: [] },
+  });
+});
+
+test("branches of another company or that do not exist are refused, and nothing changes", async ({
+  newBusiness,
+  newMember,
+}) => {
+  const [a, b] = [await newBusiness(), await newBusiness()];
+  await openErp(a);
+  await openErp(b);
+  const branchOf = async ({ owner }: Business) =>
+    (await (await owner.erp.get("/api/v1/branches")).json()).branches[0].id as string;
+  const person = await newMember(a);
+  const put = (data: object) => a.owner.erp.put(`${PATH}/${person.id}/roles`, { data });
+  const own = await branchOf(a);
+  expect((await put({ roles: ["sales"], branches: [own] })).status()).toBe(200);
+  for (const id of [await branchOf(b), "01900000-0000-7000-8000-000000000000"]) {
+    const response = await put({ roles: ["warehouse"], branches: [own, id] });
+    expect(response.status()).toBe(404);
+    expect(await response.json()).toEqual({ error: "Sucursal no encontrada." });
+  }
+  const { users } = await (await a.owner.erp.get(PATH)).json();
+  expect(users.find(({ id }: { id: string }) => id === person.id)).toMatchObject({ roles: ["sales"], branches: [own] });
+});
+
+test("branch changes that arrive together end in one of them", async ({ newBusiness, newMember }) => {
+  const business = await newBusiness();
+  await openErp(business);
+  const { erp } = business.owner;
+  await erp.post("/api/v1/branches", { data: { name: "Norte", establishmentCode: "0001" } });
+  const [a, b] = (await (await erp.get("/api/v1/branches")).json()).branches.map(({ id }: { id: string }) => id);
+  const person = await newMember(business);
+  const wanted = [[a], [b], [a, b].sort(), [], [b], [a]];
+  const responses = await Promise.all(
+    wanted.map((branches) => erp.put(`${PATH}/${person.id}/roles`, { data: { roles: ["sales"], branches } })),
+  );
+  expect(responses.map((response) => response.status())).toEqual(wanted.map(() => 200));
+  const { users } = await (await erp.get(PATH)).json();
+  const { branches } = users.find(({ id }: { id: string }) => id === person.id);
+  const { entries } = await (await erp.get("/api/v1/audit-log?entity=user_access")).json();
+  expect(branches).toEqual(entries[0].after.branches);
+  expect(wanted).toContainEqual(branches);
 });

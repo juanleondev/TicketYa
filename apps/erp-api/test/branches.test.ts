@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { systemBranches } from "../src/lib/branch-access";
 import { inTransaction } from "../src/lib/transaction";
 import {
   branchBlockers,
@@ -48,7 +49,7 @@ describe("deactivating", () => {
       refused,
     );
     warehouseBlockers.length = 0;
-    const hold = () => inTransaction(db, (tx) => holdActiveWarehouse(tx, tenantId, id));
+    const hold = () => inTransaction(db, (tx) => holdActiveWarehouse({ tx, tenantId, branches: systemBranches() }, id));
     expect(await hold()).toMatchObject({ id });
     await writeAs(db, tenantId, (w) => updateWarehouse(w, id, { active: false }));
     await expect(hold()).rejects.toMatchObject({ status: 409 });
@@ -59,7 +60,7 @@ describe("deactivating", () => {
     const events: string[] = [];
     let deactivation: Promise<unknown> | undefined;
     await inTransaction(db, async (tx) => {
-      await holdActiveBranch(tx, tenantId, first.id);
+      await holdActiveBranch({ tx, tenantId, branches: systemBranches() }, first.id);
       deactivation = writeAs(db, tenantId, (w) => updateBranch(w, first.id, { active: false })).then(() =>
         events.push("deactivated"),
       );
@@ -68,7 +69,7 @@ describe("deactivating", () => {
     });
     await deactivation;
     expect(events).toEqual(["used", "deactivated"]);
-    const late = inTransaction(db, (tx) => holdActiveBranch(tx, tenantId, first.id));
+    const late = inTransaction(db, (tx) => holdActiveBranch({ tx, tenantId, branches: systemBranches() }, first.id));
     await expect(late).rejects.toMatchObject({ status: 409 });
   });
 });
