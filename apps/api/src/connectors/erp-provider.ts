@@ -1,5 +1,8 @@
 import {
   type CatalogProduct,
+  type CustomerNameAnswer,
+  type CustomerNameRequest,
+  customerNameAnswerSchema,
   type ErpCatalog,
   type PrintDocumentAnswer,
   type PrintDocumentRequest,
@@ -35,10 +38,14 @@ export function toProductInput(item: CatalogProduct): ProductInput {
   };
 }
 
+class ErpTimeoutError extends Error {
+  override name = "ErpTimeoutError";
+}
+
 async function withTimeout<T>(task: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("The ERP took too long")), ms);
+    timer = setTimeout(() => reject(new ErpTimeoutError("The ERP took too long")), ms);
   });
   try {
     return await Promise.race([task, timeout]);
@@ -86,6 +93,16 @@ export async function shareErpDocument(
 ): Promise<ShareDocumentAnswer> {
   const { erp, secret } = openErp({ env });
   return shareDocumentAnswerSchema.parse(await withTimeout(erp.shareDocument(secret, request), timeoutMs));
+}
+
+/** The name behind a RUC or DNI. Throws when the ERP does not answer in time. */
+export async function findErpCustomerName(
+  { env }: Pick<ProviderContext, "env">,
+  request: CustomerNameRequest,
+  timeoutMs: number,
+): Promise<CustomerNameAnswer> {
+  const { erp, secret } = openErp({ env });
+  return customerNameAnswerSchema.parse(await withTimeout(erp.customerName(secret, request), timeoutMs));
 }
 
 async function readPage(context: ProviderContext, cursor: string | null) {

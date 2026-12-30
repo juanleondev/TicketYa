@@ -150,6 +150,107 @@ test("a business that stops having the ERP keeps its sales and sells as before",
   await expect(page.getByText("Empieza en")).toHaveCount(0);
 });
 
+test("a RUC or DNI fills in the name when there is connection, and never gets in the way", async ({
+  page,
+  context,
+}) => {
+  await setup(page, "Rosa Seller");
+  await activateThisDevice(page);
+  await unlockPos(page, "Rosa Seller");
+  // The ERP is not running here: this is what it would answer.
+  const asked: string[] = [];
+  let answer: object = { status: "found", name: "PERSONA DE PRUEBA 912" };
+  await page.route("**/api/v1/pos/customer-name", async (route) => {
+    asked.push(route.request().postDataJSON().docNumber);
+    await route.fulfill({ json: answer });
+  });
+  await addFreeItem(page, "Steel hinge", "12.00");
+  const payment = await openPayment(page);
+  await payment.getByText("Boleta", { exact: true }).click();
+  const number = payment.getByLabel("Número");
+  const name = payment.getByLabel("Nombre o razón social");
+  await number.pressSequentially("45678912", { delay: 30 });
+  await expect(name).toHaveValue("PERSONA DE PRUEBA 912");
+  // The seller may empty it, to type another one.
+  await name.fill("");
+  await page.waitForTimeout(800);
+  await expect(name).toHaveValue("");
+  await name.fill("Ana Ruiz");
+  // One typed by hand is not touched, nor asked for.
+  await number.fill("45678913");
+  await page.waitForTimeout(800);
+  await expect(name).toHaveValue("Ana Ruiz");
+  expect(asked).toEqual(["45678912"]);
+
+  // The name of the previous number does not stay with the new one, and nobody has this one.
+  await name.fill("");
+  await number.fill("45678912");
+  await expect(name).toHaveValue("PERSONA DE PRUEBA 912");
+  answer = { status: "not_found" };
+  await number.fill("45678404");
+  await expect(name).toHaveValue("");
+  await expect(payment.getByText("No encontramos este número.")).toBeVisible();
+  expect(asked).toEqual(["45678912", "45678404"]);
+  // It stays longer than the longest wait for an answer.
+  await page.waitForTimeout(7000);
+  await expect(payment.getByText("No encontramos este número.")).toBeVisible();
+
+  // The seller starts to type the name, sees the wrong digit, and empties it.
+  answer = { status: "found", name: "PERSONA DE PRUEBA 914" };
+  await name.fill("Ana");
+  await number.fill("45678914");
+  await name.fill("");
+  await expect(name).toHaveValue("PERSONA DE PRUEBA 914");
+
+  answer = { status: "found", name: "EMPRESA DE PRUEBA 097 S.A.C." };
+  await payment.getByText("Factura", { exact: true }).click();
+  await payment.getByLabel("RUC").fill("20100070971");
+  await payment.getByLabel("RUC").fill(RUC);
+  await expect(payment.getByLabel("Razón social")).toHaveValue("EMPRESA DE PRUEBA 097 S.A.C.");
+  expect(asked.slice(2)).toEqual(["45678914", RUC]);
+
+  // Offline it is typed, as always, and the sale goes on.
+  await context.setOffline(true);
+  await payment.getByLabel("RUC").fill("20999999019");
+  await expect(payment.getByLabel("Razón social")).toHaveValue("");
+  await payment.getByLabel("Razón social").fill("Comercial Prueba SAC");
+  await payment.getByRole("button", { name: "Emitir nota de venta" }).click();
+  await expect(page.getByText("Nota NV01-00000001 emitida")).toBeVisible();
+  expect(asked).toHaveLength(4);
+
+  // An answer that does not come does not stop the sale, and does not write over the seller.
+  await context.setOffline(false);
+  await page.unroute("**/api/v1/pos/customer-name");
+  await page.route("**/api/v1/pos/customer-name", () => {
+    asked.push("slow");
+  });
+  await addFreeItem(page, "Paint brush", "5.00");
+  await page.getByRole("button", { name: "Agregar cliente (opcional)" }).click();
+  const customer = page.getByRole("dialog", { name: "Cliente" });
+  await customer.getByLabel("Número").fill("45678915");
+  await expect.poll(() => asked.length).toBe(5);
+  const customerName = customer.getByLabel("Nombre o razón social");
+  await expect(customerName).toHaveAttribute("placeholder", "Buscando el nombre…");
+  await context.setOffline(true);
+  await expect(customerName).not.toHaveAttribute("placeholder", /./);
+  await context.setOffline(false);
+  await expect.poll(() => asked.length).toBe(6);
+  await customerName.fill("Luis Soto");
+  await customer.getByRole("button", { name: "Guardar" }).click();
+  await expect(page.getByText("Luis Soto")).toBeVisible();
+
+  // A name found before can be emptied after opening the fields again.
+  await page.getByRole("button", { name: /Luis Soto/ }).click();
+  await customerName.fill("");
+  await customer.getByLabel("Número").fill("45678912");
+  await expect(customerName).toHaveValue("PERSONA DE PRUEBA 912");
+  await customer.getByRole("button", { name: "Guardar" }).click();
+  await page.getByRole("button", { name: /PERSONA DE PRUEBA 912/ }).click();
+  await customerName.fill("");
+  await page.waitForTimeout(800);
+  await expect(customerName).toHaveValue("");
+});
+
 const PAPER = {
   ...{ id: "0197f0e0-0000-7000-8000-000000000001", type: "boleta", series: "B001", number: 7 },
   issuedAt: "2026-12-30T15:04:00.000Z",

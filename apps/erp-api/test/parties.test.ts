@@ -3,6 +3,7 @@ import { schema } from "@ticketya/erp-db";
 import { eq, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
+import { ErpCatalog } from "../src/entrypoints/catalog";
 import { createDocumentLookup, decolectaLookup } from "../src/lib/document-lookup";
 import { DEV_SESSION_HEADER } from "../src/lib/session";
 import { inTransaction, lockRow } from "../src/lib/transaction";
@@ -163,4 +164,33 @@ it("personal data does not reach the logs", async () => {
   for (const spy of spies) spy.mockRestore();
   expect(lines.length).toBeGreaterThan(0);
   expect(lines.join("\n")).not.toMatch(/Secreto|44556/);
+});
+
+describe("the name for a register of TicketYa", () => {
+  const erp = new ErpCatalog(ctx, { ...env, ERP_SERVICE_SECRET: "secret", ERP_ENV: "development" });
+  const ask = (tenantId: string, docNumber: string) =>
+    erp.customerName("secret", { tenantId, docType: docNumber.length === 8 ? "dni" : "ruc", docNumber });
+
+  it("comes from the customers of that business first, and then from the service", async () => {
+    const [mine, other] = [await createTenant(db), await createTenant(db)];
+    await createCustomer(mine.tenantId);
+    expect(await ask(mine.tenantId, "12345678")).toEqual({ status: "found", name: "P" });
+    expect(await ask(other.tenantId, "12345678")).toEqual({ status: "found", name: "PERSONA DE PRUEBA 678" });
+    expect(await ask(mine.tenantId, "12345404")).toEqual({ status: "not_found" });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await ask(mine.tenantId, "12345500")).toEqual({ status: "unavailable" });
+    expect(JSON.stringify(log.mock.calls)).not.toContain("12345500");
+    log.mockRestore();
+    await db
+      .update(party)
+      .set({ name: "N".repeat(250) })
+      .where(eq(party.tenantId, mine.tenantId));
+    expect(await ask(mine.tenantId, "12345678")).toEqual({ status: "found", name: "N".repeat(200) });
+  });
+
+  it("needs the shared secret and a whole request", async () => {
+    const request = { tenantId: "t", docType: "dni", docNumber: "12345678" } as const;
+    await expect(erp.customerName("wrong", request)).rejects.toThrow("Wrong ERP_SERVICE_SECRET");
+    await expect(erp.customerName("secret", { ...request, docNumber: "1" })).rejects.toThrow();
+  });
 });

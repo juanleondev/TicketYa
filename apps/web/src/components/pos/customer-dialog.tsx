@@ -15,13 +15,18 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import type { CartCustomer, CustomerDocType } from "@/lib/pos/cart";
 import { CUSTOMER_DOC_TYPES, validateCustomer } from "@/lib/pos/customer";
+import { changeCustomer, useCustomerName } from "@/lib/pos/customer-name";
 
-/** Document and name of a customer. `onlyRuc` hides the type: a factura takes no other. */
+/**
+ * Document and name of a customer. `onlyRuc` hides the type: a factura takes no other. `findsName`: the business has
+ * the ERP, which knows the name behind a RUC or DNI.
+ */
 export function CustomerFields({
   idPrefix,
   customer,
   onChange,
   onlyRuc = false,
+  findsName = false,
   numberInvalid = false,
   nameInvalid = false,
 }: {
@@ -29,10 +34,12 @@ export function CustomerFields({
   customer: CartCustomer;
   onChange: (customer: CartCustomer) => void;
   onlyRuc?: boolean;
+  findsName?: boolean;
   numberInvalid?: boolean;
   nameInvalid?: boolean;
 }) {
   const numeric = customer.docType === "dni" || customer.docType === "ruc";
+  const lookup = useCustomerName(customer, onChange, findsName);
   return (
     <>
       <div className={onlyRuc ? "grid" : "grid grid-cols-[9rem_1fr] gap-3"}>
@@ -44,7 +51,12 @@ export function CustomerFields({
               className="w-full [&_select]:h-12 [&_select]:text-base"
               value={customer.docType ?? ""}
               onChange={(event) =>
-                onChange({ ...customer, docType: (event.target.value as CustomerDocType | "") || null })
+                onChange(
+                  changeCustomer(customer, {
+                    ...customer,
+                    docType: (event.target.value as CustomerDocType | "") || null,
+                  }),
+                )
               }
             >
               {CUSTOMER_DOC_TYPES.map((type) => (
@@ -64,7 +76,7 @@ export function CustomerFields({
             maxLength={20}
             autoComplete="off"
             value={customer.docNumber}
-            onChange={(event) => onChange({ ...customer, docNumber: event.target.value })}
+            onChange={(event) => onChange(changeCustomer(customer, { ...customer, docNumber: event.target.value }))}
             aria-invalid={numberInvalid}
           />
         </div>
@@ -79,7 +91,12 @@ export function CustomerFields({
           value={customer.name}
           onChange={(event) => onChange({ ...customer, name: event.target.value })}
           aria-invalid={nameInvalid}
+          placeholder={lookup === "searching" ? "Buscando el nombre…" : undefined}
         />
+        <p role="status" className={lookup === "not_found" ? "text-sm text-warning" : "sr-only"}>
+          {lookup === "searching" ? "Buscando el nombre…" : null}
+          {lookup === "not_found" ? "No encontramos este número. Revísalo o escribe el nombre." : null}
+        </p>
       </div>
     </>
   );
@@ -89,10 +106,11 @@ interface CustomerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   customer: CartCustomer | null;
+  findsName: boolean;
   onSave: (customer: CartCustomer | null) => void;
 }
 
-export function CustomerDialog({ open, onOpenChange, customer, onSave }: CustomerDialogProps) {
+export function CustomerDialog({ open, onOpenChange, customer, findsName, onSave }: CustomerDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -103,6 +121,7 @@ export function CustomerDialog({ open, onOpenChange, customer, onSave }: Custome
         {open && (
           <CustomerForm
             initial={customer}
+            findsName={findsName}
             onCancel={() => onOpenChange(false)}
             onSave={(value) => {
               onSave(value);
@@ -117,10 +136,12 @@ export function CustomerDialog({ open, onOpenChange, customer, onSave }: Custome
 
 function CustomerForm({
   initial,
+  findsName,
   onSave,
   onCancel,
 }: {
   initial: CartCustomer | null;
+  findsName: boolean;
   onSave: (customer: CartCustomer | null) => void;
   onCancel: () => void;
 }) {
@@ -151,6 +172,7 @@ function CustomerForm({
           setName(customer.name);
           setError(null);
         }}
+        findsName={findsName}
         numberInvalid={error !== null}
       />
       <p className="min-h-5 text-destructive text-sm" role="alert">

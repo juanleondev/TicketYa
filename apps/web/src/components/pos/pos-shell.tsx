@@ -12,11 +12,12 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { LogoMark } from "@/components/brand/logo";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useDeviceRegistration } from "@/lib/device";
+import { forgetNames } from "@/lib/pos/customer-name";
 import {
   useBootstrap,
   useDeactivated,
@@ -62,6 +63,7 @@ export function PosShell({ children }: { children: ReactNode }) {
 
 function RegisteredPos({ children }: { children: ReactNode }) {
   useSyncScheduler();
+  useEffect(forgetNames, []);
   const bootstrap = useBootstrap();
   const sync = useSyncState();
   const deactivated = useDeactivated();

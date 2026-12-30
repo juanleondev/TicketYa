@@ -1,4 +1,5 @@
 export * from "./catalog";
+export * from "./customer-name";
 export * from "./document";
 export * from "./document-print";
 export * from "./erp-catalog";

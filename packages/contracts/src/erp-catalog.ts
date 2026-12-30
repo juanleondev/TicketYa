@@ -1,4 +1,5 @@
 import type { CatalogChangesRequest, CatalogLookupRequest } from "./catalog";
+import type { CustomerNameAnswer, CustomerNameRequest } from "./customer-name";
 import type { PrintDocumentAnswer, PrintDocumentRequest, ShareDocumentAnswer } from "./document-print";
 import type { Message } from "./message";
 
@@ -19,4 +20,6 @@ export interface ErpCatalog {
   previewDocument(secret: string, request: PrintDocumentRequest): Promise<PrintDocumentAnswer>;
   /** A link for the customer. When it is ready, the ERP saves that they got the document. */
   shareDocument(secret: string, request: PrintDocumentRequest): Promise<ShareDocumentAnswer>;
+  /** Saves nothing. */
+  customerName(secret: string, request: CustomerNameRequest): Promise<CustomerNameAnswer>;
 }

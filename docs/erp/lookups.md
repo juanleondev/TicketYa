@@ -4,6 +4,10 @@ Typing a RUC or DNI fills in the name, address and tax status of a customer or s
 comes from an external service, behind `DocumentLookup` in
 `apps/erp-api/src/lib/document-lookup.ts`. If it fails or there is none, the user types the data.
 
+The registers of TicketYa use it too, only for the name: `POST /api/v1/pos/customer-name`, at most 20 a minute for each
+register. A customer whose boleta or factura the ERP issues becomes one of its customers, so the next time costs nothing. One of a
+sale note alone does not. Count it when choosing a plan.
+
 Our own rows are checked first: an answer for someone already registered costs nothing. The full
 SUNAT register (16 million RUC) is not copied: it does not fit in the database plan.
 

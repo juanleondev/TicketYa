@@ -232,6 +232,9 @@ Rules:
   the other active branches below. Searching by text never asks the ERP. The stock is not in the copy, so a
   movement of stock wakes nobody. It is shown as unknown, not as 0, for services and for products that
   never had a movement.
+- **A RUC or DNI typed at a register** brings its name from the ERP (`ErpCatalog.customerName`), while the name is empty
+  and there is connection. It saves nothing, and the sale never waits for it. Each one wakes Neon, and may use one of
+  the monthly requests of the [outside service](erp/lookups.md).
 - A business that shares its catalog shows the others only its total stock, never its branches.
 - A business has **one** source of its catalog. Choosing the ERP in Catálogo pauses the previous source
   only once the ERP has answered with everything, and its products are soft-deleted when that copy ends.
