@@ -18,6 +18,9 @@ export function textOf(xml: string, name: string): string | null {
   return inner === undefined ? null : unescapeXml(inner.replace(/<[^>]*>/g, "")).trim() || null;
 }
 
+/** The texts of all of it, each one in its own line. */
+export const plainText = (xml: string): string => unescapeXml(clean(xml).replace(/<[^>]*>/g, "\n"));
+
 /** SUNAT writes some answers in ISO-8859-1 and says so in the first line. */
 export function decodeXml(bytes: Uint8Array): string {
   const start = new TextDecoder("latin1").decode(bytes.subarray(0, 100));

@@ -5,7 +5,6 @@ import { and, asc, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BranchAccess, systemBranches } from "../src/lib/branch-access";
 import { handleSales } from "../src/queues/sales";
-import { closeDocument } from "../src/services/close-document";
 import { createParty, deleteParty } from "../src/services/parties";
 import { invoiceSale, issueRequestedDocuments, spreadDiscount } from "../src/services/register-sale-documents";
 import { getRegisterSale, listRegisterSales } from "../src/services/register-sale-reads";
@@ -434,18 +433,4 @@ describe("spreadDiscount", () => {
       expect(Math.min(...left)).toBeGreaterThanOrEqual(0);
     }
   });
-});
-
-it("its document is not closed by hand yet: the sale would stay linked to it, with its goods out", async () => {
-  const { as, drill, sale, saved, left, process } = await setUp();
-  const message = sale([{ productId: drill, quantity: 1, unitPrice: 5900 }], boleta);
-  await process(message);
-  const documentId = (await saved(message))?.documentId ?? "";
-  await db.update(salesDocument).set({ status: "rejected" }).where(eq(salesDocument.id, documentId));
-  const how = { as: "superseded", reason: "El nombre estaba mal", checkedInSunat: false, goods: "returned" } as const;
-  await expect(as((w) => closeDocument(w, documentId, how))).rejects.toMatchObject({
-    status: 409,
-    message: "Este comprobante es de una venta de caja y todavía no se puede cerrar a mano.",
-  });
-  expect(await left(drill)).toBe(-1);
 });

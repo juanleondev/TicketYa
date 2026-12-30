@@ -1,7 +1,9 @@
+import type { Purchase, SupplierRefundRequest } from "@ticketya/erp-api/schemas/purchases";
 import type { RecordSupplierPaymentRequest, SupplierPaymentSummary } from "@ticketya/erp-api/schemas/supplier-payments";
-import type { Currency } from "./amounts";
+import { decimal } from "@ticketya/erp-db/decimal";
+import { type Currency, formatMoney, parseAmount } from "./amounts";
 import { type COLLECTING, checkAmounts } from "./collections";
-import { isIsoDate } from "./dates";
+import { formatDate, isIsoDate } from "./dates";
 import type { Payable } from "./payables";
 
 export const SUPPLIER_PAYMENTS_PATH = "/purchases/payments";
@@ -76,5 +78,35 @@ export function checkSupplierPayment(
       reference: (method !== "cash" && reference.trim()) || null,
       purchases: paid.map(({ id, amount }) => ({ purchaseId: id, amount })),
     },
+  };
+}
+
+export interface SupplierRefundTyped {
+  amount: string;
+  date: string;
+  method: SupplierPaymentMethod | "";
+  reference: string;
+}
+
+/** Checks the money that a supplier gave back as the API will. `owes`: what it still has to give back. */
+export function checkSupplierRefund(
+  { amount, date, method, reference }: SupplierRefundTyped,
+  { currency, issueDate, owes }: Pick<Purchase, "currency" | "issueDate"> & { owes: string },
+  today: string,
+): { errors: { amount?: string; date?: string; method?: string }; request: SupplierRefundRequest | null } {
+  const errors: { amount?: string; date?: string; method?: string } = {};
+  const money = parseAmount(amount, "amount", currency);
+  if (!money && amount) errors.amount = "Escribe un monto válido, como 120.50.";
+  else if (!money || decimal(money).eq("0")) errors.amount = "Escribe cuánto te devolvió.";
+  else if (decimal(money).gt(owes)) errors.amount = `Es más de lo que te debe: ${formatMoney(owes, currency)}.`;
+  if (!method) errors.method = "Elige cómo te lo devolvió.";
+  if (!isIsoDate(date)) errors.date = "Escribe la fecha.";
+  else if (date > today) errors.date = "No puede ser futura.";
+  else if (issueDate && date < issueDate) errors.date = `La compra fue el ${formatDate(issueDate)}.`;
+  if (!money || !method || Object.keys(errors).length > 0) return { errors, request: null };
+  // Hidden for cash, though it was typed for another method.
+  return {
+    errors,
+    request: { amount: money, method, refundedDate: date, reference: (method !== "cash" && reference.trim()) || null },
   };
 }

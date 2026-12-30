@@ -36,6 +36,10 @@ export const documentSendingSchema = z.object({
 export type DocumentSending = z.infer<typeof documentSendingSchema>;
 export type DocumentSendingResponse = { sending: DocumentSending };
 
+/** `qr`: what the QR of a guide says. SUNAT gives it when it accepts the guide, and only in its CDR. */
+export type GuideSending = DocumentSending & { qr: string | null };
+export type GuideSendingResponse = { sending: GuideSending };
+
 export const closeDocumentRequestSchema = z.strictObject({
   /**
    * `expired`: its days to be sent are over. `cancelled`: the sale was cancelled and the customer never got the
@@ -48,7 +52,7 @@ export const closeDocumentRequestSchema = z.strictObject({
   checkedInSunat: z.boolean().default(false),
   /**
    * Whether the goods of the sale ever left the shelf. Needed to undo one, and never assumed: somebody may have
-   * counted them since. If the sale stands and they left, they are `returned` until it is issued again.
+   * counted them since. Not for the document of a register sale: its goods left with the sale. If the sale stands and they left, they are `returned` until it is issued again.
    */
   goods: z.enum(["never_left", "returned"]).optional(),
   /** When they were back on the shelf, if it was not now. */

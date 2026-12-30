@@ -3,7 +3,7 @@ import { download } from "../lib/download";
 import { isOurToken, newToken } from "../lib/secrets";
 import { trySendSoon } from "../lib/send-queue";
 import { validate } from "../lib/validator";
-import { write } from "../lib/write";
+import { announceSales, write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
 import type { ToSendResponse } from "../schemas/despatch-guides";
@@ -36,6 +36,7 @@ import { getCreditable, issueCreditNote } from "../services/credit-notes";
 import { getToSend } from "../services/despatch-guides";
 import { addDelivery, listDeliveries } from "../services/document-deliveries";
 import { createLink, findLink, LINK_TOKEN, turnOffLink } from "../services/document-links";
+import { tryFollow } from "../services/register-sale-follow";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
 import { requestVoid } from "../services/sales-voids";
 import {
@@ -137,6 +138,8 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     async (c) => {
       const { id } = c.req.valid("param");
       await write(c, (w) => closeVoid(w, id, c.req.valid("json")));
+      await tryFollow(c.get("db"), c.env, c.get("tenantId"));
+      announceSales(c);
       const sending = await getVoidSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
       const body: DocumentSendingResponse = { sending };
       return c.json(body);
@@ -212,6 +215,8 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     async (c) => {
       const { id } = c.req.valid("param");
       await write(c, (w) => closeDocument(w, id, c.req.valid("json")));
+      await tryFollow(c.get("db"), c.env, c.get("tenantId"));
+      announceSales(c);
       const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
       const body: DocumentSendingResponse = { sending };
       return c.json(body);

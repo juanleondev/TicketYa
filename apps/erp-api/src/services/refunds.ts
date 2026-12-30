@@ -1,7 +1,7 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toAmount } from "@ticketya/erp-db/decimal";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, count, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, isNotNull, isNull, lte, not, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { fail } from "../lib/errors";
@@ -17,6 +17,7 @@ import type {
   RefundsResponse,
 } from "../schemas/refunds";
 import { SYMBOLS } from "./receivables";
+import { isRegisterMoney } from "./register-sale-money";
 
 const { branch, customerRefund, party, receivable, receivableCredit, salesDocument } = schema;
 type Reader = Pick<Database, "select">;
@@ -67,6 +68,8 @@ const returned = sql<string>`coalesce((select sum(${customerRefund.amount}) from
   where ${customerRefund.tenantId} = ${receivableCredit.tenantId} and ${customerRefund.creditId} = ${receivableCredit.id}
     and ${customerRefund.voidedAt} is null), 0)::numeric(14, 2)`;
 
+const ofRegister = isRegisterMoney(receivable.tenantId, receivable.documentId);
+
 /** Money of customers that nobody gave back yet, the oldest first. */
 export async function listPendingRefunds(
   db: Reader,
@@ -80,6 +83,7 @@ export async function listPendingRefunds(
     customerId ? eq(receivable.customerId, customerId) : undefined,
     creditId ? eq(receivableCredit.id, creditId) : undefined,
     sql`${receivableCredit.toReturn} > ${returned}`,
+    not(ofRegister),
   );
   const [counted] = await db
     .select({ total: count() })
@@ -124,7 +128,13 @@ export async function recordRefund(w: Write, input: RecordRefundRequest): Promis
   if (!credit) fail(404, CREDIT_NOT_FOUND);
   // After the lock: a query sees only what was saved when it starts.
   const [found] = await tx
-    .select({ branchId: receivable.branchId, currency: receivable.currency, soldDate, returned })
+    .select({
+      branchId: receivable.branchId,
+      currency: receivable.currency,
+      soldDate,
+      returned,
+      ofRegister,
+    })
     .from(receivableCredit)
     .innerJoin(receivable, ofReceivable)
     .innerJoin(salesDocument, ofSale)
@@ -132,6 +142,7 @@ export async function recordRefund(w: Write, input: RecordRefundRequest): Promis
   if (!found) throw new Error("A credit has no document");
   branches.assertCanWrite(found.branchId, CREDIT_NOT_FOUND);
   if (refundedDate < found.soldDate) fail(409, "La devolución no puede ser anterior a la venta.");
+  if (found.ofRegister) fail(409, "Este dinero es de una venta de caja: se devuelve en la caja.");
   const pending = decimal(credit.toReturn).minus(decimal(found.returned));
   if (pending.lte("0")) fail(409, "Este dinero ya se devolvió.");
   if (decimal(amount).gt(pending)) {
