@@ -128,4 +128,5 @@ it("lists stock and movements fast with 12,500 products and 100,000 movements", 
     expect((await query()).total, name).toBeGreaterThan(0);
     expect(performance.now() - start, name).toBeLessThan(1000);
   }
-}, 60_000);
+  // Loading the rows takes from 17 to over 60 seconds in CI. What is measured are the queries.
+}, 180_000);
