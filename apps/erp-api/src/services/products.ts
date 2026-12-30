@@ -38,12 +38,20 @@ const joinCode = (code: string) =>
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 
+/** The description as it is written: `normalizeText` turns "10 metros" into "10m", and "metros" was typed too. */
+const plainText = (text: string) =>
+  text
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
 /** Codes are also indexed without separators, so "TUB1/2" and "TUB12" find "TUB-1/2". */
 function searchTextOf({ code, sku, previousCode, barcode, name }: Omit<ProductRow, "searchText">): string {
   const codes = [sku, previousCode, barcode].filter((value) => value !== null);
-  return [
-    ...new Set([paddedCode(code), ...codes.map(normalizeText), ...codes.map(joinCode), normalizeText(name)]),
-  ].join(" ");
+  const texts = [paddedCode(code), ...codes.map(normalizeText), ...codes.map(joinCode), normalizeText(name)];
+  return [...new Set([...texts, plainText(name)])].join(" ");
 }
 
 /** Products with the names of what they point to, also when that was deleted later. */
@@ -89,26 +97,29 @@ function toProduct({ row, ...names }: Joined, roles: readonly Role[]): Product {
 }
 
 /** Every word must be in the description, in a code or in the name of the brand. */
-async function matches(db: Reader, tenantId: string, q: string): Promise<SQL[]> {
+async function matches(db: Reader, tenantId: string, q: string): Promise<SQL | undefined> {
   const words = [...new Set(tokenize(q))];
-  if (words.length === 0) return [];
+  if (words.length === 0) return undefined;
   // Few rows, and this way renaming a brand does not rewrite its products.
   const all = await db.select({ id: brand.id, name: brand.name }).from(brand).where(eq(brand.tenantId, tenantId));
   const named = all.map(({ id, name }) => ({ id, name: normalizeText(name) }));
-  return words.map((word) => {
+  const everyWord = words.map((word) => {
     const ids = named.filter(({ name }) => name.includes(word)).map(({ id }) => id);
     // `strpos`, not `like`: nothing to escape.
     const inText = sql`strpos(${product.searchText}, ${word}) > 0`;
     return ids.length > 0 ? (or(inText, inArray(product.brandId, ids)) as SQL) : inText;
   });
+  // A code typed with other separators than the stored one: "6205.2RS" for "6205-2RS".
+  const joined = joinCode(q);
+  return or(and(...everyWord), joined.length > 2 ? sql`strpos(${product.searchText}, ${joined}) > 0` : undefined);
 }
 
-/** True for the product whose code is exactly what was typed or scanned. */
-function isExactCode(q: string): SQL {
+/** Puts first the products whose code is exactly what was typed or scanned, and then the internal code. */
+function byExactCode(q: string): SQL {
   const text = q.toLowerCase();
-  const code = /^\d{1,9}$/.test(q) ? sql` or ${product.code} = ${Number(q)}` : sql``;
-  return sql`coalesce(lower(${product.sku}) = ${text}, false) or coalesce(lower(${product.barcode}) = ${text}, false)
-    or coalesce(lower(${product.previousCode}) = ${text}, false)${code}`;
+  const internal = /^\d{1,9}$/.test(q) ? sql`when ${product.code} = ${Number(q)} then 1` : sql``;
+  return sql`case when ${text} in (lower(${product.sku}), lower(${product.barcode}), lower(${product.previousCode}))
+    then 0 ${internal} else 2 end`;
 }
 
 export async function listProducts(
@@ -125,13 +136,13 @@ export async function listProducts(
     groupId ? eq(product.groupId, groupId) : undefined,
     brandId ? eq(product.brandId, brandId) : undefined,
     supplierId ? eq(product.supplierId, supplierId) : undefined,
-    ...(q ? await matches(db, tenantId, q) : []),
+    q ? await matches(db, tenantId, q) : undefined,
   );
   const [total, rows] = await Promise.all([
     db.$count(product, where),
     selectProducts(db)
       .where(where)
-      .orderBy(...(q ? [sql`(${isExactCode(q)}) desc`] : []), sql`${product.name} collate "es-x-icu"`, asc(product.id))
+      .orderBy(...(q ? [byExactCode(q)] : []), sql`${product.name} collate "es-x-icu"`, asc(product.id))
       .limit(pageSize)
       .offset((page - 1) * pageSize),
   ]);

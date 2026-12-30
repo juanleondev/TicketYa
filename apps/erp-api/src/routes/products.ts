@@ -15,7 +15,7 @@ import { createProduct, deleteProduct, getProduct, listProducts, updateProduct }
 import type { AppEnv } from "../types";
 
 const idParam = validate("param", idParamSchema);
-const canWrite = requireRole("warehouse", "accountant");
+const canWrite = requireRole("warehouse");
 const OK: OkResponse = { ok: true };
 
 /** Every role reads them, but only `COST_ROLES` get the cost. */

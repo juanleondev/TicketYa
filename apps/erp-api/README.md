@@ -15,7 +15,10 @@ pnpm --filter @ticketya/erp-api dev              # http://localhost:8788, also p
 
 With another local Postgres, copy `.env.example` to `.env`.
 
-There is no sign-in yet (task A6). In development, the session is a header with URI-encoded JSON:
+Users sign in with their TicketYa account: how it works is in
+[docs/ERP.md](../../docs/ERP.md#6-sign-in-shared-by-both-products). It needs the TicketYa API
+running and the ERP [enabled for the business](../../README.md#enable-the-erp-for-a-business). To
+skip all that in development, send the session in a header, as URI-encoded JSON:
 
 ```sh
 SESSION=$(node -p 'encodeURIComponent(JSON.stringify({
@@ -24,7 +27,7 @@ curl localhost:8788/api/v1/company -H "x-erp-dev-session: $SESSION"
 ```
 
 Staging and production never accept it: it needs `ERP_ENV` "development" and a variable that only
-`pnpm dev` and the tests pass on the command line. Until A6, their `/api/v1` answers 401.
+`pnpm dev` and the tests pass on the command line.
 
 The web app also sends `x-erp-acting-as`, the user and tenant its screen was opened with (`actingAs`
 in `src/lib/session.ts`). If the session is now another one, because of a sign-in in another tab, the
@@ -32,53 +35,58 @@ answer is 409 and nothing is read or saved.
 
 ## Endpoints
 
-| Method | Path                            | Roles      | Notes                                                                                                             |
-| ------ | ------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/health`                   | —          | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails).    |
-| GET    | `/api/v1/me`                    | all        | The session: tenant, user and roles.                                                                              |
-| GET    | `/api/v1/company`               | all        | 404 before it is created.                                                                                         |
-| POST   | `/api/v1/company`               | owner      | 201, or 409 when it exists. Also creates its first branch, warehouse, series, IGV rate and units.                 |
-| PATCH  | `/api/v1/company`               | owner      | Partial. 409 to a new RUC once a document was issued.                                                             |
-| GET    | `/api/v1/company/logo`          | all        | The file. `company.logoId` changes with it.                                                                       |
-| PUT    | `/api/v1/company/logo`          | owner      | `{ contentType, data }`: PNG or JPEG in base64, 256 KB at most.                                                   |
-| DELETE | `/api/v1/company/logo`          | owner      | Soft delete.                                                                                                      |
-| GET    | `/api/v1/branches`              | all        | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                               |
-| POST   | `/api/v1/branches`              | owner      | Also creates its default warehouse and series.                                                                    |
-| PATCH  | `/api/v1/branches/:id`          | owner      | Partial. `storeId` links the TicketYa store. `active: false` answers 409 for the last active one.                 |
-| GET    | `/api/v1/warehouses`            | all        | Filter `branchId`; `includeInactive` as above.                                                                    |
-| POST   | `/api/v1/warehouses`            | owner      | The branch never changes afterwards.                                                                              |
-| PATCH  | `/api/v1/warehouses/:id`        | owner      | `isDefault: true` replaces the default of the branch, which cannot be deactivated.                                |
-| GET    | `/api/v1/document-series`       | all        | Filters as in warehouses.                                                                                         |
-| POST   | `/api/v1/document-series`       | owner      | One active series per branch and type. Unique in the company.                                                     |
-| PATCH  | `/api/v1/document-series/:id`   | owner      | `nextNumber` and `active`. Once used, the number only goes up.                                                    |
-| DELETE | `/api/v1/document-series/:id`   | owner      | Soft delete, only while unused. Creating it again restores it.                                                    |
-| GET    | `/api/v1/igv-rates`             | all        | `current` is the one that applies today in Lima.                                                                  |
-| POST   | `/api/v1/igv-rates`             | owner      | From today on: past days keep their rate.                                                                         |
-| DELETE | `/api/v1/igv-rates/:id`         | owner      | Soft delete, until the day it starts.                                                                             |
-| GET    | `/api/v1/exchange-rates`        | all        | Newest first. `from`, `to`, `page`, `pageSize`.                                                                   |
-| GET    | `/api/v1/exchange-rates/:date`  | all        | The rate for a day, or the last one with a `notice`. See [exchange-rate.md](../../docs/erp/exchange-rate.md).     |
-| PUT    | `/api/v1/exchange-rates/:date`  | accountant | Types or corrects a rate.                                                                                         |
-| DELETE | `/api/v1/exchange-rates/:date`  | accountant | Soft delete.                                                                                                      |
-| POST   | `/api/v1/parties/search`        | all        | Customers and suppliers. Words `q`, `role`, `page`, `pageSize`, in the body.                                      |
-| POST   | `/api/v1/parties/lookup`        | all        | Data behind a RUC or DNI: `registered`, `found`, `not_found` or `unavailable`.                                    |
-| POST   | `/api/v1/parties`               | all        | 409 when the document exists. Credit (`paymentTermDays`, `creditLimit`): owner and accountant.                    |
-| GET    | `/api/v1/parties/:id`           | all        | With its delivery addresses. Also finds deleted ones (`deletedAt`).                                               |
-| PATCH  | `/api/v1/parties/:id`           | all        | Partial; the document changes with `document`. `isSupplier: true` makes a customer a supplier too.                |
-| DELETE | `/api/v1/parties/:id`           | accountant | Soft delete. 409 once it has operations.                                                                          |
-| POST   | `/api/v1/parties/:id/addresses` | all        | Needs `Idempotency-Key`. `PATCH` and `DELETE` on `/:addressId`.                                                   |
-| GET    | `/api/v1/product-families`      | all        | Also `/product-groups` (filter `familyId`), `/brands` and `/units`. Not paged.                                    |
-| POST   | the same four                   | warehouse  | And accountant, as below. A group needs `familyId`; a unit, `sunatCode` (`SUNAT_UNITS`).                          |
-| PATCH  | the same, `/:id`                | warehouse  | Partial. A group never changes its family.                                                                        |
-| DELETE | the same, `/:id`                | warehouse  | Soft delete. 409 while something uses it.                                                                         |
-| GET    | `/api/v1/products`              | all        | `q`, `familyId`, `groupId`, `brandId`, `supplierId`, `includeInactive`, `page`, `pageSize`. Also `/products/:id`. |
-| POST   | `/api/v1/products`              | warehouse  | And accountant, as below. Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.             |
-| PATCH  | `/api/v1/products/:id`          | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                                 |
-| DELETE | `/api/v1/products/:id`          | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                            |
-| GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.              |
-| POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                               |
+| Method | Path                            | Roles      | Notes                                                                                                          |
+| ------ | ------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/health`                   | —          | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails). |
+| GET    | `/api/auth/login`               | —          | The browser navigates here to sign in; it ends at `/`.                                                         |
+| GET    | `/api/auth/callback`            | —          | Where TicketYa sends the browser back. 400 when the sign-in expired or was started in another browser.         |
+| POST   | `/api/auth/sign-out`            | —          | Ends the TicketYa session too. Can be repeated.                                                                |
+| GET    | `/api/v1/me`                    | all        | The session: tenant, user and roles.                                                                           |
+| GET    | `/api/v1/company`               | all        | 404 before it is created.                                                                                      |
+| POST   | `/api/v1/company`               | owner      | 201, or 409 when it exists. Also creates its first branch, warehouse, series, IGV rate and units.              |
+| PATCH  | `/api/v1/company`               | owner      | Partial. 409 to a new RUC once a document was issued.                                                          |
+| GET    | `/api/v1/company/logo`          | all        | The file. `company.logoId` changes with it.                                                                    |
+| PUT    | `/api/v1/company/logo`          | owner      | `{ contentType, data }`: PNG or JPEG in base64, 256 KB at most.                                                |
+| DELETE | `/api/v1/company/logo`          | owner      | Soft delete.                                                                                                   |
+| GET    | `/api/v1/branches`              | all        | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                            |
+| POST   | `/api/v1/branches`              | owner      | Also creates its default warehouse and series.                                                                 |
+| PATCH  | `/api/v1/branches/:id`          | owner      | Partial. `storeId` links the TicketYa store. `active: false` answers 409 for the last active one.              |
+| GET    | `/api/v1/warehouses`            | all        | Filter `branchId`; `includeInactive` as above.                                                                 |
+| POST   | `/api/v1/warehouses`            | owner      | The branch never changes afterwards.                                                                           |
+| PATCH  | `/api/v1/warehouses/:id`        | owner      | `isDefault: true` replaces the default of the branch, which cannot be deactivated.                             |
+| GET    | `/api/v1/document-series`       | all        | Filters as in warehouses.                                                                                      |
+| POST   | `/api/v1/document-series`       | owner      | One active series per branch and type. Unique in the company.                                                  |
+| PATCH  | `/api/v1/document-series/:id`   | owner      | `nextNumber` and `active`. Once used, the number only goes up.                                                 |
+| DELETE | `/api/v1/document-series/:id`   | owner      | Soft delete, only while unused. Creating it again restores it.                                                 |
+| GET    | `/api/v1/igv-rates`             | all        | `current` is the one that applies today in Lima.                                                               |
+| POST   | `/api/v1/igv-rates`             | owner      | From today on: past days keep their rate.                                                                      |
+| DELETE | `/api/v1/igv-rates/:id`         | owner      | Soft delete, until the day it starts.                                                                          |
+| GET    | `/api/v1/exchange-rates`        | all        | Newest first. `from`, `to`, `page`, `pageSize`.                                                                |
+| GET    | `/api/v1/exchange-rates/:date`  | all        | The rate for a day, or the last one with a `notice`. See [exchange-rate.md](../../docs/erp/exchange-rate.md).  |
+| PUT    | `/api/v1/exchange-rates/:date`  | accountant | Types or corrects a rate.                                                                                      |
+| DELETE | `/api/v1/exchange-rates/:date`  | accountant | Soft delete.                                                                                                   |
+| POST   | `/api/v1/parties/search`        | all        | Customers and suppliers. Words `q`, `role`, `page`, `pageSize`, in the body.                                   |
+| POST   | `/api/v1/parties/lookup`        | all        | Data behind a RUC or DNI: `registered`, `found`, `not_found` or `unavailable`.                                 |
+| POST   | `/api/v1/parties`               | all        | 409 when the document exists. Credit (`paymentTermDays`, `creditLimit`): owner and accountant.                 |
+| GET    | `/api/v1/parties/:id`           | all        | With its delivery addresses. Also finds deleted ones (`deletedAt`).                                            |
+| PATCH  | `/api/v1/parties/:id`           | all        | Partial; the document changes with `document`. `isSupplier: true` makes a customer a supplier too.             |
+| DELETE | `/api/v1/parties/:id`           | accountant | Soft delete. 409 once it has operations.                                                                       |
+| POST   | `/api/v1/parties/:id/addresses` | all        | Needs `Idempotency-Key`. `PATCH` and `DELETE` on `/:addressId`.                                                |
+| GET    | `/api/v1/product-families`      | all        | Also `/product-groups` (filter `familyId`), `/brands` and `/units`. Not paged.                                 |
+| POST   | the same four                   | warehouse  | A group needs `familyId`; a unit, `sunatCode` (`SUNAT_UNITS`).                                                 |
+| PATCH  | the same, `/:id`                | warehouse  | Partial. A group never changes its family.                                                                     |
+| DELETE | the same, `/:id`                | warehouse  | Soft delete. 409 while something uses it.                                                                      |
+| GET    | `/api/v1/products`              | all        | `q`, `familyId`, `groupId`, `brandId`, `supplierId`, `includeInactive`, `page`, `pageSize`; also `/:id`.       |
+| POST   | `/api/v1/products`              | warehouse  | Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.                                    |
+| PATCH  | `/api/v1/products/:id`          | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                              |
+| DELETE | `/api/v1/products/:id`          | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                         |
+| GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.           |
+| POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                            |
+| GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles here. `isTenantOwner` ones cannot be changed.             |
+| PUT    | `/api/v1/users/:userId/roles`   | owner      | Replaces the roles; an empty list takes the access away. 404 before the company exists.                        |
 
-Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role,
-404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data.
+Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role
+or no role at all, 404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data, 503 TicketYa does not answer.
 
 ## Add an area
 
@@ -91,7 +99,7 @@ One file of each kind per area, so branches rarely touch the same lines:
    deleted rows.
 4. `src/routes/<area>.ts`, plus its import and its `.route()` line in `src/app.ts`. Everything
    under `/v1` already needs a session; add `requireRole("sales")` where only some roles may enter
-   (the owner always may).
+   (the owner always may). The accountant only reads and exports: never add it to a write.
 5. `e2e/<area>.spec.ts`: success, invalid data, no session, wrong role, other tenant, not found,
    conflict, repeated request and, where it matters, concurrency.
 
@@ -169,8 +177,9 @@ pnpm --filter @ticketya/erp-api test:e2e              # endpoints, against `wran
 pnpm --filter @ticketya/erp-api test:e2e company      # one area
 ```
 
-The e2e suite starts the Worker on ports 8788 and 8798 (production configuration), which must be
-free. Rows cannot be deleted, so every test uses its own tenant (`newTenantId()`).
+The e2e suite starts the Worker on ports 8788 and 8798 (production configuration) the TicketYa
+API on 8797 and a Worker made for the tests (`e2e/sunat`) on 8796; all must be free. Most specs use development sessions; for real ones, take `test` from
+`e2e/ticketya.ts`, which creates accounts and businesses in TicketYa. Rows cannot be deleted, so every test uses its own tenant (`newTenantId()`).
 
 ## Scheduled work
 
@@ -191,3 +200,6 @@ npx wrangler hyperdrive create ticketya-erp --caching-disabled --connection-stri
 Replace `__ERP_STAGING_HYPERDRIVE_ID__` and `__ERP_PRODUCTION_HYPERDRIVE_ID__` in `wrangler.jsonc`
 with the ids it prints (they are not secret). Caching must stay disabled: with it, stock and
 numbering could be read up to a minute late. The connection string is stored only in Hyperdrive.
+
+Both environments also need the `ERP_SERVICE_SECRET` of their TicketYa API (see
+[the main README](../../README.md#enable-the-erp-for-a-business)), and that API deployed first.

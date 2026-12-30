@@ -6,7 +6,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
   "vars": {
-    "APP_URL": "http://localhost:3000"
+    "APP_URL": "http://localhost:3000",
+    "ERP_APP_URL": "http://localhost:3001"
   },
   // Top-level config is used by `wrangler dev` (local Miniflare resources).
   "d1_databases": [
@@ -33,7 +34,10 @@
   "env": {
     "staging": {
       "name": "ticketya-api-staging",
-      "vars": { "APP_URL": "https://ticketya-web-staging.jjleoncamilo.workers.dev" },
+      "vars": {
+        "APP_URL": "https://ticketya-web-staging.jjleoncamilo.workers.dev",
+        "ERP_APP_URL": "https://ticketya-erp-web-staging.jjleoncamilo.workers.dev"
+      },
       "d1_databases": [
         {
           "binding": "DB",
@@ -62,7 +66,10 @@
     },
     "production": {
       "name": "ticketya-api",
-      "vars": { "APP_URL": "https://ticketya-web.jjleoncamilo.workers.dev" },
+      "vars": {
+        "APP_URL": "https://ticketya-web.jjleoncamilo.workers.dev",
+        "ERP_APP_URL": "https://ticketya-erp-web.jjleoncamilo.workers.dev"
+      },
       "d1_databases": [
         {
           "binding": "DB",
@@ -94,7 +101,10 @@
     // No Workers AI or Vectorize: previews use local search only.
     "preview": {
       "name": "ticketya-api-pr-xxx",
-      "vars": { "APP_URL": "https://ticketya-web-pr-xxx.jjleoncamilo.workers.dev" },
+      "vars": {
+        "APP_URL": "https://ticketya-web-pr-xxx.jjleoncamilo.workers.dev",
+        "ERP_APP_URL": "https://ticketya-erp-web-pr-xxx.jjleoncamilo.workers.dev"
+      },
       "d1_databases": [
         {
           "binding": "DB",

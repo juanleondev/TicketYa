@@ -329,6 +329,11 @@ test.describe("what a product uses", () => {
     const document = { docType: "ruc", docNumber: "20999999035" };
     const response = await owner.patch(`/api/v1/parties/${supplier.id}`, { data: { document } });
     expect(response.status()).toBe(200);
+    const customer = { isSupplier: false, isCustomer: true };
+    expect(await errorOf(await owner.patch(`/api/v1/parties/${supplier.id}`, { data: customer }))).toEqual([
+      409,
+      "Es el proveedor habitual de uno o más productos: no puedes quitarlo de proveedores.",
+    ]);
   });
 
   for (const [path, field] of [
@@ -378,17 +383,21 @@ test.describe("search", () => {
     await add({ name: 'Tubo PVC 1/2" agua fría', sku: "TUB-12/A", previousCode: "OLD.77", barcode: "7751234567890" });
     await add({ name: "Rodamiento rígido de bolas", sku: "6205-2RS", brandId: brand.id });
     await add({ name: "100% algodón", listPrice: "3" });
-    await add({ name: "Codo", sku: "COD-3/4", previousCode: "CAB-10MT" });
+    await add({ name: "Cable 10 metros", sku: "REG10KILOS" });
+    await add({ name: "Codo", sku: "COD-3/4", previousCode: "KIT-10MT" });
     const find = (q: string) => names(owner, { q });
     const [tube, bearing, cotton] = ['Tubo PVC 1/2" agua fría', "Rodamiento rígido de bolas", "100% algodón"];
     for (const q of ["AGUA tubo", "media pulgada", "fria pvc", "tub-12", "TUB12A", "old 77", "4567890", "000001"]) {
       expect(await find(q), q).toEqual([tube]);
     }
-    for (const q of ["6205-2rs", "62052RS", "6205 rodam", "nandu", "ñandú bolas"]) {
+    for (const q of ["6205-2rs", "62052RS", "6205.2RS", "6205 rodam", "nandu", "ñandú bolas"]) {
       expect(await find(q), q).toEqual([bearing]);
     }
     expect(await find("100%")).toEqual([cotton]);
-    for (const q of ["COD-3/4", "COD3/4", "cod34", "CAB-10MT", "CAB10MT", "cab 10 metros"]) {
+    for (const q of ["metros", "cable 10 metr", "10m cable", "cable 10 mts", "REG-10KILOS"]) {
+      expect(await find(q), q).toEqual(["Cable 10 metros"]);
+    }
+    for (const q of ["COD-3/4", "COD.3/4", "COD3/4", "cod34", "KIT-10MT", "KIT10MT", "kit-10 mt"]) {
       expect(await find(q), q).toEqual(["Codo"]);
     }
     expect(await find("tubo bolas")).toEqual([]);
@@ -401,13 +410,17 @@ test.describe("search", () => {
 
   test("an exact code comes first, and the rest in Spanish alphabetical order", async ({ newClient }) => {
     const { owner, add } = await setUp(newClient);
+    await add({ name: "Abrazadera", sku: "ABR" });
     await add({ name: "Álamo 6205" });
     await add({ name: "ñu 6205" });
     await add({ name: "beta 6205" });
     await add({ name: "Zeta", sku: "6205" });
     await add({ name: "Omega", sku: "16205" });
     expect(await names(owner, { q: "6205" })).toEqual(["Zeta", "Álamo 6205", "beta 6205", "ñu 6205", "Omega"]);
-    expect(await names(owner)).toEqual(["Álamo 6205", "beta 6205", "ñu 6205", "Omega", "Zeta"]);
+    expect(await names(owner)).toEqual(["Abrazadera", "Álamo 6205", "beta 6205", "ñu 6205", "Omega", "Zeta"]);
+    // The internal code goes after the ones people use.
+    await add({ name: "Tornillo", sku: "1" });
+    expect((await names(owner, { q: "1" })).slice(0, 2)).toEqual(["Tornillo", "Abrazadera"]);
   });
 
   test("filters and pages", async ({ newClient }) => {
@@ -443,7 +456,7 @@ test("each role: everyone reads, not everyone writes, and few see the cost", asy
   for (const [role, writes, seesCost] of [
     ["sales", false, false],
     ["warehouse", true, false],
-    ["accountant", true, true],
+    ["accountant", false, true],
     ["owner", true, true],
   ] as const) {
     const client = await newClient(tenantId, role);

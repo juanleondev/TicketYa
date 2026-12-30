@@ -1,5 +1,6 @@
 export * from "./catalog";
 export * from "./document";
+export * from "./erp-service";
 export * from "./fields";
 export * from "./message";
 export * from "./receipt";

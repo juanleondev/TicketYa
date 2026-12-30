@@ -1,6 +1,6 @@
+import type { Role } from "@ticketya/erp-db/roles";
 import { isoDateTimeSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
-import type { Role } from "../lib/session";
 import { changesOf, cleanText, listQuerySchema } from "./fields";
 import { brandSchema, familySchema, unitSchema } from "./product-catalogs";
 

@@ -71,6 +71,13 @@
       "when": 1798574107218,
       "tag": "0009_store_phone",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798607488480,
+      "tag": "0010_erp_sessions",
+      "breakpoints": true
     }
   ]
 }

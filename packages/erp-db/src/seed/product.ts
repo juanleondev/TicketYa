@@ -1,5 +1,6 @@
+import { eq, inArray } from "drizzle-orm";
 import type { Database } from "../index";
-import { product } from "../schema";
+import { product, productFamily, unit as unitTable } from "../schema";
 import { SEED_CATALOGS } from "./product-catalogs";
 
 const tenantId = "demo-ferreteria";
@@ -7,8 +8,12 @@ const tenantId = "demo-ferreteria";
 /** Needs the demo lists: a business with its own is left alone. */
 export async function seedProducts(db: Database) {
   const { tools, drills, pipes, pvc, brand, unit, meter } = SEED_CATALOGS;
-  const family = await db.query.productFamily.findFirst({ where: (t, { eq }) => eq(t.id, tools) });
-  if (!family) return;
+  // A company made in the app has its own units, with other ids.
+  const found = await Promise.all([
+    db.$count(productFamily, eq(productFamily.id, tools)),
+    db.$count(unitTable, inArray(unitTable.id, [unit, meter])),
+  ]);
+  if (found[0] < 1 || found[1] < 2) return;
   await db
     .insert(product)
     .values([
@@ -36,7 +41,7 @@ export async function seedProducts(db: Database) {
         groupId: pvc,
         unitId: meter,
         listPrice: "4.50",
-        searchText: "000002 tub 12 tub12 tubo pvc media_pulgada",
+        searchText: "000002 tub 12 tub12 tubo pvc media_pulgada tubo pvc 1 2",
       },
     ])
     .onConflictDoNothing();
