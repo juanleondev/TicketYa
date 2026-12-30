@@ -154,9 +154,9 @@ test("asks whether a count was made without what went back", async ({ page, tena
   await document(page, "5");
   await page.keyboard.type("4");
   await button(page, "Registrar nota de crédito").click();
-  const ask = dialog(page, "¿El conteo ya descontaba estos productos?");
-  await expect(ask.getByText(/se contó en el conteo 1/)).toBeVisible();
-  await ask.getByLabel(/Clavo/).check();
+  const ask = dialog(page, "¿Ya habían salido cuando los contaron?");
+  await expect(ask.getByText(/Conteo N.º 1/)).toBeVisible();
+  await ask.getByLabel("Sí, ya había salido").check();
   await ask.getByRole("button", { name: "Registrar" }).click();
   await expect(note(page, "FC01-5")).toBeVisible();
   const { warehouses } = await tenant.read<{ warehouses: { quantity: string }[] }>(`/api/v1/stock/${nail}`);

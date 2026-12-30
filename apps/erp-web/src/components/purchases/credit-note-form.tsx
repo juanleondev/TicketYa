@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
+import type { CountedProducts } from "@ticketya/erp-api/schemas/fields";
 import type { Purchase, SupplierCreditNoteRequest } from "@ticketya/erp-api/schemas/purchases";
 import { toLimaDateString } from "@ticketya/shared";
 import { useRouter } from "next/navigation";
@@ -11,12 +12,12 @@ import { DateInput } from "@/components/form/date-input";
 import { Field, FormError, SaveButton, Section } from "@/components/form/fields";
 import { moveWithKeys } from "@/components/form/form-keys";
 import { useLeaveGuard } from "@/components/form/leave-guard";
-import { asksAboutCounts, CountedDialog } from "@/components/inventory/counted-dialog";
+import { CountedProductsDialog, countedProductsOf } from "@/components/inventory/counted-products";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoney } from "@/lib/amounts";
-import { apiErrorMessage, apiErrorStatus, InputError, parseResponse } from "@/lib/api";
+import { apiErrorStatus, InputError, parseResponse } from "@/lib/api";
 import { formatPurchase } from "@/lib/purchases";
 import { formatQuantity } from "@/lib/stock";
 import {
@@ -101,7 +102,7 @@ function NoteForm({ purchase }: { purchase: Purchase }) {
   const [changed, setChanged] = useState(false);
   // Nothing is marked as wrong before the first attempt. Each one looks for what is.
   const [attempt, setAttempt] = useState(0);
-  const [asking, setAsking] = useState<{ request: SupplierCreditNoteRequest; question: string } | null>(null);
+  const [asking, setAsking] = useState<{ request: SupplierCreditNoteRequest; counted: CountedProducts } | null>(null);
   const { currency } = purchase;
   const lines = returnable(purchase);
   const check = () => checkNote(purchase, values, toLimaDateString(new Date()));
@@ -148,7 +149,8 @@ function NoteForm({ purchase }: { purchase: Purchase }) {
         router.replace(`/purchases/${purchase.id}`);
       },
       onError: (error) => {
-        if (asksAboutCounts(error)) return setAsking({ request, question: apiErrorMessage(error) });
+        const counted = countedProductsOf(error);
+        if (counted) return setAsking({ request, counted });
         // Without an answer the question stays open: sending the same again never registers it twice.
         if ((apiErrorStatus(error) ?? 500) < 500) setAsking(null);
       },
@@ -306,20 +308,15 @@ function NoteForm({ purchase }: { purchase: Purchase }) {
         {guard.dialog}
       </form>
       {asking ? (
-        <CountedDialog
-          leaving
-          question={asking.question}
-          products={lines
-            .filter(({ id }) => asking.request.lines.some(({ purchaseLineId }) => purchaseLineId === id))
-            .map(({ productId, productCode, productName }) => ({
-              id: productId,
-              code: productCode,
-              name: productName,
-            }))}
+        <CountedProductsDialog
+          counted={asking.counted}
+          question="¿Ya habían salido cuando los contaron?"
+          yes="Sí, ya había salido"
           pending={save.isPending}
-          error={asksAboutCounts(save.error) ? null : save.error}
+          error={countedProductsOf(save.error) ? null : save.error}
+          submitLabel="Registrar"
           onClose={() => setAsking(null)}
-          onAnswer={(countedProductIds) => send({ ...asking.request, countedProductIds })}
+          onAnswer={(answer) => send({ ...asking.request, ...answer })}
         />
       ) : null}
     </>

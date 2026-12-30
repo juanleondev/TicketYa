@@ -13,11 +13,6 @@ export function countedProductsOf(error: unknown): CountedProducts | null {
   return answer.success ? answer.data : null;
 }
 
-const ANSWERS = [
-  { value: "yes", label: "Sí, ya estaba" },
-  { value: "no", label: "No, todavía no" },
-];
-
 /**
  * Someone counted these products at about the time they came in, and only people know whether the count saw them.
  * Nothing is chosen beforehand: a wrong answer leaves the stock wrong. If the API
@@ -26,6 +21,7 @@ const ANSWERS = [
 export function CountedProductsDialog({
   counted: { countedProducts, countsSeen },
   question,
+  yes = "Sí, ya estaba",
   pending,
   error,
   submitLabel,
@@ -36,6 +32,8 @@ export function CountedProductsDialog({
   counted: CountedProducts;
   /** Whether what moves was there when they counted, such as «¿Ya había llegado cuando lo contaron?». */
   question: string;
+  /** The answer when that count already saw the movement. */
+  yes?: string;
   pending: boolean;
   error: unknown;
   submitLabel: string;
@@ -79,7 +77,10 @@ export function CountedProductsDialog({
                   {code} · Conteo N.º {countNumber}, {formatLimaDateTime(countedAt)}
                 </p>
                 <div className="mt-1 flex flex-wrap gap-x-6">
-                  {ANSWERS.map(({ value, label }) => (
+                  {[
+                    { value: "yes", label: yes },
+                    { value: "no", label: "No, todavía no" },
+                  ].map(({ value, label }) => (
                     <label key={value} className="flex min-h-11 items-center gap-2">
                       <input
                         type="radio"
