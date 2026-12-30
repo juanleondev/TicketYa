@@ -281,7 +281,6 @@ test("one accepted behind is not cancelled, and the dialog says why", async ({ p
   await expect(dialog.getByRole("alert")).toContainText("SUNAT aceptó esta guía");
   await expect(page.getByText("Todo está en orden")).toBeAttached();
   await expect(dialog.getByRole("alert")).toContainText("SUNAT aceptó esta guía");
-  // The panel may be asking again right now.
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
