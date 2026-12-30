@@ -1,0 +1,21 @@
+import { sql } from "drizzle-orm";
+import { check, pgTable, text, unique } from "drizzle-orm/pg-core";
+import { id, softDelete, timestamps } from "./columns";
+
+/** The business of a tenant (one RUC) and the root every other table points to. */
+export const company = pgTable(
+  "company",
+  {
+    id: id(),
+    /** Organization id in TicketYa. Unique forever, also after a soft delete: all tables reference it. */
+    tenantId: text("tenant_id").notNull().unique("company_tenant_key"),
+    ruc: text("ruc").notNull(),
+    legalName: text("legal_name").notNull(),
+    ...timestamps,
+    ...softDelete,
+  },
+  (t) => [
+    unique("company_tenant_id_key").on(t.tenantId, t.id),
+    check("company_ruc_check", sql`${t.ruc} ~ '^[0-9]{11}$'`),
+  ],
+);

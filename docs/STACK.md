@@ -4,7 +4,8 @@ TicketYa is a multi-tenant, offline-first point-of-sale web app focused on the
 **seller's UX**: find any product fast (even without knowing its exact name),
 add unlisted items as free text, and issue **sale notes** (pre-receipts, not
 tax documents) that are later exported to Excel and, eventually, pushed to the
-customer's ERP.
+customer's ERP. The TicketYa ERP, in this same repository, is described in
+[ERP.md](ERP.md).
 
 Everything runs on Cloudflare, except a small agent installed at stores whose
 catalog lives in an on-premise database.
@@ -36,15 +37,18 @@ catalog lives in an on-premise database.
 
 ### Explicitly out of scope (MVP)
 
-- SUNAT electronic invoicing (the ERP will handle it later).
+- SUNAT electronic invoicing. It stays outside TicketYa: the ERP in this
+  repository handles it (see [ERP.md](ERP.md)).
 - Charging payments / payment gateway integrations.
-- Inventory and stock control.
+- Inventory and stock control (also the ERP's).
 - Cash register opening/closing with a counted float (cash sessions, "arqueo"):
   phase 2, built on top of `cash_movement`. Cash movements alone are in scope.
 
 ### Next phases
 
-- Public API + webhooks for ERP integration.
+- Connection to the TicketYa ERP: catalog, sales and document status
+  ([ERP.md](ERP.md)).
+- Public API + webhooks for third-party ERPs.
 - Reconciliation workflow improvements, reports dashboard.
 - PDF / WhatsApp sharing of sale notes.
 
@@ -90,7 +94,7 @@ catalog lives in an on-premise database.
 | Printing                | Browser printing (`window.print`) of an HTML ticket template; barcode scanner in keyboard mode                                                                                    | Zero install. ESC/POS or a print agent can come later.                                                                               |
 | Payments                | Record only; **multiple payment methods per note**; methods configurable per tenant                                                                                               | Cash, Yape, Plin, card (external terminal), transfer, etc.                                                                           |
 | Excel export            | Admin panel, by date range and store; sheets: notes, items, payments, cash movements, totals per store                                                                            | Generated in the API Worker (minimal fflate-based writer) and stored in R2; large ranges can move to Queues later.                   |
-| ERP integration (later) | Public REST API with per-tenant API keys + **webhooks** delivered through Queues with retries                                                                                     | An events/outbox table is part of the MVP schema so this is additive.                                                                |
+| Third-party ERP (later) | Public REST API with per-tenant API keys + **webhooks** delivered through Queues with retries                                                                                     | An events/outbox table is part of the MVP schema so this is additive.                                                                |
 | Monorepo                | **pnpm workspaces + Turborepo**                                                                                                                                                   |                                                                                                                                      |
 | UI                      | Tailwind CSS + **shadcn/ui**, TanStack Query                                                                                                                                      | Touch-first POS layout.                                                                                                              |
 | Quality                 | **Biome**, TypeScript strict, **Vitest** (with `@cloudflare/vitest-plugin` for the API), **Playwright** for E2E                                                                   |                                                                                                                                      |
@@ -110,7 +114,7 @@ ticketya/
 │  ├─ shared/     # Zod schemas, DTOs, money/number utils, sync protocol types
 │  ├─ search/     # Normalization (accents, units, synonyms) shared by client & server
 │  └─ config/     # tsconfig bases, Biome config
-├─ docs/
+├─ docs/          # ERP.md covers apps/erp-*, packages/erp-db and packages/contracts
 ├─ turbo.json
 └─ pnpm-workspace.yaml
 ```
@@ -142,7 +146,7 @@ Money is stored as **integer céntimos** (PEN).
 - `sale_note_payment` — `payment_method_id`, amount, optional reference (e.g. Yape operation number).
 - `export_batch` — filters, R2 key, row counts, requested by.
 - `cash_movement` — UUIDv7 id, `store_id`, `register_id`, `user_id` (seller), `direction` (`in` | `out`), `reason` (`loan`, `expense`, `withdrawal`, `other_out` / `float`, `loan_repayment`, `other_in`), `amount` (positive céntimos), `counterparty`, `note`, `related_movement_id` (a repayment's loan), `status` (`active` | `voided`), `occurred_at` (device time), `received_at` (server time), void audit columns. Never edited.
-- `domain_event` — outbox of business events (`sale_note.issued`, `sale_note.voided`, `cash_movement.recorded`, `cash_movement.voided`, …) for future webhooks.
+- `domain_event` — outbox of business events (`sale_note.issued`, `sale_note.voided`, `cash_movement.recorded`, `cash_movement.voided`, …), for the TicketYa ERP ([ERP.md](ERP.md)) and future webhooks.
 - `audit_log` — who did what, from which device.
 
 ### Numbering offline
