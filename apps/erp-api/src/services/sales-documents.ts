@@ -21,6 +21,7 @@ import {
   type SalesDocumentListQuery,
   type SalesDocumentSummary,
   type SalesDocumentsResponse,
+  type SalesVoid,
 } from "../schemas/sales-documents";
 import { holdActiveBranch } from "./branches";
 import { takeNumber } from "./document-series";
@@ -50,6 +51,7 @@ const {
   receivablePayment,
   salesDocument,
   salesDocumentLine,
+  salesVoid,
   warehouse,
 } = schema;
 export type SalesDocumentRow = typeof salesDocument.$inferSelect;
@@ -60,6 +62,8 @@ export interface SavedDocument {
   lines: SalesDocumentLineRow[];
   /** What a credit note credits. Null in a sale. */
   affected: SalesDocumentRow | null;
+  /** The last time somebody asked to void it. */
+  lastVoid: typeof salesVoid.$inferSelect | null;
   /** Null in a credit note. */
   receivable: ReceivableRow | null;
   instalments: InstalmentRow[];
@@ -224,6 +228,7 @@ export async function issueSalesDocument(
     lines,
     affected: null,
     creditRows: [],
+    lastVoid: null,
     ...(await createReceivable(w, document, input.payment, agreed)),
   };
   assertSunatTakesIt(saved);
@@ -458,8 +463,15 @@ function toSummary(
   };
 }
 
+export const toVoid = ({ status, reason, goodsLeft, createdAt }: typeof salesVoid.$inferSelect): SalesVoid => ({
+  status,
+  reason,
+  goodsLeft,
+  requestedAt: createdAt.toISOString(),
+});
+
 export function toResponse(saved: SavedDocument): SalesDocument {
-  const { document, lines, instalments, payments, creditRows } = saved;
+  const { document, lastVoid, lines, instalments, payments, creditRows } = saved;
   const hasFreeText = lines.some((line) => line.productId === null);
   const summary = toSummary(
     document,
@@ -481,6 +493,7 @@ export function toResponse(saved: SavedDocument): SalesDocument {
     lines: lines.map(
       ({ id: _i, tenantId: _t, documentId: _d, affectedLineId: _a, createdAt: _c, updatedAt: _u, ...line }) => line,
     ),
+    void: lastVoid && toVoid(lastVoid),
     payment: summary.payment && {
       ...summary.payment,
       toReturn: toAmount(sum(creditRows.map((row) => row.toReturn))),
@@ -525,7 +538,13 @@ export async function readSalesDocument(
     .from(salesDocumentLine)
     .where(and(eq(salesDocumentLine.tenantId, tenantId), eq(salesDocumentLine.documentId, id)))
     .orderBy(asc(salesDocumentLine.position));
-  if (!found.receivable) return { ...found, lines, instalments: [], payments: [], creditRows: [] };
+  const [lastVoid = null] = await db
+    .select()
+    .from(salesVoid)
+    .where(and(eq(salesVoid.tenantId, tenantId), eq(salesVoid.documentId, id)))
+    .orderBy(desc(salesVoid.id))
+    .limit(1);
+  if (!found.receivable) return { ...found, lastVoid, lines, instalments: [], payments: [], creditRows: [] };
   const receivableId = found.receivable.id;
   const instalments = await db
     .select()
@@ -541,7 +560,7 @@ export async function readSalesDocument(
     .select()
     .from(receivableCredit)
     .where(and(eq(receivableCredit.tenantId, tenantId), eq(receivableCredit.receivableId, receivableId)));
-  return { ...found, lines, instalments, payments, creditRows };
+  return { ...found, lastVoid, lines, instalments, payments, creditRows };
 }
 
 export const getSalesDocument = async (db: Database, tenantId: string, branches: BranchAccess, id: string) =>

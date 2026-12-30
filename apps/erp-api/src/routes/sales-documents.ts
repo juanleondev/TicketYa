@@ -10,13 +10,16 @@ import {
   issueSalesDocumentRequestSchema,
   type SalesDocumentResponse,
   type SalesDocumentsResponse,
+  type SalesVoidResponse,
   salesDocumentListQuerySchema,
   searchSalesDocumentsRequestSchema,
+  voidSalesDocumentRequestSchema,
 } from "../schemas/sales-documents";
 import type { DocumentSendingResponse } from "../schemas/sunat-sending";
 import { issueCreditNote } from "../services/credit-notes";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
-import { getDocumentSending, retryDocument } from "../services/sunat-sending";
+import { requestVoid } from "../services/sales-voids";
+import { getDocumentSending, getVoidSending, retryDocument, retryVoid } from "../services/sunat-sending";
 import type { AppEnv } from "../types";
 
 export const salesDocumentRoutes = new Hono<AppEnv>()
@@ -64,6 +67,32 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
       return c.json(body, 201);
     },
   )
+  .post(
+    "/:id/void",
+    requireRole("owner"),
+    validate("param", idParamSchema),
+    validate("json", voidSalesDocumentRequestSchema),
+    async (c) => {
+      const { id, ...body } = await write(c, (w) => requestVoid(w, c.req.valid("param").id, c.req.valid("json")), {
+        requireKey: true,
+      });
+      await trySendSoon(c.env, [{ tenantId: c.get("tenantId"), voidId: id }]);
+      return c.json(body satisfies SalesVoidResponse, 201);
+    },
+  )
+  .get("/:id/void/sending", requireRole("sales"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const sending = await getVoidSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    const body: DocumentSendingResponse = { sending };
+    return c.json(body);
+  })
+  .post("/:id/void/sending/retry", requireRole("owner"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    await trySendSoon(c.env, [await write(c, (w) => retryVoid(w, id))]);
+    const sending = await getVoidSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    const body: DocumentSendingResponse = { sending };
+    return c.json(body, 202);
+  })
   .get("/:id/sending", requireRole("sales"), validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);

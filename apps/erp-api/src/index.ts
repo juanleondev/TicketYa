@@ -8,7 +8,7 @@ import { loadExchangeRate } from "./services/exchange-rates";
 import { settleWaitingSales } from "./services/register-sales";
 import { checkStock } from "./services/stock-reads";
 import { recordAlerts } from "./services/sunat-alerts";
-import { dispatchDocument, findOverdue } from "./services/sunat-sending";
+import { dispatchJob, findOverdue } from "./services/sunat-sending";
 import type { Bindings } from "./types";
 
 // Compile-time check that `Bindings` matches the wrangler-generated `Env`.
@@ -56,17 +56,17 @@ export default {
   },
 } satisfies ExportedHandler<Bindings, unknown>;
 
-/** One document per message. Postgres knows its state: a message only says to look at it. */
+/** One document, or void, per message. Postgres knows its state: a message only says to look at it. */
 async function handleSends(batch: MessageBatch<SendJob>, env: Bindings): Promise<void> {
   const { db, close } = openDb(env);
   try {
     for (const message of batch.messages) {
       try {
-        const at = await dispatchDocument(db, env, message.body, { redelivered: message.attempts > 1 });
+        const at = await dispatchJob(db, env, message.body, { redelivered: message.attempts > 1 });
         if (at) await enqueueSends(env, [message.body], at);
         message.ack();
       } catch (error) {
-        console.error(`Document ${message.body.documentId} could not be sent: ${describeError(error)}`);
+        console.error(`${JSON.stringify(message.body)} could not be sent: ${describeError(error)}`);
         message.retry({ delaySeconds: 60 });
       }
     }

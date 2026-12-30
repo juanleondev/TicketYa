@@ -16,10 +16,11 @@ import { type AuditEntry, recordAudit } from "../lib/audit";
 import { type BranchAccess, lockBranchRow, systemBranches } from "../lib/branch-access";
 import { describeError, fail } from "../lib/errors";
 import type { SendJob } from "../lib/send-queue";
-import { inTransaction } from "../lib/transaction";
+import { inTransaction, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import type { DocumentSending, SunatSending } from "../schemas/sunat-sending";
 import type { Bindings } from "../types";
+import { readVoid, SALES_VOID, salesVoids } from "./sales-voids";
 import {
   type AnyOutcome,
   type BaseFacts,
@@ -51,15 +52,18 @@ export interface DispatchOptions {
   now?: () => Date;
 }
 
-/** Facturas and boletas: see `dispatch`. */
-export function dispatchDocument(
+/** What a message asks for: see `dispatch`. */
+export function dispatchJob(
   db: Database,
   env: Bindings,
-  { tenantId, documentId }: SendJob,
+  job: SendJob,
   { provider, ...options }: DispatchOptions = {},
 ): Promise<Date | null> {
-  const kind = salesDocuments((...args) => provider ?? createProvider(...args));
-  return dispatch(db, env, kind, { tenantId, id: documentId }, options);
+  const { tenantId } = job;
+  const connect = (...args: Parameters<typeof createProvider>) => provider ?? createProvider(...args);
+  return "voidId" in job
+    ? dispatch(db, env, salesVoids(connect), { tenantId, id: job.voidId }, options)
+    : dispatch(db, env, salesDocuments(connect), { tenantId, id: job.documentId }, options);
 }
 
 /**
@@ -127,7 +131,7 @@ function take<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
   held: Date | null,
 ): Promise<Taken<Provider, Facts>> {
   const { db, kind, tenantId, id, provider, account } = run;
-  const own = { tenantId, [kind.owner]: id } as { tenantId: string; documentId: string };
+  const own = { tenantId, [kind.owner]: id };
   return inTransaction(db, async (tx) => {
     const now = run.now();
     const row = await lockQueued(tx, run);
@@ -180,7 +184,7 @@ function take<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
     let file = files.at(-1);
     let failed: FailedCall | undefined;
     if (step.do === "send" && (!file || kind.needsNewFile(on, file.accountId === (account?.id ?? null)))) {
-      const made = await prepare(kind, on);
+      const made = await prepare(kind, on, tx);
       if ("issues" in made) {
         file = undefined;
         failed = { kind: "not_reported", retryable: false, issues: made.issues };
@@ -213,9 +217,10 @@ function take<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
 async function prepare<Provider, Facts extends BaseFacts>(
   kind: Pick<Sendable<Provider, Facts, AnyOutcome>, "prepare">,
   on: Context<Provider, Facts>,
+  tx: Transaction,
 ): Promise<Payload | { issues: Issue[] }> {
   try {
-    const { fileName, xml, hash } = await kind.prepare(on);
+    const { fileName, xml, hash } = await kind.prepare(on, tx);
     return { fileName, xml, hash };
   } catch (error) {
     if (!(error instanceof InvalidRequestError)) throw error;
@@ -408,20 +413,21 @@ const attemptsOf = (db: Reader, { kind, tenantId, id }: Target) =>
     .where(and(eq(sunatAttempt.tenantId, tenantId), eq(sunatAttempt[kind.owner], id)))
     .orderBy(asc(sunatAttempt.id));
 
-type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "ticket">> & {
+type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "what" | "ticket">> & {
   issues?: Issue[];
   observations?: Issue[];
 };
 
 function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAttempt[] {
   return attempts.map(({ kind, at, outcome, detail }) => {
-    const { retryable, invalid, ticket } = (detail ?? {}) as Detail;
+    const { retryable, invalid, what, ticket } = (detail ?? {}) as Detail;
     return {
       kind,
       at,
       outcome: outcome as PastAttempt["outcome"],
       ...(retryable !== undefined && { retryable }),
       ...(invalid !== undefined && { invalid }),
+      ...(what !== undefined && { what }),
       ...(ticket !== undefined && { ticket }),
     };
   });
@@ -444,9 +450,14 @@ export async function sendingState(db: Database, env: Bindings, tenantId: string
   return provider ? "on" : "not_ready";
 }
 
-/** Documents whose message got lost, or that waited for something. For the scheduled run. */
+/** What lost its message, or waited for something. For the scheduled run. */
 export async function findOverdue(db: Database, now = new Date(), limit = 1000): Promise<SendJob[]> {
-  return (await overdueOf(db, SALES_DOCUMENT, now, limit)).map(({ tenantId, id }) => ({ tenantId, documentId: id }));
+  const documents = await overdueOf(db, SALES_DOCUMENT, now, limit);
+  const voids = await overdueOf(db, SALES_VOID, now, limit);
+  return [
+    ...documents.map(({ tenantId, id }) => ({ tenantId, documentId: id })),
+    ...voids.map(({ tenantId, id }) => ({ tenantId, voidId: id })),
+  ];
 }
 
 function overdueOf(db: Database, kind: Kind, now: Date, limit: number) {
@@ -474,7 +485,13 @@ function overdueOf(db: Database, kind: Kind, now: Date, limit: number) {
 
 /** Everything of the business that waits, to try it now. One being sent right now is left alone. */
 export async function wakeDocuments(w: Pick<Write, "tx" | "tenantId">): Promise<SendJob[]> {
-  return (await wake(w, SALES_DOCUMENT)).map(({ id }) => ({ tenantId: w.tenantId, documentId: id }));
+  const { tenantId } = w;
+  const documents = await wake(w, SALES_DOCUMENT);
+  const voids = await wake(w, SALES_VOID);
+  return [
+    ...documents.map(({ id }) => ({ tenantId, documentId: id })),
+    ...voids.map(({ id }) => ({ tenantId, voidId: id })),
+  ];
 }
 
 function wake({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, kind: Kind) {
@@ -534,7 +551,23 @@ export async function getDocumentSending(
       ),
     );
   if (!row) fail(404, NOT_FOUND);
-  const attempts = await attemptsOf(db, { kind: SALES_DOCUMENT, tenantId, id: documentId });
+  return sendingOf(db, { kind: SALES_DOCUMENT, tenantId, id: documentId }, row);
+}
+
+/** The same of its last void. */
+export async function getVoidSending(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  documentId: string,
+): Promise<DocumentSending> {
+  const row = await readVoid(db, tenantId, branches, documentId);
+  return sendingOf(db, { kind: SALES_VOID, tenantId, id: row.id }, row);
+}
+
+async function sendingOf(db: Database, target: Target, row: QueuedRow): Promise<DocumentSending> {
+  const { tenantId } = target;
+  const attempts = await attemptsOf(db, target);
   const fileId = attempts[winningSend(toPast(attempts))]?.fileId;
   const [file] = fileId
     ? await db
@@ -565,24 +598,40 @@ export async function getDocumentSending(
 
 /** A person asks to try now, also after fixing what SUNAT did not take (`needs_fix`). The number is the same. */
 export async function retryDocument(w: Write, documentId: string): Promise<SendJob> {
-  const { tx, tenantId, audit } = w;
   const row = await lockBranchRow(w, salesDocument, documentId, NOT_FOUND);
+  await retry(w, SALES_DOCUMENT, row, {
+    sending: "Este comprobante se está enviando ahora.",
+    over: "Este comprobante no se puede enviar otra vez.",
+  });
+  return { tenantId: w.tenantId, documentId };
+}
+
+/** The same with the last void of a document. */
+export async function retryVoid(w: Write, documentId: string): Promise<SendJob> {
+  const { tx, tenantId, branches } = w;
+  const { id } = await readVoid(tx, tenantId, branches, documentId);
+  await retry(w, SALES_VOID, await lockRow(tx, schema.salesVoid, tenantId, id), {
+    sending: "La anulación se está enviando ahora.",
+    over: "Esta anulación ya terminó.",
+  });
+  return { tenantId, voidId: id };
+}
+
+async function retry(w: Write, kind: Kind, row: QueuedRow & { id: string }, says: { sending: string; over: string }) {
+  const { tx, tenantId, audit } = w;
   if (await isPaused(tx, tenantId)) fail(409, "El envío a SUNAT está en pausa. El dueño debe reanudarlo.");
   const now = new Date();
-  if (row.status === "sending" && row.sendNextAt && row.sendNextAt > now) {
-    fail(409, "Este comprobante se está enviando ahora.");
-  }
-  if (row.status !== "needs_fix" && !isWaiting(row.status)) fail(409, "Este comprobante no se puede enviar otra vez.");
+  if (row.status === "sending" && row.sendNextAt && row.sendNextAt > now) fail(409, says.sending);
+  if (row.status !== "needs_fix" && !isWaiting(row.status)) fail(409, says.over);
   const status = row.status === "needs_fix" ? "pending" : row.status;
-  await update(tx, { kind: SALES_DOCUMENT, tenantId, id: documentId }, { status, sendNextAt: now, sendTries: 0 });
+  await update(tx, { kind, tenantId, id: row.id }, { status, sendNextAt: now, sendTries: 0 });
   await audit({
-    action: "sales_document.retried",
-    entity: "sales_document",
-    entityId: documentId,
+    action: `${kind.entity}.retried`,
+    entity: kind.entity,
+    entityId: row.id,
     before: { status: row.status },
     after: { status },
   });
-  return { tenantId, documentId };
 }
 
 /** What the fake remembers, in Postgres because it must outlive the request. */

@@ -3,7 +3,7 @@
  * worker that follows them is `services/sunat-sending.ts`. They are explained in "Sending, errors and
  * timeouts" of docs/erp/einvoicing.md.
  */
-import type { Registered, SendOutcome, StatusOutcome } from "./provider";
+import type { Registered, SendOutcome, StatusOutcome, VoidOutcome } from "./provider";
 
 /** States the sending works on. In the others there is nothing to do, or a person must act. */
 export const WAITING_STATUSES = ["pending", "sending", "processing", "unknown"] as const;
@@ -14,11 +14,13 @@ type SettledStatus = "accepted" | "rejected" | "voided" | "conflict" | "needs_fi
 export type PastAttempt = {
   kind: "send" | "lookup";
   at: Date;
-  outcome: (SendOutcome | StatusOutcome)["kind"] | null;
+  outcome: (SendOutcome | StatusOutcome | VoidOutcome)["kind"] | null;
   /** Of `not_reported`. */
   retryable?: boolean;
   /** Of `already_registered`. */
   invalid?: boolean;
+  /** Of `already_registered`, in a void. */
+  what?: "document" | "notice";
   /** With which to ask about it later, for what SUNAT does not answer at once. */
   ticket?: string;
 };

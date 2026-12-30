@@ -46,7 +46,7 @@ export interface Kind {
   /** Name of the table, for the history. */
   entity: string;
   /** Column of `sunat_file` and `sunat_attempt` that points to it. */
-  owner: "documentId";
+  owner: "documentId" | "voidId";
 }
 
 export interface Sendable<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome> extends Kind {
@@ -57,7 +57,7 @@ export interface Sendable<Provider, Facts extends BaseFacts, Outcome extends Any
   firstStep(on: Context<Provider, Facts>): Step;
   needsNewFile(on: Context<Provider, Facts>, signedWithCurrentAccount: boolean): boolean;
   /** Signs it, which calls nobody. Throws `InvalidRequestError`. */
-  prepare(on: Context<Provider, Facts>): Promise<Payload>;
+  prepare(on: Context<Provider, Facts>, tx: Transaction): Promise<Payload>;
   send(on: Context<Provider, Facts>, payload: Payload): Promise<Outcome>;
   /** Asks what became of it, by its number or by the ticket in `progress.past`. */
   lookUp(on: Context<Provider, Facts>, payload: Payload | null): Promise<Outcome>;

@@ -1,0 +1,204 @@
+import { randomUUID } from "node:crypto";
+import { Client } from "pg";
+import { type APIRequestContext, createTwoBranches, errorOf, expect, newTenantId, test } from "./helpers";
+
+const PATH = "/api/v1/sales-documents";
+const UNKNOWN = "01900000-0000-7000-8000-00000000ffff";
+const VOID = { reason: "Error en el RUC", notDelivered: true, goodsLeft: false };
+const NOTE = { reasonCode: "06", reason: "Devolvió todo", returnsGoods: true };
+
+const send = (client: APIRequestContext, path: string, data: object, key: string = randomUUID()) =>
+  client.post(`/api/v1/${path}`, { data, headers: { "Idempotency-Key": key } });
+const ask = (client: APIRequestContext, id: string, data: object = VOID, key?: string) =>
+  send(client, `sales-documents/${id}/void`, data, key);
+
+async function created(request: ReturnType<typeof send>) {
+  const response = await request;
+  expect(response.status(), await response.text()).toBe(201);
+  return Object.values(await response.json())[0] as { id: string } & Record<string, unknown>;
+}
+
+const read = async (client: APIRequestContext, id: string) =>
+  (await (await client.get(`${PATH}/${id}`)).json()).document;
+
+async function until(client: APIRequestContext, id: string, status: string) {
+  await expect.poll(async () => (await read(client, id)).status, { timeout: 20_000 }).toBe(status);
+}
+
+/** SUNAT gives a ticket and is asked for it a minute later: a person does not have to wait that long. */
+async function untilVoid(client: APIRequestContext, id: string, status: string) {
+  const now = async () => (await read(client, id)).void.status;
+  await expect.poll(now, { timeout: 20_000 }).toBe("processing");
+  expect((await client.post(`${PATH}/${id}/void/sending/retry`)).status()).toBe(202);
+  await expect.poll(now, { timeout: 20_000 }).toBe(status);
+}
+
+/** Runs one statement on the database: what no endpoint can do, such as making time pass. */
+async function query(text: string, values: unknown[]) {
+  const client = new Client({ connectionString: process.env.ERP_E2E_DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query(text, values);
+  } finally {
+    await client.end();
+  }
+}
+
+/** Sales on credit of 3 nails at S/ 10, that SUNAT accepts. */
+async function setUp(newClient: Parameters<typeof createTwoBranches>[0]) {
+  const tenant = await createTwoBranches(newClient);
+  const { owner, main } = tenant;
+  const { units } = await (await owner.get("/api/v1/units")).json();
+  const unitId = units.find((row: { sunatCode: string }) => row.sunatCode === "NIU").id;
+  const nail = await created(send(owner, "products", { name: "Clavo", sku: "CLA", unitId }));
+  const customer = await created(
+    send(owner, "parties", {
+      docType: "ruc",
+      docNumber: "20999999027",
+      name: "Cliente S.A.",
+      isCustomer: true,
+      creditLimit: "1000",
+      paymentTermDays: 30,
+    }),
+  );
+  const accepted = async (more: object = {}) => {
+    const lines = [{ productId: nail.id, quantity: "3", unitPrice: "10" }];
+    const sale = {
+      branchId: main.id,
+      type: "factura",
+      customerId: customer.id,
+      lines,
+      payment: { condition: "credit" },
+    };
+    const { id } = await created(send(owner, "sales-documents", { ...sale, ...more }));
+    await until(owner, id, "accepted");
+    return id;
+  };
+  return { ...tenant, nail, accepted };
+}
+
+for (const type of ["factura", "boleta"]) {
+  test(`voids a ${type}: the goods come back and nothing is owed`, async ({ newClient }) => {
+    const { owner, nail, accepted } = await setUp(newClient);
+    const id = await accepted({ type });
+    expect((await read(owner, id)).void).toBeNull();
+    const response = await ask(owner, id, { ...VOID, reason: " Error  en el RUC " });
+    expect([response.status(), await response.json()]).toEqual([
+      201,
+      { void: { status: "pending", reason: "Error en el RUC", goodsLeft: false, requestedAt: expect.any(String) } },
+    ]);
+    await untilVoid(owner, id, "done");
+    expect(await read(owner, id)).toMatchObject({
+      status: "voided",
+      total: "30.00",
+      void: { status: "done" },
+      payment: { credited: "30.00", balance: "0.00", toReturn: "0.00" },
+    });
+    const { movements } = await (await owner.get(`/api/v1/stock/movements?productId=${nail.id}`)).json();
+    expect(movements.map((row: { quantity: string }) => row.quantity)).toEqual(["3.0000", "-3.0000"]);
+    const { sending } = await (await owner.get(`${PATH}/${id}/void/sending`)).json();
+    expect(sending).toMatchObject({ status: "done", nextTryAt: null, hash: expect.any(String) });
+    expect(sending.attempts.map((row: Record<string, string>) => `${row.kind}:${row.outcome}`)).toEqual([
+      "send:processing",
+      "lookup:voided",
+    ]);
+    expect(sending.attempts[1].hasReceipt).toBe(true);
+    // It is over: neither again, nor a credit note.
+    expect((await ask(owner, id)).status()).toBe(409);
+    expect((await send(owner, `sales-documents/${id}/credit-notes`, NOTE)).status()).toBe(409);
+    expect((await owner.post(`${PATH}/${id}/void/sending/retry`)).status()).toBe(409);
+  });
+}
+
+test("one that SUNAT refuses leaves the document valid, and it can be credited", async ({ newClient }) => {
+  const { owner, accepted } = await setUp(newClient);
+  const id = await accepted();
+  await created(ask(owner, id, { ...VOID, reason: "Error [sunat:refused]" }));
+  await untilVoid(owner, id, "refused");
+  expect(await read(owner, id)).toMatchObject({ status: "accepted", payment: { credited: "0.00", balance: "30.00" } });
+  await created(send(owner, `sales-documents/${id}/credit-notes`, NOTE));
+  expect(await errorOf(await ask(owner, id))).toEqual([
+    409,
+    "Este comprobante tiene una nota de crédito, así que no se puede anular.",
+  ]);
+});
+
+test("one with wrong data waits for the owner, who tries again", async ({ newClient }) => {
+  const { owner, accepted } = await setUp(newClient);
+  const id = await accepted();
+  await created(ask(owner, id, { ...VOID, reason: "Error [sunat:invalid]" }));
+  await expect.poll(async () => (await read(owner, id)).void.status, { timeout: 20_000 }).toBe("needs_fix");
+  expect(await errorOf(await send(owner, `sales-documents/${id}/credit-notes`, NOTE))).toEqual([
+    409,
+    "Este comprobante tiene una anulación en curso.",
+  ]);
+  expect((await owner.post(`${PATH}/${id}/void/sending/retry`)).status()).toBe(202);
+  const calls = async () => (await (await owner.get(`${PATH}/${id}/void/sending`)).json()).sending.attempts.length;
+  await expect.poll(calls, { timeout: 20_000 }).toBe(2);
+});
+
+test("only what SUNAT accepted", async ({ newClient }) => {
+  const { owner, accepted } = await setUp(newClient);
+  const id = await accepted();
+  await query("update sales_document set status = 'rejected' where id = $1", [id]);
+  expect(await errorOf(await ask(owner, id))).toEqual([409, "Solo puedes anular un comprobante que SUNAT aceptó."]);
+});
+
+test("only the owner, in their branches and their business", async ({ request, newClient, newBranchClient }) => {
+  const { tenantId, main, north, owner, accepted } = await setUp(newClient);
+  const id = await accepted();
+  const calls = (client: APIRequestContext, document = id) => [
+    ask(client, document),
+    client.post(`${PATH}/${document}/void/sending/retry`),
+    client.get(`${PATH}/${document}/void/sending`),
+  ];
+  const statuses = async (client: APIRequestContext, document?: string) =>
+    (await Promise.all(calls(client, document))).map((response) => response.status());
+  expect(await statuses(request)).toEqual([401, 401, 401]);
+  // There is no void yet.
+  expect((await owner.get(`${PATH}/${id}/void/sending`)).status()).toBe(404);
+  for (const role of ["warehouse", "accountant"] as const) {
+    expect((await statuses(await newClient(tenantId, role))).slice(0, 2), role).toEqual([403, 403]);
+  }
+  expect(await statuses(await newClient(newTenantId(), "owner"))).toEqual([404, 404, 404]);
+  expect(await statuses(owner, UNKNOWN)).toEqual([404, 404, 404]);
+  expect((await read(owner, id)).void).toBeNull();
+
+  // A seller sees how it goes, in their branches.
+  await created(ask(owner, id));
+  const seller = await newBranchClient(tenantId, [main.id], "sales");
+  expect(await statuses(seller)).toEqual([403, 403, 200]);
+  const elsewhere = await newBranchClient(tenantId, [north.id], "sales");
+  expect((await elsewhere.get(`${PATH}/${id}/void/sending`)).status()).toBe(404);
+});
+
+test("invalid data", async ({ newClient }) => {
+  const { owner, accepted } = await setUp(newClient);
+  const id = await accepted();
+  for (const data of [
+    {},
+    { reason: VOID.reason },
+    { ...VOID, goodsLeft: undefined },
+    { ...VOID, notDelivered: false },
+    { ...VOID, reason: "no" },
+    { ...VOID, reason: "x".repeat(101) },
+    { ...VOID, other: 1 },
+  ]) {
+    expect((await ask(owner, id, data)).status(), JSON.stringify(data)).toBe(400);
+  }
+  expect((await ask(owner, "x")).status()).toBe(400);
+  expect((await owner.post(`${PATH}/${id}/void`, { data: VOID })).status()).toBe(400);
+  expect((await read(owner, id)).void).toBeNull();
+});
+
+test("once: repeated and simultaneous requests", async ({ newClient }) => {
+  const { owner, accepted } = await setUp(newClient);
+  const id = await accepted();
+  const key = randomUUID();
+  const first = await ask(owner, id, VOID, key);
+  const again = await ask(owner, id, VOID, key);
+  expect([again.status(), await again.json()]).toEqual([201, await first.json()]);
+  const other = await accepted();
+  const statuses = (await Promise.all([1, 2, 3].map(() => ask(owner, other)))).map((response) => response.status());
+  expect(statuses.sort()).toEqual([201, 409, 409]);
+});
