@@ -447,7 +447,8 @@ Has SUNAT accepted it?
 ```
 
 Printing it, or sending its link or PDF, counts as giving it. `document_delivery` keeps when that happened. At a register
-it is nearly always given, so **"void the sale" in E6 normally means a credit note**.
+it is nearly always given, and nobody there can say that it was not, so **voiding a register sale always issues a credit
+note**, with reason 01, or 07 for what an earlier note left.
 
 ## 5. What each document needs
 

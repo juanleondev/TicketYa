@@ -504,6 +504,13 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
   is saved and confirmed. The sale stays locked, so it never has two documents, nor one after its void.
 - What stops the document stays in `document_problem`, with its words in `document_problem_detail`. `customer` and `amounts` wait for
   someone; `other`, such as a branch without a series, is tried again by the scheduled run.
+  `document` means that SUNAT rejected its document or its credit note, or that somebody voided or closed it: with the same data another would
+  end the same, so it waits for someone too.
+- **What happens to the document later** reaches the sale through `followDocuments` (`src/services/register-sale-follow.ts`).
+  Call `tryFollow` after anything that changes a document, once it is saved: the sale is locked before its document.
+  The scheduled run looks for any left behind.
+- `register_sale.document_id` is the document that counts now. All those it ever had are in the ledger
+  `register_sale_document`: pending refunds leave out the money of those that were replaced, and of the sales void at the register, which gives it back.
 - Documents have no discounts yet, so each line carries the price that was really paid. If the total is not exactly that of
   the sale, or a line ends at S/ 0.00, nothing is issued.
 

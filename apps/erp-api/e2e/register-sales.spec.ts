@@ -264,8 +264,51 @@ test("the boleta or factura asked for at the register is issued once, and a wron
   expect((await retry(waiting.id)).status()).toBe(409);
   expect(await movements()).toHaveLength(2);
 
-  // Its document is valid until SUNAT voids it, so the goods are still out.
+  // Its credit note goes out by itself, and the goods come back when SUNAT accepts it.
   await voidSale(named);
-  await expect.poll(async () => (await find(named))?.status, soon).toBe("void_pending");
-  expect(await movements()).toHaveLength(2);
+  await expect.poll(async () => (await find(named))?.status, soon).toBe("voided");
+  expect(await movements()).toHaveLength(3);
+  const { documents } = await read(`/api/v1/sales-documents?affectedId=${issued.document.id}`);
+  expect(documents).toMatchObject([{ type: "boleta_credit_note", status: "accepted", total: "255.00" }]);
+  expect((await read("/api/v1/refunds/pending")).total).toBe(0);
+});
+
+test("a sale whose document SUNAT rejects can be issued again, also after closing the first one", async ({
+  newBusiness,
+}, { config }) => {
+  const business = await newBusiness();
+  const erp = await setUp(config, business);
+  const { read, sales, sell, issue, post, movements, link, actions, voidSale } = erp;
+  const { owner } = business;
+  await link();
+  const customer = { docType: "ruc", docNumber: "20999999027", name: "Cliente [sunat:rejected]" };
+  const note = await sell(1, 1, { requestedDocument: "factura", customer });
+  const current = async () => (await sales())[0];
+  await expect.poll(async () => (await current())?.documentProblem?.code, soon).toBe("document");
+  const waiting = await current();
+  expect(waiting).toMatchObject({ saleNoteId: note, status: "to_invoice", document: null });
+  expect(waiting.documentProblem.message).toMatch(/^SUNAT rechazó la factura F001-1\./);
+  expect((await sales("?awaitingDocument=true")).map(({ id }: { id: string }) => id)).toEqual([waiting.id]);
+
+  const [first] = (await read("/api/v1/sales-documents")).documents;
+  const close = (data: object) =>
+    owner.erp.post(`/api/v1/sales-documents/${first.id}/close`, {
+      data,
+      headers: { "Idempotency-Key": randomUUID() },
+    });
+  const { party } = await post("/api/v1/parties", {
+    ...{ docType: "ruc", docNumber: "20999999108", name: "Constructora Prueba S.A.", isCustomer: true },
+  });
+  const again = await issue(waiting.id, { customerId: party.id });
+  expect(again.status(), await again.text()).toBe(201);
+  const closed = await close({ as: "superseded", reason: "Se emitió otra", checkedInSunat: false });
+  expect(closed.status(), await closed.text()).toBe(200);
+  expect(await current()).toMatchObject({ status: "invoiced", document: { series: "F001", number: 2 } });
+  expect(await movements()).toHaveLength(1);
+  expect((await read("/api/v1/refunds/pending")).total).toBe(0);
+  expect(await actions()).toContain("register_sale.reopened");
+
+  await voidSale(note);
+  await expect.poll(async () => (await current())?.status, soon).toBe("voided");
+  expect((await movements())[0]).toBe("sale 1.0000 = 0.0000");
 });
