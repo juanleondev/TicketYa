@@ -68,7 +68,8 @@ document or per month.
 ### What we take on without a provider
 
 - **Secrets.** The certificate, its password, the SOL password and the guide credentials are stored
-  encrypted per company, never in the repository, logs or error messages, and never returned by the API.
+  encrypted per company, never in the repository, logs or error messages, and never returned by the API (only the ID of
+  the guide credentials, which opens nothing alone).
 - **Certificate expiry.** Alert 60, 30, 15 and 7 days before (D5). An expired one stops every document.
 - **Retries** when SUNAT is down, with the rules of section 4. Nobody queues for us.
 - **Files.** We keep the signed XML and the CDR (R21), draw the PDF ourselves and serve the download page (R22).
@@ -232,11 +233,17 @@ What this asks of the code:
 > (`apps/erp-api/src/einvoicing/sending.ts` has the rules) and tested with the fake adapter, not against SUNAT.
 > The guide's XML and its checks are built too (`guide.ts`, `sunat/guide-ubl.ts`), and checked only against the UBL 2.1
 > schema: no test environment was found for guides, so SUNAT has not seen one.
-> What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`).
-> Voids, credit notes, the sending of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
+> The client of SUNAT's service of guides (`sunat/guide-provider.ts`, `sunat/guide-rest.ts`) is tested only with answers
+> written by us from its manual. Nothing uses it yet, and it has its own switch, `ERP_SUNAT_GUIDES_PRODUCTION`.
+> Guides of a sale or of another reason can be issued (`services/despatch-guides.ts`), and stay `pending`.
+> What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`), and saved once for each
+> reason in `sunat_alert` (`services/sunat-alerts.ts`), after each answer and in every scheduled run. Nobody is told outside
+> the ERP yet: that is what a provider of emails would read.
+> Voids, credit notes, the queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
-requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs. Development and tests use a
+requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs,
+except `apps/erp-web/src/lib/sunat-errors.ts`, which explains the common codes to people. Development and tests use a
 fake adapter that can produce every outcome.
 
 - **Two steps.** `prepare` checks the data, builds the XML and signs it, without calling anyone. `issue` sends that file.
@@ -442,6 +449,8 @@ Document fields, [Nubefact][nube-man], [Billme][billme-doc] and [FACTO][facto-do
 - Whether a guide for "otros" (13) may have the company itself as its recipient. We let it through.
 - Whether a rejected guide may reuse its number. The [programmer's manual][man] says yes, but it may describe the
   platform before 2022. Until tested, use a new number.
+- In SUNAT's service of guides: whether a guide that is sent twice gets a second ticket or an error, what it answers to
+  a ticket it does not know (we expect a 404 with its own text, or 0127), which codes come in `error.numError`, and whether its CDR names the guide as `T001-1`.
 
 Rounding: amounts of a register sale come from TicketYa in céntimos and are not recomputed. The total
 of the document must equal what the customer paid, so IGV is taken **out of** that amount, never added on top.

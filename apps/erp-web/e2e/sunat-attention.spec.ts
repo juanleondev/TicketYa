@@ -65,6 +65,7 @@ async function showDelayed(page: Page, id: string, branchId: string, sending = "
     type: "boleta",
     series: "B001",
     number: 1,
+    customerId: null,
     customerName: null,
     currency: "PEN",
     total: "118.00",
@@ -182,4 +183,53 @@ test("says so when it cannot load", async ({ page, tenant }) => {
   await page.route("**/api/v1/sunat-attention*", (route) => route.fulfill({ status: 400, json: { error: "Falló." } }));
   await page.goto(PATH);
   await expect(page.getByText("No se pudo cargar la información")).toBeVisible();
+});
+
+test("a common rejection is explained, with what can be done", async ({ page, tenant }) => {
+  const { branchId } = await setUp(tenant);
+  const customer = { docType: "ruc", docNumber: "20999999027", name: "Constructora Prueba S.A.", isCustomer: true };
+  const { party } = await tenant.write<{ party: { id: string } }>("POST", "/api/v1/parties", customer);
+  await tenant.write("POST", "/api/v1/sales-documents", {
+    branchId,
+    type: "factura",
+    customerId: party.id,
+    // The fake answers 2017, the code of a customer without a valid RUC.
+    lines: [{ description: "Taladro [sunat:rejected]", quantity: "1", unitPrice: "118" }],
+    payment: { condition: "cash", payments: [{ method: "cash" }] },
+  });
+  await waitFor(tenant, 1);
+  await page.goto(PATH);
+  await expect(row(page, "SUNAT lo rechazó")).toContainText("Una factura necesita el RUC del cliente");
+  await expect(row(page, "SUNAT lo rechazó")).toContainText("regístralo de nuevo");
+  await page.getByRole("link", { name: "Ir a clientes" }).click();
+  await expect(page).toHaveURL("/customers");
+});
+
+test("compares each day what was issued with what SUNAT accepted", async ({ page, tenant }) => {
+  const { issue } = await setUp(tenant);
+  await page.goto("/settings/sunat");
+  await page.getByRole("link", { name: "Emitidos y aceptados por día" }).click();
+  await expect(page.getByText("Todavía no emites comprobantes")).toBeVisible();
+  await issue("accepted");
+  await issue("accepted");
+  await issue("rejected");
+  type Days = { days: { accepted: number; rejected: number }[] };
+  const answered = async () => {
+    const [day] = (await tenant.read<Days>("/api/v1/sunat-attention/days")).days;
+    return (day?.accepted ?? 0) + (day?.rejected ?? 0);
+  };
+  await expect.poll(answered, { timeout: 20_000 }).toBe(3);
+  await page.reload();
+  await expect(row(page, "Falta 1").getByRole("cell")).toHaveText([
+    /^\d\d\/\d\d\/\d{4}$/,
+    "3",
+    "2",
+    "Falta 1",
+    "0",
+    "1",
+    "0",
+  ]);
+  await page.getByLabel("Hasta").fill("01/01/2020");
+  await page.getByLabel("Hasta").press("Enter");
+  await expect(page.getByText("No hay resultados")).toBeVisible();
 });

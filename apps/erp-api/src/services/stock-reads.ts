@@ -17,6 +17,7 @@ import type {
 import { hasCode, paddedCode, searchProducts } from "./products";
 
 const {
+  despatchGuide,
   product,
   purchase,
   registerSale,
@@ -208,6 +209,14 @@ const DOCUMENTS: Partial<
       .from(supplierCreditNote)
       .where(and(eq(supplierCreditNote.tenantId, tenantId), inArray(id, ids)));
     return rows.map((row) => ({ ...row, type: "supplier_credit_note" }));
+  },
+  despatch_guide: async (db, tenantId, ids) => {
+    const { id, series, number } = despatchGuide;
+    const rows = await db
+      .select({ id, series, number })
+      .from(despatchGuide)
+      .where(and(eq(despatchGuide.tenantId, tenantId), inArray(id, ids)));
+    return rows.map((row) => ({ ...row, type: "despatch_guide", number: String(row.number) }));
   },
   sale_note: async (db, tenantId, ids) => {
     const { saleNoteId, series, number } = registerSale;
