@@ -32,9 +32,14 @@ export function useRejectedCount(): number {
   return useLiveQuery(() => localDb.saleNotes.where("syncStatus").equals("rejected").count()) ?? 0;
 }
 
-/** Notes the server keeps apart until an administrator decides, because their number is repeated. */
+/** Notes of the current register that wait for an administrator, because their number is repeated. */
 export function useHeldCount(): number {
-  return useLiveQuery(() => localDb.saleNotes.where("syncStatus").equals("held").count()) ?? 0;
+  const count = useLiveQuery(async () => {
+    const registerId = (await getMeta("device"))?.registerId;
+    const held = localDb.saleNotes.where("syncStatus").equals("held");
+    return held.filter((note) => note.registerId === registerId).count();
+  });
+  return count ?? 0;
 }
 
 /** Cash movements the server refused; shown in the header like rejected notes. */

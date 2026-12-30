@@ -125,7 +125,7 @@ describe("POS device routes", () => {
 
     const result = await push([duplicate, foreignSeller, foreignProduct, otherRegister]);
     expect(result.accepted).toEqual([]);
-    expect(result.held).toEqual([duplicate.id]);
+    expect(result.held).toEqual([{ id: duplicate.id, discarded: false }]);
     expect(result.rejected).toEqual([
       { id: foreignSeller.id, reason: REJECTION.unknownSeller },
       { id: foreignProduct.id, reason: REJECTION.unknownProduct },

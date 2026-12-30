@@ -171,7 +171,7 @@ export const adminRegisterSchema = z.object({
   active: z.boolean(),
   /** A device token was issued (`device_token_hash` is set). */
   hasDevice: z.boolean(),
-  /** Last sync of that device. Null: none that the server knows of. */
+  /** Last time that device had sent everything it had. Null: not that the server knows. */
   lastSyncAt: isoDateTimeSchema.nullable(),
   /** What a sale starts with at this register, only for a business with the ERP. Null: only the sale note. */
   defaultDocument: requestedDocumentSchema.nullable(),

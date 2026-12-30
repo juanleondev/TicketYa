@@ -13,7 +13,6 @@ import {
   type SellerResponse,
 } from "@ticketya/shared";
 import { describe, expect, it } from "vitest";
-import { REJECTION } from "../src/services/sale-notes";
 import { activateDevice, createOnboardedOwner, deviceFetch } from "./helpers";
 
 const HELD = "/v1/admin/held-sale-notes";
@@ -52,7 +51,7 @@ async function setup() {
   const first = buildNote(1, 1000);
   const repeated = buildNote(1, 3000, { note: "Entregar mañana", customer: { name: "Rosa" } });
   expect(await push(first)).toEqual({ accepted: [first.id], rejected: [] });
-  expect(await push(repeated)).toEqual({ accepted: [], rejected: [], held: [repeated.id] });
+  expect(await push(repeated)).toEqual({ accepted: [], rejected: [], held: [{ id: repeated.id, discarded: false }] });
 
   const list = (state = "pending") => client.json<HeldSaleNotesResponse>(`${HELD}?state=${state}`);
   const sold = async () => (await client.json<SaleNotesResponse>("/v1/admin/sale-notes")).storeTotals[0]?.issuedTotal;
@@ -71,7 +70,11 @@ describe("sales with a repeated number", () => {
   it("keeps the sale whole and apart: it counts nowhere and gives the ERP nothing", async () => {
     const { client, push, first, repeated, list, sold, events } = await setup();
     // The same sale again answers the same, and so does the one that has the number.
-    expect(await push(repeated, first)).toEqual({ accepted: [first.id], rejected: [], held: [repeated.id] });
+    expect(await push(repeated, first)).toEqual({
+      accepted: [first.id],
+      rejected: [],
+      held: [{ id: repeated.id, discarded: false }],
+    });
 
     const { total, saleNotes } = await list();
     expect(total).toBe(1);
@@ -162,7 +165,8 @@ describe("sales with a repeated number", () => {
     });
     expect(await push(repeated)).toEqual({
       accepted: [],
-      rejected: [{ id: repeated.id, reason: REJECTION.discarded }],
+      rejected: [],
+      held: [{ id: repeated.id, discarded: true }],
     });
 
     expect((await act(repeated.id, "record")).status).toBe(200);
@@ -180,20 +184,24 @@ describe("sales with a repeated number", () => {
 });
 
 describe("last sync of a register", () => {
-  it("is the one of the device it has now", async () => {
+  it("is the last time its device had sent everything", async () => {
     const { client, token, onboarding } = await setup();
     const find = async (): Promise<AdminRegister | undefined> =>
       (await client.json<RegistersResponse>("/v1/admin/registers")).registers.find(
         (register) => register.id === onboarding.registerId,
       );
     expect((await find())?.lastSyncAt).toBeNull();
+    // It says nothing while sales wait in the device, nor from one that does not tell.
+    for (const query of ["", "?unsent=2"]) {
+      expect((await deviceFetch(token, `/v1/pos/bootstrap${query}`)).status).toBe(200);
+    }
     const before = Date.now();
-    expect((await deviceFetch(token, "/v1/pos/bootstrap")).status).toBe(200);
+    expect((await deviceFetch(token, "/v1/pos/bootstrap?unsent=0")).status).toBe(200);
     await expect.poll(async () => (await find())?.lastSyncAt).not.toBeNull();
     const at = (await find())?.lastSyncAt;
     expect(new Date(at ?? 0).getTime()).toBeGreaterThanOrEqual(before);
     // Another one right after does not write again.
-    await deviceFetch(token, "/v1/pos/bootstrap");
+    await deviceFetch(token, "/v1/pos/bootstrap?unsent=0");
     expect((await find())?.lastSyncAt).toBe(at);
 
     await activateDevice(client, onboarding.registerId);

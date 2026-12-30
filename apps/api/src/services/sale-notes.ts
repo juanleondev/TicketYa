@@ -41,7 +41,6 @@ export const REJECTION = {
   unknownSeller: "El vendedor no pertenece a este negocio.",
   unknownProduct: "La nota incluye productos que no pertenecen al catálogo de este negocio.",
   unknownPaymentMethod: "Método de pago desconocido.",
-  discarded: "Un administrador revisó esta venta de número repetido y la descartó.",
   duplicateId: "El identificador de la nota ya existe.",
 } as const;
 
@@ -130,7 +129,7 @@ export async function pushSaleNotes(
   notes: SaleNoteInput[],
   device?: { registerId: string; storeId: string },
 ): Promise<SyncPushResponse> {
-  const held: string[] = [];
+  const held: NonNullable<SyncPushResponse["held"]> = [];
   const result: SyncPushResponse = { accepted: [], rejected: [] };
   if (notes.length === 0) return result;
 
@@ -192,8 +191,7 @@ export async function pushSaleNotes(
     const reject = (reason: string) => result.rejected.push({ id: note.id, reason });
     const resolution = resolutions.get(note.id);
     if (resolution !== undefined) {
-      if (resolution === "discarded") reject(REJECTION.discarded);
-      else held.push(note.id);
+      held.push({ id: note.id, discarded: resolution === "discarded" });
       continue;
     }
     if (device && (note.registerId !== device.registerId || note.storeId !== device.storeId)) {
@@ -231,7 +229,7 @@ export async function pushSaleNotes(
       });
       if (stored) result.accepted.push(note.id);
       else if (isUniqueViolation(error, "sale_note.series") && (await holdSaleNote(db, tenantId, note))) {
-        held.push(note.id);
+        held.push({ id: note.id, discarded: false });
       } else reject(REJECTION.duplicateId);
     }
   }

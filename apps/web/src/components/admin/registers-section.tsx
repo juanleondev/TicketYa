@@ -363,14 +363,15 @@ function ActivateDialog({ register, onClose }: { register: AdminRegister | null;
         {register?.hasDevice ? (
           <div role="alert" className="grid gap-1 rounded-lg bg-warning/15 p-3 text-sm text-warning">
             <p className="font-medium">
-              La caja ya tiene un equipo activado, que dejará de vender.{" "}
+              La caja ya tiene un equipo activado, que no podrá enviar nada más.{" "}
               {register.lastSyncAt
-                ? `Se sincronizó por última vez el ${formatLimaDateTime(register.lastSyncAt)}.`
-                : "No se sabe cuándo se sincronizó por última vez."}
+                ? `La última vez que lo había enviado todo fue el ${formatLimaDateTime(register.lastSyncAt)}.`
+                : "No se sabe si ya envió todas sus ventas."}
             </p>
             <p>
-              Antes de seguir, revisa que ese equipo no tenga ventas pendientes. Si las tiene, este equipo repetirá sus
-              números y esas ventas quedarán en Ventas por revisar.
+              Antes de seguir, revisa en ese equipo que no queden ventas pendientes y deja de vender en él. Las que
+              queden seguirán guardadas allí y repetirán números con las de este equipo: llegarán a Ventas por revisar
+              cuando vuelvas a activar la caja en ese equipo.
             </p>
           </div>
         ) : null}

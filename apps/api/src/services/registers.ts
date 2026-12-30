@@ -189,7 +189,7 @@ export async function setRegisterDefaultDocument(
 
 const SYNC_TIME_STEP_MS = 5 * 60_000;
 
-/** Saves when the register last synced. Not on every sync: there is one a minute, and D1 bills each write. */
+/** Saves when the register had sent everything. Not on every sync: there is one a minute, and D1 bills each write. */
 export async function saveLastSync(db: Database, tenantId: string, id: string, now = new Date()): Promise<void> {
   const before = new Date(now.getTime() - SYNC_TIME_STEP_MS);
   await db

@@ -2,13 +2,14 @@
 
 import { computeSaleNoteTotals, formatLimaDateTime, formatPEN, formatSaleNoteNumber } from "@ticketya/shared";
 import { useLiveQuery } from "dexie-react-hooks";
-import { CircleAlert, CircleCheck, Clock, LoaderCircle, Printer, ReceiptText } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleSlash, Clock, LoaderCircle, Printer, ReceiptText } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { useDeviceRegistration } from "@/lib/device";
 import { type LocalSaleNote, localDb } from "@/lib/local-db";
 import { customerDocLabel } from "@/lib/pos/customer";
 import { documentLabel } from "@/lib/pos/document";
@@ -25,6 +26,14 @@ const STATUS: Record<LocalSaleNote["syncStatus"], { label: string; icon: typeof 
   synced: { label: "Sincronizada", icon: CircleCheck, className: "bg-success/10 text-success" },
   rejected: { label: "Rechazada", icon: CircleAlert, className: "bg-destructive/10 text-destructive" },
   held: { label: "Por revisar", icon: CircleAlert, className: "bg-warning/15 text-warning" },
+  discarded: { label: "Descartada", icon: CircleSlash, className: "bg-muted text-muted-foreground" },
+};
+
+/** What an administrator has to do, or did, with a sale whose number was repeated. */
+const REPEATED: Partial<Record<LocalSaleNote["syncStatus"], string>> = {
+  held: "Otra venta ya tiene este número. Está guardada en el panel, en Ventas por revisar, y no suma en los totales hasta que un administrador la registre.",
+  discarded:
+    "Un administrador la descartó porque era la misma venta que otra. Sigue guardada en el panel y no suma en los totales.",
 };
 
 function parseFilter(value: string | null): StatusFilter {
@@ -95,6 +104,7 @@ export function HistoryList() {
             <NativeSelectOption value="synced">Sincronizadas</NativeSelectOption>
             <NativeSelectOption value="rejected">Rechazadas</NativeSelectOption>
             <NativeSelectOption value="held">Por revisar</NativeSelectOption>
+            <NativeSelectOption value="discarded">Descartadas</NativeSelectOption>
           </NativeSelect>
         </div>
       </div>
@@ -133,6 +143,7 @@ function HistoryRow({ note, onReprint }: { note: LocalSaleNote; onReprint: () =>
   const status = STATUS[note.syncStatus];
   const StatusIcon = status.icon;
   const customer = note.customer;
+  const device = useDeviceRegistration();
 
   return (
     <li className="grid gap-2 rounded-xl border bg-card p-4 sm:grid-cols-[1fr_auto] sm:items-center">
@@ -157,10 +168,12 @@ function HistoryRow({ note, onReprint }: { note: LocalSaleNote; onReprint: () =>
             Motivo: {note.rejectReason}
           </p>
         )}
-        {note.syncStatus === "held" && (
-          <p className="text-sm text-warning" role="note">
-            Otra venta ya tiene este número. Está guardada en el panel, en Ventas por revisar, y no suma en los totales
-            hasta que un administrador la registre.
+        {REPEATED[note.syncStatus] && (
+          <p className="text-muted-foreground text-sm" role="note">
+            {REPEATED[note.syncStatus]}
+            {device && device.registerId !== note.registerId
+              ? " Es de otra caja: lo que se decida se verá aquí cuando esa caja vuelva a activarse en este equipo."
+              : ""}
           </p>
         )}
       </div>

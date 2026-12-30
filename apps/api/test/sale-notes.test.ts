@@ -54,7 +54,7 @@ describe("pushSaleNotes", () => {
     expect(await pushSaleNotes(db, tenantId, [duplicate])).toEqual({
       accepted: [],
       rejected: [],
-      held: [duplicate.id],
+      held: [{ id: duplicate.id, discarded: false }],
     });
   });
 

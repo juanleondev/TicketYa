@@ -53,8 +53,8 @@ test("a sale with a repeated number is kept apart until an administrator decides
   // Whoever activates the register in another device sees when the first one last synced.
   const second = await secondDevice(browser, page);
   const activation = await openActivation(second);
-  await expect(activation.getByRole("alert")).toContainText(/Se sincronizó por última vez el \d{2}\/\d{2}\/\d{4}/);
-  await expect(activation.getByRole("alert")).toContainText("repetirá sus números");
+  await expect(activation.getByRole("alert")).toContainText(/lo había enviado todo fue el \d{2}\/\d{2}\/\d{4}/);
+  await expect(activation.getByRole("alert")).toContainText("repetirán números");
   await activation.getByRole("button", { name: "Activar y abrir caja" }).click();
   await unlockPos(second, "Rosa Seller");
   await sell(second, "Steel nail", "5.00", "NV01-00000001");
@@ -103,7 +103,8 @@ test("a sale with a repeated number is kept apart until an administrator decides
   await page.getByRole("button", { name: "Sincronizar ahora" }).press("Enter");
   await openTab(page, "Historial");
   await expect(note("NV01-00000001")).toContainText("Sincronizada", { timeout: 30_000 });
-  await expect(note("NV01-00000002")).toContainText("Un administrador revisó esta venta");
+  await expect(note("NV01-00000002")).toContainText("Descartada");
+  await expect(page.getByRole("link", { name: /notas? (por revisar|rechazada)/ })).toHaveCount(0);
   await expectVoucherInAdmin(second, "REP-00000001");
   await second.context().close();
 });

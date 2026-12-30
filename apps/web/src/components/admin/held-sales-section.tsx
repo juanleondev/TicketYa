@@ -45,6 +45,8 @@ export function HeldSalesSection() {
       parseResponse(adminApi.api.v1.admin["held-sale-notes"].$get({ query: { state, page: String(page) } })),
   });
   const totalPages = sales.data ? Math.max(1, Math.ceil(sales.data.total / sales.data.pageSize)) : 1;
+  // The last sale of the last page may have just left the list.
+  if (sales.data && page > totalPages) setPage(totalPages);
 
   return (
     <>
@@ -208,7 +210,13 @@ function ReviewDialog({ sale, onClose }: { sale: HeldSaleNote; onClose: () => vo
             htmlFor="discard-reason"
             hint="Mínimo 3 caracteres. La venta no se borra."
           >
-            <Textarea id="discard-reason" value={reason} onChange={(e) => setReason(e.target.value)} rows={2} />
+            <Textarea
+              id="discard-reason"
+              maxLength={300}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              rows={2}
+            />
           </Field>
         ) : null}
 

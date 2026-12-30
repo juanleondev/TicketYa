@@ -12,6 +12,7 @@ import type {
   VoucherResponse,
 } from "@ticketya/shared";
 import {
+  posBootstrapQuerySchema,
   posCashMovementsRequestSchema,
   posCatalogQuerySchema,
   posLiveProductsRequestSchema,
@@ -47,7 +48,7 @@ import type { AppEnv } from "../types";
 /** `/api/v1/pos/*`: registered devices (`Authorization: Bearer <deviceToken>`). */
 export const posRoutes = new Hono<AppEnv>()
   .use(requireDevice)
-  .get("/bootstrap", async (c) => {
+  .get("/bootstrap", validate("query", posBootstrapQuerySchema), async (c) => {
     const db = c.get("db");
     const tenantId = c.get("tenantId");
     const [settings, store, register, paymentMethods, sellers, synonyms, openLoans, live, partners] = await Promise.all(
@@ -70,8 +71,7 @@ export const posRoutes = new Hono<AppEnv>()
       ],
     );
     if (!settings || !store || !register) fail(404, "El negocio aún no está configurado.");
-    // The register asks for this once it has sent everything it had.
-    c.executionCtx.waitUntil(saveLastSync(db, tenantId, c.get("registerId")));
+    if (c.req.valid("query").unsent === 0) c.executionCtx.waitUntil(saveLastSync(db, tenantId, c.get("registerId")));
     const { defaultDocument, ...posRegister } = register;
     const body: PosBootstrapResponse = {
       settings: toTicketSettings(settings),

@@ -9,7 +9,7 @@ import {
   processOutbox,
 } from "./outbox";
 
-type Status = "pending" | "synced" | "rejected" | "held";
+type Status = "pending" | "synced" | "rejected" | "held" | "discarded";
 
 /** In-memory outbox with the same semantics as the Dexie store. */
 function memoryStore(noteIds: string[], options: { orphanSeqs?: number[]; registerOf?: (id: string) => string } = {}) {
@@ -39,8 +39,8 @@ function memoryStore(noteIds: string[], options: { orphanSeqs?: number[]; regist
       Object.assign(notes.get(id) ?? {}, { status: "rejected", reason });
       outbox.delete(seq);
     },
-    async markHeld(id) {
-      Object.assign(notes.get(id) ?? {}, { status: "held" });
+    async markHeld(id, discarded) {
+      Object.assign(notes.get(id) ?? {}, { status: discarded ? "discarded" : "held" });
     },
     async markFailed(seqs) {
       for (const seq of seqs) {
@@ -127,16 +127,23 @@ describe("processOutbox", () => {
 
   it("asks again on each run about a note that the server keeps apart, until it is decided", async () => {
     const { store, notes, outbox } = memoryStore(ids(2));
+    let discarded = false;
     const push = vi.fn(
       async (batch: SaleNoteInput[]): Promise<PosSaleNotesResponse> => ({
         accepted: batch.map((note) => note.id).filter((id) => id !== "note-2"),
         rejected: [],
-        held: ["note-2"],
+        held: [{ id: "note-2", discarded }],
       }),
     );
     expect(await processOutbox(store, push)).toEqual({ synced: 1, rejected: 0, failed: 0 });
     expect(notes.get("note-2")?.status).toBe("held");
     expect([...outbox.values()]).toEqual([{ noteId: "note-2", attempts: 0 }]);
+
+    // A discarded one can still be recorded, so it asks too.
+    discarded = true;
+    await processOutbox(store, push);
+    expect(notes.get("note-2")?.status).toBe("discarded");
+    expect(outbox.size).toBe(1);
 
     await processOutbox(store, acceptAll);
     expect(notes.get("note-2")?.status).toBe("synced");

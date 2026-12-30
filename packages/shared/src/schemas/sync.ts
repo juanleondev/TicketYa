@@ -13,10 +13,11 @@ export const syncPushResponseSchema = z.object({
   accepted: z.array(z.string()),
   rejected: z.array(z.object({ id: z.string(), reason: z.string() })),
   /**
-   * Sale notes stored apart because another one has their number. An administrator decides; until then
-   * each push answers the same. Never for cash movements.
+   * Sale notes stored apart because another one has their number. An administrator records or discards
+   * each one, and a discarded one can still be recorded: until then each push answers the same. Never
+   * for cash movements.
    */
-  held: z.array(z.string()).optional(),
+  held: z.array(z.object({ id: z.string(), discarded: z.boolean() })).optional(),
 });
 export type SyncPushResponse = z.infer<typeof syncPushResponseSchema>;
 
