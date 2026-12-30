@@ -92,8 +92,9 @@ answer is 409 and nothing is read or saved.
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
 | GET    | `/api/v1/payables`                                | warehouse  | What is owed, the first due first. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. Also for the accountant. |
-| GET    | `/api/v1/register-sales`                          | all        | Sales of the registers, newest first. `status`, `branchId`, `number`, `from`, `to`, `needsReview`. Also `/:id`.                          |
-| POST   | `/api/v1/register-sales/:id/retry`                | sales      | Tries a waiting one again. 409 when it does not wait, or its store still has no branch.                                                  |
+| GET    | `/api/v1/register-sales`                          | all        | Sales of the registers, newest first. `status`, `branchId`, `number`, `from`, `to`, `needsReview`, `awaitingDocument`. Also `/:id`.      |
+| POST   | `/api/v1/register-sales/:id/retry`                | sales      | Takes the stock of a waiting one now. 409 when it does not wait, or its store still has no branch.                                       |
+| POST   | `/api/v1/register-sales/:id/document`             | sales      | Issues the document it waits for, also with another `type` or `customerId`. Needs `Idempotency-Key`.                                     |
 | GET    | `/api/v1/sales-documents`                         | all        | Facturas and boletas, newest first. Filters: branch, type, status, customer, number, dates, `unpaid`.                                    |
 | GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments and payments.                                                                                           |
 | POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                                |
@@ -349,6 +350,8 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
 | --------------- | ----------------------------------------------------------------------------- |
 | `waiting`       | Saved, but its goods did not leave the stock. `waiting_reason` says why       |
 | `to_invoice`    | Its goods left the stock of `branch_id`. It has no document                   |
+| `invoiced`      | It has a document, in `document_id`                                           |
+| `void_pending`  | Void in TicketYa, but its document is still valid. Its goods are still out    |
 | `voided`        | Void in TicketYa, with its goods back                                         |
 | `awaiting_sale` | Its void came first. When the sale comes, it is `voided` without moving stock |
 
@@ -359,6 +362,12 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
 - A sale without a branch is only for who reads every branch: nobody else knows if it is theirs. Linking its store gives it one,
   also when it was voided meanwhile.
 - Nothing that changed since the sale stops it: stock below zero, a deleted product or a closed branch.
+- **The document is another step** (`src/services/register-sale-documents.ts`), only for a sale that asked for one, after its stock
+  is saved and confirmed. The sale stays locked, so it never has two documents, nor one after its void.
+- What stops the document stays in `document_problem`, with its words in `document_problem_detail`. `customer` and `amounts` wait for
+  someone; `other`, such as a branch without a series, is tried again by the scheduled run.
+- Documents have no discounts yet, so each line carries the price that was really paid. If the total is not exactly that of
+  the sale, or a line ends at S/ 0.00, nothing is issued.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.

@@ -5,6 +5,7 @@ import { createRateSource } from "./lib/rate-source";
 import { enqueueSends, type SendJob } from "./lib/send-queue";
 import { handleSales, isSalesQueue } from "./queues/sales";
 import { loadExchangeRate } from "./services/exchange-rates";
+import { issueRequestedDocuments } from "./services/register-sale-documents";
 import { settleWaitingSales } from "./services/register-sales";
 import { checkStock } from "./services/stock-reads";
 import { dispatchDocument, findOverdue } from "./services/sunat-sending";
@@ -35,7 +36,8 @@ export default {
       const jobs = [
         loadExchangeRate(db, createRateSource(env)),
         findOverdue(db).then((overdue) => enqueueSends(env, overdue)),
-        settleWaitingSales(db),
+        // In this order, but the documents of the others are not stopped by a sale that cannot take its stock.
+        settleWaitingSales(db).finally(async () => enqueueSends(env, await issueRequestedDocuments(db))),
       ];
       // Once a day, in the run of 12:00 in Lima.
       if (new Date(scheduledTime).getUTCHours() === 17) jobs.push(checkStock(db));

@@ -6,7 +6,7 @@ import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/request";
 import type { BranchAccess } from "../lib/branch-access";
 import { isTooSmall, priceLines, totalsOf } from "../lib/document-amounts";
-import { fail } from "../lib/errors";
+import { AmountError, fail } from "../lib/errors";
 import { inSnapshot, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
@@ -130,7 +130,9 @@ export async function issueSalesDocument(
   });
   const amounts = priceLines(copies, igvRate.percentage);
   const tooSmall = amounts.findIndex(isTooSmall);
-  if (tooSmall >= 0) fail(409, `El importe de la línea ${tooSmall + 1} es demasiado pequeño para un comprobante.`);
+  if (tooSmall >= 0) {
+    throw new AmountError(`El importe de la línea ${tooSmall + 1} es demasiado pequeño para un comprobante.`);
+  }
   const totals = totalsOf(amounts);
   if (!customer && currency === "USD") fail(409, "Una boleta en dólares necesita los datos del cliente.");
   if (!customer && decimal(totals.total).gt(ANONYMOUS_LIMIT)) {
@@ -219,7 +221,7 @@ export async function issueSalesDocument(
 }
 
 /** Locks the customer, whose debt may change. `late`: also one that was deleted, or stopped being one, since the sale. */
-async function holdCustomer({ tx, tenantId }: Write, id: string, late: boolean) {
+export async function holdCustomer({ tx, tenantId }: Write, id: string, late: boolean) {
   const notFound = "Cliente no encontrado.";
   if (late) {
     const mine = and(eq(party.tenantId, tenantId), eq(party.id, id));

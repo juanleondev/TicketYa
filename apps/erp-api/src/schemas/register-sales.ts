@@ -1,12 +1,21 @@
 import { isoDateTimeSchema, pageInfoSchema, pageQuerySchema, paymentMethodKindSchema } from "@ticketya/shared";
 import { z } from "zod";
 import { daySchema } from "./fields";
+import { SALES_DOCUMENT_STATUSES, SALES_DOCUMENT_TYPES } from "./sales-documents";
 
 const uuid = z.uuid().toLowerCase();
 
 /** The same as in the table; the web app imports this file, which cannot bring the database with it. */
-export const REGISTER_SALE_STATUSES = ["awaiting_sale", "waiting", "to_invoice", "voided"] as const;
+export const REGISTER_SALE_STATUSES = [
+  "awaiting_sale",
+  "waiting",
+  "to_invoice",
+  "invoiced",
+  "void_pending",
+  "voided",
+] as const;
 export const REGISTER_SALE_WAITING_REASONS = ["no_branch"] as const;
+export const REGISTER_SALE_DOCUMENT_PROBLEMS = ["customer", "amounts", "other"] as const;
 export const REGISTER_SALE_PROBLEMS = ["free_text", "other_catalog", "unknown_product"] as const;
 
 export const registerSaleListQuerySchema = pageQuerySchema
@@ -25,6 +34,8 @@ export const registerSaleListQuerySchema = pageQuerySchema
     to: daySchema.optional(),
     /** Whether a line has a `problem`. Never those of a void sale: nothing is left to solve. */
     needsReview: z.enum(["true", "false"]).optional(),
+    /** `true`: the customer asked for a document, and the sale only lacks it. One without a branch waits for that first. */
+    awaitingDocument: z.enum(["true", "false"]).optional(),
   })
   .refine(({ from, to }) => !from || !to || from <= to, { path: ["to"] });
 export type RegisterSaleListQuery = z.infer<typeof registerSaleListQuerySchema>;
@@ -47,6 +58,18 @@ export const registerSaleSummarySchema = z.object({
   /** What the customer paid, in soles. */
   total: z.string().nullable(),
   requestedDocument: z.enum(["boleta", "factura"]).nullable(),
+  /** The document it has. */
+  document: z
+    .object({
+      id: z.uuid(),
+      type: z.enum(SALES_DOCUMENT_TYPES),
+      series: z.string(),
+      number: z.number().int(),
+      status: z.enum(SALES_DOCUMENT_STATUSES),
+    })
+    .nullable(),
+  /** Why the one they asked for was not issued. `other` is tried again by itself; the rest wait for someone. */
+  documentProblem: z.object({ code: z.enum(REGISTER_SALE_DOCUMENT_PROBLEMS), message: z.string() }).nullable(),
   needsReview: z.boolean(),
   void: z.object({ at: isoDateTimeSchema, reason: z.string(), by: z.string().nullable() }).nullable(),
 });
@@ -90,3 +113,11 @@ export const registerSaleSchema = registerSaleSummarySchema.extend({
 export type RegisterSale = z.infer<typeof registerSaleSchema>;
 export const registerSaleResponseSchema = z.object({ sale: registerSaleSchema });
 export type RegisterSaleResponse = z.infer<typeof registerSaleResponseSchema>;
+
+/** Empty, it issues what the customer asked for with what the seller typed. */
+export const invoiceRegisterSaleRequestSchema = z.strictObject({
+  type: z.enum(SALES_DOCUMENT_TYPES).optional(),
+  /** Instead of the one the seller typed. Null: a boleta without a customer. */
+  customerId: uuid.nullable().optional(),
+});
+export type InvoiceRegisterSaleRequest = z.infer<typeof invoiceRegisterSaleRequestSchema>;
