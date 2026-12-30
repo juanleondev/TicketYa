@@ -366,8 +366,8 @@ async function findRegistered(db: Database, tenantId: string, ids: string[]): Pr
 }
 
 /** Of the last answer that has any: a lookup that finds another document under the number says nothing. */
-async function lastIssues(
-  db: Database,
+export async function lastIssues(
+  db: Pick<Database, "selectDistinctOn">,
   tenantId: string,
   owner: "documentId" | "voidId" | "guideId",
   ids: string[],

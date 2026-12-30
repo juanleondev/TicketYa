@@ -164,6 +164,84 @@ test.describe("issue", () => {
     expect(await guides(`salesDocumentId=${factura.id}`)).toMatchObject({ total: 2 });
   });
 
+  test("what is left to send of a factura, without its guides and credit notes", async ({ newClient }) => {
+    const { owner, tenantId, nail, bolt, guide, sell } = await setUp(newClient);
+    const nails = (quantity: string) => ({ productId: nail.id, quantity, unitPrice: "10" });
+    const factura = await sell({
+      lines: [
+        nails("5"),
+        { productId: bolt.id, quantity: "1", unitPrice: "2" },
+        nails("2"),
+        { description: "Corte", unit: "ZZ", quantity: "1", unitPrice: "20" },
+        { description: "Arena a granel", quantity: "1", unitPrice: "20" },
+      ],
+    });
+    const read = (client = owner, id = factura.id) => client.get(`/api/v1/sales-documents/${id}/to-send`);
+    const left = async () =>
+      (await (await read()).json()).lines.map((line: Record<string, string>) => [line.productId, line.quantity]);
+    // Both lines of nails together, and no services.
+    expect(await (await read()).json()).toEqual({
+      lines: [
+        {
+          productId: nail.id,
+          code: "CLA-2",
+          description: "Clavo 2 pulgadas",
+          unitName: expect.any(String),
+          quantity: "7.0000",
+          certain: "7.0000",
+        },
+        expect.objectContaining({ productId: bolt.id, quantity: "1.0000" }),
+      ],
+      otherGoods: ["Arena a granel"],
+    });
+    const lines = [
+      { productId: nail.id, quantity: "3" },
+      { productId: bolt.id, quantity: "1" },
+    ];
+    await issued(owner, guide({ salesDocumentId: factura.id, lines }));
+    expect(await left()).toEqual([[nail.id, "4.0000"]]);
+    // One that SUNAT refused sent nothing.
+    const refused = guide({ salesDocumentId: factura.id, note: "[sunat:rejected]" });
+    await until(owner, (await issued(owner, refused)).guide.id, "rejected");
+    expect(await left()).toEqual([[nail.id, "4.0000"]]);
+
+    expect((await read(await newClient(tenantId, "warehouse"))).status()).toBe(200);
+    expect((await read(await newClient(tenantId, "accountant"))).status()).toBe(403);
+    expect(await errorOf(await read((await setUp(newClient)).owner))).toEqual([404, "Comprobante no encontrado."]);
+    expect((await read(owner, UNKNOWN)).status()).toBe(404);
+  });
+
+  test("what was sent and what was credited, when nobody knows if it is the same", async ({ newClient }) => {
+    const { owner, nail, guide, sell } = await setUp(newClient);
+    const { id } = await sell();
+    const status = async (of: string) =>
+      (await (await owner.get(`/api/v1/sales-documents/${of}`)).json()).document.status;
+    await expect.poll(() => status(id), { timeout: 20_000 }).toBe("accepted");
+    const toSend = async () => (await owner.get(`/api/v1/sales-documents/${id}/to-send`)).json();
+    await post(owner, `sales-documents/${id}/credit-notes`, {
+      ...{ reasonCode: "07", reason: "Devolvió una parte", returnsGoods: true },
+      lines: [{ position: 1, quantity: "2" }],
+    });
+    // Nothing was sent, so what came back never travelled.
+    expect(await toSend()).toMatchObject({ lines: [{ quantity: "3.0000", certain: "3.0000" }] });
+    await issued(owner, guide({ salesDocumentId: id, lines: [{ productId: nail.id, quantity: "3" }] }));
+    expect(await toSend()).toMatchObject({ lines: [{ quantity: "2.0000", certain: "0.0000" }] });
+  });
+
+  test("none of a sale that is being voided", async ({ newClient }) => {
+    const { owner, guide, sell } = await setUp(newClient);
+    const { id } = await sell();
+    const read = async () => (await (await owner.get(`/api/v1/sales-documents/${id}`)).json()).document;
+    await expect.poll(async () => (await read()).status, { timeout: 20_000 }).toBe("accepted");
+    const asked = await send(owner, `/api/v1/sales-documents/${id}/void`, {
+      ...{ reason: "No se entregó", notDelivered: true, goodsLeft: false },
+    });
+    expect(asked.status(), await asked.text()).toBe(201);
+    // In progress or already voided: neither may have one.
+    expect((await owner.get(`/api/v1/sales-documents/${id}/to-send`)).status()).toBe(409);
+    expect((await issue(owner, guide({ salesDocumentId: id }))).status()).toBe(409);
+  });
+
   test("for another reason, whoever issues it says if the stock goes out", async ({ newClient }) => {
     const { owner, nail, person, guide, stockOf } = await setUp(newClient);
     const other = (movesStock: boolean) =>
@@ -563,10 +641,16 @@ test.describe("invoice", () => {
     await expect.poll(async () => (await read(id)).status, { timeout: 20_000 }).toBe("accepted");
     const note = await post(owner, `sales-documents/${id}/credit-notes`, {
       ...{ reasonCode: "07", reason: "Devolvió una parte", returnsGoods: true },
-      lines: [{ position: 1, quantity: "2" }],
+      lines: [
+        { position: 1, quantity: "2" },
+        { position: 2, quantity: "1" },
+      ],
     });
     await expect.poll(async () => (await read(note.id)).status, { timeout: 20_000 }).toBe("accepted");
-    expect([await stockOf(nail.id), await stockOf(bolt.id)]).toEqual(["-3.0000", "-3.0000"]);
+    expect([await stockOf(nail.id), await stockOf(bolt.id)]).toEqual(["-3.0000", "-2.0000"]);
+    // The nails already travelled, and one of the bolts came back.
+    const { lines } = await (await owner.get(`/api/v1/sales-documents/${id}/to-send`)).json();
+    expect(lines).toMatchObject([{ productId: bolt.id, quantity: "2.0000" }]);
   });
 
   test("refuse what is not a guide to invoice", async ({ newClient }) => {

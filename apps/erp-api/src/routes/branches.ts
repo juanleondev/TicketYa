@@ -15,6 +15,7 @@ import {
 import { idParamSchema, listQuerySchema } from "../schemas/fields";
 import { createBranch, getBranch, listBranches, updateBranch } from "../services/branches";
 import { issueRequestedDocuments } from "../services/register-sale-documents";
+import { reportSales } from "../services/register-sale-reports";
 import { settleWaitingSales } from "../services/register-sales";
 import type { AppEnv } from "../types";
 
@@ -40,6 +41,7 @@ function settleSales(c: Context<AppEnv>, storeId: string | null | undefined): vo
     } catch (error) {
       console.error(`Sales were left for the scheduled run: ${describeError(error)}`);
     } finally {
+      await reportSales(db, c.env, tenantId);
       await close();
     }
   };

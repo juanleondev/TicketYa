@@ -119,6 +119,7 @@ for this machine.
 | GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments, payments and the guides it invoices.                                                                   |
 | POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta, also of the lines of a guide. Needs `Idempotency-Key`. Warns in `shortages`, `notice`.                     |
 | GET    | the same, `/:id/creditable`                       | owner      | What a new credit note of it could take of each line, and the stock where the goods would come back.                                     |
+| GET    | the same, `/:id/to-send`                          | sales      | What is left to send of each product of a factura or boleta, for a new guide. Also for the warehouse.                                    |
 | POST   | the same, `/:id/credit-notes`                     | owner      | Credit note of an accepted one: all of it, a quantity or an amount by line. Needs `Idempotency-Key`.                                     |
 | POST   | the same, `/:id/void`                             | owner      | `{ reason, notDelivered, goodsLeft }`. Asks SUNAT to void it, within 7 days. Needs `Idempotency-Key`.                                    |
 | GET    | the same, `/:id/void/sending`                     | sales      | How its last void goes with SUNAT. Also for the accountant.                                                                              |
@@ -515,6 +516,10 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
   someone; `other`, such as a branch without a series, is tried again by the scheduled run.
 - Documents have no discounts yet, so each line carries the price that was really paid. If the total is not exactly that of
   the sale, or a line ends at S/ 0.00, nothing is issued.
+
+- **TicketYa is told the number and the state of the document** by `src/services/register-sale-reports.ts`. Whoever changes a
+  register sale or its document does nothing for it: triggers mark the sale in `register_sale_report`, and `write`, the queues
+  and the scheduled run call `reportSales` after the commit. See "Message flow" in [docs/ERP.md](../../docs/ERP.md).
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.

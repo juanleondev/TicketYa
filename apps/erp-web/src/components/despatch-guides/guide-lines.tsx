@@ -10,7 +10,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { parseAmount } from "@/lib/amounts";
-import { type Errors, GOODS_UNITS, type GuideLine, MAX_LINES, type UnitCode } from "@/lib/guide-form";
+import {
+  type Errors,
+  GOODS_UNITS,
+  type GuideLine,
+  MAX_LINES,
+  type SoldLine,
+  soldLine,
+  type UnitCode,
+} from "@/lib/guide-form";
 import { formatQuantity, isNegative, subtract } from "@/lib/stock";
 
 /** The goods of a guide: products, found by name or with a reader, or free text. */
@@ -18,6 +26,7 @@ export function GuideLines({
   lines,
   errors,
   warehouseId,
+  sold,
   onChange,
   onBusy,
 }: {
@@ -25,12 +34,15 @@ export function GuideLines({
   errors: Errors;
   /** Where they leave from. Null when they do not leave now, or it is not known. */
   warehouseId: string | null;
+  /** What a factura or a boleta has left to send: no other product fits. */
+  sold?: readonly SoldLine[];
   onChange: (change: (lines: GuideLine[]) => GuideLine[]) => void;
   /** Whether a code is still being looked for: what is issued then would be without it. */
   onBusy: (busy: boolean) => void;
 }) {
   const id = useId();
   const search = useRef<HTMLInputElement>(null);
+  const free = useRef<HTMLButtonElement>(null);
   const [focusOn, setFocusOn] = useState<{ key: string; field: "quantity" | "description" } | null>(null);
   useEffect(() => {
     if (!focusOn) return;
@@ -63,6 +75,12 @@ export function GuideLines({
     });
     if (!scanned) setFocusOn({ key, field: "quantity" });
   }
+  const removed = sold?.filter(({ productId }) => !lines.some((line) => line.sold?.productId === productId)) ?? [];
+  function putBack(product: SoldLine) {
+    const line = soldLine(product);
+    onChange((current) => [...current, line]);
+    setFocusOn({ key: line.key, field: "quantity" });
+  }
   function addFree() {
     const key = crypto.randomUUID();
     onChange((current) => [...current, { key, found: null, description: "", unit: "NIU", quantity: "" }]);
@@ -83,11 +101,24 @@ export function GuideLines({
               "aria-invalid": error(field) ? true : undefined,
               "aria-describedby": error(field) ? `${inputId(field)}-error` : undefined,
             });
-            const name = line.found?.product.name;
+            const name = line.found?.product.name ?? line.sold?.description;
             return (
               <li key={line.key} className="flex flex-wrap items-start gap-x-4 gap-y-2 py-3 first:pt-0">
                 {line.found ? (
                   <Product found={line.found} quantity={line.quantity} warehouseId={warehouseId} />
+                ) : line.sold ? (
+                  <div className="min-w-48 flex-1">
+                    <p className="font-medium">{line.sold.description}</p>
+                    <p className="text-muted-foreground text-sm tabular-nums">
+                      {line.sold.code ? `${line.sold.code} · ` : ""}
+                      Por enviar: {formatQuantity(line.sold.quantity)} {line.sold.unitName}
+                    </p>
+                    {line.sold.certain === line.sold.quantity ? null : (
+                      <p className="text-sm text-warning tabular-nums">
+                        Una parte se devolvió. Si no había salido, solo quedan {formatQuantity(line.sold.certain)}.
+                      </p>
+                    )}
+                  </div>
                 ) : (
                   <div className="grid min-w-48 flex-1 gap-2 sm:grid-cols-[minmax(0,1fr)_12rem]">
                     <Field label="Descripción" htmlFor={inputId("description")} error={error("description")}>
@@ -140,7 +171,7 @@ export function GuideLines({
                   aria-label={`Quitar ${name ?? `línea ${index + 1}`}`}
                   onClick={() => {
                     onChange((current) => current.filter(({ key }) => key !== line.key));
-                    search.current?.focus();
+                    (search.current ?? free.current)?.focus();
                   }}
                 >
                   <Trash2Icon />
@@ -151,22 +182,53 @@ export function GuideLines({
         </ul>
       ) : null}
       {full ? <p className="text-sm text-warning">Una guía tiene como máximo {MAX_LINES} líneas.</p> : null}
-      <Field
-        label="Agregar producto"
-        htmlFor={`${id}-search`}
-        error={errors.lines}
-        hint="Con un lector de códigos, cada lectura suma 1."
+      {sold ? (
+        errors.lines ? (
+          <p role="alert" className="text-destructive text-sm">
+            {errors.lines}
+          </p>
+        ) : null
+      ) : (
+        <Field
+          label="Agregar producto"
+          htmlFor={`${id}-search`}
+          error={errors.lines}
+          hint="Con un lector de códigos, cada lectura suma 1."
+        >
+          <ProductSearch
+            id={`${id}-search`}
+            ref={search}
+            onPick={add}
+            onBusy={onBusy}
+            aria-invalid={errors.lines ? true : undefined}
+            aria-describedby={errors.lines ? `${id}-search-error` : undefined}
+          />
+        </Field>
+      )}
+      {removed.length > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          {removed.map((product) => (
+            <Button
+              key={product.productId}
+              variant="outline"
+              size="lg"
+              className="h-11 lg:h-9"
+              onClick={() => putBack(product)}
+            >
+              <PlusIcon /> {product.description}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      <Button
+        ref={free}
+        variant="outline"
+        size="lg"
+        className="h-11 w-fit lg:h-9"
+        aria-invalid={sold && errors.lines ? true : undefined}
+        disabled={full}
+        onClick={addFree}
       >
-        <ProductSearch
-          id={`${id}-search`}
-          ref={search}
-          onPick={add}
-          onBusy={onBusy}
-          aria-invalid={errors.lines ? true : undefined}
-          aria-describedby={errors.lines ? `${id}-search-error` : undefined}
-        />
-      </Field>
-      <Button variant="outline" size="lg" className="h-11 w-fit lg:h-9" disabled={full} onClick={addFree}>
         <PlusIcon /> Línea libre
       </Button>
     </div>
