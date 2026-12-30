@@ -1,12 +1,15 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { Logo } from "@/components/brand/logo";
 import { SignOutButton } from "@/components/sign-out-button";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { forgetSignIn } from "@/lib/sign-in";
+import { cn } from "@/lib/utils";
 
 /** What someone who is not in the ERP sees: why, and what they can do. */
 export function EntryScreen({ title, message, children }: { title: string; message: string; children: ReactNode }) {
+  useEffect(forgetSignIn, []);
   return (
     <main className="grid min-h-dvh place-content-center justify-items-center gap-6 p-4 text-center">
       <Logo className="text-2xl" markClassName="size-10" />
@@ -30,9 +33,9 @@ export function EntryLink({
   children: ReactNode;
 }) {
   return (
-    <Button size="lg" className="h-11 w-full" variant={variant} nativeButton={false} render={<a href={href} />}>
+    <a href={href} className={cn(buttonVariants({ variant, size: "lg" }), "h-11 w-full")}>
       {children}
-    </Button>
+    </a>
   );
 }
 

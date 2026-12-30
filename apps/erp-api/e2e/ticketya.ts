@@ -36,7 +36,7 @@ export async function signIn(person: Person): Promise<void> {
   const callback = location(await authorize(person));
   expect(callback.origin).toBe(ERP_APP);
   const done = await person.erp.get(callback.pathname + callback.search, { maxRedirects: 0 });
-  expect(location(done).href).toBe(`${ERP_APP}/`);
+  expect(location(done).href).toBe(`${ERP_APP}/?signed-in=1`);
 }
 
 /** `database_id` of the local D1 in apps/api/wrangler.jsonc. */

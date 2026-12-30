@@ -32,7 +32,7 @@ describe("sign-in cookies over HTTPS", () => {
       ticketya({ redeemCode: async () => "token" }),
     );
     expect(callback.status).toBe(302);
-    expect(callback.headers.get("Location")).toBe("/");
+    expect(callback.headers.get("Location")).toBe("/?signed-in=1");
     expect(callback.headers.getSetCookie()).toEqual([
       expect.stringMatching(/^__Host-ticketya_erp=token; Max-Age=2592000; Path=\/; HttpOnly; Secure; SameSite=Lax$/),
     ]);
@@ -50,12 +50,23 @@ describe("sign-in cookies over HTTPS", () => {
       { headers: { Cookie: "ticketya_erp_state=x" } },
       ticketya({ redeemCode }),
     );
-    expect(callback.status).toBe(400);
+    expect(callback.headers.get("location")).toBe("/login?error=expired");
     expect(redeemCode).not.toHaveBeenCalled();
   });
 });
 
 describe("when TicketYa does not answer", () => {
+  it("explains it at the end of the sign-in", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    const state = "s".repeat(43);
+    const callback = await request(
+      `/api/auth/callback?code=c&state=${state}`,
+      { headers: { Cookie: `__Host-ticketya_erp_state=${state}` } },
+      ticketya({ redeemCode: async () => Promise.reject(new Error("down")) }),
+    );
+    expect(callback.headers.get("location")).toBe("/login?error=unavailable");
+  });
+
   const headers = { Cookie: "__Host-ticketya_erp=token", Origin: production.ERP_APP_URL };
 
   it.each([

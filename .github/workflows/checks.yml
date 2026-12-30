@@ -96,7 +96,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - id: changes
         run: |
-          affected=$(.github/scripts/affected.sh "$BASE_SHA" erp-web .github/workflows/checks.yml)
+          affected=$(.github/scripts/affected.sh "$BASE_SHA" erp-web web api .github/workflows/checks.yml)
           echo "erp=$affected" >>"$GITHUB_OUTPUT"
       - name: Screens on desktop and tablet, with the real API
         if: steps.changes.outputs.erp == 'true'

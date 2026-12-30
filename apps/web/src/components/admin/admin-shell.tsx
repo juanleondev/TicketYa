@@ -7,7 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Logo } from "@/components/brand/logo";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { adminApi, apiErrorStatus, parseResponse } from "@/lib/api";
 import { authClient, signOut, useSession } from "@/lib/auth-client";
@@ -144,9 +144,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
           </div>
           <div className="flex gap-1 md:hidden">
             {profile.erpUrl ? (
-              <Button variant="outline" size="sm" nativeButton={false} render={<a href={profile.erpUrl} />}>
-                <ArrowUpRightIcon /> ERP
-              </Button>
+              <a href={profile.erpUrl} className={buttonVariants({ variant: "outline", size: "sm" })}>
+                <ArrowUpRightIcon aria-hidden /> ERP
+              </a>
             ) : null}
             <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/pos" />}>
               <MonitorSmartphoneIcon /> Caja
@@ -184,9 +184,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
             <MonitorSmartphoneIcon /> Abrir caja
           </Button>
           {profile.erpUrl ? (
-            <Button variant="outline" className="w-full" nativeButton={false} render={<a href={profile.erpUrl} />}>
-              <ArrowUpRightIcon /> Ir al ERP
-            </Button>
+            <a href={profile.erpUrl} className={cn(buttonVariants({ variant: "outline" }), "w-full")}>
+              <ArrowUpRightIcon aria-hidden /> Ir al ERP
+            </a>
           ) : null}
           <div className="flex items-center justify-between gap-2">
             <p className="min-w-0 truncate text-muted-foreground text-xs" title={profile.user.email}>

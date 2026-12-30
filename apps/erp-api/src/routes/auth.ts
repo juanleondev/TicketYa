@@ -42,7 +42,8 @@ export const authRoutes = new Hono<AppEnv>()
     }
     if (!token) return refused(c, "expired");
     sessionCookie.set(c, token);
-    return c.redirect("/");
+    // The web app takes the mark out. With it and no session, the browser keeps no cookies.
+    return c.redirect("/?signed-in=1");
   })
   /** To TicketYa's own pages. Its address is configuration of this Worker only. */
   .get("/ticketya", (c) => c.redirect(`${c.env.TICKETYA_APP_URL}/admin`))

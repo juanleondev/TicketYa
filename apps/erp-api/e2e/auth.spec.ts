@@ -141,7 +141,7 @@ test.describe("callback", () => {
       Array.from({ length: 5 }, () => owner.erp.get(pathname + search, { maxRedirects: 0 })),
     );
     const ends = responses.map((response) => location(response).href.replace(ERP_APP, "")).sort();
-    expect(ends).toEqual(["/", ...Array.from({ length: 4 }, () => "/login?error=expired")]);
+    expect(ends).toEqual(["/?signed-in=1", ...Array.from({ length: 4 }, () => "/login?error=expired")]);
     expect((await owner.erp.get(ME)).status()).toBe(200);
   });
 
@@ -173,7 +173,9 @@ test.describe("callback", () => {
     const { owner } = await newBusiness();
     const tabs = [location(await authorize(owner)), location(await authorize(owner))];
     for (const { pathname, search } of tabs) {
-      expect(location(await owner.erp.get(pathname + search, { maxRedirects: 0 })).href).toBe(`${ERP_APP}/`);
+      expect(location(await owner.erp.get(pathname + search, { maxRedirects: 0 })).href).toBe(
+        `${ERP_APP}/?signed-in=1`,
+      );
     }
     expect((await owner.erp.get(ME)).status()).toBe(200);
   });

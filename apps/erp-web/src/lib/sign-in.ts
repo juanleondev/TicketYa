@@ -6,22 +6,19 @@ export const SIGN_IN_URL = "/api/auth/login";
 /** The admin panel of TicketYa. */
 export const TICKETYA_URL = "/api/auth/ticketya";
 
-const ATTEMPT_KEY = "erp-sign-in-attempt";
-const ATTEMPT_MS = 15_000;
+/** The API adds it to the address after a sign-in that worked. */
+const SIGNED_IN = "signed-in";
 
-/**
- * Goes to sign in, once: if this tab is back without a session a moment later (a browser that
- * keeps no cookies), it answers false instead of going round in circles.
- */
-export function startSignIn(): boolean {
-  const last = Number(sessionStorage.getItem(ATTEMPT_KEY));
-  if (Date.now() - last < ATTEMPT_MS) return false;
-  sessionStorage.setItem(ATTEMPT_KEY, String(Date.now()));
-  window.location.replace(SIGN_IN_URL);
-  return true;
+/** Back from a sign-in that worked. Without a session even so, the browser keeps no cookies. */
+export const justSignedIn = () => new URLSearchParams(window.location.search).has(SIGNED_IN);
+
+/** Takes the mark out of the address, so that it is not there when this session ends. */
+export function forgetSignIn(): void {
+  if (!justSignedIn()) return;
+  const url = new URL(window.location.href);
+  url.searchParams.delete(SIGNED_IN);
+  window.history.replaceState(null, "", url);
 }
-
-export const clearSignInAttempt = () => sessionStorage.removeItem(ATTEMPT_KEY);
 
 /**
  * Ends the session of the ERP and then, with a form that TicketYa accepts only from here, the one
@@ -29,7 +26,6 @@ export const clearSignInAttempt = () => sessionStorage.removeItem(ATTEMPT_KEY);
  */
 export async function signOut(): Promise<void> {
   const { next } = await parseResponse(hc<AppType>("/").api.auth["sign-out"].$post());
-  clearSignInAttempt();
   const form = document.createElement("form");
   form.method = "post";
   form.action = next;

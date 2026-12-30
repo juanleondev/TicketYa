@@ -63,9 +63,14 @@ const test = base.extend<{
 
 async function fillLogin(page: Page, { email }: Person) {
   await expect(page).toHaveURL(/^http:\/\/localhost:3000\/login/);
-  await page.getByLabel("Correo electrónico").fill(email);
-  await page.getByLabel("Contraseña").fill(PASSWORD);
-  await page.getByRole("button", { name: "Ingresar" }).click();
+  const submit = page.getByRole("button", { name: "Ingresar" });
+  // What is typed before React takes over the page is lost.
+  await expect(async () => {
+    await page.getByLabel("Correo electrónico").fill(email);
+    await page.getByLabel("Contraseña").fill(PASSWORD);
+    await expect(submit).toBeEnabled({ timeout: 1_000 });
+  }).toPass();
+  await submit.click();
 }
 
 const insideErp = async (page: Page, name: string) => {
@@ -125,6 +130,8 @@ test("a business without the ERP sees why, and can use another account", async (
   await expect(page).toHaveURL(`${TICKETYA}/admin`);
 
   await page.goto("/");
+  // A click before React takes over the page does nothing.
+  await page.waitForLoadState("networkidle");
   await page.getByRole("button", { name: "Entrar con otra cuenta" }).click();
   await fillLogin(page, (await newBusiness()).owner);
   await insideErp(page, "Rosa Peña");

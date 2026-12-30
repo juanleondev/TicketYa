@@ -9,9 +9,19 @@ few UI pieces both use are copies.
 Start the database and the API first (see [`apps/erp-api`](../erp-api/README.md)), then
 `pnpm --filter @ticketya/erp-web dev`, or `pnpm dev` for everything. Open http://localhost:3001.
 
-There is no sign-in yet (task A6). `next dev` signs you in as the owner of the first business of the
-seed. To be someone else, set the cookie `erp-dev-session` to a URI-encoded session, as in the README
-of the API. A deployed ERP answers 401 until A6.
+You sign in with a TicketYa account, so it needs TicketYa running too (`pnpm dev`) and a business
+[with the ERP enabled](../../README.md#enable-the-erp-for-a-business). To work without TicketYa, or
+with the data of the seed, set the cookie `erp-dev-session` in http://localhost:3001 to a URI-encoded
+session, as in the README of the API. In the console of the browser, for the owner of the first
+business of the seed:
+
+```js
+document.cookie = `erp-dev-session=${encodeURIComponent(
+  JSON.stringify({ tenantId: "demo-ferreteria", user: { id: "demo-owner", name: "Ana Demo" }, roles: ["owner"] }),
+)}; path=/`;
+```
+
+Only `next dev` reads that cookie. Delete it to use the real sign-in again.
 
 ## Add a screen
 
@@ -47,5 +57,6 @@ pnpm --filter @ticketya/erp-web test        # logic, in Node
 pnpm --filter @ticketya/erp-web test:e2e    # screens on desktop and tablet, with the real API
 ```
 
-The e2e suite needs the local Postgres and ports 3001 and 8788 free. It creates its own database and
+The e2e suite needs the local Postgres and ports 3000, 3001, 8787 and 8788 free: `sign-in.spec.ts` uses
+TicketYa too. It creates its own database and
 drops it at the end. Rows cannot be deleted, so each test uses its own business (`tenant`).
