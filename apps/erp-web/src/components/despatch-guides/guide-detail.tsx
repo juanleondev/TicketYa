@@ -21,6 +21,7 @@ import { documentNumber, isMoving } from "@/lib/document-status";
 import { DRIVER_IDS, describeGuideReason, describeLeaving, describeTransport, formatWeight } from "@/lib/guides";
 import { DOC_TYPES, formatAddress } from "@/lib/parties";
 import { DOCUMENT_TYPES } from "@/lib/sales-document";
+import { PrintGuide } from "./print-guide";
 
 const LINK = "font-medium text-primary underline-offset-4 hover:underline";
 
@@ -69,7 +70,12 @@ function Guide({ guide }: { guide: DespatchGuide }) {
       <PageHeader
         title={`Guía ${documentNumber(guide)}`}
         description={`Emitida el ${formatLimaDateTime(guide.issuedAt)}`}
-        actions={<StatusBadge status={guide.status} />}
+        actions={
+          <>
+            <StatusBadge status={guide.status} />
+            <PrintGuide guide={guide} />
+          </>
+        }
       />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="grid min-w-0 gap-4">

@@ -14,7 +14,7 @@ import {
   searchDespatchGuidesRequestSchema,
 } from "../schemas/despatch-guides";
 import { idParamSchema } from "../schemas/fields";
-import type { DocumentSendingResponse } from "../schemas/sunat-sending";
+import type { GuideSendingResponse } from "../schemas/sunat-sending";
 import { getDespatchGuide, issueDespatchGuide, listDespatchGuides } from "../services/despatch-guides";
 import { getGuideReceipt, getGuideSending, getSentGuide, retryGuide } from "../services/sunat-sending";
 import type { AppEnv } from "../types";
@@ -58,7 +58,7 @@ export const despatchGuideRoutes = new Hono<AppEnv>()
   .get("/:id/sending", validate("param", idParamSchema), async (c) => {
     const { id } = c.req.valid("param");
     const sending = await getGuideSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
-    const body: DocumentSendingResponse = { sending };
+    const body: GuideSendingResponse = { sending };
     return c.json(body);
   })
   .get("/:id/sending/xml", validate("param", idParamSchema), async (c) => {
@@ -75,6 +75,6 @@ export const despatchGuideRoutes = new Hono<AppEnv>()
     const { id } = c.req.valid("param");
     await trySendSoon(c.env, [await write(c, (w) => retryGuide(w, id))]);
     const sending = await getGuideSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
-    const body: DocumentSendingResponse = { sending };
+    const body: GuideSendingResponse = { sending };
     return c.json(body, 202);
   });

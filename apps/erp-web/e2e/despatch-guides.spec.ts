@@ -156,3 +156,66 @@ test("without guides, without a connection, and those of another branch", async 
   await page.goto("/despatch-guides/x");
   await expect(page.getByText("No encontramos esta guía")).toBeVisible();
 });
+
+test("printed with SUNAT's QR, alone on the paper, and only once it is accepted", async ({ page, tenant }) => {
+  const { issue } = await setUp(tenant);
+  // The dialog of the browser stops the page, so this only writes down what it would print.
+  await page.addInitScript(() => {
+    window.print = () => {
+      const rule = [...document.querySelectorAll("style")].find((style) => style.textContent?.startsWith("@page"));
+      document.body.setAttribute("data-printed", `${document.title} ${rule?.textContent}`);
+    };
+  });
+  const paper = page.locator(".print-job");
+  const printed = page.locator("body");
+  const a4 = page.getByRole("button", { name: "Imprimir A4 o guardar PDF" });
+  const id = await issue({ note: "Tocar el timbre" });
+  await page.goto(`/despatch-guides/${id}`);
+  await a4.click({ timeout: 30_000 });
+  await expect(printed).toHaveAttribute("data-printed", /^\d{11}-09-T001-1 @page \{ size: A4/);
+  await page.emulateMedia({ media: "print" });
+  await expect(paper).toContainText("Guía de remisión electrónica remitente");
+  await expect(paper).toContainText("Constructora Peñón S.A.");
+  await expect(paper).toContainText("Av. Principal 100 · Lima, Lima, Lima");
+  await expect(paper).toContainText("Jr. Obra 5 · Ancón, Lima, Lima");
+  await expect(paper).toContainText("ABC123");
+  await expect(paper).toContainText("Q87654321");
+  await expect(paper).toContainText("1,200.5 kg");
+  await expect(paper).toContainText("Caja de muestras");
+  await expect(paper).toContainText("Tocar el timbre");
+  await expect(paper.getByRole("img", { name: "Código QR de la guía", includeHidden: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeHidden();
+  await page.emulateMedia({ media: null });
+  await page.keyboard.press("Escape");
+  await expect(paper).toHaveCount(0);
+  await page.getByRole("button", { name: "Imprimir en 80 mm" }).click();
+  await expect(printed).toHaveAttribute("data-printed", /size: 80mm \d{3}mm; margin: 0/);
+
+  // Accepted, but its answer never came whole.
+  await page.route("**/sending", async (route) => {
+    const response = await route.fetch();
+    const { sending } = await response.json();
+    await route.fulfill({ response, json: { sending: { ...sending, qr: null } } });
+  });
+  await page.reload();
+  await a4.click();
+  await expect(paper).toContainText(/Sin código QR\..* indica el RUC \d{11} y la guía T001-1/);
+  await expect(paper.locator("svg")).toHaveCount(0);
+  // Its QR could not be read: no paper without it.
+  await page.unroute("**/sending");
+  await page.route("**/sending", (route) => route.abort());
+  await page.reload();
+  await expect(page.getByRole("alert").filter({ hasText: "No se puede imprimir." })).toBeVisible({ timeout: 30_000 });
+  await expect(a4).toHaveCount(0);
+  await page.unroute("**/sending");
+  await page.getByRole("button", { name: "Reintentar" }).click();
+  await expect(a4).toBeEnabled();
+
+  const rejected = await issue({ note: "Frágil [sunat:rejected]" });
+  await page.goto(`/despatch-guides/${rejected}`);
+  await expect(page.getByText("no tiene validez")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: /Imprimir/ })).toHaveCount(0);
+  await tenant.signIn("warehouse");
+  await page.goto(`/despatch-guides/${id}`);
+  await expect(a4).toBeEnabled();
+});

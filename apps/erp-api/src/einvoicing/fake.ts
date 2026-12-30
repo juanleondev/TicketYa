@@ -291,12 +291,19 @@ export async function payloadOf({ fileName, xml }: Unsigned): Promise<Payload> {
   return { fileName, xml: `<?xml version="1.0" encoding="UTF-8"?>${xml}`, hash: btoa(String.fromCharCode(...digest)) };
 }
 
-export function receiptOf(fileName: string): Receipt {
+/** `xml`: only for what the ERP reads from it. */
+export function receiptOf(fileName: string, xml?: string): Receipt {
   const content = strToU8(`Constancia simulada de ${fileName}. No tiene valor tributario.`);
-  return { fileName: `R-${fileName}.zip`, zip: zipSync({ [`R-${fileName}.txt`]: content }) };
+  const files = { [`R-${fileName}.txt`]: content, ...(xml && { [`R-${fileName}.xml`]: strToU8(xml) }) };
+  return { fileName: `R-${fileName}.zip`, zip: zipSync(files) };
 }
 
-export function accepted(fileName: string, hash: string, observations: Issue[] = []): SendOutcome {
+export function accepted(
+  fileName: string,
+  hash: string,
+  observations: Issue[] = [],
+  receipt = receiptOf(fileName),
+): SendOutcome {
   const registered: Registered = { total: null, customerId: null, issueDate: null, hash };
-  return { kind: "accepted", registered, observations, receipt: receiptOf(fileName) };
+  return { kind: "accepted", registered, observations, receipt };
 }

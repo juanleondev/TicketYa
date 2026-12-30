@@ -16,6 +16,7 @@ import {
   type WaitingStatus,
   winningSend,
 } from "../einvoicing/sending";
+import { guideQrOf } from "../einvoicing/sunat/cdr";
 import { VOID_DAYS } from "../einvoicing/voiding";
 import { type AuditEntry, recordAudit } from "../lib/audit";
 import { type BranchAccess, lockBranchRow, systemBranches } from "../lib/branch-access";
@@ -23,7 +24,7 @@ import { describeError, fail } from "../lib/errors";
 import type { SendJob } from "../lib/send-queue";
 import { inTransaction, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
-import type { DocumentSending, SunatSending } from "../schemas/sunat-sending";
+import type { DocumentSending, GuideSending, SunatSending } from "../schemas/sunat-sending";
 import type { Bindings } from "../types";
 import { DESPATCH_GUIDE, despatchGuides } from "./guide-sending";
 import { readVoid, SALES_VOID, salesVoids } from "./sales-voids";
@@ -699,13 +700,14 @@ export async function getGuideSending(
   tenantId: string,
   branches: BranchAccess,
   guideId: string,
-): Promise<DocumentSending> {
+): Promise<GuideSending> {
   const { row, attempts, fileId, answerId } = await readGuideSending(db, tenantId, branches, guideId);
   const sending = await describeSending(db, tenantId, row, attempts, fileId, DESPATCH_GUIDE);
   return {
     ...sending,
     lastDay: lastGuideDay(row.issueDate),
     files: { xml: sending.hash !== null, cdr: answerId !== null },
+    qr: row.status === "accepted" && answerId ? guideQrOf((await readReceipt(db, tenantId, answerId)).data) : null,
   };
 }
 

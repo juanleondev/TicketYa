@@ -1,16 +1,16 @@
 import { amountInWords } from "@ticketya/erp-api/amount-in-words";
 import type { SalesDocument } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
-import { Fragment, type ReactNode } from "react";
+import { type Fact, Facts, Issuer, Logo, Rule } from "@/components/printing/parts";
+import type { Paper } from "@/components/printing/print-job";
 import { QrCode } from "@/components/qr-code";
 import { formatMoney, formatQuantity, formatUnitPrice } from "@/lib/amounts";
 import { formatDate } from "@/lib/dates";
 import { documentNumber } from "@/lib/document-status";
-import { DOC_TYPES, formatAddress } from "@/lib/parties";
+import { DOC_TYPES } from "@/lib/parties";
 import { CONDITIONS } from "@/lib/payment";
 import { PRINTED_TYPES, qrText } from "@/lib/printed-document";
 
-export type Paper = "a4" | "80mm";
 interface Props {
   document: SalesDocument;
   /** Digest of the signature of the file that SUNAT has. */
@@ -125,41 +125,11 @@ function Ticket(props: Props) {
   );
 }
 
-const Rule = () => <div className="my-1.5 border-black border-t border-dashed" />;
-
-const Logo = ({ src, className }: { src?: string; className: string }) =>
-  // biome-ignore lint/performance/noImgElement: a data URL, there is nothing to optimize.
-  src ? <img src={src} alt="" className={`object-contain ${className}`} /> : null;
-
-function Issuer({ document: { issuer }, phone, withRuc = false }: Props & { withRuc?: boolean }) {
-  const address = formatAddress(issuer);
-  return (
-    <div className="min-w-0 wrap-anywhere">
-      <p className="font-bold text-[1.2em]">{issuer.name}</p>
-      {withRuc ? <p className="tabular-nums">RUC {issuer.ruc}</p> : null}
-      {address ? <p>{address}</p> : null}
-      {phone ? <p>Tel. {phone}</p> : null}
-    </div>
-  );
-}
-
 const Title = ({ document }: { document: SalesDocument }) => (
   <>
     <p className="my-1 font-bold text-[1.15em] uppercase">{PRINTED_TYPES[document.type]}</p>
     <p className="font-bold text-[1.15em] tabular-nums">{documentNumber(document)}</p>
   </>
-);
-
-type Fact = [label: string, value: ReactNode];
-const Facts = ({ rows, className }: { rows: Fact[]; className: string }) => (
-  <dl className={className}>
-    {rows.map(([label, value]) => (
-      <Fragment key={label}>
-        <dt className="font-semibold">{label}</dt>
-        <dd className="min-w-0 wrap-anywhere">{value}</dd>
-      </Fragment>
-    ))}
-  </dl>
 );
 
 function factsOf({ document, seller }: Props): Fact[] {
