@@ -8,13 +8,14 @@ import { Button } from "@/components/ui/button";
 import {
   useLastSyncAt,
   useOnline,
-  usePendingCashCount,
-  usePendingCount,
+  useOtherRegisterUnsent,
   useRejectedCashCount,
   useRejectedCount,
   useSyncState,
+  useUnsent,
 } from "@/lib/pos/hooks";
 import { runSync } from "@/lib/pos/sync-engine";
+import { unsentTotal } from "@/lib/pos/unsent";
 import { cn } from "@/lib/utils";
 
 export function useNow(intervalMs: number): number {
@@ -37,9 +38,10 @@ export function formatSince(iso: string, now: number): string {
 /** Connection, pending and rejected notes and cash movements and last sync, with a manual "sync now" button. */
 export function SyncIndicator() {
   const online = useOnline();
-  const pending = usePendingCount();
+  const { notes: pending, movements: pendingCash } = useUnsent() ?? { notes: 0, movements: 0 };
+  const otherRegister = useOtherRegisterUnsent();
+  const otherPending = otherRegister ? unsentTotal(otherRegister) : 0;
   const rejected = useRejectedCount();
-  const pendingCash = usePendingCashCount();
   const rejectedCash = useRejectedCashCount();
   const lastSyncAt = useLastSyncAt();
   const { running, lastError } = useSyncState();
@@ -67,6 +69,14 @@ export function SyncIndicator() {
         <span className="rounded-full bg-muted px-2.5 py-1 font-medium tabular-nums">
           {pendingCash === 1 ? "1 movimiento pendiente" : `${pendingCash} movimientos pendientes`}
         </span>
+      )}
+      {otherPending > 0 && (
+        <Link
+          href="/pos/history"
+          className="rounded-full bg-warning/15 px-2.5 py-1 font-medium text-warning tabular-nums hover:bg-warning/25"
+        >
+          Otra caja: {otherPending} por enviar
+        </Link>
       )}
       {rejected > 0 && (
         <Link
