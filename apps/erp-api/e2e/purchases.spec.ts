@@ -1,95 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, eq } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
-import { type APIRequestContext, createTwoBranches, errorOf, expect, test } from "./helpers";
-
-const PATH = "/api/v1/purchases";
-const NOW = new Date().toISOString();
-const UNKNOWN = "01900000-0000-7000-8000-00000000ffff";
-const { payableMovement, stockBalance, stockMovement } = schema;
-type NewClient = Parameters<typeof createTwoBranches>[0];
-type Data = Record<string, unknown>;
-
-/** Stock and the movements of a debt have no endpoint yet: they are read from the database. */
-const db = drizzle(new Pool({ connectionString: process.env.ERP_E2E_DATABASE_URL, allowExitOnIdle: true }));
-
-const daysAgo = (days: number) => toLimaDateString(Date.now() - days * 86_400_000);
-
-const send = (client: APIRequestContext, data: Data, key: string = randomUUID()) =>
-  client.post(PATH, { data, headers: { "Idempotency-Key": key } });
-
-async function post(client: APIRequestContext, path: string, data: Data) {
-  const response = await client.post(`/api/v1/${path}`, { data, headers: { "Idempotency-Key": randomUUID() } });
-  expect(response.status(), await response.text()).toBe(201);
-  return Object.values(await response.json())[0] as { id: string; name: string; unit: { id: string } } & Data;
-}
-
-async function setUp(newClient: NewClient) {
-  const tenant = await createTwoBranches(newClient);
-  const { owner, main, north, tenantId } = tenant;
-  const { units } = await (await owner.get("/api/v1/units")).json();
-  const { warehouses } = await (await owner.get("/api/v1/warehouses")).json();
-  const warehouseOf = (branch: { id: string }): string =>
-    warehouses.find((row: { branchId: string }) => row.branchId === branch.id).id;
-  const [here, there] = [warehouseOf(main), warehouseOf(north)];
-  const addSupplier = (docNumber: string, name: string) =>
-    post(owner, "parties", { docType: "ruc", docNumber, name, isSupplier: true });
-  const supplier = await addSupplier("20999999027", "Importadora Prueba S.A.");
-  const addProduct = (name: string, data: Data = {}) => post(owner, "products", { name, unitId: units[0].id, ...data });
-  const [nail, pipe] = [await addProduct("Clavo"), await addProduct("Tubo")];
-  let number = 0;
-  /** A valid purchase of 10 nails at 2.00, with another number each time. */
-  const purchase = (change: Data = {}): Data => ({
-    draft: false,
-    warehouseId: here,
-    supplierId: supplier.id,
-    series: "F001",
-    number: String(++number),
-    issueDate: daysAgo(0),
-    lines: [{ productId: nail.id, quantity: "10", unitCost: "2" }],
-    ...change,
-  });
-  const buy = async (change: Data = {}, client = owner) => {
-    const response = await send(client, purchase(change));
-    expect(response.status(), await response.text()).toBe(201);
-    return (await response.json()).purchase;
-  };
-  const cancel = (id: string, client = owner) =>
-    client.post(`${PATH}/${id}/void`, { data: { reason: "Mal digitada" } });
-  const stockOf = async (productId: string, warehouseId = here) => {
-    const [row] = await db
-      .select()
-      .from(stockBalance)
-      .where(and(eq(stockBalance.productId, productId), eq(stockBalance.warehouseId, warehouseId)));
-    return row?.quantity ?? null;
-  };
-  const costOf = async (id: string) => {
-    const { product } = await (await owner.get(`/api/v1/products/${id}`)).json();
-    return [product.lastCostPen, product.lastCostUsd];
-  };
-  const movements = () =>
-    db.select().from(stockMovement).where(eq(stockMovement.tenantId, tenantId)).orderBy(asc(stockMovement.sequence));
-  const debts = () =>
-    db
-      .select()
-      .from(payableMovement)
-      .where(eq(payableMovement.tenantId, tenantId))
-      .orderBy(asc(payableMovement.createdAt), asc(payableMovement.id));
-  const total = async () => (await (await owner.get(PATH)).json()).total;
-  return {
-    ...tenant,
-    ...{ unit2: units[1].id, here, there, supplier, addSupplier, addProduct, nail, pipe, purchase, buy, cancel },
-    ...{ stockOf, costOf, movements, debts, total },
-  };
-}
-
-const audited = async (owner: APIRequestContext, id: string) =>
-  (await (await owner.get(`/api/v1/audit-log?entity=purchase&entityId=${id}`)).json()).entries.map(
-    (entry: { action: string }) => entry.action,
-  );
+import { type APIRequestContext, errorOf, expect, test } from "./helpers";
+import { audited, type Data, daysAgo, NOW, PATH, post, send, setUp, UNKNOWN } from "./purchase-setup";
 
 test.describe("register", () => {
   test("saves the purchase, the stock, the last cost and the debt together", async ({ newClient }) => {
@@ -587,7 +499,7 @@ test("list: filters, order and pages", async ({ newClient }) => {
   expect(await ids("?number=0500")).toEqual([c.id]);
   expect(await ids(`?from=${daysAgo(3)}&to=${daysAgo(2)}`)).toEqual([b.id, c.id]);
   expect(await ids("?pageSize=2&page=2")).toEqual([c.id, a.id]);
-  const { lines: _l, payable: _p, ...summary } = a;
+  const { lines: _l, payable: _p, creditNotes: _n, ...summary } = a;
   expect((await (await owner.get(`${PATH}?pageSize=1&page=4`)).json()).purchases).toEqual([summary]);
   expect((await owner.get(`${PATH}?from=2026-02-02&to=2026-02-01`)).status()).toBe(400);
   expect((await owner.get(`${PATH}?status=x`)).status()).toBe(400);

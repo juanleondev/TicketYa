@@ -1,7 +1,7 @@
 import type { OkResponse } from "@ticketya/shared";
 import { Hono } from "hono";
 import { validate } from "../lib/validator";
-import { write } from "../lib/write";
+import { type Write, write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
 import { idParamSchema } from "../schemas/fields";
@@ -11,11 +11,14 @@ import {
   purchaseListQuerySchema,
   type SavePurchaseResponse,
   savePurchaseRequestSchema,
+  supplierCreditNoteParamSchema,
+  supplierCreditNoteRequestSchema,
   updatePurchaseRequestSchema,
   type VoidPurchaseResponse,
   voidRequestSchema,
 } from "../schemas/purchases";
 import { deletePurchase, getPurchase, listPurchases, savePurchase, voidPurchase } from "../services/purchases";
+import { registerSupplierCreditNote, voidSupplierCreditNote } from "../services/supplier-credit-notes";
 import type { AppEnv } from "../types";
 
 const idParam = validate("param", idParamSchema);
@@ -58,4 +61,26 @@ export const purchaseRoutes = new Hono<AppEnv>()
   .post("/:id/void", canWrite, idParam, validate("json", voidRequestSchema), async (c) => {
     const { id } = c.req.valid("param");
     return c.json(await write<VoidPurchaseResponse>(c, (w) => voidPurchase(w, id, c.req.valid("json"))));
-  });
+  })
+  .post("/:id/credit-notes", canWrite, idParam, validate("json", supplierCreditNoteRequestSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const run = async (w: Write) => {
+      const { shortages } = await registerSupplierCreditNote(w, id, c.req.valid("json"));
+      return { purchase: await getPurchase(w.tx, w.tenantId, w.branches, id), shortages };
+    };
+    return c.json(await write<VoidPurchaseResponse>(c, run, { requireKey: true }), 201);
+  })
+  .post(
+    "/:id/credit-notes/:noteId/void",
+    canWrite,
+    validate("param", supplierCreditNoteParamSchema),
+    validate("json", voidRequestSchema),
+    async (c) => {
+      const { id, noteId } = c.req.valid("param");
+      const run = async (w: Write) => {
+        const { shortages } = await voidSupplierCreditNote(w, id, noteId, c.req.valid("json"));
+        return { purchase: await getPurchase(w.tx, w.tenantId, w.branches, id), shortages };
+      };
+      return c.json(await write<VoidPurchaseResponse>(c, run));
+    },
+  );

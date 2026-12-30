@@ -1,11 +1,12 @@
-import { schema } from "@ticketya/erp-db";
+import { type Database, schema } from "@ticketya/erp-db";
 import { type DecimalInput, decimal, toAmount } from "@ticketya/erp-db/decimal";
-import { and, eq, isNull } from "drizzle-orm";
-import { lockBranchRow } from "../lib/branch-access";
+import { and, asc, count, eq, isNull, lte, ne } from "drizzle-orm";
+import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
+import type { PayableListQuery, PayablesResponse } from "../schemas/payables";
 
-const { payable, payableMovement } = schema;
+const { party, payable, payableMovement, purchase } = schema;
 type PayableRow = typeof payable.$inferSelect;
 type Movement = Pick<typeof payableMovement.$inferInsert, "reason" | "sourceId" | "reversesId"> & {
   amount: DecimalInput;
@@ -85,6 +86,20 @@ async function reversePayable(
   });
 }
 
+/** What a credit note takes off the debt of its purchase. Lock the purchase first. */
+export async function creditPayable(w: Write, purchaseId: string, noteId: string, total: string): Promise<void> {
+  await movePayable(w, await lockPayable(w, purchaseId), {
+    reason: "supplier_credit_note",
+    sourceId: noteId,
+    amount: decimal(total).times("-1"),
+  });
+}
+
+/** When that credit note is voided. */
+export async function uncreditPayable(w: Write, purchaseId: string, noteId: string): Promise<void> {
+  await reversePayable(w, await lockPayable(w, purchaseId), { reason: "supplier_credit_note", sourceId: noteId });
+}
+
 /** When a purchase is voided. What else changed its debt must be voided first. */
 export async function closePayable(w: Write, purchaseId: string): Promise<void> {
   const before = await lockPayable(w, purchaseId);
@@ -92,4 +107,54 @@ export async function closePayable(w: Write, purchaseId: string): Promise<void> 
     fail(409, "La deuda de esta compra ya cambió por otros documentos. Anúlalos primero.");
   }
   await reversePayable(w, before, { reason: "purchase", sourceId: purchaseId });
+}
+
+/** What is owed for the purchases that are not void, the first to pay first. */
+export async function listPayables(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  { branchId, supplierId, currency, status, dueTo, page, pageSize }: PayableListQuery,
+): Promise<PayablesResponse> {
+  const ofPurchase = and(eq(purchase.tenantId, payable.tenantId), eq(purchase.id, payable.purchaseId));
+  const ofSupplier = and(eq(party.tenantId, payable.tenantId), eq(party.id, payable.supplierId));
+  const where = and(
+    eq(payable.tenantId, tenantId),
+    isNull(payable.deletedAt),
+    branches.where(payable.branchId, branchId),
+    eq(purchase.status, "registered"),
+    supplierId ? eq(payable.supplierId, supplierId) : undefined,
+    currency ? eq(payable.currency, currency) : undefined,
+    // Below zero, the supplier is the one who owes.
+    status === "open" ? ne(payable.balance, "0") : status === "settled" ? eq(payable.balance, "0") : undefined,
+    dueTo ? lte(payable.dueDate, dueTo) : undefined,
+  );
+  const [[counted], rows] = await Promise.all([
+    db.select({ total: count() }).from(payable).innerJoin(purchase, ofPurchase).where(where),
+    db
+      .select({
+        id: payable.id,
+        branchId: payable.branchId,
+        currency: payable.currency,
+        dueDate: payable.dueDate,
+        amount: payable.amount,
+        balance: payable.balance,
+        supplier: { id: party.id, name: party.name, docNumber: party.docNumber },
+        purchase: {
+          id: purchase.id,
+          documentType: purchase.documentType,
+          series: purchase.series,
+          number: purchase.number,
+          issueDate: purchase.issueDate,
+        },
+      })
+      .from(payable)
+      .innerJoin(purchase, ofPurchase)
+      .innerJoin(party, ofSupplier)
+      .where(where)
+      .orderBy(asc(payable.dueDate), asc(payable.id))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize),
+  ]);
+  return { page, pageSize, total: counted?.total ?? 0, payables: rows };
 }

@@ -106,6 +106,13 @@
       "when": 1798615256752,
       "tag": "20261230072056_purchases",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798617239827,
+      "tag": "20261230075359_supplier_credit_notes",
+      "breakpoints": true
     }
   ]
 }
