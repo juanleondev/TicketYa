@@ -181,6 +181,62 @@ test("the next account never sees the data of a session closed in another tab", 
   await expect(page.getByText(first.email)).toHaveCount(0);
 });
 
+test("a panel left open follows the account that signed in from another tab", async ({ page, context, browser }) => {
+  const other = await browser.newContext();
+  const second = await signUpAndOnboard(await other.newPage());
+  await other.close();
+
+  const first = await signUpAndOnboard(page);
+  // Away from the panel, this tab does not see the session end.
+  await page.locator('a[href="/pos"]').filter({ visible: true }).click();
+  await expect(page).toHaveURL(/\/pos/);
+  const otherTab = await context.newPage();
+  await otherTab.goto("/admin");
+  await otherTab.getByRole("button", { name: "Salir" }).click();
+  await otherTab.getByLabel("Correo electrónico").fill(second.email);
+  await otherTab.getByLabel("Contraseña").fill(second.password);
+  await otherTab.getByRole("button", { name: "Ingresar" }).click();
+  await expect(otherTab.getByRole("heading", { level: 1, name: "Notas de venta" })).toBeVisible();
+
+  await page.goBack();
+  await expect(page.getByText(second.email).first()).toBeAttached();
+  await expect(page.getByText(first.email)).toHaveCount(0);
+});
+
+test("a new account goes to onboarding while the closed session is still being checked", async ({ page }) => {
+  await signUpAndOnboard(page);
+  await page.route("**/api/auth/get-session*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Salir" }).click();
+  await page.getByRole("button", { name: "¿Primera vez? Crea tu cuenta" }).click();
+  await page.getByLabel("Nombre", { exact: true }).fill("Second Owner");
+  await page.getByLabel("Correo electrónico").fill(`owner-${uniqueSuffix()}@e2e.ticketya.test`);
+  await page.getByLabel("Contraseña").fill("e2e-password-123");
+  await page.getByRole("button", { name: "Crear cuenta" }).click();
+  // Stays busy on the form until the new session is loaded, instead of opening a panel without permissions.
+  const denied = page.getByText("No tienes permisos para realizar esta acción.");
+  await expect(page.getByLabel("Nombre del negocio").or(denied)).toBeVisible();
+  await expect(denied).toHaveCount(0);
+  await expect(page).toHaveURL(/\/onboarding$/);
+});
+
+test("a sign-in whose session cannot be loaded says so and can be retried", async ({ page }) => {
+  const { email, password } = await signUpAndOnboard(page);
+  await page.getByRole("button", { name: "Salir" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.route("**/api/auth/get-session*", (route) => route.fulfill({ status: 502, body: "" }));
+  await page.getByLabel("Correo electrónico").fill(email);
+  await page.getByLabel("Contraseña").fill(password);
+  await page.getByRole("button", { name: "Ingresar" }).click();
+  await expect(page.getByText("No se pudo abrir el panel. Inténtalo de nuevo.")).toBeVisible();
+
+  await page.unroute("**/api/auth/get-session*");
+  await page.getByRole("button", { name: "Ingresar" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Notas de venta" })).toBeVisible();
+});
+
 test("a note issued offline is kept pending and syncs when the connection returns", async ({ page, context }) => {
   const sellerName = "Luis Seller";
   await setupDevice(page, sellerName);

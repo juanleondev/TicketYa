@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LogOutIcon, MonitorSmartphoneIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Logo } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
@@ -48,6 +48,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const queryClient = useQueryClient();
   const session = useSession();
+  const refetchSession = session.refetch;
   const signedIn = Boolean(session.data);
   const hasActiveOrganization = Boolean(session.data?.session.activeOrganizationId);
 
@@ -79,13 +80,25 @@ export function AdminShell({ children }: { children: ReactNode }) {
     router.replace("/login");
   }, [session.isPending, session.data, queryClient, router]);
 
+  // Another tab may have switched accounts without this one seeing the session end.
+  const userId = session.data?.user.id;
+  const shownUser = useRef(userId);
+  useEffect(() => {
+    if (!userId || userId === shownUser.current) return;
+    if (shownUser.current) queryClient.resetQueries();
+    shownUser.current = userId;
+  }, [userId, queryClient]);
+
   useEffect(() => {
     if (signedIn && needsOnboarding) router.replace("/onboarding");
   }, [signedIn, needsOnboarding, router]);
 
   useEffect(() => {
-    if (status === 401) router.replace("/login");
-  }, [status, router]);
+    if (status !== 401) return;
+    // Check the session again: with the ended one still cached, /login would come straight back.
+    void refetchSession();
+    router.replace("/login");
+  }, [status, refetchSession, router]);
 
   if (session.isPending || !signedIn || me.isPending || needsOnboarding || status === 401) {
     if (signedIn && me.isError && status !== 401 && status !== 403) {
