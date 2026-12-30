@@ -93,7 +93,7 @@ async function askErp<T>(
     .from(member)
     .where(and(eq(member.organizationId, tenantId), eq(member.userId, userId)));
   // Not a 403: the register takes it as being deactivated.
-  if (!seller) fail(409, "Este vendedor ya no es del negocio. Otro vendedor tiene que imprimirlo.");
+  if (!seller) fail(409, "Este vendedor ya no es del negocio. Otro vendedor tiene que entregarlo.");
   if (!(await isErpAvailable(env, db, tenantId))) return { status: "unavailable" };
   const [event] = await db
     .select({ hold: domainEvent.deliveryHold })
