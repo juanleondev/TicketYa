@@ -240,3 +240,26 @@ test("once: repeated and simultaneous requests", async ({ newClient }) => {
   expect(atOnce.map((response) => response.status()).sort()).toEqual([201, 409, 409, 409]);
   expect((await notesOf(id)).map((row: { number: number }) => row.number)).toEqual([2, 1]);
 });
+
+test("the list has them next to the sales, and takes them off the totals", async ({ newClient }) => {
+  const { owner, accepted } = await setUp(newClient);
+  const sale = await accepted();
+  const line = { position: 1, quantity: "1" };
+  const note = await created(credit(owner, sale.id, { ...SOME, lines: [line] }));
+  const search = async (data: object) => {
+    const response = await owner.post(`${PATH}/search`, { data });
+    expect(response.status(), await response.text()).toBe(200);
+    const { documents, total, totals } = await response.json();
+    expect(total).toBe(documents.length);
+    return { ids: documents.map(({ id }: { id: string }) => id), totals };
+  };
+  const totals = (documents: number, total: string) => [{ currency: "PEN", documents, total, balance: "0.00" }];
+  expect(await search({})).toEqual({ ids: [note.id, sale.id], totals: totals(2, "70.00") });
+  expect(await search({ q: "cliente" })).toEqual({ ids: [note.id, sale.id], totals: totals(2, "70.00") });
+  expect(await search({ q: "FC01-1" })).toEqual({ ids: [note.id], totals: totals(1, "-10.00") });
+  expect(await search({ type: "factura_credit_note" })).toMatchObject({ ids: [note.id] });
+  expect(await search({ affectedId: sale.id })).toMatchObject({ ids: [note.id] });
+  // It is not paid, so it is neither paid nor owed.
+  expect(await search({ unpaid: "false" })).toMatchObject({ ids: [sale.id] });
+  expect(await search({ unpaid: "true" })).toEqual({ ids: [], totals: [] });
+});
