@@ -1,13 +1,19 @@
 import { type DecimalInput, decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
-import { isoDateTimeSchema, limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
+import {
+  isoDateTimeSchema,
+  limaDateSchema,
+  pageInfoSchema,
+  pageQuerySchema,
+  paymentMethodKindSchema,
+} from "@ticketya/shared";
 import { z } from "zod";
 import { exchangeRateValueSchema } from "./exchange-rates";
-import { countedAnswer } from "./fields";
+import { cleanText, countedAnswer } from "./fields";
 import { IGV_TYPES } from "./products";
 
 const uuid = z.uuid().toLowerCase();
-/** Years typed with two digits arrive as 0026. */
-const daySchema = limaDateSchema.refine((day) => day >= "2000" && day < "2100");
+/** A day typed for a document. Years typed with two digits arrive as 0026. */
+export const typedDaySchema = limaDateSchema.refine((day) => day >= "2000" && day < "2100");
 const numeric = (pattern: RegExp) => z.string().regex(pattern, { abort: true });
 /** More than zero, 4 decimals at most. */
 export const quantitySchema = numeric(/^\d{1,7}(\.\d{1,4})?$/).refine((value) => decimal(value).gt("0"));
@@ -69,6 +75,13 @@ const purchaseLineRequestSchema = z.strictObject({
 /** What a draft may leave for later. */
 const REQUIRED = ["supplierId", "number", "issueDate"] as const;
 
+export const supplierPaymentWaySchema = z.strictObject({
+  method: paymentMethodKindSchema,
+  /** Number of the operation or the check, and the bank. */
+  reference: cleanText(100).nullable().default(null),
+});
+export type PurchasePayment = z.infer<typeof supplierPaymentWaySchema>;
+
 const savePurchaseFields = z.strictObject({
   /** `true` only keeps it to finish it later; `false` registers it, and then it cannot be changed. */
   draft: z.boolean(),
@@ -78,11 +91,16 @@ const savePurchaseFields = z.strictObject({
   documentType: purchaseDocumentTypeSchema.default("factura"),
   series: supplierSeriesSchema.nullable().default(null),
   number: supplierNumberSchema.nullable().default(null),
-  issueDate: daySchema.nullable().default(null),
+  issueDate: typedDaySchema.nullable().default(null),
   /** When the goods came. Today by default. */
-  receivedDate: daySchema.nullable().default(null),
+  receivedDate: typedDaySchema.nullable().default(null),
   /** Days to pay from the issue date. 0: cash. */
   paymentTermDays: z.number().int().min(0).max(365).default(0),
+  /**
+   * How a cash purchase was paid, all of it and on its issue date. Without it, it is owed until someone
+   * records its payment. Only to register it: a draft does not keep it.
+   */
+  payment: supplierPaymentWaySchema.nullable().default(null),
   currency: currencySchema.default("PEN"),
   /** Soles per dollar, only in dollars. By default, the selling rate of the issue date. */
   exchangeRate: exchangeRateValueSchema.nullable().default(null),
@@ -101,6 +119,7 @@ function checkPurchase(value: z.infer<typeof savePurchaseFields>, ctx: z.Refinem
   if (value.draft) return;
   for (const field of REQUIRED) if (value[field] === null) missing(field);
   if (value.series === null && value.documentType !== "other") missing("series");
+  if (value.payment && value.paymentTermDays > 0) missing("payment");
   if (value.lines.length === 0) missing("lines");
   for (const [index, line] of value.lines.entries()) {
     if (line.unitCost === null) missing("lines", index, "unitCost");
@@ -172,9 +191,9 @@ export const supplierCreditNoteRequestSchema = z.strictObject({
   /** Only what an `other` document returns may have none. */
   series: supplierSeriesSchema.nullable().default(null),
   number: supplierNumberSchema,
-  issueDate: daySchema,
+  issueDate: typedDaySchema,
   /** When the goods left. Today by default. */
-  returnedDate: daySchema.nullable().default(null),
+  returnedDate: typedDaySchema.nullable().default(null),
   /** The ones printed on the note, when they are not the calculated ones: up to `IGV_TOLERANCE` away. */
   base: amountSchema.nullable().default(null),
   igv: amountSchema.nullable().default(null),
@@ -283,6 +302,20 @@ export const purchaseSchema = purchaseSummarySchema.extend({
   ),
   /** Oldest first, the void ones too. */
   creditNotes: z.array(supplierCreditNoteSchema),
+  /** By the day they were paid, the void ones too. */
+  payments: z.array(
+    z.object({
+      /** Of the payment, which may have paid other purchases too. */
+      id: z.uuid(),
+      method: supplierPaymentWaySchema.shape.method,
+      reference: z.string().nullable(),
+      paidDate: limaDateSchema,
+      /** What it paid of this purchase. */
+      amount: z.string(),
+      voidedAt: isoDateTimeSchema.nullable(),
+      voidReason: z.string().nullable(),
+    }),
+  ),
   /** What is owed for it. Null in a draft; 0 when it is void. */
   payable: z.object({ id: z.uuid(), dueDate: limaDateSchema, amount: z.string(), balance: z.string() }).nullable(),
 });

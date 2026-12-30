@@ -236,7 +236,7 @@ export async function voidSupplierCreditNote(
     .set({ voidedAt: new Date(), voidedBy: userId, voidReason: reason })
     .where(isIt)
     .returning();
-  await uncreditPayable(w, purchaseId, noteId);
+  await uncreditPayable(w, noteId);
   const { shortages } = await reverseStock(w, { type: "supplier_credit_note", id: noteId }, undefined, {
     neverMoved: true,
   });
