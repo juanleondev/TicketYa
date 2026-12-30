@@ -12,8 +12,8 @@ async function started(stock: Stock, more: object = {}) {
   expect(response.status(), await response.text()).toBe(201);
   return (await response.json()).count as { id: string; number: number; startedAt: string };
 }
-const save = (client: APIRequestContext, id: string, lines: object[]) =>
-  client.put(`${PATH}/${id}/lines`, { data: { lines } });
+const save = (client: APIRequestContext, id: string, lines: object[], key: string = randomUUID()) =>
+  client.put(`${PATH}/${id}/lines`, { data: { lines }, headers: { "Idempotency-Key": key } });
 const apply = (client: APIRequestContext, id: string) => client.post(`${PATH}/${id}/apply`);
 const cancel = (client: APIRequestContext, id: string, reason = "Se repite mañana") =>
   client.post(`${PATH}/${id}/cancel`, { data: { reason } });
@@ -106,9 +106,13 @@ test("sales made during the count do not distort its result", async ({ newClient
   // 100 in the system, 98 on the shelf: 2 are missing, whatever is sold meanwhile.
   const { id } = await started(stock);
   await stock.sell(nail.id, "10");
-  const [line] = (await (await save(owner, id, [{ productId: nail.id, quantity: "88" }])).json()).lines;
+  const key = randomUUID();
+  const counted = [{ productId: nail.id, quantity: "88" }];
+  const [line] = (await (await save(owner, id, counted, key)).json()).lines;
   expect(line).toMatchObject({ expectedQuantity: "90.0000", difference: "-2.0000" });
   await stock.sell(nail.id, "5");
+  // The answer was lost: it does not count again.
+  expect((await (await save(owner, id, counted, key)).json()).lines).toEqual([line]);
   await stock.buy(nail.id, "20");
   // Sold offline before it was counted, and it arrives now: those were no longer on the shelf.
   await stock.sell(nail.id, "1", new Date(Date.parse(line.countedAt) - 1));
@@ -158,11 +162,12 @@ test("a difference is corrected only once", async ({ newClient }) => {
     `"Clavo" ya está contado en el conteo ${second.number}. Aplícalo o anúlalo primero.`,
   ]);
   expect((await apply(owner, second.id)).status()).toBe(200);
-  const paper = [{ productId: nail.id, quantity: "95", countedAt }];
-  expect((await (await save(owner, first.id, paper)).json()).lines).toMatchObject([
-    { expectedQuantity: "95.0000", difference: "0.0000" },
+  const paper = [{ productId: nail.id, quantity: "97", countedAt }];
+  expect(await errorOf(await save(owner, first.id, paper))).toEqual([
+    409,
+    `El conteo ${second.number} contó "Clavo" después de esa hora. Cuéntalo de nuevo.`,
   ]);
-  expect((await apply(owner, first.id)).status()).toBe(200);
+  expect((await cancel(owner, first.id)).status()).toBe(200);
   expect(await stock.balance(nail.id, from.id)).toBe("95.0000");
 
   // Adjusted after it was counted, before typing it.
@@ -208,6 +213,46 @@ test("a register with a wrong clock or offline takes nothing out twice", async (
   await apply(owner, next.id);
   await stock.sell(nail.id, "3", minutes(-30));
   expect(await stock.balance(nail.id, from.id)).toBe("96.0000");
+});
+
+test("a transfer on the road while its goods are counted", async ({ newClient }) => {
+  const stock = await createStock(newClient);
+  const { owner, from, to, nail } = stock;
+  const send = async () => {
+    const lines = [{ productId: nail.id, quantity: "10" }];
+    const response = await post(owner, "stock-transfers", { fromWarehouseId: from.id, toWarehouseId: to.id, lines });
+    return (await response.json()).transfer as { id: string; lines: { id: string }[] };
+  };
+  const count = async (warehouseId: string, quantity: string) => {
+    const { id, number } = await started(stock, { warehouseId });
+    expect((await save(owner, id, [{ productId: nail.id, quantity }])).status()).toBe(200);
+    expect((await apply(owner, id)).status()).toBe(200);
+    return number;
+  };
+  const act = (id: string, action: string, data: object) =>
+    owner.post(`/api/v1/stock-transfers/${id}/${action}`, { data });
+  const asks = (number: number) => [
+    409,
+    `El conteo ${number} se hizo después de enviar el traslado: indica si ya incluía estos productos.`,
+  ];
+  // The truck never left: the 100 are still there.
+  const stayed = await send();
+  const first = await count(from.id, "100");
+  expect(await errorOf(await act(stayed.id, "cancel", { reason: "No salió" }))).toEqual(asks(first));
+  expect((await act(stayed.id, "cancel", { reason: "No salió", alreadyCounted: true })).status()).toBe(200);
+  expect(await stock.balance(nail.id, from.id)).toBe("100.0000");
+  // It left, and it came back after the count.
+  const back = await send();
+  await count(from.id, "90");
+  expect((await act(back.id, "cancel", { reason: "Regresó", alreadyCounted: false })).status()).toBe(200);
+  expect(await stock.balance(nail.id, from.id)).toBe("100.0000");
+  // On the shelf before anyone received it here. Two were lost on the way.
+  const { id, lines } = await send();
+  const second = await count(to.id, "8");
+  const arrived = { lines: [{ id: lines[0]?.id, receivedQuantity: "8" }], note: "Faltan 2" };
+  expect(await errorOf(await act(id, "receive", arrived))).toEqual(asks(second));
+  expect((await act(id, "receive", { ...arrived, alreadyCounted: true })).status()).toBe(200);
+  expect([await stock.balance(nail.id, from.id), await stock.balance(nail.id, to.id)]).toEqual(["90.0000", "8.0000"]);
 });
 
 test("late sales while it is applied", async ({ newClient }) => {

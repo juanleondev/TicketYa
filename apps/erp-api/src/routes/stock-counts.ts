@@ -57,10 +57,11 @@ export const stockCountRoutes = new Hono<AppEnv>()
     return c.json(await write<CountResponse>(c, run, { requireKey: true }), 201);
   })
   .put("/:id/lines", canWrite, idParam, validate("json", saveCountLinesRequestSchema), async (c) => {
-    const body = await write<SavedCountLinesResponse>(c, async (w) => ({
+    const run = async (w: Parameters<typeof saveCountLines>[0]) => ({
       lines: await saveCountLines(w, c.req.valid("param").id, c.req.valid("json")),
-    }));
-    return c.json(body);
+    });
+    // Repeated later, what was counted would be compared with another moment.
+    return c.json(await write<SavedCountLinesResponse>(c, run, { requireKey: true }));
   })
   .post("/:id/apply", canWrite, idParam, async (c) => {
     const body = await write<CountResponse>(c, async (w) => ({ count: await applyCount(w, c.req.valid("param").id) }));

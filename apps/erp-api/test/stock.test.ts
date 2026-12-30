@@ -7,9 +7,10 @@ import { BranchAccess } from "../src/lib/branch-access";
 import type { Write } from "../src/lib/write";
 import { createBranch, updateBranch } from "../src/services/branches";
 import { units } from "../src/services/product-catalogs";
-import { createProduct, deleteProduct, recordLastCost, updateProduct } from "../src/services/products";
+import { createProduct, deleteProduct, recordLastCosts, updateProduct } from "../src/services/products";
 import { moveStock, reverseStock, type StockLine, type StockSource } from "../src/services/stock";
 import { applyCount, saveCountLines, startCount } from "../src/services/stock-counts";
+import { checkStock } from "../src/services/stock-reads";
 import { updateWarehouse } from "../src/services/warehouses";
 import { createTenant, useDb, writeAs } from "./helpers";
 
@@ -72,7 +73,7 @@ async function setUp() {
 describe("moveStock", () => {
   it("saves the movement, with its copies, and the balance", async () => {
     const { tenantId, as, main, a, line, document, move, buy, left, history, verify } = await setUp();
-    await as((w) => recordLastCost(w, a, { pen: "3.5", usd: null }));
+    await as((w) => recordLastCosts(w, new Map([[a, { pen: "3.5", usd: null }]])));
     await buy("10.5", { unitCost: "3.1234567" });
     const occurredAt = new Date("2026-01-02T03:04:05.678Z");
     const sale = { ...document(), occurredAt };
@@ -488,5 +489,13 @@ describe("goods that were already counted", () => {
       ["sale", 1],
     ]);
     await verify();
+  });
+
+  it("leaves the daily check in peace when it finds nothing of what never moved", async () => {
+    const { as, b, main } = await setUp();
+    const { id } = await as((w) => startCount(w, { warehouseId: main.warehouseId, familyId: null, note: null }));
+    await as((w) => saveCountLines(w, id, { lines: [{ productId: b, quantity: "0" }] }));
+    expect(await as((w) => applyCount(w, id))).toMatchObject({ counted: 1, different: 0 });
+    await checkStock(db);
   });
 });

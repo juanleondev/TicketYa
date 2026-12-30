@@ -1,6 +1,6 @@
 import { schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, sum, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
-import { newId } from "@ticketya/shared";
+import { limaDayRange, newId, toLimaDateString } from "@ticketya/shared";
 import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
@@ -8,7 +8,7 @@ import { isServiceUnit } from "../schemas/product-catalogs";
 import { holdActiveWarehouse } from "./branches";
 import { holdProducts, PRODUCT_NOT_FOUND } from "./products";
 
-const { branch, company, stockBalance, stockCountLine, stockMovement, warehouse } = schema;
+const { branch, company, stockBalance, stockCount, stockCountLine, stockMovement, warehouse } = schema;
 export type StockMovementRow = typeof stockMovement.$inferSelect;
 /** The `w` of a write. Queues have no user and pass `userId: null` and `systemBranches()`. */
 type Hold = Pick<Write, "tx" | "tenantId" | "branches"> & { userId: string | null };
@@ -51,6 +51,10 @@ export interface StockResult {
   movements: StockMovementRow[];
   shortages: StockShortage[];
 }
+
+/** `occurredAt` of a document typed later: the start of the Lima day it says, or now if it was today. */
+export const goodsMovedOn = (day: string) =>
+  day === toLimaDateString(new Date()) ? undefined : limaDayRange(day, day).start;
 
 const DIRECTION: Record<schema.StockReason, 1 | -1 | null> = {
   purchase: 1,
@@ -119,16 +123,23 @@ async function lockBalances({ tx, tenantId }: Hold, wanted: Pick<StockLine, "pro
       .onConflictDoNothing();
   }
   for (const part of chunks(unique)) {
+    const [first] = part;
+    const sameWarehouse = first && part.every((row) => row.warehouseId === first.warehouseId);
     const pairs = part.map(({ productId, warehouseId }) => sql`(${productId}::uuid, ${warehouseId}::uuid)`);
+    // A count has thousands, and Postgres takes much longer to find so many pairs.
+    const these = sameWarehouse
+      ? and(
+          eq(stockBalance.warehouseId, first.warehouseId),
+          inArray(
+            stockBalance.productId,
+            part.map((row) => row.productId),
+          ),
+        )
+      : sql`(${stockBalance.productId}, ${stockBalance.warehouseId}) in (${sql.join(pairs, sql`, `)})`;
     const rows = await tx
       .select()
       .from(stockBalance)
-      .where(
-        and(
-          eq(stockBalance.tenantId, tenantId),
-          sql`(${stockBalance.productId}, ${stockBalance.warehouseId}) in (${sql.join(pairs, sql`, `)})`,
-        ),
-      )
+      .where(and(eq(stockBalance.tenantId, tenantId), these))
       .orderBy(asc(stockBalance.productId), asc(stockBalance.warehouseId))
       .for("no key update");
     for (const row of rows) balances.set(keyOf(row), row);
@@ -258,6 +269,37 @@ export async function holdStock(hold: Hold, wanted: Pick<StockLine, "productId" 
   await holdWarehouses(hold, ids("warehouseId"), false);
   const balances = await lockBalances(hold, wanted);
   return (row: Pick<StockLine, "productId" | "warehouseId">) => balances.get(keyOf(row))?.quantity ?? "0";
+}
+
+/**
+ * When goods that left at `since` came in, for `occurredAt`. If someone counted those products in between, only the user
+ * knows whether the goods were already there, so without `alreadyCounted` it answers 409.
+ */
+export async function arrivalOf(
+  { tx, tenantId }: Hold,
+  { since, warehouseId, productIds }: { since: Date; warehouseId: string; productIds: string[] },
+  alreadyCounted?: boolean,
+): Promise<Date> {
+  if (alreadyCounted === false) return new Date();
+  const [found] = await tx
+    .select({ number: stockCount.number })
+    .from(stockCountLine)
+    .innerJoin(stockCount, and(eq(stockCount.tenantId, tenantId), eq(stockCount.id, stockCountLine.countId)))
+    .where(
+      and(
+        eq(stockCountLine.tenantId, tenantId),
+        eq(stockCountLine.warehouseId, warehouseId),
+        inArray(stockCountLine.productId, productIds),
+        isNotNull(stockCountLine.countedQuantity),
+        gte(stockCountLine.countedAt, since),
+        ne(stockCount.status, "cancelled"),
+      ),
+    )
+    .orderBy(asc(stockCount.number))
+    .limit(1);
+  if (!found) return new Date();
+  if (alreadyCounted) return since;
+  fail(409, `El conteo ${found.number} se hizo después de enviar el traslado: indica si ya incluía estos productos.`);
 }
 
 /** What users may adjust or count: not a service nor a deleted product, unless a late sale left stock of it there. */

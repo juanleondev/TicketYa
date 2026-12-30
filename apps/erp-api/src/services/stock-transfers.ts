@@ -19,7 +19,7 @@ import type {
 } from "../schemas/stock-transfers";
 import { holdActiveWarehouse } from "./branches";
 import { describeLine, holdProducts, PRODUCT_NOT_FOUND, paddedCode } from "./products";
-import { moveStock, reverseStock, type StockLine } from "./stock";
+import { arrivalOf, moveStock, reverseStock, type StockLine } from "./stock";
 import { WAREHOUSE_NOT_FOUND } from "./warehouses";
 
 const { branch, product, stockMovement, stockTransfer, stockTransferLine, warehouse } = schema;
@@ -241,6 +241,8 @@ async function lockSent(
   return { row, lines };
 }
 
+const productsOf = (lines: { productId: string }[]) => lines.map((line) => line.productId);
+
 /**
  * The goods enter the second warehouse. What was sent always enters whole, and what was missing or came in
  * excess is a separate adjustment there: a transfer alone never changes the total of the company, and the
@@ -281,8 +283,10 @@ export async function receiveTransfer(w: Write, id: string, input: ReceiveTransf
   const hasDifferences = moves.length > lines.length;
   if (hasDifferences && !input.note) fail(400, "Llegó una cantidad distinta de la enviada: escribe qué pasó.");
 
+  const counted = { since: before.sentAt, warehouseId: before.toWarehouseId, productIds: productsOf(lines) };
+  const occurredAt = await arrivalOf(w, counted, input.alreadyCounted);
+  await moveStock(w, { type: "transfer", id, occurredAt }, moves);
   const receivedAt = new Date();
-  await moveStock(w, { type: "transfer", id, occurredAt: receivedAt }, moves);
   const [row] = await tx
     .update(stockTransfer)
     .set({ status: "received", receivedAt, receivedBy: userId, receivedNote: input.note ?? null, hasDifferences })
@@ -311,12 +315,17 @@ export async function receiveTransfer(w: Write, id: string, input: ReceiveTransf
 }
 
 /** It never arrived: the goods go back to where they left. After it was received, send another one back. */
-export async function cancelTransfer(w: Write, id: string, { reason }: CancelTransferRequest): Promise<TransferDetail> {
+export async function cancelTransfer(
+  w: Write,
+  id: string,
+  { reason, alreadyCounted }: CancelTransferRequest,
+): Promise<TransferDetail> {
   const { tx, tenantId, userId, branches, audit } = w;
-  const { row: before } = await lockSent(w, id);
+  const { row: before, lines } = await lockSent(w, id);
   branches.assertCanWrite(before.fromBranchId);
+  const counted = { since: before.sentAt, warehouseId: before.fromWarehouseId, productIds: productsOf(lines) };
+  await reverseStock(w, { type: "transfer", id, occurredAt: await arrivalOf(w, counted, alreadyCounted) });
   const cancelledAt = new Date();
-  await reverseStock(w, { type: "transfer", id, occurredAt: cancelledAt });
   const [after] = await tx
     .update(stockTransfer)
     .set({ status: "cancelled", cancelledAt, cancelledBy: userId, cancelReason: reason })

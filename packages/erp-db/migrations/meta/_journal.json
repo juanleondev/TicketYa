@@ -138,15 +138,22 @@
     {
       "idx": 19,
       "version": "7",
-      "when": 1798618632818,
-      "tag": "20261230081712_stock_transfers",
+      "when": 1798618759926,
+      "tag": "20261230081919_supplier_credit_notes",
       "breakpoints": true
     },
     {
       "idx": 20,
       "version": "7",
-      "when": 1798618858890,
-      "tag": "20261230082058_stock_counts",
+      "when": 1798620032716,
+      "tag": "20261230084032_stock_transfers",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798620281983,
+      "tag": "20261230084441_stock_counts",
       "breakpoints": true
     }
   ]

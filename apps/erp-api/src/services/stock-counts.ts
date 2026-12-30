@@ -1,6 +1,7 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toQuantity } from "@ticketya/erp-db/decimal";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { BranchAccess } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
 import { nextNumber } from "../lib/numbers";
@@ -284,6 +285,35 @@ async function lockOpen(w: Write, id: string): Promise<CountRow> {
   return row;
 }
 
+/** A count that was applied and saw the goods later knows better. */
+async function assertNotOutdated({ tx, tenantId }: Write, id: string, productIds: string[]) {
+  const newer = alias(stockCountLine, "newer");
+  const [found] = await tx
+    .select({ name: stockCountLine.productName, number: stockCount.number })
+    .from(stockCountLine)
+    .innerJoin(
+      newer,
+      and(
+        eq(newer.tenantId, stockCountLine.tenantId),
+        eq(newer.productId, stockCountLine.productId),
+        eq(newer.warehouseId, stockCountLine.warehouseId),
+        gt(newer.countedAt, stockCountLine.countedAt),
+        isNotNull(newer.expectedQuantity),
+      ),
+    )
+    .innerJoin(stockCount, and(eq(stockCount.tenantId, tenantId), eq(stockCount.id, newer.countId)))
+    .where(
+      and(
+        eq(stockCountLine.tenantId, tenantId),
+        eq(stockCountLine.countId, id),
+        inArray(stockCountLine.productId, productIds),
+        isCounted,
+      ),
+    )
+    .limit(1);
+  if (found) fail(409, `El conteo ${found.number} contó "${found.name}" después de esa hora. Cuéntalo de nuevo.`);
+}
+
 /** Whoever adjusted a product after it was counted may have corrected the same difference, or not: only they know. */
 async function assertNotAdjusted({ tx, tenantId }: Write, id: string, productIds: string[]) {
   const [found] = await tx
@@ -296,7 +326,8 @@ async function assertNotAdjusted({ tx, tenantId }: Write, id: string, productIds
         eq(stockCountLine.countId, id),
         inArray(stockCountLine.productId, productIds),
         isCounted,
-        eq(stockMovement.reason, "adjustment"),
+        // Not what a transfer lost on the road.
+        eq(stockMovement.sourceType, "adjustment"),
       ),
     )
     .limit(1);
@@ -354,6 +385,7 @@ export async function saveCountLines(w: Write, id: string, input: SaveCountLines
       },
     })
     .catch(onConflict);
+  await assertNotOutdated(w, id, ids);
   await assertNotAdjusted(w, id, ids);
   const quantitiesOf = (rows: { productId: string; countedQuantity: string | null }[]) =>
     rows.flatMap(({ productId, countedQuantity }) =>

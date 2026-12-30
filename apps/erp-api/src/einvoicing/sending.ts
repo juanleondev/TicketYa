@@ -34,6 +34,8 @@ export type Situation = {
   hashes: string[];
   total: string;
   issueDate: string;
+  /** Number of the customer's document. Null in a boleta without customer. */
+  customerId: string | null;
   now: Date;
 };
 
@@ -48,7 +50,8 @@ export type Decision = {
 };
 
 const mayArrive = ({ kind, outcome }: PastAttempt) =>
-  kind === "send" && (outcome === null || outcome === "unknown" || outcome === "processing");
+  // `accepted`: the answer came when another worker already had the document, so it settled nothing.
+  kind === "send" && (outcome === null || ["unknown", "processing", "accepted"].includes(outcome));
 const lastSend = (past: PastAttempt[]) => past.findLast(({ kind }) => kind === "send");
 
 /** One of our files may be what SUNAT has under the number. */
@@ -103,6 +106,8 @@ export function afterSend(outcome: SendOutcome, { past, canLookUp, hashes }: Sit
       return settled(hash && !hashes.includes(hash) ? "conflict" : "accepted");
     }
     case "rejected":
+      // Refused for the certificate, not for what it says: the first one may still be accepted.
+      if (outcome.accountProblem && mayStillBeThere(past)) return { status: "unknown", next: "stop", pause: true };
       return { ...settled("rejected"), ...(outcome.accountProblem && { pause: true }) };
     case "processing":
       return { status: "processing", next: "later" };
@@ -133,12 +138,11 @@ export function afterLookup(outcome: StatusOutcome, situation: Situation): Decis
       return settled(mayBeOurs(past) ? "voided" : "conflict");
     case "processing":
       return { status: "processing", next: "later" };
-    case "account_blocked":
-      // In `pending` it is sent anyway: if the login fails there too, that answer pauses the business.
-      return status === "pending" ? { status, next: "send" } : { status, next: "stop", pause: true };
     case "already_registered":
       return registeredAs(outcome.invalid, past);
+    case "account_blocked":
     case "unknown":
+      // It may be only the lookups that are refused, so that pauses nothing: if the login fails, the next send says so.
       // In `pending`, SUNAT already said that it does not have it.
       return status === "pending" ? { status, next: "send" } : { status, next: "later" };
     case "not_found":
@@ -158,8 +162,9 @@ const settled = (status: SettledStatus): Decision => ({ status, next: "stop" });
 const registeredAs = (invalid: boolean, past: PastAttempt[]) =>
   settled(mayBeOurs(past) && !invalid ? "accepted" : "conflict");
 
-function isOurs({ hash, total, issueDate }: Registered, situation: Situation): boolean {
+function isOurs({ hash, total, issueDate, customerId }: Registered, situation: Situation): boolean {
   if (hash) return situation.hashes.includes(hash);
+  if (customerId !== null && customerId.toUpperCase() !== situation.customerId?.toUpperCase()) return false;
   if (total !== null && Number(total) !== Number(situation.total)) return false;
   if (issueDate !== null && issueDate !== situation.issueDate) return false;
   return (total !== null && issueDate !== null) || mayBeOurs(situation.past);

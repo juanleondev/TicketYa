@@ -24,14 +24,19 @@ type Entry = AuditLogResponse["entries"][number];
 /** A deletion without data, like the logo's file. Any other: saved again with the same data. */
 const noChanges = ({ action }: Entry) => (action.endsWith(".deleted") ? "Se eliminó" : "Sin cambios");
 
+/** Excel says that a file with a longer cell is damaged. */
+const EXCEL_CELL = 32_767;
+
 const summary = (entry: Entry, branchNames: BranchNames) =>
-  describeChanges(entry, branchNames)
-    .map(({ field, before, after }) => {
-      if (entry.action.endsWith(".deleted")) return `${field}: ${before}`;
-      if (entry.before === null || entry.action.endsWith(".restored")) return `${field}: ${after}`;
-      return `${field}: ${before} → ${after}`;
-    })
-    .join("; ") || noChanges(entry);
+  (
+    describeChanges(entry, branchNames)
+      .map(({ field, before, after }) => {
+        if (entry.action.endsWith(".deleted")) return `${field}: ${before}`;
+        if (entry.before === null || entry.action.endsWith(".restored")) return `${field}: ${after}`;
+        return `${field}: ${before} → ${after}`;
+      })
+      .join("; ") || noChanges(entry)
+  ).slice(0, EXCEL_CELL);
 
 export function AuditLogList() {
   const { api, session, branches } = useWorkspace();

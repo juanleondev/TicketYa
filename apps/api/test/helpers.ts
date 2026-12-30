@@ -96,3 +96,31 @@ export function deviceFetch(token: string, path: string, init: RequestInit & { j
     body: json !== undefined ? JSON.stringify(json) : rest.body,
   });
 }
+
+/** The database, counting the rows its Drizzle selects read. */
+export function countReads(db: D1Database): { DB: D1Database; reads: () => number } {
+  let read = 0;
+  const count = (statement: D1PreparedStatement): D1PreparedStatement =>
+    new Proxy(statement, {
+      get(target, key) {
+        if (key === "bind") return (...values: unknown[]) => count(target.bind(...values));
+        if (key === "raw") {
+          return async () => {
+            const { meta } = await target.all();
+            read += meta.rows_read;
+            return target.raw();
+          };
+        }
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  const DB = new Proxy(db, {
+    get(target, key) {
+      const value = Reflect.get(target, key);
+      if (key !== "prepare") return typeof value === "function" ? value.bind(target) : value;
+      return (query: string) => (query.startsWith("select") ? count(target.prepare(query)) : target.prepare(query));
+    },
+  });
+  return { DB, reads: () => read };
+}

@@ -23,6 +23,9 @@ export const sendTransferRequestSchema = z.strictObject({
 });
 export type SendTransferRequest = z.infer<typeof sendTransferRequestSchema>;
 
+/** Whether a count made after the transfer left already included its goods. Needed only when there is one: 409. */
+const alreadyCounted = z.boolean().optional();
+
 export const receiveTransferRequestSchema = z.strictObject({
   /** Every line of the transfer, also what did not arrive: `"0"`. */
   lines: z
@@ -31,10 +34,14 @@ export const receiveTransferRequestSchema = z.strictObject({
     .max(500),
   /** Required when something arrived in another quantity. */
   note: optionalText(500).optional(),
+  alreadyCounted,
 });
 export type ReceiveTransferRequest = z.infer<typeof receiveTransferRequestSchema>;
 
-export const cancelTransferRequestSchema = z.strictObject({ reason: z.string().trim().min(1).max(500) });
+export const cancelTransferRequestSchema = z.strictObject({
+  reason: z.string().trim().min(1).max(500),
+  alreadyCounted,
+});
 export type CancelTransferRequest = z.infer<typeof cancelTransferRequestSchema>;
 
 export const transferListQuerySchema = pageQuerySchema.extend({

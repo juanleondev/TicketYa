@@ -1,6 +1,6 @@
 "use client";
 
-import { queryOptions } from "@tanstack/react-query";
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import { type Api, parseResponse } from "@/lib/api";
 
 /** Branches and warehouses with the closed ones, whose names old stock and movements still need. */
@@ -16,3 +16,10 @@ export const placesQuery = (api: Api) =>
       return { branches, warehouses };
     },
   });
+
+/** Loads them again when there are rows of a warehouse opened with the screen on, which would have no name. */
+export async function refreshPlaces(queryClient: QueryClient, api: Api, warehouseIds: readonly string[]) {
+  const known = new Set(queryClient.getQueryData(placesQuery(api).queryKey)?.warehouses.map(({ id }) => id));
+  if (warehouseIds.every((id) => known.has(id))) return;
+  await queryClient.fetchQuery({ ...placesQuery(api), staleTime: 0 });
+}
