@@ -17,6 +17,7 @@ import { units } from "../src/services/product-catalogs";
 import { createProduct } from "../src/services/products";
 import { defaultWarehouse, issueSalesDocument } from "../src/services/sales-documents";
 import { saveCountLines, startCount } from "../src/services/stock-counts";
+import { listSunatAttention } from "../src/services/sunat-attention";
 import { saveSunatGuideAccount } from "../src/services/sunat-guide-account";
 import {
   dispatchJob,
@@ -31,7 +32,7 @@ import {
 } from "../src/services/sunat-sending";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
-const { auditLog, stockBalance, sunatAlert, sunatFile } = schema;
+const { auditLog, despatchGuide, stockBalance, sunatAlert, sunatFile } = schema;
 const db = useDb();
 const MINUTE = 60_000;
 
@@ -270,6 +271,76 @@ it("without a service of guides nothing leaves, and it waits", async () => {
   const staging = { ...env, ERP_ENV: "staging" as const };
   expect(await dispatchJob(db, staging, { tenantId, guideId })).toBeNull();
   expect(await sendingOf(guideId)).toMatchObject({ status: "pending", attempts: [], nextTryAt: expect.any(String) });
+});
+
+describe("the guides that need attention", () => {
+  const DAY = 24 * 60 * MINUTE;
+  const attention = async (tenantId: string, at = Date.now(), more = {}) =>
+    (
+      await listSunatAttention(
+        db,
+        { ...env, ...more },
+        tenantId,
+        systemBranches(),
+        { page: 1, pageSize: 50 },
+        new Date(at),
+      )
+    ).guides;
+
+  it("waits a few minutes for SUNAT, and keeps what is over", async () => {
+    const { tenantId, issue } = await setUp();
+    const issuedAt = Date.now();
+    for (const status of despatchGuide.status.enumValues) {
+      await db
+        .update(despatchGuide)
+        .set({ status })
+        .where(eq(despatchGuide.id, await issue()));
+    }
+    const statuses = async (after: number) =>
+      (await attention(tenantId, issuedAt + after)).first.map(({ status }) => status).sort();
+    const over = ["conflict", "expired", "needs_fix", "rejected"];
+    const waiting = ["pending", "processing", "sending", "unknown"];
+    expect(await statuses(4 * MINUTE)).toEqual(over);
+    expect(await statuses(6 * MINUTE)).toEqual([...over, ...waiting].sort());
+    expect(await statuses(60 * DAY)).toEqual([...over, ...waiting].sort());
+  });
+
+  it("has the newest first, with the last reason SUNAT gave and its own last day", async () => {
+    const { tenantId, sunat, issue, follow } = await setUp();
+    sunat.next("rejected");
+    const old = await issue();
+    await follow(old);
+    const waiting = await issue();
+    const { total, first } = await attention(tenantId, Date.now() + 10 * MINUTE);
+    expect(total).toBe(2);
+    expect(first.map(({ id }) => id)).toEqual([waiting, old]);
+    expect(first[1]).toMatchObject({ status: "rejected", issues: [{ code: expect.any(String) }] });
+    expect(first[0]).toMatchObject({ issues: [], lastDay: toLimaDateString(new Date(Date.now() + DAY)) });
+  });
+
+  it("forgets one that its owner closed, also as expired", async () => {
+    const { tenantId, as, issue, follow, pass, now } = await setUp();
+    const [first, second] = [await issue(), await issue()];
+    pass(2);
+    // The first one expired by itself, and the second when it was closed.
+    expect((await follow(first)).status).toBe("expired");
+    const request = { reason: "El camión no llegó a salir", checkedInSunat: true, goods: "never_left" } as const;
+    const listed = async () => (await attention(tenantId, now().getTime())).first.map(({ id }) => id);
+    expect(await listed()).toEqual([second, first]);
+    await as((w) => closeGuide(w, second, { as: "expired", ...request }, now()));
+    expect(await listed()).toEqual([first]);
+    await as((w) => closeGuide(w, first, { as: "cancelled", ...request }, now()));
+    expect(await listed()).toEqual([]);
+  });
+
+  it("says apart whether the guides are being sent", async () => {
+    const { tenantId, sunat, issue, follow } = await setUp();
+    expect((await attention(tenantId)).sending).toBe("on");
+    expect((await attention(tenantId, Date.now(), { ERP_ENV: "staging" })).sending).toBe("not_ready");
+    sunat.next("account_blocked");
+    await follow(await issue(), 1);
+    expect((await attention(tenantId)).sending).toBe("paused");
+  });
 });
 
 describe("the owner closes one", () => {

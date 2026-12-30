@@ -78,7 +78,17 @@ async function showDelayed(page: Page, id: string, branchId: string, sending = "
   const counts = { due_soon: 0, late: 0, stopped: 0, delayed: 1 };
   await page.route("**/api/v1/sunat-attention?*", (route) =>
     route.fulfill({
-      json: { page: 1, pageSize: 50, total: 1, sending, counts, documents: [document], voidTotal: 0, voids: [] },
+      json: {
+        page: 1,
+        pageSize: 50,
+        total: 1,
+        sending,
+        counts,
+        documents: [document],
+        voidTotal: 0,
+        voids: [],
+        guides: { sending: "on", total: 0, first: [] },
+      },
     }),
   );
 }

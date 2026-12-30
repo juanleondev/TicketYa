@@ -767,6 +767,34 @@ test.describe("sending", () => {
     });
   }
 
+  test("one that SUNAT rejected needs attention, in its branch", async ({ newClient, newBranchClient }) => {
+    const { owner, tenantId, main, north, guide } = await setUp(newClient);
+    const guidesOf = async (client: APIRequestContext, query = "") =>
+      (await (await client.get(`/api/v1/sunat-attention${query}`)).json()).guides;
+    const good = (await issued(owner, guide())).guide.id;
+    const { id } = (await issued(owner, guide(says("rejected")))).guide;
+    await until(owner, good, "accepted");
+    await until(owner, id, "rejected");
+    const rejected = {
+      id,
+      branchId: main.id,
+      series: "T001",
+      number: 2,
+      recipientName: "Constructora Prueba S.A.",
+      issueDate: inDays(0),
+      lastDay: inDays(1),
+      movesStock: true,
+      status: "rejected",
+      issues: [{ code: expect.any(String), message: expect.any(String) }],
+    };
+    expect(await guidesOf(owner)).toEqual({ sending: "on", total: 1, first: [rejected] });
+    expect(await guidesOf(await newBranchClient(tenantId, [main.id], "warehouse"))).toMatchObject({ total: 1 });
+    const none = { sending: "on", total: 0, first: [] };
+    expect(await guidesOf(owner, `?branchId=${north.id}`)).toEqual(none);
+    expect(await guidesOf(await newBranchClient(tenantId, [north.id], "warehouse"))).toEqual(none);
+    expect(await guidesOf((await setUp(newClient)).owner)).toEqual(none);
+  });
+
   test("a blocked login stops the guides and not the facturas, until the owner resumes them", async ({ newClient }) => {
     const { owner, tenantId, guide, sell } = await setUp(newClient);
     const get = async () => (await (await owner.get("/api/v1/sunat-sending")).json()).sending;
@@ -777,6 +805,12 @@ test.describe("sending", () => {
     const waiting = (await issued(owner, guide())).guide.id;
     expect(await sendingOf(owner, waiting)).toMatchObject({ status: "pending", paused: true, attempts: [] });
     expect((await owner.post(`${PATH}/${waiting}/sending/retry`)).status()).toBe(409);
+    // Whoever is not the owner is told too, and that the documents still leave.
+    const seller = await newClient(tenantId, "sales");
+    expect(await (await seller.get("/api/v1/sunat-attention")).json()).toMatchObject({
+      sending: "on",
+      guides: { sending: "paused" },
+    });
 
     const document = await sell();
     const statusOf = async () =>
@@ -784,7 +818,7 @@ test.describe("sending", () => {
     await expect.poll(statusOf, { timeout: 20_000 }).toBe("accepted");
     expect((await get()).pause).toBeNull();
 
-    expect((await resume(await newClient(tenantId, "sales"))).status()).toBe(403);
+    expect((await resume(seller)).status()).toBe(403);
     expect((await resume(owner)).status()).toBe(200);
     await expect.poll(async () => (await sendingOf(owner, id)).attempts.length, { timeout: 20_000 }).toBeGreaterThan(1);
   });
