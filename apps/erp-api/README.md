@@ -120,6 +120,7 @@ for this machine.
 | GET    | the same, `/:id/void/sending`                     | sales      | How its last void goes with SUNAT. Also for the accountant.                                                                              |
 | POST   | the same, `/:id/void/sending/retry`               | owner      | Tries it, or asks for it, now.                                                                                                           |
 | GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `transferId`, `status`, `number`, `from`, `to`. Also `/:id`.                 |
+| POST   | `/api/v1/despatch-guides/search`                  | all        | The same with everything in the body, plus `q`: a number, or the name or document of the recipient.                                      |
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
 | GET    | `/api/v1/carriers`                                | sales      | Also `/drivers` and `/vehicles`: saved to fill in guides. Not paged. Also for the warehouse, like the rest.                              |
 | POST   | the same three                                    | sales      | With the fields of a guide. 409 if it repeats the RUC, the identity document or the plate.                                               |

@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { ComingSoon } from "@/components/common";
+import { GuideList } from "@/components/guides/guide-list";
 
 export const metadata: Metadata = { title: "Guías" };
 
 export default function DespatchGuidesPage() {
-  return <ComingSoon title="Guías" description="Guías de remisión para trasladar mercadería." />;
+  return <GuideList />;
 }
