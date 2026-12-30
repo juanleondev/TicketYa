@@ -55,6 +55,7 @@ test("a seller asks for a boleta or a factura, also offline, and the admin sees 
   payment = await openPayment(page);
   await issue();
   await expect(payment.getByText("Una boleta de más de S/ 700 necesita el documento del cliente.")).toBeVisible();
+  await expect(payment.getByLabel("Número")).toBeFocused();
   await payment.getByLabel("Número").fill("45678912");
   await payment.getByLabel("Nombre o razón social").fill("Ana Ruiz");
   await issue();

@@ -1,6 +1,7 @@
 "use client";
 
 import type { Cents } from "@ticketya/shared";
+import type { Ref } from "react";
 import type { CartCustomer } from "@/lib/pos/cart";
 import {
   chooseDocument,
@@ -17,6 +18,7 @@ const COMPLETE = { dni: 8, ruc: 11, ce: 20, passport: 20 } as const;
 
 /** What the customer takes, and whose name goes in the boleta or factura. Works without connection. */
 export function DocumentField({
+  ref,
   request,
   onChange,
   customer,
@@ -25,6 +27,7 @@ export function DocumentField({
   showErrors,
   hasFreeLine,
 }: {
+  ref?: Ref<HTMLFieldSetElement>;
   request: DocumentRequest;
   onChange: (request: DocumentRequest) => void;
   customer: CartCustomer | null;
@@ -40,7 +43,7 @@ export function DocumentField({
   const nameError = showErrors ? check?.name : null;
 
   return (
-    <fieldset className="grid gap-3 rounded-lg border p-3">
+    <fieldset ref={ref} className="grid gap-3 rounded-lg border p-3">
       <legend className="px-1 font-medium text-sm">¿Qué documento pide el cliente?</legend>
       <div className="grid grid-cols-3 gap-2">
         {DOCUMENT_CHOICES.map((choice) => (

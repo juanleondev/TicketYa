@@ -82,6 +82,8 @@ function PaymentForm({
   const [showErrors, setShowErrors] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  const documentRef = useRef<HTMLFieldSetElement>(null);
+
   // Photos taken on this register while the dialog is open; the ones no issued note uses are dropped on close.
   const localPhotos = useRef<string[]>([]);
   useEffect(() => () => void discardUnattachedVouchers(localPhotos.current), []);
@@ -106,6 +108,9 @@ function PaymentForm({
     event.preventDefault();
     if (!check.ok || documentCheck) {
       setShowErrors(true);
+      // It is at the top, and may be out of sight from the button.
+      if (documentCheck)
+        requestAnimationFrame(() => documentRef.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
       return;
     }
     setSubmitting(true);
@@ -131,6 +136,7 @@ function PaymentForm({
     <form onSubmit={confirm} className="grid gap-4" noValidate>
       {request && (
         <DocumentField
+          ref={documentRef}
           request={request}
           onChange={onRequestChange}
           customer={customer}

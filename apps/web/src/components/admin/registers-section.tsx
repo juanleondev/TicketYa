@@ -251,6 +251,7 @@ function DefaultDocumentSelect({ register }: { register: AdminRegister }) {
   const value = update.isPending ? update.variables : register.defaultDocument;
   return (
     <NativeSelect
+      className="min-w-44"
       aria-label={`Documento con que empieza ${register.name}`}
       value={value ?? "none"}
       disabled={update.isPending}
