@@ -19,9 +19,10 @@ const get = async (client: APIRequestContext, path: string) => answer(await clie
 const post = async (client: APIRequestContext, path: string, data: object, status = 201) =>
   answer(await client.post(`/api/v1/${path}`, { data, headers: { "Idempotency-Key": randomUUID() } }), status);
 
-/** The second store with its register, and a seller. */
+/** The second store with its register, and a seller. The first one has them from the start. */
 async function openSecondStore({ owner }: Business) {
   const { stores } = await get(owner.pos, "admin/stores");
+  const { registers } = await get(owner.pos, "admin/registers");
   const { store } = await post(owner.pos, "admin/stores", { name: "Tienda Norte" });
   const { register } = await post(owner.pos, "admin/registers", {
     storeId: store.id,
@@ -29,7 +30,7 @@ async function openSecondStore({ owner }: Business) {
     series: "NV02",
   });
   const { seller } = await post(owner.pos, "admin/sellers", { name: "Luis Soto", pin: "2580" });
-  return { stores: [stores[0].id, store.id] as const, registerId: register.id, sellerId: seller.id };
+  return { stores: [stores[0].id, store.id] as const, registers: [registers[0], register], sellerId: seller.id };
 }
 
 test("what is bought, moved, sold, sent, returned and voided matches in both branches", async ({
@@ -39,7 +40,7 @@ test("what is bought, moved, sold, sent, returned and voided matches in both bra
   test.setTimeout(120_000);
   const business = await newBusiness();
   const { erp, pos } = business.owner;
-  const { stores, registerId, sellerId } = await openSecondStore(business);
+  const { stores, registers, sellerId } = await openSecondStore(business);
   await openErp(business);
 
   // Two branches, each one with its store, warehouse and series.
@@ -112,11 +113,9 @@ test("what is bought, moved, sold, sent, returned and voided matches in both bra
     await expectStock();
   });
 
-  await test.step("the register of the other branch sells 3 at the price of the ERP, with a boleta", async () => {
-    // 409: a copy is already running.
-    await expect
-      .poll(async () => (await pos.put("/api/v1/admin/connectors/erp")).status(), { timeout: 30_000 })
-      .toBe(200);
+  /** What a register of TicketYa does with its own token. */
+  const openRegister = async (index: 0 | 1) => {
+    const { id: registerId, series } = registers[index];
     const { deviceToken } = await post(pos, `admin/registers/${registerId}/activate`, {}, 200);
     const register = await playwright.request.newContext({
       baseURL: info.config.metadata.ticketyaUrl,
@@ -127,45 +126,75 @@ test("what is bought, moved, sold, sent, returned and voided matches in both bra
         (row: { externalId: string }) => row.externalId === product.id,
       );
     await expect.poll(findProduct, { timeout: 30_000 }).toMatchObject({ price: 2500, active: true });
+    const { id: productId } = await findProduct();
     const { paymentMethods, documents } = await get(register, "pos/bootstrap");
     expect(documents).toEqual({ default: null });
-    const note = {
-      id: randomUUID(),
-      storeId: stores[1],
-      registerId,
-      series: "NV02",
-      number: 1,
-      sellerId,
-      requestedDocument: "boleta",
-      items: [
-        {
-          id: randomUUID(),
-          productId: (await findProduct()).id,
-          description: product.name,
-          quantity: 3,
-          unitPrice: 2500,
-          discount: 0,
-        },
-      ],
-      payments: [{ id: randomUUID(), paymentMethodId: paymentMethods[0].id, amount: 7500 }],
-      issuedAt: new Date().toISOString(),
+    /** With a boleta. Returns the id of the sale. */
+    const sell = async (number: number, quantity: number): Promise<string> => {
+      const amount = quantity * 2500;
+      const note = {
+        ...{ id: randomUUID(), storeId: stores[index], registerId, series, number, sellerId },
+        requestedDocument: "boleta",
+        items: [{ id: randomUUID(), productId, description: product.name, quantity, unitPrice: 2500, discount: 0 }],
+        payments: [{ id: randomUUID(), paymentMethodId: paymentMethods[0].id, amount }],
+        issuedAt: new Date().toISOString(),
+      };
+      expect(await post(register, "pos/sale-notes", { saleNotes: [note] }, 200)).toMatchObject({
+        accepted: [note.id],
+        rejected: [],
+      });
+      return note.id;
     };
-    await post(register, "pos/sale-notes", { saleNotes: [note] }, 200);
-    await register.dispose();
-
-    const { saleNotes } = await get(pos, "admin/sale-notes");
-    expect(saleNotes).toHaveLength(1);
-    expect(saleNotes[0]).toMatchObject({ series: "NV02", number: 1, total: 7500, requestedDocument: "boleta" });
-    // It takes the stock of its branch by itself, and then the ERP issues its boleta, which takes nothing else.
-    expected.north -= 3;
-    await expect(expectStock).toPass({ timeout: 30_000 });
-    await expect
-      .poll(async () => (await get(erp, `sales-documents?branchId=${north.id}`)).documents, { timeout: 30_000 })
-      .toMatchObject([{ type: "boleta", series: "B002", number: 1, total: "75.00" }]);
-    await expectStock();
-    await expect
+    return { sell, close: () => register.dispose() };
+  };
+  /** Series, number and total of each document of a branch, in the order they were issued. */
+  const documentsOf = async (branchId: string) =>
+    (await get(erp, `sales-documents?branchId=${branchId}`)).documents
+      .map(({ series, number, total }: Record<string, unknown>) => [series, number, total])
+      .reverse();
+  const allDelivered = () =>
+    expect
       .poll(async () => (await get(pos, "admin/erp-deliveries?view=pending")).deliveries, { timeout: 30_000 })
       .toEqual([]);
+
+  let voidedSaleId = "";
+  await test.step("each register sells at the price of the ERP, with a boleta", async () => {
+    // 409: a copy is already running.
+    await expect
+      .poll(async () => (await pos.put("/api/v1/admin/connectors/erp")).status(), { timeout: 30_000 })
+      .toBe(200);
+    // They take the stock of their branch by themselves, and then the ERP issues the boleta, which takes nothing else.
+    const first = await openRegister(0);
+    await first.sell(1, 2);
+    await first.close();
+    expected.main -= 2;
+    await expect(expectStock).toPass({ timeout: 30_000 });
+    await expect.poll(() => documentsOf(main.id), { timeout: 30_000 }).toEqual([["B001", 1, "50.00"]]);
+
+    const second = await openRegister(1);
+    await second.sell(1, 3);
+    expected.north -= 3;
+    await expect.poll(() => documentsOf(north.id), { timeout: 30_000 }).toEqual([["B002", 1, "75.00"]]);
+    voidedSaleId = await second.sell(2, 4);
+    await second.close();
+    expected.north -= 4;
+    await expect.poll(async () => (await documentsOf(north.id))[1], { timeout: 30_000 }).toEqual(["B002", 2, "100.00"]);
+    await expectStock();
+    await allDelivered();
+  });
+
+  const registerSale = async (id: string) =>
+    (await get(erp, "register-sales")).sales.find((row: { saleNoteId: string }) => row.saleNoteId === id);
+  await test.step("the owner voids one of them: its credit note goes out by itself and the goods come back", async () => {
+    await expect
+      .poll(async () => (await registerSale(voidedSaleId))?.document?.status, { timeout: 30_000 })
+      .toBe("accepted");
+    await post(pos, `admin/sale-notes/${voidedSaleId}/void`, { reason: "El cliente se arrepintió" }, 200);
+    await expect.poll(async () => (await registerSale(voidedSaleId)).status, { timeout: 30_000 }).toBe("voided");
+    expect((await documentsOf(north.id))[2]).toEqual(["BC02", 1, "100.00"]);
+    expected.north += 4;
+    await expect(expectStock).toPass({ timeout: 30_000 });
+    await allDelivered();
   });
 
   const issue = async (branchId: string, type: string, quantity: string, customerId: string | null = null) => {
@@ -194,7 +223,7 @@ test("what is bought, moved, sold, sent, returned and voided matches in both bra
     expected.main -= 10;
     await expectStock();
     const boleta = { series: "B002", taxed: "105.93", igv: "19.07", total: "125.00" };
-    for (const number of [2, 3]) {
+    for (const number of [3, 4]) {
       const issued = await issue(north.id, "boleta", "5");
       boletaId = issued.id;
       expect(issued).toMatchObject({
@@ -271,34 +300,50 @@ test("what is bought, moved, sold, sent, returned and voided matches in both bra
   });
 
   await test.step("each branch has its own documents and kardex", async () => {
-    const totals = async (branchId: string) =>
-      (await get(erp, `sales-documents?branchId=${branchId}`)).documents
-        .map(({ series, number, total }: Record<string, unknown>) => [series, number, total])
-        .reverse();
-    expect(await totals(main.id)).toEqual([
+    expect(await documentsOf(main.id)).toEqual([
+      ["B001", 1, "50.00"],
       ["F001", 1, "250.00"],
       ["FC01", 1, "100.00"],
     ]);
-    expect(await totals(north.id)).toEqual([
+    expect(await documentsOf(north.id)).toEqual([
       ["B002", 1, "75.00"],
-      ["B002", 2, "125.00"],
+      ["B002", 2, "100.00"],
+      ["BC02", 1, "100.00"],
       ["B002", 3, "125.00"],
+      ["B002", 4, "125.00"],
       ["F002", 1, "150.00"],
     ]);
     expect(await kardex(main.id)).toEqual([
       ["purchase", 100, 100],
       ["transfer_out", -40, 60],
-      ["sale", -10, 50],
-      ["sale_return", 4, 54],
+      ["sale", -2, 58],
+      ["sale", -10, 48],
+      ["sale_return", 4, 52],
     ]);
     expect(await kardex(north.id)).toEqual([
       ["transfer_in", 40, 40],
       ["sale", -3, 37],
+      ["sale", -4, 33],
+      ["sale", 4, 37],
       ["sale", -5, 32],
       ["sale", -5, 27],
       ["sale", -6, 21],
       ["sale", 5, 26],
     ]);
-    expect(expected).toEqual({ main: 54, north: 26 });
+    expect(expected).toEqual({ main: 52, north: 26 });
+  });
+
+  await test.step("the daily check finds the same register sales in TicketYa and in the ERP", async () => {
+    // Without the void one, which neither side counts.
+    const totals = { [main.id]: "50.00", [north.id]: "75.00", "": "125.00" };
+    for (const [branchId, total] of Object.entries(totals)) {
+      const side = { sales: branchId ? 1 : 2, total };
+      const query = branchId && `?branchId=${branchId}`;
+      expect(await get(erp, `register-sales/differences${query}`), query).toMatchObject({
+        days: [{ registers: side, erp: side, differences: 0, inProgress: 0 }],
+        differences: [],
+        withoutBranch: 0,
+      });
+    }
   });
 });
