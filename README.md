@@ -384,7 +384,9 @@ with an empty database and the job logs a warning. Exporting makes the staging
 database unavailable for a few seconds.
 
 Each push redeploys the stack and applies the branch's migrations, keeping the
-preview's data; the workflow comments the URL on the PR. Closing the PR deletes the Workers, the database and
+preview's data. If the branch renamed or removed a migration the preview already
+had, the database starts again from staging. The workflow
+comments the URL on the PR. Closing the PR deletes the Workers, the database and
 the queue. The R2 bucket `ticketya-preview-files` and the KV namespace
 `ticketya-preview-config` are shared by all previews. Previews have no Workers
 AI or Vectorize bindings, so the POS uses local search only. PRs from forks get
@@ -395,7 +397,7 @@ resources, fills the placeholders of the `preview` env in both
 `wrangler.jsonc` files and deploys, or deletes everything with `down`.
 
 A pull request that touches the ERP or `packages/contracts` also gets an ERP
-(`.github/workflows/preview-erp.yml`): Workers `ticketya-erp-*-pr-<n>`, a
+(the same workflow, after TicketYa's): Workers `ticketya-erp-*-pr-<n>`, a
 Hyperdrive configuration `ticketya-erp-pr-<n>` and a Neon branch `pr-<n>` of the
 staging database, with its data. Every push copies staging again, so the preview
 always shows what the merge will do to it and never keeps what was entered

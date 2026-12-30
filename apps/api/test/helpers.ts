@@ -12,7 +12,9 @@ export class TestClient {
   async fetch(path: string, init: RequestInit & { json?: unknown } = {}): Promise<Response> {
     const { json, ...rest } = init;
     const headers = new Headers(rest.headers);
-    headers.set("origin", ORIGIN);
+    // An empty `origin` header sends none.
+    if (!headers.has("origin")) headers.set("origin", ORIGIN);
+    if (headers.get("origin") === "") headers.delete("origin");
     if (this.cookies.size > 0) {
       headers.set("cookie", [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; "));
     }
