@@ -530,6 +530,8 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
   The scheduled run looks for any left behind.
 - A void waits while its document, its credit note or a void asked for by hand is on its way. If one of them needs
   someone (`needs_fix`, `conflict`), the sale says so in `document_problem`.
+- After restoring a backup, `recovered_document` has the documents that the sales had: each one is issued again with its own number, and a
+  void waits for it. See "Get the documents again" in [backups.md](../../docs/erp/backups.md).
 - `register_sale.document_id` is the document that counts now. All those it ever had are in the ledger
   `register_sale_document`: pending refunds leave out the money of those that were replaced, and of the sales void at the register, which gives it back.
 - Documents have no discounts yet, so each line carries the price that was really paid. If the total is not exactly that of

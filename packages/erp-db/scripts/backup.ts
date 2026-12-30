@@ -22,7 +22,8 @@ try {
   } else {
     const { tables, startedAt } = await restore(url, dir, { createRoles: flag === "--create-roles" });
     console.log(
-      `Restored the backup of ${lima(startedAt)} (Lima) in ${seconds()} s. The ${Object.keys(tables).length} tables match.`,
+      `Restored the backup of ${lima(startedAt)} (Lima) in ${seconds()} s. The ${Object.keys(tables).length} tables match.
+It started at ${new Date(startedAt).toISOString().slice(0, 19).replace("T", " ")} UTC: write it down for "After loading".`,
     );
   }
 } catch (error) {
