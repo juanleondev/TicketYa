@@ -90,24 +90,35 @@ seed_from_staging() {
   return "$status"
 }
 
+new_database() { wrangler d1 create "$database" --update-config=false; }
+
 up() {
-  local new_database=false
+  local is_new=false
   if [ -z "$(d1_id)" ]; then
-    wrangler d1 create "$database" --update-config=false
-    new_database=true
+    new_database
+    is_new=true
   fi
   [ -n "$(kv_id)" ] || wrangler kv namespace create "$kv_namespace" --update-config=false
   queue_exists || wrangler queues create "$queue"
   wrangler r2 bucket info "$bucket" >/dev/null 2>&1 || wrangler r2 bucket create "$bucket"
 
   configure
-  migrate
+  if ! migrate; then
+    $is_new && return 1
+    # Usually the branch renumbered or edited a migration this preview already had.
+    echo "::warning::The migrations do not fit this preview's database. Starting again from a copy of staging; what was entered in this preview is lost."
+    wrangler d1 delete "$database" --skip-confirmation
+    new_database
+    is_new=true
+    configure
+    migrate
+  fi
   # Pushes keep the preview's data; only a new database gets the staging copy. If the copy
   # fails (for example, the branch drops a column staging still has), start empty instead.
-  if $new_database && ! seed_from_staging; then
+  if $is_new && ! seed_from_staging; then
     echo "::warning::Could not copy the staging data; this preview starts with an empty database."
     wrangler d1 delete "$database" --skip-confirmation
-    wrangler d1 create "$database" --update-config=false
+    new_database
     configure
     migrate
   fi
