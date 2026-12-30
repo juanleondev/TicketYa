@@ -48,6 +48,7 @@ const SHARED_BY_THE_COMPANY: Record<string, string> = {
 
 /** Services that use tables with a branch without checking it. */
 const UNCHECKED_SERVICES: Record<string, string> = {
+  "stock-count-import.ts": "`lockOpenCount` checks the branch of the count before anything is read",
   "branches.ts": "the branches themselves, and what checks them",
   "catalog-feed.ts": "asked by TicketYa, not by a user, and only for what everyone may read: the stock",
   "parties.ts": "shared by the company, see above; only asks whether a draft uses one",
