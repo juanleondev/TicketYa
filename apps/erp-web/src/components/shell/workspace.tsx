@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import type { CompanyResponse } from "@ticketya/erp-api/schemas/company";
 import { actingAs, type Session } from "@ticketya/erp-api/session";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { ErrorState } from "@/components/common";
@@ -19,7 +20,7 @@ export interface Workspace {
   /** The session ended with the ERP open. The screen stays, so that nothing typed is lost. */
   signedOut: boolean;
   /** Null until the owner enters its data. */
-  company: { id: string; ruc: string; legalName: string } | null;
+  company: CompanyResponse["company"] | null;
   branches: Branch[];
   /** The branch the user works in; null when there are none, or when theirs was closed. */
   branch: Branch | null;
