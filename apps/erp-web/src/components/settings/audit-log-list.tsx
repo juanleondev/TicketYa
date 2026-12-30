@@ -16,10 +16,10 @@ import {
 } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { parseResponse } from "@/lib/api";
-import { type BranchNames, describeAction, describeChanges, ENTITIES } from "@/lib/audit-log";
+import { describeAction, describeChanges, ENTITIES, type Names } from "@/lib/audit-log";
 import type { Column, ListQuery } from "@/lib/list";
 
-type Entry = AuditLogResponse["entries"][number];
+type Entry = AuditLogResponse["entries"][number] & { names: Names };
 
 /** A deletion without data, like the logo's file. Any other: saved again with the same data. */
 const noChanges = ({ action }: Entry) => (action.endsWith(".deleted") ? "Se eliminó" : "Sin cambios");
@@ -27,9 +27,9 @@ const noChanges = ({ action }: Entry) => (action.endsWith(".deleted") ? "Se elim
 /** Excel says that a file with a longer cell is damaged. */
 const EXCEL_CELL = 32_767;
 
-const summary = (entry: Entry, branchNames: BranchNames) =>
+const summary = (entry: Entry) =>
   (
-    describeChanges(entry, branchNames)
+    describeChanges(entry, entry.names)
       .map(({ field, before, after }) => {
         if (entry.action.endsWith(".deleted")) return `${field}: ${before}`;
         if (entry.before === null || entry.action.endsWith(".restored")) return `${field}: ${after}`;
@@ -39,16 +39,15 @@ const summary = (entry: Entry, branchNames: BranchNames) =>
   ).slice(0, EXCEL_CELL);
 
 export function AuditLogList() {
-  const { api, session, branches } = useWorkspace();
+  const { api, session } = useWorkspace();
   const fetchPage = useCallback(
     async (query: ListQuery) => {
-      const { entries, total } = await parseResponse(api["audit-log"].search.$post({ json: query }));
-      return { rows: entries, total };
+      const { entries, names, total } = await parseResponse(api["audit-log"].search.$post({ json: query }));
+      return { rows: entries.map((entry) => ({ ...entry, names })), total };
     },
     [api],
   );
   const columns = useMemo((): Column<Entry>[] => {
-    const branchNames = Object.fromEntries(branches.map(({ id, name }) => [id, name]));
     const user = ({ userId }: Entry) => (userId === null ? "Sistema" : userId === session.user.id ? "Tú" : userId);
     return [
       {
@@ -67,17 +66,17 @@ export function AuditLogList() {
       },
       {
         header: "Cambios",
-        cell: (entry) => <span className="block truncate">{summary(entry, branchNames)}</span>,
-        excel: (entry) => summary(entry, branchNames),
+        cell: (entry) => <span className="block truncate">{summary(entry)}</span>,
+        excel: summary,
         width: 60,
         className: "w-full max-w-0 min-w-56",
       },
       {
         header: "Detalle",
-        cell: (entry) => <ChangesDialog entry={entry} user={user(entry)} branchNames={branchNames} />,
+        cell: (entry) => <ChangesDialog entry={entry} user={user(entry)} />,
       },
     ];
-  }, [session.user.id, branches]);
+  }, [session.user.id]);
 
   return (
     <DataList
@@ -94,9 +93,9 @@ export function AuditLogList() {
   );
 }
 
-function ChangesDialog({ entry, user, branchNames }: { entry: Entry; user: string; branchNames: BranchNames }) {
+function ChangesDialog({ entry, user }: { entry: Entry; user: string }) {
   const title = describeAction(entry.action, entry.entity);
-  const changes = describeChanges(entry, branchNames);
+  const changes = describeChanges(entry, entry.names);
   return (
     <Dialog>
       <DialogTrigger render={<Button variant="outline" size="sm" />}>Ver</DialogTrigger>

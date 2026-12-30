@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { toLimaDateString } from "@ticketya/shared";
 import { createCompany, expect, test } from "./helpers";
 
@@ -86,4 +87,62 @@ test("only the owner of the tenant sees it", async ({ newClient }) => {
   }
   const other = await createCompany(newClient);
   expect((await (await other.owner.get(`${PATH}?entity=company`)).json()).total).toBe(1);
+});
+
+test("names what the products point to, also what was deleted since", async ({ newClient }) => {
+  const { owner } = await createCompany(newClient);
+  const add = async (path: string, data: object) => {
+    const response = await owner.post(`/api/v1/${path}`, { data, headers: { "Idempotency-Key": randomUUID() } });
+    expect(response.status(), await response.text()).toBe(201);
+    return Object.values(await response.json())[0] as { id: string };
+  };
+  const [unit] = (await (await owner.get("/api/v1/units")).json()).units;
+  const family = await add("product-families", { name: "Fajas" });
+  const group = await add("product-groups", { familyId: family.id, name: "En V" });
+  const brand = await add("brands", { name: "Andina" });
+  const supplier = await add("parties", {
+    docType: "ruc",
+    docNumber: "20999999027",
+    name: "Importadora Prueba S.A.",
+    isSupplier: true,
+  });
+  await add("brands", { name: "Sin usar" });
+  const pointsTo = { familyId: family.id, groupId: group.id, brandId: brand.id, supplierId: supplier.id };
+  const product = await add("products", { name: "Faja", unitId: unit.id, ...pointsTo });
+  const cleared = { familyId: null, groupId: null, brandId: null, supplierId: null };
+  expect((await owner.patch(`/api/v1/products/${product.id}`, { data: cleared })).status()).toBe(200);
+  expect((await owner.delete(`/api/v1/brands/${brand.id}`)).status()).toBe(200);
+  expect((await owner.patch(`/api/v1/product-families/${family.id}`, { data: { name: "Correas" } })).status()).toBe(
+    200,
+  );
+
+  // Only the ones of this page, with the name they have now.
+  const names = {
+    [unit.id]: unit.name,
+    [family.id]: "Correas",
+    [group.id]: "En V",
+    [brand.id]: "Andina",
+    [supplier.id]: "Importadora Prueba S.A.",
+  };
+  const listed = await (await owner.get(`${PATH}?entity=product`)).json();
+  expect(listed.total).toBe(2);
+  expect(listed.names).toEqual(names);
+  const searched = await owner.post(`${PATH}/search`, { data: { entity: "product", q: "faja" } });
+  expect((await searched.json()).names).toEqual(names);
+  expect((await (await owner.get(`${PATH}?entity=company`)).json()).names).toEqual({});
+  const other = await createCompany(newClient);
+  // Only its first branch.
+  const own = (await (await other.owner.get(`${PATH}?pageSize=100`)).json()).names;
+  expect(Object.values(own)).toEqual(["Sucursal principal"]);
+});
+
+test("names a branch that was closed", async ({ newClient }) => {
+  const { owner } = await createCompany(newClient);
+  const response = await owner.post("/api/v1/branches", { data: { name: "Norte", establishmentCode: "0001" } });
+  const { branch } = await response.json();
+  const { warehouses } = await (await owner.get("/api/v1/warehouses")).json();
+  const [warehouse] = warehouses.filter((row: { branchId: string }) => row.branchId === branch.id);
+  expect((await owner.patch(`/api/v1/branches/${branch.id}`, { data: { active: false } })).status()).toBe(200);
+  const { names } = await (await owner.get(`${PATH}?entity=warehouse&entityId=${warehouse.id}`)).json();
+  expect(names).toEqual({ [branch.id]: "Norte" });
 });
