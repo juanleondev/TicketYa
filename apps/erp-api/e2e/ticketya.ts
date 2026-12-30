@@ -43,7 +43,7 @@ export async function signIn(person: Person): Promise<void> {
 const TICKETYA_DB = "00000000-0000-0000-0000-000000000000";
 
 /**
- * Returns the answer as text. TicketYa has no endpoint for these, on purpose: they are done in its database, through the local
+ * Returns the rows. TicketYa has no endpoint for these, on purpose: they are done in its database, through the local
  * explorer of its own `wrangler dev`. Any other process that writes to the file, as
  * `wrangler d1 execute` does, makes the running Worker fail with SQLITE_BUSY from time to time.
  */

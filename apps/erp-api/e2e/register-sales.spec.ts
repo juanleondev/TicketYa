@@ -69,6 +69,8 @@ async function setUp(config: FullConfig, business: Business) {
     (await read("/api/v1/stock/movements")).movements.map(
       (row: { quantity: string; balance: string; reason: string }) => `${row.reason} ${row.quantity} = ${row.balance}`,
     );
+  const sources = async () =>
+    (await read("/api/v1/stock/movements")).movements.map(({ source }: { source: object }) => source);
   const unconfirmed = async () =>
     (await sql(`SELECT id FROM domain_event WHERE tenant_id = '${tenantId}' AND confirmed_at IS NULL`)).length;
   const branch = (await read("/api/v1/branches")).branches[0];
@@ -76,7 +78,8 @@ async function setUp(config: FullConfig, business: Business) {
     expect((await owner.erp.patch(`/api/v1/branches/${branch.id}`, { data: { storeId } })).status()).toBe(200);
   const actions = async () =>
     (await read("/api/v1/audit-log?entity=register_sale")).entries.map(({ action }: { action: string }) => action);
-  return { sql, sell, voidSale, movements, unconfirmed, actions, link: () => link(pos.store.id) };
+  const { series } = pos.register;
+  return { series, sql, sell, voidSale, movements, sources, unconfirmed, actions, link: () => link(pos.store.id) };
 }
 
 const soon = { timeout: 30_000 };
@@ -86,10 +89,13 @@ test("a sale takes its stock once and its void gives it back, and TicketYa stops
 }, { config }) => {
   const business = await newBusiness();
   const { tenantId } = business;
-  const { sql, sell, voidSale, movements, unconfirmed, link } = await setUp(config, business);
+  const { series, sql, sell, voidSale, movements, sources, unconfirmed, link } = await setUp(config, business);
   await link();
   const id = await sell(2);
   await expect.poll(movements, soon).toEqual(["sale -2.0000 = -2.0000"]);
+  expect(await sources()).toMatchObject([
+    { type: "sale_note", id, document: { type: "sale_note", series, number: "1" } },
+  ]);
   await expect.poll(unconfirmed, soon).toBe(0);
 
   // As if the confirmation had been lost: TicketYa sends the same message again, and gets it confirmed again.
