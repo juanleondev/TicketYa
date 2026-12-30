@@ -7,7 +7,14 @@
   "observability": { "enabled": true },
   // Development sessions need ERP_ENV "development" and ERP_DEV_SESSIONS, which only `pnpm dev`
   // and the tests pass on the command line. Never add ERP_DEV_SESSIONS to this file.
-  "vars": { "ERP_ENV": "development" },
+  "vars": {
+    "ERP_ENV": "development",
+    "ERP_APP_URL": "http://localhost:3001",
+    "TICKETYA_APP_URL": "http://localhost:3000"
+  },
+  // Users, sessions and businesses: `ErpService` in apps/api/src/entrypoints/erp.ts. Both Workers
+  // need the same ERP_SERVICE_SECRET (see the README); `pnpm dev` passes a local one.
+  "services": [{ "binding": "TICKETYA", "service": "ticketya-api", "entrypoint": "ErpService" }],
   // Loads the exchange rate at 7:00, 9:00 and 12:00 in Lima: SUNAT is sometimes late. Few runs on
   // purpose, because each one wakes Neon. Environments inherit it.
   "triggers": { "crons": ["0 12,14,17 * * *"] },
@@ -27,19 +34,34 @@
   "env": {
     "staging": {
       "name": "ticketya-erp-api-staging",
-      "vars": { "ERP_ENV": "staging" },
+      "vars": {
+        "ERP_ENV": "staging",
+        "ERP_APP_URL": "https://ticketya-erp-web-staging.jjleoncamilo.workers.dev",
+        "TICKETYA_APP_URL": "https://ticketya-web-staging.jjleoncamilo.workers.dev"
+      },
+      "services": [{ "binding": "TICKETYA", "service": "ticketya-api-staging", "entrypoint": "ErpService" }],
       "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_STAGING_HYPERDRIVE_ID__" }]
     },
     "production": {
       "name": "ticketya-erp-api",
-      "vars": { "ERP_ENV": "production" },
+      "vars": {
+        "ERP_ENV": "production",
+        "ERP_APP_URL": "https://ticketya-erp-web.jjleoncamilo.workers.dev",
+        "TICKETYA_APP_URL": "https://ticketya-web.jjleoncamilo.workers.dev"
+      },
+      "services": [{ "binding": "TICKETYA", "service": "ticketya-api", "entrypoint": "ErpService" }],
       "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_PRODUCTION_HYPERDRIVE_ID__" }]
     },
     // One per pull request that touches the ERP. .github/scripts/preview-erp-stack.sh replaces
     // `pr-xxx` and the placeholder before deploying.
     "preview": {
       "name": "ticketya-erp-api-pr-xxx",
-      "vars": { "ERP_ENV": "preview" },
+      "vars": {
+        "ERP_ENV": "preview",
+        "ERP_APP_URL": "https://ticketya-erp-web-pr-xxx.jjleoncamilo.workers.dev",
+        "TICKETYA_APP_URL": "https://ticketya-web-pr-xxx.jjleoncamilo.workers.dev"
+      },
+      "services": [{ "binding": "TICKETYA", "service": "ticketya-api-pr-xxx", "entrypoint": "ErpService" }],
       "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_PREVIEW_HYPERDRIVE_ID__" }]
     }
   }

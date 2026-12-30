@@ -11,6 +11,16 @@ export const env: Bindings = {
   ERP_DB: { connectionString: inject("databaseUrl") },
   ERP_ENV: "development",
   ERP_DEV_SESSIONS: "on",
+  ERP_APP_URL: "http://localhost:3001",
+  TICKETYA_APP_URL: "http://localhost:3000",
+  ERP_SERVICE_SECRET: "secret",
+  // The e2e specs use the real one; tests that need an answer replace a method.
+  TICKETYA: {
+    redeemCode: async () => null,
+    getIdentity: async () => null,
+    signOut: async () => {},
+    listMembers: async () => [],
+  },
 };
 
 /** Database of the test file, closed when it ends. */

@@ -33,7 +33,7 @@ async function findCompany(db: Reader, tenantId: string): Promise<Company> {
 }
 
 /** Locks the company, so that changes to it and its logo go one at a time. */
-async function lockCompany({ tx, tenantId }: Write): Promise<Company> {
+export async function lockCompany({ tx, tenantId }: Write): Promise<Company> {
   const { id } = await findCompany(tx, tenantId);
   // What was read above may be out of date; the locked row is not.
   return lockRow(tx, company, tenantId, id, NOT_FOUND);

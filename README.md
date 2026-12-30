@@ -318,7 +318,8 @@ KV Storage, Workers R2 Storage, Queues and Vectorize edit permissions).
 `BETTER_AUTH_SECRET` is a Worker secret, set once per environment with
 `wrangler secret put BETTER_AUTH_SECRET --env <env>`.
 
-When a custom domain is added, update `APP_URL` in `apps/api/wrangler.jsonc`
+When a custom domain is added, update `APP_URL` in `apps/api/wrangler.jsonc` (and the copies the ERP
+sign-in uses: `TICKETYA_APP_URL` in `apps/erp-api`, `ERP_APP_URL` in both)
 and add the `routes` entry to `apps/web/wrangler.jsonc`.
 
 ### ERP deploys
@@ -353,6 +354,24 @@ says what is missing, without failing. Setup, once:
    to that project), and give `CLOUDFLARE_API_TOKEN` the Hyperdrive edit
    permission in the three environments.
 5. Run **Deploy ERP** manually.
+
+### Enable the ERP for a business
+
+No business has the ERP until it is enabled by hand, with the id of its organization:
+
+```sh
+cd apps/api
+npx wrangler d1 execute DB --remote --env staging \
+  --command "UPDATE tenant_settings SET erp_enabled_at = unixepoch() * 1000 WHERE tenant_id = '<organization id>'"
+```
+
+Use `--local` instead of `--remote --env staging` in development, and `NULL` to turn it off, which
+closes the ERP to everyone in the business until it is turned on again. No data is deleted.
+
+`ERP_SERVICE_SECRET` lets the ERP API ask this one about users and sessions. Generate one value per
+environment (`openssl rand -base64 32`) and set it in both `apps/api` and `apps/erp-api` with
+`npx wrangler secret put ERP_SERVICE_SECRET --env <env>`. Without it only the ERP stops working.
+`pnpm dev` passes a local one. How the sign-in works is in [docs/ERP.md](docs/ERP.md#6-sign-in-shared-by-both-products).
 
 ### Checks on pull requests
 

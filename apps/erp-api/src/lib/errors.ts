@@ -5,7 +5,7 @@ import { HTTPException } from "hono/http-exception";
 class ApiError extends HTTPException {}
 
 /** Throws a JSON `{ error }` response; messages users may see are in Spanish. */
-export function fail(status: 400 | 401 | 403 | 404 | 409 | 422, message: string): never {
+export function fail(status: 400 | 401 | 403 | 404 | 409 | 422 | 503, message: string): never {
   throw new ApiError(status, { message });
 }
 

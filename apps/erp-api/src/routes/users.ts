@@ -1,0 +1,28 @@
+import { Hono } from "hono";
+import { fail } from "../lib/errors";
+import { ticketya } from "../lib/ticketya";
+import { validate } from "../lib/validator";
+import { write } from "../lib/write";
+import { requireRole } from "../middleware/session";
+import { setUserRolesRequestSchema, type UserResponse, type UsersResponse, userParamSchema } from "../schemas/users";
+import { listUsers, setUserRoles } from "../services/users";
+import type { AppEnv } from "../types";
+
+/** Who may enter the ERP. The people come from TicketYa; what they can do here is decided here. */
+export const userRoutes = new Hono<AppEnv>()
+  .use(requireRole("owner"))
+  .get("/", async (c) => {
+    const tenantId = c.get("tenantId");
+    const members = await ticketya(c.env).listMembers(tenantId);
+    const body: UsersResponse = { users: await listUsers(c.get("db"), tenantId, members) };
+    return c.json(body);
+  })
+  .put("/:userId/roles", validate("param", userParamSchema), validate("json", setUserRolesRequestSchema), async (c) => {
+    const { userId } = c.req.valid("param");
+    const members = await ticketya(c.env).listMembers(c.get("tenantId"));
+    const member = members.find(({ id }) => id === userId) ?? fail(404, "Esta persona no está en tu negocio.");
+    const body = await write<UserResponse>(c, async (w) => ({
+      user: await setUserRoles(w, member, c.req.valid("json").roles),
+    }));
+    return c.json(body);
+  });

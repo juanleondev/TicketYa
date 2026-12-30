@@ -2,8 +2,10 @@ import { Hono } from "hono";
 import { logger } from "hono/logger";
 import { handleError } from "./lib/errors";
 import { withDb } from "./middleware/db";
+import { requireSameOrigin } from "./middleware/origin";
 import { requireSession } from "./middleware/session";
 import { auditLogRoutes } from "./routes/audit-log";
+import { authRoutes } from "./routes/auth";
 import { branchRoutes } from "./routes/branches";
 import { companyRoutes } from "./routes/company";
 import { documentSeriesRoutes } from "./routes/document-series";
@@ -13,6 +15,7 @@ import { igvRateRoutes } from "./routes/igv-rates";
 import { meRoutes } from "./routes/me";
 import { partyRoutes } from "./routes/parties";
 import { brandRoutes, productFamilyRoutes, productGroupRoutes, unitRoutes } from "./routes/product-catalogs";
+import { userRoutes } from "./routes/users";
 import { warehouseRoutes } from "./routes/warehouses";
 import type { AppEnv } from "./types";
 
@@ -21,6 +24,8 @@ const app = new Hono<AppEnv>()
   .basePath("/api")
   .use(logger())
   .use(withDb)
+  .use(requireSameOrigin)
+  .route("/auth", authRoutes)
   .route("/health", healthRoutes)
   .use("/v1/*", requireSession)
   .route("/v1/audit-log", auditLogRoutes)
@@ -35,6 +40,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/product-families", productFamilyRoutes)
   .route("/v1/product-groups", productGroupRoutes)
   .route("/v1/units", unitRoutes)
+  .route("/v1/users", userRoutes)
   .route("/v1/warehouses", warehouseRoutes);
 
 app.notFound((c) => c.json({ error: "Recurso no encontrado." }, 404));

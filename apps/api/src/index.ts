@@ -4,9 +4,12 @@ import { runScheduledSyncs } from "./services/connectors";
 import type { Bindings, IngestMessage } from "./types";
 
 // Compile-time check that `Bindings` matches the wrangler-generated `Env`.
-export type _BindingsMatchWrangler = Env extends Omit<Bindings, "BETTER_AUTH_SECRET"> ? true : never;
+export type _BindingsMatchWrangler =
+  Env extends Omit<Bindings, "BETTER_AUTH_SECRET" | "ERP_SERVICE_SECRET"> ? true : never;
 const _bindingsMatchWrangler: _BindingsMatchWrangler = true;
 void _bindingsMatchWrangler;
+
+export { ErpService } from "./entrypoints/erp";
 
 export default {
   fetch: app.fetch,
