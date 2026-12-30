@@ -7,7 +7,7 @@ import { NOT_BLANK, useSaveRow } from "@/components/form/save-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { parseResponse } from "@/lib/api";
-import { codePattern, withDocument } from "@/lib/despatch-guides";
+import { codePattern, NOT_ZEROS, withDocument } from "@/lib/despatch-guides";
 import { changesFrom, optionalText, text } from "@/lib/forms";
 import { DOC_TYPES } from "@/lib/parties";
 
@@ -104,7 +104,7 @@ export function DriverDialog({ row, onClose, onSaved }: DialogProps<SavedDriver>
         hint="Como sale en el brevete: 9 o 10 letras y números."
         defaultValue={row?.licence}
         required
-        pattern={codePattern("9,10")}
+        pattern={NOT_ZEROS + codePattern("9,10")}
         title="La licencia tiene 9 o 10 letras y números."
         maxLength={40}
       />
@@ -136,7 +136,7 @@ export function VehicleDialog({ row, onClose, onSaved }: DialogProps<SavedVehicl
         label="Placa"
         defaultValue={row?.plate}
         required
-        pattern={codePattern("6,8")}
+        pattern={NOT_ZEROS + codePattern("6,8")}
         title="La placa tiene de 6 a 8 letras y números."
         maxLength={40}
       />

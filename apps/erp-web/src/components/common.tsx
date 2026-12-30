@@ -79,16 +79,6 @@ function Failure({ title, message, onRetry }: { title: string; message: string; 
   );
 }
 
-/** A section of the menu whose screens are still being built. */
-export function ComingSoon({ title, description }: { title: string; description: string }) {
-  return (
-    <>
-      <PageHeader title={title} description={description} />
-      <EmptyState title="Todavía no está disponible" description="Estamos construyendo esta sección." />
-    </>
-  );
-}
-
 /** To the list a page belongs to. */
 export function BackLink({ href, children }: { href: string; children: ReactNode }) {
   return (

@@ -12,6 +12,9 @@ export const canIssueGuides = (roles: readonly Role[]) => roles.some((role) => r
 export const codePattern = (length: string, characters = "A-Za-z0-9") =>
   String.raw`\s*([${characters}][\s\-]*){${length}}`;
 
+/** For what cannot be only zeros. */
+export const NOT_ZEROS = String.raw`(?![0\s\-]+$)`;
+
 type Driver = Omit<DriverResponse["driver"], "id">;
 export const driverName = ({ firstNames, lastNames }: Pick<Driver, "firstNames" | "lastNames">) =>
   `${firstNames} ${lastNames}`;

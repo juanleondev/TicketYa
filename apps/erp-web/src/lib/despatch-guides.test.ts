@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { canIssueGuides, codePattern, withDocument } from "./despatch-guides";
+import { canIssueGuides, codePattern, NOT_ZEROS, withDocument } from "./despatch-guides";
 
 /** As the browser reads `pattern`. */
 const accepts = (pattern: string, value: string) => new RegExp(`^(?:${pattern})$`, "v").test(value);
@@ -9,6 +9,7 @@ it("takes codes as people write them, like the API", () => {
   for (const value of ["ABC123", "abc-123", " ABC 123 ", "a-b-c-1-2-3"])
     expect(accepts(plate, value), value).toBe(true);
   for (const value of ["", "ABC12", "ABC123456", "ABC_123", "ABC12Ñ"]) expect(accepts(plate, value), value).toBe(false);
+  expect(["000-000", "000001"].map((value) => accepts(NOT_ZEROS + plate, value))).toEqual([false, true]);
   const dni = codePattern("8", "0-9");
   expect(["12345678", "1234 5678", "1234567", "1234567A"].map((value) => accepts(dni, value))).toEqual([
     true,

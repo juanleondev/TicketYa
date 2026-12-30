@@ -117,6 +117,12 @@ function SavedList<Item extends { id: string }>({
         </Button>
       }
     >
+      {query.isError ? (
+        // Also over the rows: they may be from before the last change.
+        <div className="mb-4 last:mb-0">
+          <ErrorState error={query.error} onRetry={query.refetch} />
+        </div>
+      ) : null}
       {query.data ? (
         query.data.length === 0 ? (
           <p className="text-muted-foreground text-sm">{empty}</p>
@@ -142,9 +148,7 @@ function SavedList<Item extends { id: string }>({
             ))}
           </ul>
         )
-      ) : query.isError ? (
-        <ErrorState error={query.error} onRetry={query.refetch} />
-      ) : (
+      ) : query.isError ? null : (
         <Skeleton className="h-12 w-full" role="status" aria-label="Cargando" />
       )}
       {open === null ? null : "deleting" in open ? (

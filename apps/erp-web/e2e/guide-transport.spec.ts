@@ -57,7 +57,7 @@ test("saves drivers, vehicles and carriers, changes them and deletes them", asyn
   await press(page, "Editar Transportes Prueba S.A.");
   await page.getByLabel("Registro del MTC").fill("");
   await confirm(page, "Guardar cambios");
-  await expect(list(page, "Transportistas")).not.toContainText(["MTC"]);
+  await expect(list(page, "Transportistas")).toHaveText([/RUC 20999999001(?! · MTC)/]);
 
   await press(page, "Eliminar ABC123");
   await confirm(page, "Eliminar vehículo");
@@ -83,6 +83,21 @@ test("after a lost answer, adding again does not add a second one", async ({ pag
   await confirm(page, "Agregar vehículo");
   await expect(dialogOf(page)).toHaveCount(0);
   await expect(list(page, "Vehículos")).toHaveText([/ABC123/]);
+});
+
+test("says when the list could not be read again after a change", async ({ page, tenant }) => {
+  await tenant.write("POST", "/api/v1/company", COMPANY);
+  await tenant.write("POST", "/api/v1/vehicles", { plate: "ABC123" });
+  await page.goto("/despatch-guides/transport");
+  await press(page, "Eliminar ABC123");
+  await page.route("**/api/v1/vehicles", (route) => route.abort());
+  await confirm(page, "Eliminar vehículo");
+  const section = page.getByRole("region", { name: "Vehículos" });
+  await expect(section.getByText("No se pudo cargar la información")).toBeVisible();
+  await page.unroute("**/api/v1/vehicles");
+  await section.getByRole("button", { name: "Reintentar" }).click();
+  await expect(section.getByText("Todavía no hay vehículos.")).toBeVisible();
+  await expect(section.getByRole("alert")).toHaveCount(0);
 });
 
 test("the accountant does not see them", async ({ page, tenant }) => {
