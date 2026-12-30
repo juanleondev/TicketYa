@@ -19,6 +19,40 @@ import { describe, expect, it } from "vitest";
 import { sha256Hex } from "../src/lib/hash";
 import { activateDevice, createOnboardedOwner, createOwner, deviceFetch, signUp, TestClient } from "./helpers";
 
+describe("organization endpoints that delete data", () => {
+  it.each(["remove-member", "leave"])("%s is not available and keeps the member", async (path) => {
+    const { client, tenantId, userId } = await createOnboardedOwner();
+    const { seller } = await client.json<SellerResponse>(
+      "/v1/admin/sellers",
+      { method: "POST", json: { name: "Luz", pin: "482913" } },
+      201,
+    );
+    const response = await client.fetch(`/auth/organization/${path}`, {
+      method: "POST",
+      json: { memberIdOrEmail: seller.email, organizationId: tenantId },
+    });
+    expect(response.status).toBe(404);
+    const { sellers } = await client.json<SellersResponse>("/v1/admin/sellers");
+    expect(sellers.map((member) => member.id).sort()).toEqual([userId, seller.id].sort());
+  });
+
+  it("deletion is refused to the owner and keeps the business data", async () => {
+    const { client, tenantId, onboarding } = await createOnboardedOwner();
+
+    const response = await client.fetch("/auth/organization/delete", {
+      method: "POST",
+      json: { organizationId: tenantId },
+    });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ code: "ORGANIZATION_DELETION_DISABLED" });
+
+    const { stores } = await client.json<StoresResponse>("/v1/admin/stores");
+    expect(stores.map((store) => store.id)).toEqual([onboarding.storeId]);
+    const { registers } = await client.json<RegistersResponse>("/v1/admin/registers");
+    expect(registers.map((register) => register.id)).toEqual([onboarding.registerId]);
+  });
+});
+
 describe("onboarding", () => {
   it("signs up, creates the organization and onboards the tenant with its defaults", async () => {
     const { client, tenantId, userId } = await createOwner("Rosa");
@@ -45,7 +79,10 @@ describe("onboarding", () => {
     });
 
     const { stores } = await client.json<StoresResponse>("/v1/admin/stores");
-    expect(stores).toEqual([{ id: onboarding.storeId, name: "Tienda principal", address: "Av. Perú 123" }]);
+    // No address of its own: tickets print the business one.
+    expect(stores).toEqual([
+      { id: onboarding.storeId, name: "Tienda principal", address: null, phone: null, active: true },
+    ]);
     const { registers } = await client.json<RegistersResponse>("/v1/admin/registers");
     expect(registers).toEqual([
       expect.objectContaining({ id: onboarding.registerId, name: "Caja 1", series: "NV01", hasDevice: false }),
@@ -226,7 +263,12 @@ describe("registers and devices", () => {
     expect(response.status).toBe(200);
     const bootstrap = await response.json<PosBootstrapResponse>();
     expect(bootstrap.settings).toMatchObject({ businessName: "Ferretería El Tornillo", ruc: "20123456789" });
-    expect(bootstrap.store).toEqual({ id: onboarding.storeId, name: "Tienda principal", address: null });
+    expect(bootstrap.store).toEqual({
+      id: onboarding.storeId,
+      name: "Tienda principal",
+      address: null,
+      phone: null,
+    });
     expect(bootstrap.register).toEqual({ id: onboarding.registerId, name: "Caja 1", series: "NV01", lastNumber: 0 });
     expect(bootstrap.paymentMethods).toHaveLength(5);
     expect(bootstrap.sellers.map((s) => s.name)).toEqual(["Ana"]);
@@ -242,7 +284,7 @@ describe("registers and devices", () => {
     const { client, onboarding } = await createOnboardedOwner();
     const token = await activateDevice(client, onboarding.registerId);
     await env.DB.prepare("UPDATE register SET active = 0 WHERE id = ?").bind(onboarding.registerId).run();
-    expect((await deviceFetch(token, "/v1/pos/bootstrap")).status).toBe(401);
+    expect((await deviceFetch(token, "/v1/pos/bootstrap")).status).toBe(403);
   });
 });
 

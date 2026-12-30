@@ -182,6 +182,7 @@ async function pullBootstrap(): Promise<Omit<PosBootstrapResponse, "sellers" | "
     await localDb.paymentMethods.bulkPut(paymentMethods);
     await setMeta("bootstrap", bootstrap);
     await setMeta("bootstrapAt", requestedAt);
+    await localDb.meta.delete("deactivated");
   });
   return bootstrap;
 }
@@ -233,6 +234,13 @@ function errorStatus(error: unknown): number | undefined {
   return error instanceof PushHttpError ? error.status : apiErrorStatus(error);
 }
 
+/** A 403 answered by the API itself, not by a proxy in front of it. */
+function isDeactivatedError(error: unknown): boolean {
+  if (apiErrorStatus(error) !== 403) return false;
+  const data = (error as { detail?: { data?: { error?: unknown } } }).detail?.data;
+  return typeof data?.error === "string";
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof PushHttpError ? error.message : apiErrorMessage(error, "No se pudo sincronizar.");
 }
@@ -274,7 +282,16 @@ async function syncOnce(): Promise<void> {
       if (errorStatus(error) === 401) throw error;
       firstError ??= error;
     }
-    const bootstrap = await pullBootstrap();
+    // The pushes above still work for a deactivated register; the bootstrap answers 403.
+    const bootstrap = await pullBootstrap().catch(async (error) => {
+      if (!isDeactivatedError(error)) throw error;
+      await setMeta("deactivated", true);
+      return null;
+    });
+    if (!bootstrap) {
+      setState({ running: false, lastError: firstError ? errorMessage(firstError) : null, unauthorized: false });
+      return;
+    }
     await pullCatalog();
     await syncLogo(bootstrap.settings).catch((error) => console.warn("Logo download failed", error));
     await setMeta("lastSyncAt", new Date().toISOString());

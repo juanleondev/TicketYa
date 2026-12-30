@@ -2,7 +2,7 @@
 
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { getMeta, localDb } from "../local-db";
+import { getMeta, type LocalSyncStatus, localDb } from "../local-db";
 import { ProductSearchIndex } from "./search";
 import { getSyncState, resetSyncState, runSync, subscribeSyncState } from "./sync-engine";
 
@@ -48,6 +48,30 @@ export function useRejectedCashCount(): number {
 /** Every movement recorded on this device, newest first (they are few: loans need the whole history). */
 export function useCashMovements() {
   return useLiveQuery(() => localDb.cashMovements.orderBy("occurredAt").reverse().toArray());
+}
+
+/** The register was deactivated by an admin; undefined while loading. */
+export function useDeactivated(): boolean | undefined {
+  return useLiveQuery(async () => (await getMeta("deactivated")) === true);
+}
+
+/** What the current register still has to send (notes, movements and photos), and what the server refused. */
+export function useUnsentCounts(): { pending: number; rejected: number } | undefined {
+  return useLiveQuery(async () => {
+    const registerId = (await getMeta("device"))?.registerId;
+    const ofRegister = (record: { registerId: string }) => record.registerId === registerId;
+    const count = async (syncStatus: LocalSyncStatus) => {
+      const notes = await localDb.saleNotes.where("syncStatus").equals(syncStatus).filter(ofRegister).count();
+      const movements = await localDb.cashMovements.where("syncStatus").equals(syncStatus).filter(ofRegister).count();
+      return notes + movements;
+    };
+    const [pending, rejected, photos] = await Promise.all([
+      count("pending"),
+      count("rejected"),
+      localDb.vouchers.filter((voucher) => voucher.saleNoteId !== undefined).count(),
+    ]);
+    return { pending: pending + photos, rejected };
+  });
 }
 
 /** When the stored bootstrap was requested. */
