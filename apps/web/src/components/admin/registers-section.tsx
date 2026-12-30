@@ -107,7 +107,7 @@ export function RegistersSection() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <div className="flex justify-end gap-2">
+                      <div className="flex flex-wrap justify-end gap-2">
                         {register.active ? (
                           <Button size="sm" variant="outline" onClick={() => setConfirming(register)}>
                             Activar este dispositivo
