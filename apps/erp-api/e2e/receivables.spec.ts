@@ -160,11 +160,21 @@ test("debts of each customer, first the oldest, with instalments", async ({ newC
       { ...mine, currency: "USD", oldestDueDate: daysAgo(-60), ...buckets("8.00") },
     ],
   });
+  // The list of sales says the same day.
+  const nextDue = async () => {
+    const response = await owner.get("/api/v1/sales-documents", { params: { customerId: customer.id } });
+    const { documents } = await response.json();
+    return documents.find(({ id }: Data) => id === parts.id).payment.nextDueDate;
+  };
+  expect(await nextDue()).toBe(daysAgo(-10));
   // The first instalment is paid first.
-  await collect([[parts, "30.01"]]);
+  await collect([[parts, "30"]]);
+  expect(await nextDue()).toBe(daysAgo(-40));
+  await collect([[parts, "0.01"]]);
   const pen = await aging({ customerId: customer.id, currency: "PEN" });
   expect(pen.debtors).toEqual([{ ...mine, currency: "PEN", oldestDueDate: daysAgo(-40), ...buckets("69.99") }]);
   await collect([[parts, "69.99"]]);
+  expect(await nextDue()).toBeNull();
   expect((await aging({ customerId: customer.id, currency: "PEN" })).total).toBe(0);
   // Totals are of every page.
   expect(await aging({ pageSize: 1, page: 2 })).toMatchObject({
