@@ -8,6 +8,7 @@ const DEMO_SESSION: Session = {
   tenantId: "demo-ferreteria",
   user: { id: "demo-owner", name: "Ana Demo" },
   roles: ["owner"],
+  branches: "all",
 };
 
 export const encodeDevSession = (session: Session) => encodeURIComponent(JSON.stringify(session));

@@ -34,3 +34,8 @@ apps/agent/agent.state.json
 
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# Backups of the ERP and the key that opens them
+*.age
+*.key
+*.dump

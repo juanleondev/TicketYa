@@ -10,7 +10,12 @@ test("the owner signs in to the ERP with their TicketYa account", async ({ newBu
   await signIn(owner);
   const me = await owner.erp.get(ME);
   expect(me.status()).toBe(200);
-  expect(await me.json()).toEqual({ tenantId, user: { id: owner.id, name: "Rosa Peña" }, roles: ["owner"] });
+  expect(await me.json()).toEqual({
+    tenantId,
+    user: { id: owner.id, name: "Rosa Peña" },
+    roles: ["owner"],
+    branches: "all",
+  });
 });
 
 test("a screen opened with another account is refused", async ({ newBusiness }) => {

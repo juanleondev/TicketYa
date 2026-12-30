@@ -5,7 +5,17 @@ import { z } from "zod";
 const daySchema = limaDateSchema.refine((day) => day >= "1900" && day <= "2100-12-31");
 
 /** Fields that say nothing to the user: the screen does not show them, nor does `q` look in them. */
-export const AUDIT_HIDDEN_FIELDS = ["id", "tenantId", "createdAt", "updatedAt", "deletedAt", "deletedBy", "searchText"];
+export const AUDIT_HIDDEN_FIELDS = [
+  "id",
+  "tenantId",
+  "createdAt",
+  "updatedAt",
+  "deletedAt",
+  "deletedBy",
+  "searchText",
+  "partyId",
+  "taxCheckedAt",
+];
 
 const filtersSchema = pageQuerySchema.extend({
   entity: z.string().min(1).optional(),

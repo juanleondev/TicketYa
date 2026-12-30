@@ -5,21 +5,36 @@ import { DEV_SESSION_HEADER, type Role, type Session } from "../src/lib/session"
 /** A tenant nobody else uses: rows cannot be deleted, so tests never share one. */
 export const newTenantId = () => `e2e-${randomUUID()}`;
 
-export function sessionHeaders(tenantId: string, ...roles: Role[]): Record<string, string> {
-  const session: Session = { tenantId, user: { id: `user-${roles.join("-")}`, name: "Rosa Peña" }, roles };
+export function sessionHeaders(
+  tenantId: string,
+  roles: Role[],
+  branches: Session["branches"] = "all",
+): Record<string, string> {
+  const session: Session = { tenantId, user: { id: `user-${roles.join("-")}`, name: "Rosa Peña" }, roles, branches };
   return { [DEV_SESSION_HEADER]: encodeURIComponent(JSON.stringify(session)) };
 }
 
 type NewClient = (tenantId: string, ...roles: Role[]) => Promise<APIRequestContext>;
+type NewBranchClient = (
+  tenantId: string,
+  branches: Session["branches"],
+  ...roles: Role[]
+) => Promise<APIRequestContext>;
 
-/** `newClient(tenantId, "sales")`: requests signed in with those roles. `request` has no session. */
-export const test = base.extend<{ newClient: NewClient }>({
-  newClient: async ({ playwright, baseURL }, use) => {
+/**
+ * `newClient(tenantId, "sales")`: requests signed in with those roles, in every branch.
+ * `newBranchClient(tenantId, [branch.id], "sales")`: only in those. `request` has no session.
+ */
+export const test = base.extend<{ newClient: NewClient; newBranchClient: NewBranchClient }>({
+  newClient: async ({ newBranchClient }, use) => {
+    await use((tenantId, ...roles) => newBranchClient(tenantId, "all", ...roles));
+  },
+  newBranchClient: async ({ playwright, baseURL }, use) => {
     const clients: APIRequestContext[] = [];
-    await use(async (tenantId, ...roles) => {
+    await use(async (tenantId, branches, ...roles) => {
       const client = await playwright.request.newContext({
         baseURL,
-        extraHTTPHeaders: sessionHeaders(tenantId, ...roles),
+        extraHTTPHeaders: sessionHeaders(tenantId, roles, branches),
       });
       clients.push(client);
       return client;

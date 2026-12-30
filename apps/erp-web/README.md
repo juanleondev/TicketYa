@@ -40,6 +40,11 @@ complete example. The endpoint takes `pageQuerySchema` plus `q`, the names of yo
 - In `excel`, send amounts and quantities as `{ type: "decimal", value }`, with the exact text of the
   API, and dates as `{ type: "date", value: toLimaExcelSerial(date) }`.
 
+### Districts
+
+`@ticketya/shared/ubigeo` has the districts of Peru by INEI code, the one SUNAT asks for: `findDistrict`,
+`formatDistrict` and `searchDistricts`. Import it only in the screens that need it: it is 27 KB.
+
 ## Tests
 
 ```sh

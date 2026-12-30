@@ -1,0 +1,166 @@
+# ERP backups
+
+Every night a copy of the production database goes to a private R2 bucket. It does not depend on
+Neon's plan, whose own history goes back only 6 hours on Free.
+
+| When (Lima) | Workflow         | What it does                                                                                                      |
+| ----------- | ---------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 11:30 p.m.  | `erp-backup.yml` | Dumps, encrypts and uploads. Then downloads the file, restores it in a throwaway Postgres and compares every row. |
+| 7:00 a.m.   | `erp-watch.yml`  | Warns if there is no copy from last night, or if Neon is at 80 % of its compute hours, storage or transfer.       |
+
+- **30 daily copies** (`daily/`) and **12 monthly ones** (`monthly/`, the first good one of each month).
+- **Encrypted with a public key** ([age](https://age-encryption.org)). Only the private key opens a
+  copy, and it is not in GitHub or Cloudflare. **If the owner loses it, every copy is useless.**
+- **Never in the repository or in GitHub artifacts**, which are public. The logs name tables, never
+  rows or amounts.
+- A lock on the bucket stops anyone with the workflow's credentials from deleting or replacing a copy.
+
+## Alerts
+
+A problem opens an issue in the repository, assigned to its owner, so GitHub sends an email. While
+it lasts, each day adds a comment. The issue closes by itself when the problem is gone.
+
+| Alert                             | What to do                                                                                                                                                                                                                                                              |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The backup failed, or is old      | Open the run linked in the issue, fix the cause and run **ERP backup** by hand (Actions › ERP backup › Run workflow).                                                                                                                                                   |
+| Compute hours or transfer at 80 % | At 100 % Neon **stops the database** until the next month. Move the production project to the Launch plan (below), or find what keeps it awake. Each backup downloads the whole database, so about 160 MB of data already uses the 5 GB of transfer of Free in a month. |
+| Storage at 80 %                   | At 100 % Neon rejects anything that needs more space, so nothing can be saved. Move to Launch. Never delete data to make room.                                                                                                                                          |
+
+**Move to Launch**: Neon console › the organization › Billing › Change plan. No data moves and no
+connection string changes. It has no monthly minimum: on 2026-12-29 it cost US$ 0.106 per compute
+hour and US$ 0.35 per GB of storage a month. Then set the repository variables `NEON_LIMIT_CU_HOURS`,
+`NEON_LIMIT_STORAGE_GB` and `NEON_LIMIT_TRANSFER_GB` to what you are willing to pay for.
+
+**Known limit.** Both workflows run on GitHub's scheduler, which can run late and which GitHub turns
+off after 60 days without activity in a public repository. If that happens nothing warns from here.
+Before development stops, the ERP itself must show the age of the last copy.
+
+**No scheduled job may query Neon every few minutes**, or the database never sleeps and the hours of
+Free run out. The backup is the only one that wakes it up at night.
+
+## Set it up
+
+Until the GitHub environment `erp-backup` has settings, both workflows end with a notice. With only
+some of them they fail, on purpose.
+
+1. **Key.** On the owner's computer, outside the repository: `age-keygen -o erp-backup.key`. If the
+   public key starts with `age1pq`, delete the file and add `-pq=false`: the workflow cannot use that
+   kind. Keep the file in a password
+   manager **and** on paper or a USB drive in a safe place. The line `public key: age1…` is not secret.
+2. **Bucket**, private, with the copies locked while they must exist:
+
+   ```sh
+   npx wrangler r2 bucket create ticketya-erp-backups
+   npx wrangler r2 bucket lifecycle add ticketya-erp-backups daily daily/ --expire-days 30
+   npx wrangler r2 bucket lifecycle add ticketya-erp-backups monthly monthly/ --expire-days 366
+   npx wrangler r2 bucket lock add ticketya-erp-backups daily daily/ --retention-days 29
+   npx wrangler r2 bucket lock add ticketya-erp-backups monthly monthly/ --retention-days 365
+   ```
+
+3. **R2 credentials**: R2 › Manage API tokens › Object Read & Write, only for that bucket.
+4. **Database role** that can only read, after the first migration. In the SQL editor of the production project, as the role that runs the
+   migrations:
+
+   ```sql
+   CREATE ROLE erp_backup LOGIN PASSWORD '<generated>';
+   GRANT USAGE ON SCHEMA public, drizzle TO erp_backup;
+   GRANT SELECT ON ALL TABLES IN SCHEMA public, drizzle TO erp_backup;
+   GRANT SELECT ON ALL SEQUENCES IN SCHEMA public, drizzle TO erp_backup;
+   ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO erp_backup;
+   ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO erp_backup;
+   ALTER DEFAULT PRIVILEGES GRANT SELECT ON SEQUENCES TO erp_backup;
+   ```
+
+5. **GitHub environment `erp-backup`**, limited to the branch `main`:
+
+   | Name                       | Kind     | Value                                                   |
+   | -------------------------- | -------- | ------------------------------------------------------- |
+   | `ERP_BACKUP_DATABASE_URL`  | Secret   | Direct connection string (no `-pooler`) of `erp_backup` |
+   | `BACKUP_AGE_RECIPIENT`     | Variable | The public key, `age1…`                                 |
+   | `BACKUP_S3_ENDPOINT`       | Secret   | `https://<account id>.r2.cloudflarestorage.com`         |
+   | `BACKUP_BUCKET`            | Variable | `ticketya-erp-backups`                                  |
+   | `BACKUP_ACCESS_KEY_ID`     | Secret   | From step 3                                             |
+   | `BACKUP_SECRET_ACCESS_KEY` | Secret   | From step 3                                             |
+   | `NEON_API_KEY`             | Secret   | Key limited to the production project                   |
+   | `NEON_PROJECT_ID`          | Secret   | The production project                                  |
+
+6. Create the repository variable `ERP_BACKUPS_EXPECTED` with the value `true`. From then on, an empty
+   environment is a failure and not a notice.
+7. Run **ERP backup** by hand, once normally and twice with **Fail on purpose**: the email must arrive,
+   and the second failure must comment on the same issue. Then run it normally to close it.
+8. **Restore that copy once with the real private key** (steps 2 to 4 below). The nightly check opens the
+   file with a temporary key, so only this proves that the owner's key works.
+
+## Restore
+
+Loading and comparing a database of 518 MB (a million customers) took 11 seconds on 2026-12-30, on one
+computer. Downloading, the network to Neon and the steps by hand take longer: plan for an hour.
+
+First try Neon's own history (Restore, in its console) if the problem is less than 6 hours old: it
+loses less. The rules of [After loading](#after-loading) apply to it too.
+
+Never restore over the current database. Load the copy into a new one, check it, and only then
+point the ERP to it. The damaged one stays, to look for what the copy does not have.
+
+1. **Close the ERP.** Nobody may write while this goes on. As the owner role, make the damaged
+   database read-only, then restart its compute in the Neon console so open connections notice:
+
+   ```sql
+   ALTER DATABASE <current database> SET default_transaction_read_only = on;
+   ```
+
+   Registers keep selling: their sales wait in TicketYa.
+
+2. **Create a new database** in the production project, with the role `erp_app` and its permissions
+   ([packages/erp-db](../../packages/erp-db/README.md#neon-what-the-owner-has-to-create)) and the role
+   `erp_backup`. Do not run the migrations: the copy has them.
+3. **Download and open the copy** (`aws` with the credentials of the bucket), in a folder outside the
+   repository, which is public:
+
+   ```sh
+   mkdir ~/erp-restore && cd ~/erp-restore
+   export AWS_ENDPOINT_URL=https://<account id>.r2.cloudflarestorage.com AWS_DEFAULT_REGION=auto
+   aws s3 ls s3://ticketya-erp-backups/daily/
+   aws s3 cp s3://ticketya-erp-backups/daily/<file>.tar.age .
+   mkdir copy && age -d -i <path of erp-backup.key> <file>.tar.age | tar -C copy -x
+   ```
+
+4. **Load it**, from the repository and with the Postgres 16 client tools (`pg_restore --version`). It loads everything or nothing, and compares every table with what it held:
+
+   ```sh
+   ERP_RESTORE_DATABASE_URL='<direct connection string, owner role>' \
+     pnpm --filter @ticketya/erp-db exec tsx scripts/backup.ts restore ~/erp-restore/copy
+   ```
+
+   It prints **when the copy started**. Everything after that moment is missing; write it down.
+
+5. Do what [After loading](#after-loading) says.
+6. **Open the ERP again**: update the Hyperdrive configuration to the new database
+   (`npx wrangler hyperdrive update <id> --caching-disabled --connection-string=…`, role `erp_app`), change the secret `ERP_DATABASE_URL_PRODUCTION`
+   (the deploy migrates that database), run **Deploy ERP** for the
+   production release, and update `ERP_BACKUP_DATABASE_URL`.
+7. Tell the users the time of the copy: what they typed only in the ERP after it must be typed again,
+   except the documents recovered in step 5.
+8. Delete `~/erp-restore`.
+
+### After loading
+
+The copy is a picture of the past, but SUNAT, TicketYa and the customers did not go back. What each
+part needs before the ERP opens again:
+
+| What must hold                                               | How                                                                                                                                               | State                                  |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| No document number is used twice                             | Raise the next number of every series above the last one SUNAT, TicketYa or a printed document shows. When in doubt, skip numbers: a gap is legal | By hand. Tool: with the documents (D2) |
+| Documents issued after the copy are back, with their stock   | Load them from SUNAT's answers and from TicketYa's copy of each status                                                                            | Pending (D1, D6)                       |
+| Sales, voids and links confirmed after the copy arrive again | TicketYa forgets the receipts since the copy **started** and sends them again; the ERP ignores the ones it has                                    | Pending (E2)                           |
+| No sale gets a second document, debt or stock movement       | Recovered documents are loaded **before** the sales arrive                                                                                        | Pending (D1, E2)                       |
+| Catalog versions and status revisions do not go back         | Raise both counters above the last value TicketYa received                                                                                        | Pending (E1, E3)                       |
+
+**Each of those tasks replaces its row with a tested command.** Until they do, the ERP has no sales or
+documents to lose. No ERP goes to production with a row still pending.
+
+## Tests
+
+- `packages/erp-db/test/backup.test.ts`: every row, protection and permission comes back; damaged files,
+  changed data and databases that are not empty are refused.
+- Every night, with the real copy. The run prints how long the restore took.

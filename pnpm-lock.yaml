@@ -100,6 +100,9 @@ importers:
       '@ticketya/erp-db':
         specifier: workspace:*
         version: link:../../packages/erp-db
+      '@ticketya/search':
+        specifier: workspace:*
+        version: link:../../packages/search
       '@ticketya/shared':
         specifier: workspace:*
         version: link:../../packages/shared
