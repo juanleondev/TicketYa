@@ -24,6 +24,7 @@ export const env: Bindings = {
     signOut: async () => {},
     listMembers: async () => [],
     catalogChanged: async () => {},
+    listStores: async () => [],
   },
 };
 

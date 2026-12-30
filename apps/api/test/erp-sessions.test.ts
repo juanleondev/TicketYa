@@ -250,6 +250,23 @@ describe("ErpService", () => {
     ]);
   });
 
+  it("lists the stores of the tenant, deactivated ones included", async () => {
+    const { client, tenantId } = await createErpOwner();
+    const { stores } = await client.json<{ stores: { id: string; name: string }[] }>("/v1/admin/stores");
+    const { store } = await client.json<{ store: { id: string } }>(
+      "/v1/admin/stores",
+      { method: "POST", json: { name: "Zona Norte", address: "Jr. Lima 1" } },
+      201,
+    );
+    await client.json(`/v1/admin/stores/${store.id}`, { method: "PATCH", json: { active: false } });
+    await createErpOwner();
+    expect(await erp.listStores(SECRET, tenantId)).toEqual([
+      ...stores.map(({ id, name }) => ({ id, name, active: true })),
+      { id: store.id, name: "Zona Norte", active: false },
+    ]);
+    expect(await erp.listStores(SECRET, "unknown")).toEqual([]);
+  });
+
   it("refuses every call without the shared secret", async () => {
     const { client, tenantId } = await createErpOwner();
     const code = await getCode(client);
@@ -259,6 +276,7 @@ describe("ErpService", () => {
         () => erp.getIdentity(secret, "x"),
         () => erp.signOut(secret, "x"),
         () => erp.listMembers(secret, tenantId),
+        () => erp.listStores(secret, tenantId),
       ]) {
         expect(await errorOf(call)).toBe("Wrong ERP_SERVICE_SECRET");
       }

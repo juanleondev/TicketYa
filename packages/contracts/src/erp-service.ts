@@ -19,6 +19,10 @@ export const erpMemberSchema = z.object({
 });
 export type ErpMember = z.infer<typeof erpMemberSchema>;
 
+/** A TicketYa store, where registers sell. Deactivated ones too: they keep their past sales. */
+export const erpStoreSchema = z.object({ id: idSchema, name: z.string(), active: z.boolean() });
+export type ErpStore = z.infer<typeof erpStoreSchema>;
+
 /**
  * What the ERP API calls on the TicketYa API: the `ErpService` entrypoint, reachable only through
  * the service binding. `secret` is `ERP_SERVICE_SECRET`, the same in both Workers: any other Worker
@@ -34,4 +38,6 @@ export interface ErpService {
   listMembers(secret: string, tenantId: string): Promise<ErpMember[]>;
   /** Something of the catalog changed: TicketYa asks for it soon. If this call is lost, the nightly copy brings it. */
   catalogChanged(secret: string, tenantId: string): Promise<void>;
+  /** All the stores of the tenant, by name. */
+  listStores(secret: string, tenantId: string): Promise<ErpStore[]>;
 }
