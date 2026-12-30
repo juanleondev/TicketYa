@@ -50,6 +50,7 @@ for this machine.
 | Method | Path                                              | Roles      | Notes                                                                                                                                    |
 | ------ | ------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/health`                                     | —          | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails).                           |
+| GET    | `/api/public-documents/:token`                    | —          | A document for whoever has its link. Also `/xml` and `/logo`. 404 when turned off, 409 when not valid, 429 after 60 a minute.            |
 | GET    | `/api/auth/login`                                 | —          | The browser navigates here to sign in; it ends at `/?signed-in=1`.                                                                       |
 | GET    | `/api/auth/callback`                              | —          | Where TicketYa sends the browser back. To `/login?error=` `expired` or `unavailable` when it fails.                                      |
 | GET    | `/api/auth/ticketya`                              | —          | To the admin panel of TicketYa.                                                                                                          |
@@ -163,12 +164,15 @@ for this machine.
 | POST   | `…/:id/cancel`                                    | warehouse  | Of the branch it left, with a `reason`: the goods go back. 409 if it is not on the road.                                                 |
 | GET    | `/api/v1/sales-documents/:id/deliveries`          | all        | Each time it was printed for the customer, oldest first. One that was given is credited, not voided.                                     |
 | POST   | `/api/v1/sales-documents/:id/deliveries`          | sales      | `{ method }`: `a4` or `80mm`. Before printing it. Needs `Idempotency-Key`. The accountant too. 409 when it is not valid any more.        |
+| GET    | `/api/v1/sales-documents/:id/link`                | sales      | The link its customer can open, or null. The accountant too, like the next two.                                                          |
+| POST   | `/api/v1/sales-documents/:id/link`                | sales      | Makes it: the page is `/d/<token>` of the web app. Counts as a delivery, with its rules. 409 if it has one.                              |
+| DELETE | `/api/v1/sales-documents/:id/link`                | sales      | Turns it off for good: the next one has another token.                                                                                   |
 | GET    | `/api/v1/sales-documents/:id/sending`             | sales      | Where it is with SUNAT: attempts, answers, last day and which files there are. The accountant too, like the next two.                    |
 | GET    | `/api/v1/sales-documents/:id/sending/xml`         | sales      | The signed file that SUNAT has, or else the last one sent. 404 before the first.                                                         |
 | GET    | `/api/v1/sales-documents/:id/sending/cdr`         | sales      | The answer with which SUNAT accepted or rejected it, the zip as it came. 404 without.                                                    |
 | POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
 | POST   | `/api/v1/sales-documents/:id/close`               | owner      | `{ as, reason, checkedInSunat, goods, returnedAt }`: settles what the sending cannot. Goods and debt come back.                          |
-| GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, the voids it did not take, and whether any is being sent.                     |
+| GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, the voids and guides it did not take, and whether any is being sent.          |
 | GET    | `/api/v1/sunat-attention/days`                    | all        | Issued against accepted, by day. `branchId`, `from`, `to`; `page` and `pageSize`.                                                        |
 | GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
 | POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
@@ -196,7 +200,7 @@ One file of each kind per area, so branches rarely touch the same lines:
    under `/v1` already needs a session; add `requireRole("sales")` where only some roles may enter
    (the owner always may). The accountant only reads and exports: never add it to a write. The only
    exceptions are exchange rates, credit terms, the deletion of customers and suppliers, and saving that a
-   sales document was printed, in every branch.
+   sales document was printed or making and turning off its link, in every branch.
 5. `e2e/<area>.spec.ts`: success, invalid data, no session, wrong role, other tenant, not found,
    conflict, repeated request and, where it matters, concurrency.
 
@@ -270,10 +274,10 @@ test every endpoint with `newBranchClient` (`e2e/helpers.ts`).
 | `accountant`         | every branch       | none (1)           |
 | both kinds           | every branch       | the branches given |
 
-(1) Except that a sales document was printed: whoever may read it may give it to the customer.
+(1) Except that a sales document was printed, and its link: whoever may read it may give it to the customer.
 
 Nothing is cached: taking a branch away counts from the next request. Queues and scheduled jobs act for
-the whole business: they pass `systemBranches()`.
+the whole business: they pass `systemBranches()`. So does the page of a link, for its only document.
 
 ### Branches
 
@@ -593,7 +597,8 @@ environment and set it by hand:
 openssl rand -base64 32 | npx wrangler secret put ERP_SECRETS_KEY --env <env>
 ```
 
-**Keep a copy somewhere safe**: if it is lost or changed, every business must save its certificate, SOL login and credentials of guides again (`problem: "unreadable"`). Without it, saving
+**Keep a copy somewhere safe**: if it is lost or changed, every business must save its certificate, SOL login and credentials of guides again (`problem: "unreadable"`),
+and the links that customers already have stop working: a document then shows none, and needs a new one. Without it, saving
 answers 503. `pnpm dev`, the tests and the previews pass their own.
 
 ## Tests
