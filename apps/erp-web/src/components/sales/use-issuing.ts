@@ -16,8 +16,28 @@ import {
 } from "@/lib/issuing";
 import { type Draft, EMPTY_DRAFT, isEmpty } from "@/lib/sales-document";
 
+/** One that was closed by hand, whose sale may need another. */
+export interface ClosedDocument {
+  id: string;
+  name: string;
+}
+
+/** A draft that was not typed, but taken from a closed document. */
+export interface Filled {
+  draft: Draft;
+  origin: ClosedDocument & {
+    branchId: string;
+    /** What it had and could not be taken. */
+    missing: string[];
+  };
+}
+
 interface Issuing {
   draft: Draft;
+  /** Where the draft comes from. Null when it was typed. */
+  origin: Filled["origin"] | null;
+  /** Until their sale is issued again, or the user says that it was. */
+  closed: ClosedDocument[];
   /** On its way. */
   sending: SentDocument | null;
   /** It got no answer: it may have been issued. */
@@ -62,6 +82,8 @@ function storeOf(client: QueryClient, session: Session): Store {
   if (existing) return existing;
   const store = new Store({
     draft: EMPTY_DRAFT,
+    origin: null,
+    closed: [],
     sending: null,
     unconfirmed: readUnconfirmed(session),
     refusal: null,
@@ -85,7 +107,10 @@ export function useIssuing() {
   const state = useSyncExternalStore(subscribe, read, read);
 
   /** What it was written from is done with; a draft that is another sale stays. */
-  const withoutDraftOf = ({ key }: SentDocument) => (key === read().draftKey ? { draft: EMPTY_DRAFT } : {});
+  const withoutDraftOf = ({ key }: SentDocument) =>
+    key === read().draftKey ? { draft: EMPTY_DRAFT, origin: null } : {};
+
+  const withoutClosed = (id?: string) => read().closed.filter((document) => document.id !== id);
 
   /**
    * Another tab may have settled the one that this tab does not know about, and then issued the sale again: sending it
@@ -130,6 +155,7 @@ export function useIssuing() {
       unconfirmed: null,
       issued: { answer: outcome.answer, branchName: sent.summary.branchName },
       seen: false,
+      ...(sent.key === read().draftKey && { closed: withoutClosed(read().origin?.id) }),
       ...withoutDraftOf(sent),
     });
     client.invalidateQueries({ queryKey: ["stock"] });
@@ -138,7 +164,19 @@ export function useIssuing() {
 
   return {
     ...state,
-    setDraft: (change: (draft: Draft) => Draft) => write({ draft: change(read().draft), refusal: null }),
+    setDraft: (change: (draft: Draft) => Draft) => {
+      const draft = change(read().draft);
+      // With nothing left of it, what comes next is another sale.
+      write({ draft, refusal: null, ...(isEmpty(draft) && { origin: null }) });
+    },
+    /** Writes it in the place of the draft, which must not be lost without asking. Nothing is sent. */
+    fill: ({ draft, origin }: Filled) => {
+      const { issued, seen } = read();
+      // An answer that nobody saw stays first.
+      write({ draft, origin, draftKey: null, refusal: null, ...(issued && seen && { issued: null, seen: false }) });
+    },
+    addClosed: (document: ClosedDocument) => write({ closed: [...withoutClosed(document.id), document] }),
+    dropClosed: (id: string) => write({ closed: withoutClosed(id) }),
     /** Issues a new document. Its key is its own: only `retry` repeats one. */
     issue: (sent: Omit<SentDocument, "key">) => {
       // While one may exist, also from another tab, nothing new goes out: it could be the same sale.

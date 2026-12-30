@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { Field, FormDialog, FormError, Section } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -27,11 +28,18 @@ import { DocumentLines } from "./document-lines";
 import { IssuedDocument } from "./issued-document";
 import { PaymentForm } from "./payment-form";
 import { UnconfirmedDocument } from "./unconfirmed-document";
-import { useIssuing } from "./use-issuing";
+import { type Filled, useIssuing } from "./use-issuing";
 
 /** Issues a factura or a boleta for a sale that did not go through a register. */
 export function IssueDocument() {
   const issuing = useIssuing();
+  const { allBranches, branches, selectBranch } = useWorkspace();
+  // Nothing is issued in all the branches at once. Here and not before leaving the list, which would stay.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, on arriving: later the user chooses.
+  useEffect(() => {
+    const own = branches.find(({ id }) => id === issuing.origin?.branchId);
+    if (allBranches && own) selectBranch(own);
+  }, []);
   return (
     <>
       <PageHeader
@@ -87,7 +95,7 @@ function Content({ issuing }: { issuing: ReturnType<typeof useIssuing> }) {
 }
 
 function DraftForm({
-  issuing: { draft: written, setDraft, sending, refusal, issue },
+  issuing: { draft: written, origin, setDraft, sending, refusal, issue },
   branch,
 }: {
   issuing: ReturnType<typeof useIssuing>;
@@ -158,6 +166,7 @@ function DraftForm({
     <div ref={form} className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_18rem]">
       {/* Disabled while it is sent, also after leaving and coming back. */}
       <fieldset disabled={sending !== null} className="grid min-w-0 gap-4">
+        {origin ? <Origin origin={origin} branch={branch} /> : null}
         <Section title="Comprobante">
           <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
             <Choice
@@ -247,6 +256,43 @@ function DraftForm({
         />
       ) : null}
     </div>
+  );
+}
+
+/** It was not typed here: what to look at before issuing it. */
+function Origin({
+  origin: { name, branchId, missing },
+  branch,
+}: {
+  origin: Filled["origin"];
+  branch: { id: string; name: string };
+}) {
+  const { branches } = useWorkspace();
+  const own = branches.find(({ id }) => id === branchId)?.name;
+  return (
+    <Alert variant={missing.length > 0 ? "destructive" : "default"}>
+      <AlertTitle>Tiene los datos de {name}, que cerraste</AlertTitle>
+      <AlertDescription>
+        <p>Corrige lo que estaba mal y revísalo antes de emitir.</p>
+        {branchId === branch.id ? null : (
+          <p>
+            {own ? `Era de ${own}` : "Era de una sucursal cerrada"}. Si lo emites aquí, los productos saldrán de{" "}
+            {branch.name}.
+          </p>
+        )}
+        {missing.length > 0 ? (
+          <>
+            <p>Esto ya no está activo y no se agregó:</p>
+            <ul className="list-disc pl-5">
+              {missing.map((item, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: two lines can say the same, and they never change.
+                <li key={index}>{item}</li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+      </AlertDescription>
+    </Alert>
   );
 }
 
