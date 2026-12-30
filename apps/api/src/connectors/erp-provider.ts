@@ -65,14 +65,15 @@ export async function lookupErpProducts(
   return message.data.products;
 }
 
-/** The boleta or factura of a sale, for its paper. Throws when the ERP does not answer in time. */
+/** The boleta or factura of a sale, for its paper. With `preview` it is not given to anybody. Throws when the ERP does not answer in time. */
 export async function printErpDocument(
   { env }: Pick<ProviderContext, "env">,
   request: PrintDocumentRequest,
-  timeoutMs: number,
+  { preview, timeoutMs }: { preview: boolean; timeoutMs: number },
 ): Promise<PrintDocumentAnswer> {
   const { erp, secret } = openErp({ env });
-  return printDocumentAnswerSchema.parse(await withTimeout(erp.printDocument(secret, request), timeoutMs));
+  const answer = preview ? erp.previewDocument(secret, request) : erp.printDocument(secret, request);
+  return printDocumentAnswerSchema.parse(await withTimeout(answer, timeoutMs));
 }
 
 async function readPage(context: ProviderContext, cursor: string | null) {
