@@ -437,6 +437,7 @@ export const saleNotesQuerySchema = pageQuerySchema
     /** Lima days, inclusive; filter on `issuedAt`. */
     from: limaDateSchema.optional(),
     to: limaDateSchema.optional(),
+    storeId: z.string().min(1).optional(),
     sellerId: z.string().min(1).optional(),
     registerId: z.string().min(1).optional(),
     status: saleNoteStatusSchema.optional(),
@@ -451,6 +452,8 @@ export const saleNoteSummarySchema = z.object({
   series: z.string(),
   number: z.number().int(),
   storeId: z.string(),
+  /** Ends in " (desactivada)" if the store is: its name may be in use again. */
+  storeName: z.string(),
   registerId: z.string(),
   registerName: z.string(),
   sellerId: z.string(),
@@ -474,8 +477,21 @@ export const saleNoteSummarySchema = z.object({
 });
 export type SaleNoteSummary = z.infer<typeof saleNoteSummarySchema>;
 
+/** What one store sold with the filters of the list, on every page. Voided notes do not count. */
+export const saleNoteStoreTotalSchema = z.object({
+  storeId: z.string(),
+  storeName: z.string(),
+  issuedCount: z.number().int().nonnegative(),
+  issuedTotal: centsSchema,
+});
+export type SaleNoteStoreTotal = z.infer<typeof saleNoteStoreTotalSchema>;
+
 /** Newest `issuedAt` first. */
-export const saleNotesResponseSchema = pageInfoSchema.extend({ saleNotes: z.array(saleNoteSummarySchema) });
+export const saleNotesResponseSchema = pageInfoSchema.extend({
+  saleNotes: z.array(saleNoteSummarySchema),
+  /** Only stores with a matching note, by name. */
+  storeTotals: z.array(saleNoteStoreTotalSchema),
+});
 export type SaleNotesResponse = z.infer<typeof saleNotesResponseSchema>;
 
 export const saleNoteItemDetailSchema = z.object({
@@ -578,6 +594,8 @@ export type ReconcileItemResponse = z.infer<typeof reconcileItemResponseSchema>;
 export const exportFiltersSchema = z.object({
   from: limaDateSchema,
   to: limaDateSchema,
+  /** Missing in exports made before this filter existed: every store. */
+  storeId: z.string().nullish(),
   sellerId: z.string().nullish(),
   status: saleNoteStatusSchema.nullish(),
   onlyNotExported: z.boolean(),
@@ -589,6 +607,7 @@ export const createExportRequestSchema = z
     /** Lima days, inclusive; filter on `issuedAt`. */
     from: limaDateSchema,
     to: limaDateSchema,
+    storeId: z.string().min(1).nullish(),
     sellerId: z.string().min(1).nullish(),
     status: saleNoteStatusSchema.nullish(),
     /** Skip notes already included in a previous export. */

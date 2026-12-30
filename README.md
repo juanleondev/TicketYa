@@ -83,8 +83,8 @@ http://localhost:3000/pos for the POS.
 6. **Sell** at `/pos`: unlock with a seller's PIN, search or type a free-text
    item, add a payment method, confirm and print the ticket. Notes appear in
    the POS history and, once synced, in the admin panel home (`/admin`).
-7. **Export** from `/admin/exports`: pick a date range (Lima days), seller,
-   register or status and download the `.xlsx`.
+7. **Export** from `/admin/exports`: pick a date range (Lima days), store
+   (when there are several), seller or status and download the `.xlsx`.
 
 The POS keeps working without a connection: notes and the outbox live in
 IndexedDB and are pushed to the API when it is reachable again.
@@ -240,13 +240,14 @@ logged and never fail the sync.
 ## Excel export
 
 `POST /api/v1/admin/exports` builds an `.xlsx` synchronously in the API Worker
-(`apps/api/src/lib/xlsx.ts`, a minimal writer on top of fflate), with three
-sheets: **Notas** (sale notes), **Ítems** and **Pagos** (payments), with
-Spanish headers and Lima dates. The file is stored in R2 under
+(`apps/api/src/lib/xlsx.ts`, a minimal writer on top of fflate), with the
+sheets **Notas** (sale notes), **Ítems**, **Pagos** (payments) and **Movimientos**
+(cash movements), plus **Resumen** (totals per store) for businesses with
+several stores, with Spanish headers and Lima dates. The file is stored in R2 under
 `tenants/<tenantId>/exports/<batchId>.xlsx`, and the matching notes are marked
 with `exportedAt` and the batch id.
-The filters are a Lima date range plus optional seller, register and status.
-If no note matches the filters the API answers 422 and creates no batch.
+The filters are a Lima date range plus optional store, seller and status.
+If no note or cash movement matches the filters the API answers 422 and creates no batch.
 Downloads are served through `GET /api/v1/admin/exports/:id/download`.
 
 Large ranges run inside a single Worker request; moving them to a Queue is a

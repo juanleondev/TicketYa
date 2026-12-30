@@ -30,6 +30,7 @@ export function useStores() {
 export interface CashMovementFilters {
   from: string;
   to: string;
+  storeId: string;
   registerId: string;
   userId: string;
   direction: "" | CashMovementDirection;
@@ -53,6 +54,7 @@ export function useCashMovements(filters: CashMovementFilters, enabled = true) {
             page: String(filters.page),
             ...(filters.from ? { from: filters.from } : {}),
             ...(filters.to ? { to: filters.to } : {}),
+            ...(filters.storeId ? { storeId: filters.storeId } : {}),
             ...(filters.registerId ? { registerId: filters.registerId } : {}),
             ...(filters.userId ? { userId: filters.userId } : {}),
             ...(filters.direction ? { direction: filters.direction } : {}),
@@ -68,7 +70,10 @@ export function useCashMovements(filters: CashMovementFilters, enabled = true) {
 }
 
 /** Expected cash per register and Lima day; both days are required by the API. */
-export function useCashSummary(filters: { from: string; to: string; registerId: string }, enabled = true) {
+export function useCashSummary(
+  filters: { from: string; to: string; storeId: string; registerId: string },
+  enabled = true,
+) {
   return useQuery({
     queryKey: [...CASH_SUMMARY_KEY, filters],
     queryFn: () =>
@@ -77,6 +82,7 @@ export function useCashSummary(filters: { from: string; to: string; registerId: 
           query: {
             from: filters.from,
             to: filters.to,
+            ...(filters.storeId ? { storeId: filters.storeId } : {}),
             ...(filters.registerId ? { registerId: filters.registerId } : {}),
           },
         }),

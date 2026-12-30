@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
   addFreeItem,
   createSeller,
+  expectNoteSynced,
   openAdminSection,
   openPayment,
   signUpAndOnboard,
@@ -163,4 +164,82 @@ test("a register deactivated while offline sends its sales and then stops sellin
   await page.getByRole("button", { name: "Reintentar" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Rosa Seller" })).toBeVisible();
   await office.close();
+});
+
+test("an owner sees each store's sales and cash apart, and the total of both", async ({ page }) => {
+  await stubPrint(page);
+  await signUpAndOnboard(page);
+  await createSeller(page, "Rosa Seller");
+  await activate(page, "NV01");
+  await unlockPos(page, "Rosa Seller");
+  await sell(page, "Steel hinge", "8.00", "NV01-00000001");
+  await expectNoteSynced(page, "NV01-00000001");
+
+  // With one store there is nothing about stores in these screens.
+  await page.goto("/admin");
+  await openAdminSection(page, "Notas de venta");
+  await expect(page.getByRole("row", { name: /NV01-00000001/ })).toBeVisible();
+  await expect(page.getByLabel("Tienda")).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Tienda" })).toHaveCount(0);
+  await expect(page.getByText("Todas las tiendas")).toHaveCount(0);
+
+  await openAdminSection(page, "Tiendas");
+  await page.getByRole("button", { name: "Nueva tienda" }).click();
+  const newStore = page.getByRole("dialog", { name: "Nueva tienda" });
+  await newStore.getByLabel("Nombre").fill("Tienda Norte");
+  await newStore.getByRole("button", { name: "Crear tienda" }).click();
+  await expect(newStore).toBeHidden();
+  await openAdminSection(page, "Cajas");
+  await page.getByRole("button", { name: "Nueva caja" }).click();
+  const newRegister = page.getByRole("dialog", { name: "Nueva caja" });
+  await newRegister.getByLabel("Tienda").selectOption({ label: "Tienda Norte" });
+  await newRegister.getByLabel("Nombre").fill("Caja 1");
+  await newRegister.getByLabel("Serie").fill("NV02");
+  await newRegister.getByRole("button", { name: "Crear caja" }).click();
+  await expect(newRegister).toBeHidden();
+  await activate(page, "NV02");
+  await unlockPos(page, "Rosa Seller");
+  await sell(page, "Brass hinge", "12.00", "NV02-00000001");
+  await expectNoteSynced(page, "NV02-00000001");
+
+  await page.goto("/admin");
+  await openAdminSection(page, "Notas de venta");
+  const totals = page.getByRole("region", { name: "Total por tienda" });
+  await expect(totals.getByRole("listitem")).toHaveText([
+    /Tienda Norte.*12\.00.*1 nota emitida/,
+    /Tienda principal.*8\.00.*1 nota emitida/,
+    /Todas las tiendas.*20\.00.*2 notas emitidas/,
+  ]);
+  await page.getByLabel("Tienda", { exact: true }).selectOption({ label: "Tienda Norte" });
+  await expect(page.getByRole("row", { name: /NV01-00000001/ })).toHaveCount(0);
+  await expect(page.getByRole("row", { name: /NV02-00000001/ })).toContainText("Tienda Norte");
+  await expect(totals.getByRole("listitem")).toHaveText([/Tienda Norte.*12\.00/]);
+
+  await openAdminSection(page, "Movimientos de caja");
+  const summary = page.getByRole("region", { name: "Efectivo esperado por día" });
+  await expect(summary.getByRole("row", { name: /Total Tienda principal/ })).toContainText("8.00");
+  await expect(summary.getByRole("row", { name: /Todas las tiendas/ })).toContainText("20.00");
+  const register = page.getByLabel("Caja", { exact: true });
+  await register.selectOption({ label: "Tienda principal · Caja 1 · NV01" });
+  await expect(summary.getByRole("row", { name: /NV02/ })).toHaveCount(0);
+  await expect(summary.getByRole("row", { name: /Total/ })).toHaveCount(0);
+  // Another store clears the chosen register and offers only its own.
+  await page.getByLabel("Tienda", { exact: true }).selectOption({ label: "Tienda Norte" });
+  await expect(register).toHaveValue("");
+  await expect(register.getByRole("option")).toHaveText(["Todas", "Caja 1 · NV02"]);
+  await expect(summary.getByRole("row", { name: /Total Tienda Norte/ })).toContainText("12.00");
+  await expect(summary.getByRole("row", { name: /NV01|Todas las tiendas/ })).toHaveCount(0);
+
+  await openAdminSection(page, "Exportaciones");
+  await page.getByLabel("Tienda", { exact: true }).selectOption({ label: "Tienda Norte" });
+  await page.getByRole("button", { name: "Generar Excel" }).click();
+  await expect(page.getByText("Exportación lista: 1 notas.")).toBeVisible();
+  await page.getByLabel("Tienda", { exact: true }).selectOption({ label: "Todas" });
+  await page.getByRole("button", { name: "Generar Excel" }).click();
+  const files = page.getByRole("row", { name: /Descargar/ });
+  await expect(files).toHaveCount(2);
+  // Newest first: the second file has only the note the first one left out.
+  await expect(files.first()).toContainText("Todas");
+  await expect(files.first().getByRole("cell").nth(3)).toHaveText("1");
+  await expect(files.last()).toContainText("Tienda Norte");
 });

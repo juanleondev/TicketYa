@@ -8,6 +8,12 @@ const { auditLog, register, store } = schema;
 
 const DUPLICATE_NAME = "Ya tienes una tienda activa con ese nombre.";
 
+/**
+ * Store name for lists, totals and files. A deactivated store may share its name
+ * with an active one, so it is marked, as in the admin panel's filter.
+ */
+export const storeLabel = sql<string>`${store.name} || case when ${store.deletedAt} is null then '' else ' (desactivada)' end`;
+
 const storeColumns = {
   id: store.id,
   name: store.name,
