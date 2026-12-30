@@ -109,10 +109,27 @@ describe("sending a guide", () => {
     expect(calls).toHaveLength(8);
   });
 
+  it("logs in again also when two calls find out at once", async () => {
+    let valid = 1;
+    let given = 1;
+    const fetch = async (url: unknown, init: RequestInit = {}) => {
+      if (String(url).startsWith(endpoints.login))
+        return Response.json({ access_token: `t${given++}`, expires_in: 3600 });
+      const sent = Number(new Headers(init.headers).get("authorization")?.replace("Bearer t", ""));
+      return sent >= valid ? Response.json({ numTicket: "ticket-1" }) : Response.json({}, { status: 401 });
+    };
+    const provider = new SunatGuideProvider(account, endpoints, { fetch: fetch as typeof globalThis.fetch });
+    await provider.send(payload);
+    valid = 2;
+    const both = await Promise.all([provider.send(payload), provider.send(payload)]);
+    expect(both.map(({ kind }) => kind)).toEqual(["received", "received"]);
+  });
+
   it.each<[string, Reply, object]>([
     ["HTTP 400", { status: 400, body: { error: "invalid_grant" } }, { kind: "account_blocked" }],
     ["HTTP 401", { status: 401, body: {} }, { kind: "account_blocked", issues: [{ code: "HTTP_401" }] }],
-    ["HTTP 404: another client_id", { status: 404, body: "" }, { kind: "account_blocked" }],
+    ["HTTP 404 of SUNAT", { status: 404, body: { error: "invalid_client" } }, { kind: "account_blocked" }],
+    ["HTTP 404 of someone else", { status: 404, body: "<html>" }, { kind: "not_reported", retryable: true }],
     ["HTTP 429", { status: 429, body: "" }, { kind: "not_reported", retryable: true }],
     ["HTTP 503", { status: 503, body: "<html>" }, { kind: "not_reported", retryable: true }],
     ["a redirect", { status: 302, body: "" }, { kind: "not_reported", retryable: true }],
@@ -171,6 +188,16 @@ describe("sending a guide", () => {
       "sent before, among other errors",
       errors(422, ["2554", "Uno"], ["1033", "Ya registrado"]),
       { kind: "already_registered", invalid: false, issues: [{ code: "2554" }, { code: "1033" }] },
+    ],
+    [
+      "in process, among others",
+      errors(422, ["2554", "Uno"], ["2325", "Dos"], ["0140", "En proceso"]),
+      { kind: "unknown" },
+    ],
+    [
+      "voided, among others",
+      errors(422, ["1033", "Uno"], ["1032", "Dos"]),
+      { kind: "already_registered", invalid: true },
     ],
     [
       "several errors, the first of our table",
@@ -238,6 +265,11 @@ describe("asking for a ticket", () => {
       "99 without a CDR",
       { body: { codRespuesta: "99", indCdrGenerado: "0", error: failed("1001") } },
       { kind: "not_reported", retryable: false, issues: [{ code: "1001", message: "Texto" }] },
+    ],
+    [
+      "99 without the CDR that it says there is",
+      { body: { codRespuesta: "99", indCdrGenerado: "1", error: failed("2554") } },
+      { kind: "unknown", issues: [{ code: "2554" }, { code: "UNREADABLE" }] },
     ],
     [
       "99: sent before",

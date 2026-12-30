@@ -60,7 +60,7 @@ export async function saveSunatGuideAccount(
     entity: "sunat_guide_account",
     entityId: row.id,
     before: before && forAudit(before),
-    after: forAudit(row),
+    after: { ...forAudit(row), newSecret: true },
   });
   return { clientId, problem: null };
 }

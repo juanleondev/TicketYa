@@ -22,13 +22,14 @@ const TIMEOUT_MS = 30_000;
 const MARGIN_MS = 60_000;
 const NO_ANSWER: Issue = { code: "NO_ANSWER", message: "SUNAT no respondió" };
 
+type Token = { value: string; until: number };
 type Reply = { status: number; body: object | null } | null;
 
 /** SUNAT's REST service of guides. It never throws: not knowing what happened is an answer too. */
 export class GuideRest {
   private readonly transport: Transport;
   /** Only in memory: it opens the door as the password does. */
-  private token: { value: string; until: number } | null = null;
+  private token: Token | null = null;
 
   constructor(
     private readonly endpoints: GuideEndpoints,
@@ -42,10 +43,10 @@ export class GuideRest {
 
   async call(method: "GET" | "POST", path: string, body?: object): Promise<RestAnswer> {
     const before = this.token;
-    const failure = await this.logIn();
-    if (failure) return failure;
+    const token = await this.logIn();
+    if ("kind" in token) return token;
     const headers: Record<string, string> = {
-      authorization: `Bearer ${this.token?.value}`,
+      authorization: `Bearer ${token.value}`,
       accept: "application/json",
     };
     if (body) headers["content-type"] = "application/json";
@@ -54,18 +55,16 @@ export class GuideRest {
     if (!reply) return { kind: "no_answer", issues: [NO_ANSWER] };
     const { status } = reply;
     if (status === 401) {
-      const reused = before !== null && before === this.token;
-      this.token = null;
+      if (this.token === token) this.token = null;
       // SUNAT may end a token before its time. If it is the login that is wrong, a new one will tell.
-      if (reused) return this.call(method, path, body);
+      if (token === before) return this.call(method, path, body);
     }
     if (status === 200 && reply.body) return { kind: "result", status, body: reply.body };
     return { kind: "error", status, issues: guideErrors(reply.body, status) };
   }
 
-  /** Null when there is a token to use. */
-  private async logIn(): Promise<RestFailure | null> {
-    if (this.token && this.token.until > Date.now()) return null;
+  private async logIn(): Promise<Token | RestFailure> {
+    if (this.token && this.token.until > Date.now()) return this.token;
     const { clientId, clientSecret } = this.credentials;
     const { ruc, user, password } = this.login;
     const reply = await this.fetch(`${this.endpoints.login}${encodeURIComponent(clientId)}/oauth2/token/`, {
@@ -84,10 +83,11 @@ export class GuideRest {
     const { access_token: value, expires_in: seconds } = (reply.body ?? {}) as Record<string, unknown>;
     if (reply.status === 200 && typeof value === "string" && value) {
       this.token = { value, until: Date.now() + (Number(seconds) || 0) * 1000 - MARGIN_MS };
-      return null;
+      return this.token;
     }
-    // The only thing SUNAT can refuse here is who we are, whatever 4xx it says it with.
-    const refused = reply.status >= 400 && reply.status < 500 && ![408, 429].includes(reply.status);
+    // SUNAT can only refuse who we are. Another 4xx without its JSON may be of a proxy in front of it.
+    const isTryLater = reply.status < 400 || reply.status >= 500 || [408, 429].includes(reply.status);
+    const refused = !isTryLater && (reply.body !== null || [400, 401, 403].includes(reply.status));
     // Its text is not kept: it is about the login, and could repeat it.
     const message = refused
       ? "SUNAT no aceptó las credenciales de guías o el usuario SOL"

@@ -178,6 +178,7 @@ const FIELDS: Record<string, string> = {
   documents: "Comprobantes",
   solUser: "Usuario SOL",
   clientId: "ID de las credenciales",
+  newSecret: "Escribió la clave",
   validTo: "Vigente hasta",
   namesRuc: "El certificado dice el RUC",
   newCertificate: "Subió un certificado",

@@ -75,8 +75,10 @@ function readTicket({ status, body }: Extract<RestAnswer, { kind: "result" }>, p
   const errors = guideErrors(body, status);
   // Both have to say that it is accepted: the goods leave because of this answer.
   if (cdr && (code === 0 || !isAccepted(cdr.code))) return cdrOutcome(cdr, payload);
-  if (code === 99 && !content && errors.some(isUnknownTicket)) return { kind: "not_found", issues: errors };
-  if (code === 99 && !content && errors.length) return guideSendFailure({ kind: "error", status, issues: errors });
+  if (code === 99 && !content && textIn(body, "indCdrGenerado") !== "1" && errors.length) {
+    if (errors.some(isUnknownTicket)) return { kind: "not_found", issues: errors };
+    return guideSendFailure({ kind: "error", status, issues: errors });
+  }
   // Without its CDR we ask again: it is the proof, and it must be kept.
   const issues = [...errors, ...(cdr ? [cdr.issue] : []), UNREADABLE];
   return { kind: "unknown", issues, ...unreadReceipt(content, payload.fileName) };

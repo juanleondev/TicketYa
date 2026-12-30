@@ -16,8 +16,11 @@ const PROBLEMS = {
   unreadable: "No se pueden leer las credenciales que guardaste. Regístralas otra vez.",
 };
 
-/** SUNAT receives guides in another service, which asks for these besides the SOL user. */
-export function SunatGuideSettings() {
+/**
+ * SUNAT receives guides in another service, which asks for these besides the SOL user. `onlySaved`: shows
+ * nothing until there are some.
+ */
+export function SunatGuideSettings({ onlySaved = false }: { onlySaved?: boolean }) {
   const { api } = useWorkspace();
   const [open, setOpen] = useState<"save" | "remove" | null>(null);
   const account = useQuery({
@@ -37,6 +40,7 @@ export function SunatGuideSettings() {
   }
 
   const saved = account.data;
+  if (onlySaved && !saved && !open) return null;
   return (
     <>
       <Section

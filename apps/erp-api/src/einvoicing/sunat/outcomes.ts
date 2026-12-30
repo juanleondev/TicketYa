@@ -143,7 +143,10 @@ export const isUnknownTicket = ({ code }: Issue) => code === "0127";
 type NotReceived = Exclude<GuideSendOutcome, { kind: "received" }>;
 
 /** The order of the table in docs/erp/einvoicing.md, for when SUNAT gives several codes at once. */
-const ORDER = ["already_registered", "account_blocked", "not_reported", "rejected", "unknown"];
+const ORDER = ["already_registered", "processing", "account_blocked", "not_reported", "rejected", "unknown"];
+/** Within a kind, first the one that lets nothing go ahead, or that may go again. */
+const isFirst = (outcome: object) =>
+  ("invalid" in outcome && outcome.invalid) || ("retryable" in outcome && outcome.retryable);
 
 /** SUNAT gave no ticket, or the ticket ended without a CDR. */
 export function guideSendFailure(failure: RestFailure): NotReceived {
@@ -154,17 +157,14 @@ export function guideSendFailure(failure: RestFailure): NotReceived {
   }
   const { status } = failure;
   const issues = failure.issues.length ? failure.issues : [issueOf({ kind: "http", status })];
-  const outcomes = issues.flatMap(({ code, message }): NotReceived[] => {
-    // From 4000 on they are observations, which stop nothing.
-    if (!/^[0-3]\d{3}$/.test(code)) return [];
-    const outcome = sendFailure({ kind: "fault", status, code, message });
-    // "In process" says nothing without a ticket to ask for.
-    return [outcome.kind === "processing" ? { kind: "unknown", issues } : { ...outcome, issues }];
-  });
-  const rank = (outcome: NotReceived) =>
-    ORDER.indexOf(outcome.kind) - (outcome.kind === "not_reported" && outcome.retryable ? 0.5 : 0);
+  // From 4000 on they are observations, which stop nothing.
+  const outcomes = issues
+    .filter(({ code }) => /^[0-3]\d{3}$/.test(code))
+    .map(({ code, message }) => sendFailure({ kind: "fault", status, code, message }));
+  const rank = (outcome: SendOutcome) => ORDER.indexOf(outcome.kind) - (isFirst(outcome) ? 0.5 : 0);
   const [first] = outcomes.sort((a, b) => rank(a) - rank(b));
-  if (first) return first;
+  // "In process" says nothing without a ticket to ask for.
+  if (first) return first.kind === "processing" ? { kind: "unknown", issues } : { ...first, issues };
   if (status === 401 || status === 403) return { kind: "account_blocked", issues };
   // It answered that it does not take it, without saying why: the same file may go later.
   if (status >= 400 && status < 500 && status !== 408) return { kind: "not_reported", retryable: true, issues };

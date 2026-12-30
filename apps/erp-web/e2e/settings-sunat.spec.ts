@@ -106,12 +106,16 @@ test("the credentials of guides are on their own, and their secret is not shown 
   expect(await page.content()).not.toContain("secreto+/==");
   await dialogOf(page).getByRole("button", { name: "Cancelar" }).click();
 
+  // They are still there without the certificate, to be able to delete them.
+  await page.getByRole("button", { name: "Eliminar certificado y usuario SOL" }).click();
+  await dialogOf(page).getByRole("button", { name: "Eliminar" }).click();
+  await expect(page.getByText("Todavía no registras tu certificado")).toBeVisible();
   await tenant.write("PATCH", "/api/v1/company", { ruc: "20999999991" });
   await page.reload();
   await expect(guides).toContainText("Registra las credenciales del RUC nuevo");
   await guides.getByRole("button", { name: "Eliminar credenciales" }).click();
   await dialogOf(page).getByRole("button", { name: "Eliminar" }).click();
-  await expect(guides).toContainText("Todavía no las registras.");
+  await expect(guides).toHaveCount(0);
 
   await page.goto("/settings/audit-log?entity=sunat_guide_account");
   const rows = page.getByRole("table").getByRole("rowgroup").nth(1).getByRole("row");
