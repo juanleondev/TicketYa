@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { ExchangeRate, ListExchangeRatesResponse } from "@ticketya/erp-api/schemas/exchange-rates";
 import { toLimaDateString } from "@ticketya/shared";
-import { COMPANY, expect, type Tenant, test } from "./helpers";
+import { COMPANY, comeBack, expect, type Tenant, test } from "./helpers";
 
 const PATH = "/settings/exchange-rates";
 const dayAgo = (days: number) => toLimaDateString(new Date(Date.now() - days * 86_400_000));
@@ -83,8 +83,66 @@ test("warns before replacing the rate of a day that already has one", async ({ p
     "ya tiene compra 3.401, venta 3.409. Si guardas, lo reemplazas.",
   );
   // The day after only borrows it.
+  const answered = page.waitForResponse(`**/exchange-rates/${dayAgo(2)}`);
   await dialog.getByLabel("Fecha").fill(display(dayAgo(2)));
+  await answered;
+  await page.waitForTimeout(300);
   await expect(dialog.getByRole("status")).toHaveCount(0);
+});
+
+test("never replaces a rate that was not shown", async ({ page, tenant }) => {
+  await page.goto(PATH);
+  await openNew(page);
+  const dialog = dialogOf(page);
+  await dialog.getByLabel("Compra").fill("3.446");
+  await dialog.getByLabel("Venta").fill("3.453");
+  // SUNAT, or someone else, with the form open.
+  await register(tenant, dayAgo(0), "3.401", "3.409");
+  await save(page);
+  await expect(dialog.getByRole("alert")).toContainText("ahora tiene compra 3.401, venta 3.409");
+  expect(await saved(tenant)).toMatchObject([{ buy: "3.401" }]);
+  await save(page);
+  await expect(row(page, dayAgo(0))).toContainText("3.453");
+  // The same while correcting, with a list that is out of date.
+  await page.route("**/api/v1/exchange-rates/*", (route) =>
+    route.request().method() === "GET" ? route.abort() : route.continue(),
+  );
+  await row(page, dayAgo(0)).getByRole("button", { name: "Corregir" }).click();
+  await dialog.getByLabel("Venta").fill("3.46");
+  await register(tenant, dayAgo(0), "3.45", "3.457");
+  await save(page);
+  await expect(dialog.getByRole("alert")).toContainText("No hay conexión");
+  await page.unroute("**/api/v1/exchange-rates/*");
+  await save(page);
+  await expect(dialog.getByRole("alert")).toContainText("ahora tiene compra 3.450, venta 3.457");
+  expect(await saved(tenant)).toMatchObject([{ buy: "3.450", sell: "3.457" }]);
+});
+
+test("a day that was deleted no longer counts as registered", async ({ page, tenant }) => {
+  await register(tenant, dayAgo(0), "3.401", "3.409");
+  await page.goto(PATH);
+  await openNew(page);
+  await expect(dialogOf(page).getByRole("status")).toContainText("ya tiene");
+  await dialogOf(page).getByRole("button", { name: "Cancelar" }).click();
+  await row(page, dayAgo(0)).getByRole("button", { name: "Eliminar" }).click();
+  await dialogOf(page).getByRole("button", { name: "Eliminar" }).click();
+  await expect(today(page)).toContainText("Falta el tipo de cambio");
+  await openNew(page);
+  await expect(dialogOf(page).getByLabel("Compra")).toBeVisible();
+  await expect(dialogOf(page).getByRole("status")).toHaveCount(0);
+});
+
+test("a screen left open overnight asks for the new day", async ({ page, tenant }) => {
+  await register(tenant, dayAgo(1), "3.401", "3.409");
+  // The browser is still in yesterday.
+  await page.clock.install({ time: Date.now() - 86_400_000 });
+  await page.goto(PATH);
+  await expect(today(page)).toContainText(display(dayAgo(1)));
+  await expect(today(page).getByRole("status")).toHaveCount(0);
+  await page.clock.setSystemTime(Date.now());
+  await comeBack(page);
+  await expect(today(page)).toContainText(display(dayAgo(0)));
+  await expect(today(page).getByRole("status")).toContainText("Se usa el último");
 });
 
 test("corrects a day, and the history keeps both", async ({ page, tenant }) => {
@@ -98,6 +156,21 @@ test("corrects a day, and the history keeps both", async ({ page, tenant }) => {
   await expect(row(page, dayAgo(1))).toContainText("3.419");
   await page.goto("/settings/audit-log");
   await expect(page.getByRole("row").filter({ hasText: "Cambió · Tipo de cambio" })).toContainText("3.409 → 3.419");
+});
+
+test("typing the numbers it already has changes nothing", async ({ page, tenant }) => {
+  await register(tenant, dayAgo(0), "3.401", "3.409");
+  let sent = 0;
+  page.on("request", (request) => {
+    if (request.method() === "PUT") sent++;
+  });
+  await page.goto(PATH);
+  await openNew(page);
+  await dialogOf(page).getByLabel("Compra").fill("3,401");
+  await dialogOf(page).getByLabel("Venta").fill("3.409");
+  await save(page);
+  await expect(dialogOf(page)).toHaveCount(0);
+  expect(sent).toBe(0);
 });
 
 test("saving without changes keeps the rate as SUNAT's", async ({ page, tenant }) => {

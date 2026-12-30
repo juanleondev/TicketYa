@@ -65,7 +65,9 @@ export function DeleteParty({ party, kind }: { party: Party; kind: PartyKind }) 
         else if (remove.isError) reload();
       }}
     >
-      <DialogTrigger render={<Button variant="destructive" />}>Eliminar</DialogTrigger>
+      <DialogTrigger render={<Button variant="destructive" size="lg" className="h-11 lg:h-9" />}>
+        Eliminar
+      </DialogTrigger>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>¿Eliminar a {party.name}?</DialogTitle>

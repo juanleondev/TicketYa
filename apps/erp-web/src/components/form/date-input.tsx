@@ -47,7 +47,7 @@ export function DateInput({ className, onPick, ...props }: DateInputProps) {
         size="icon-sm"
         // Out of the keyboard's way: typing the date is faster.
         tabIndex={-1}
-        disabled={props.disabled}
+        disabled={props.disabled || props.readOnly}
         className="absolute top-0.5 right-0.5 text-muted-foreground"
         aria-label="Abrir calendario"
         onClick={() => picker.current?.showPicker()}

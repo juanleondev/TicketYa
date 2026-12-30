@@ -11,8 +11,7 @@ export function parseRates(buy: string, sell: string): SaveExchangeRateRequest {
     sell: sell.trim().replace(",", "."),
   });
   if (result.success) return result.data;
-  // The comparison of both only runs once each one is right.
-  if (result.error.issues.some(({ code, path }) => path[0] === "sell" && code === "custom") && isRate(sell)) {
+  if (isRate(buy) && isRate(sell)) {
     throw new InputError("La venta no puede ser menor que la compra.");
   }
   throw new InputError("Escribe la compra y la venta en soles por dólar, así: 3.752");

@@ -182,7 +182,10 @@ up() {
   # The ERP API binds to TicketYa's API, which must be deployed already (see preview.yml).
   password=$("$root/.github/scripts/preview-erp-secret.sh" "$pr")
   echo "::add-mask::$password"
-  jq -n --arg secret "$password" '{ERP_SERVICE_SECRET: $secret}' >"$secrets"
+  # Another secret made from that one: it encrypts what each business saves in the preview.
+  key=$(printf 'erp-secrets-key:%s' "$password" | openssl dgst -sha256 -binary | base64)
+  echo "::add-mask::$key"
+  jq -n --arg secret "$password" --arg key "$key" '{ERP_SERVICE_SECRET: $secret, ERP_SECRETS_KEY: $key}' >"$secrets"
   pnpm --filter @ticketya/erp-api run deploy:preview --secrets-file "$secrets"
   [ ! -f "$root/apps/erp-web/wrangler.jsonc" ] || pnpm --filter @ticketya/erp-web run deploy:preview
 }
