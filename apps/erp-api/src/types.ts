@@ -14,6 +14,8 @@ export interface Bindings {
   ERP_ENV: string;
   /** Queue of documents to send to SUNAT. Use it through `lib/send-queue.ts`. */
   ERP_SENDS: { sendBatch(messages: { body: SendJob; delaySeconds?: number }[]): Promise<unknown> };
+  /** Of what anyone can open without a session, see `routes/public-documents.ts`. */
+  ERP_PUBLIC_LIMIT: { limit(options: { key: string }): Promise<{ success: boolean }> };
   /** `ErpService` of the TicketYa API. Use it through `lib/ticketya.ts`. */
   TICKETYA: ErpService;
   /** Secret shared with the TicketYa API. */

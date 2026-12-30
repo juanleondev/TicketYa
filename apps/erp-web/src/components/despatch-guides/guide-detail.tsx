@@ -21,6 +21,7 @@ import { documentNumber, isMoving } from "@/lib/document-status";
 import { DRIVER_IDS, describeGuideReason, describeLeaving, describeTransport, formatWeight } from "@/lib/guides";
 import { DOC_TYPES, formatAddress } from "@/lib/parties";
 import { DOCUMENT_TYPES } from "@/lib/sales-document";
+import { GuideSending } from "./guide-sending";
 
 const LINK = "font-medium text-primary underline-offset-4 hover:underline";
 
@@ -96,6 +97,7 @@ function Guide({ guide }: { guide: DespatchGuide }) {
               </p>
             </Section>
           )}
+          <GuideSending guide={guide} />
         </div>
         <div className="grid gap-4">
           <Section title="Resumen">

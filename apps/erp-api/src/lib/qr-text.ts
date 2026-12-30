@@ -1,7 +1,7 @@
-import type { SalesDocument } from "../schemas/sales-documents";
+import type { PrintableDocument } from "../schemas/document-links";
 
 /** SUNAT's codes: catalog 01, and catalog 06 for who buys. The XML has the same ones. */
-export const TYPE_CODES: Record<SalesDocument["type"], string> = {
+export const TYPE_CODES: Record<PrintableDocument["type"], string> = {
   factura: "01",
   boleta: "03",
   factura_credit_note: "07",
@@ -13,7 +13,7 @@ const ID_CODES = { ruc: "6", dni: "1", ce: "4", passport: "7" } as const;
  * What SUNAT wants in the QR, in its order: 6.4 of annex VI of its resolution 114-2019. `hash` is the digest of the
  * signature.
  */
-export const qrText = (document: SalesDocument, hash: string) =>
+export const qrText = (document: PrintableDocument, hash: string) =>
   [
     document.issuer.ruc,
     TYPE_CODES[document.type],

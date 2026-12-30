@@ -5,7 +5,7 @@ import { lastDayOf } from "../einvoicing/sending";
 import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import type { Write } from "../lib/write";
-import { type AddDeliveryRequest, type Delivery, isDeliverable } from "../schemas/document-deliveries";
+import { type Delivery, isDeliverable } from "../schemas/document-deliveries";
 import { hasOpenVoid } from "./credit-notes";
 
 const { documentDelivery, salesDocument } = schema;
@@ -35,7 +35,11 @@ export async function whyNotDeliverable(
  * Saved before the paper comes out. Whoever may read the document may give it, also in a branch where they change
  * nothing. The document is locked: whoever voids it does the same, and then looks here.
  */
-export async function addDelivery(w: Write, documentId: string, { method }: AddDeliveryRequest): Promise<Delivery> {
+export async function addDelivery(
+  w: Write,
+  documentId: string,
+  { method }: Pick<Delivery, "method">,
+): Promise<Delivery> {
   const { tx, tenantId, branches } = w;
   const [document] = await tx
     .select({
@@ -76,10 +80,10 @@ export async function saveDelivery(
     .returning();
   if (!row) throw new Error("The delivery was not inserted");
   await audit({
-    action: "sales_document.delivered",
+    action: method === "link" ? "sales_document.link_made" : "sales_document.delivered",
     entity: "sales_document",
     entityId: documentId,
-    after: { paper: method },
+    after: method === "link" ? undefined : { paper: method },
   });
   return toResponse(row);
 }
