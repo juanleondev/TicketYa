@@ -36,6 +36,7 @@ import {
   isOwed,
   type PaymentRow,
   type ReceivableRow,
+  settled,
 } from "./receivables";
 import { moveStock } from "./stock";
 
@@ -583,7 +584,7 @@ export async function listSalesDocuments(
       sum(${receivableInstalment.amount}) over (order by ${receivableInstalment.position}) as up_to
     from ${receivableInstalment}
     where ${receivableInstalment.tenantId} = ${receivable.tenantId} and ${receivableInstalment.receivableId} = ${receivable.id}
-  ) as instalments where up_to > ${receivable.paid})`;
+  ) as instalments where up_to > ${settled})`;
   const [sums, rows] = await Promise.all([
     db
       .select({

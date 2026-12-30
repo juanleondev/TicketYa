@@ -1,4 +1,4 @@
-import { fitsInQueue, type Message } from "@ticketya/contracts";
+import { createMessage, fitsInQueue, type Message } from "@ticketya/contracts";
 import { createDb, type Database, schema } from "@ticketya/db";
 import { and, asc, eq, inArray, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
@@ -189,25 +189,39 @@ function splitBySize(messages: Message[]): Message[][] {
   return batches;
 }
 
+/** What the queue takes instead of a message that is too big for it. The ERP asks for the rest with `readDelivery`. */
+const noticeOf = ({ id, type, tenantId, occurredAt }: Message): Message =>
+  createMessage({ id, type: "message.large", version: 1, tenantId, occurredAt, data: { type } });
+
+/** A message of the outbox as it is sent, whatever its size. Null when the tenant has none with that id. */
+export async function readDelivery(db: Database, tenantId: string, id: string): Promise<Message | null> {
+  const event = await db.query.domainEvent.findFirst({
+    where: and(
+      eq(domainEvent.tenantId, tenantId),
+      eq(domainEvent.id, id),
+      inArray(domainEvent.type, [ISSUED, VOIDED]),
+      // Not what someone decided to keep out of the ERP.
+      isNull(domainEvent.deliveryHold),
+    ),
+  });
+  return event ? buildMessage(event, await loadSales(db, tenantId, [event.aggregateId])) : null;
+}
+
 /** Returns false when the queue refused something: the rest would only fail too. */
 async function publish(env: DeliveryEnv, db: Database, tenantId: string, events: EventRow[]): Promise<boolean> {
   const sales = await loadSales(db, tenantId, [...new Set(events.map((event) => event.aggregateId))]);
   const ready: Message[] = [];
   const invalid: string[] = [];
-  const tooLarge: string[] = [];
   for (const event of events) {
     try {
       const message = buildMessage(event, sales);
-      if (fitsInQueue(message)) ready.push(message);
-      else tooLarge.push(event.id);
+      ready.push(fitsInQueue(message) ? message : noticeOf(message));
     } catch (error) {
       console.error("Could not build a message for the ERP", { tenantId, eventId: event.id, error });
       invalid.push(event.id);
     }
   }
-  if (tooLarge.length > 0) console.error("Sales too large for the queue", { tenantId, eventIds: tooLarge });
   await markFailed(db, tenantId, invalid, "invalid");
-  await markFailed(db, tenantId, tooLarge, "too_large");
 
   for (const batch of splitBySize(ready)) {
     const ids = batch.map((message) => message.id);

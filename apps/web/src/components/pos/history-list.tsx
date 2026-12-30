@@ -12,6 +12,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { type LocalSaleNote, localDb } from "@/lib/local-db";
 import { customerDocLabel } from "@/lib/pos/customer";
 import { documentLabel } from "@/lib/pos/document";
+import { OtherRegisterNotice } from "./other-register-notice";
 import { usePrintNote } from "./print-provider";
 
 type StatusFilter = "all" | LocalSaleNote["syncStatus"];
@@ -94,6 +95,8 @@ export function HistoryList() {
           </NativeSelect>
         </div>
       </div>
+
+      <OtherRegisterNotice />
 
       {visible === undefined ? (
         <p className="flex items-center gap-2 text-muted-foreground">

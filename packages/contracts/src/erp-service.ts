@@ -45,4 +45,6 @@ export interface ErpService {
    * Repeating it does no harm.
    */
   confirmMessages(secret: string, tenantId: string, messageIds: string[]): Promise<void>;
+  /** The whole message of a `message.large`, to check with `parseMessage`. Null when the tenant has none with that id. */
+  readMessage(secret: string, tenantId: string, messageId: string): Promise<unknown>;
 }
