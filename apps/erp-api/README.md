@@ -84,6 +84,8 @@ answer is 409 and nothing is read or saved.
 | POST   | `/api/v1/products`                          | warehouse  | Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.                                                      |
 | PATCH  | `/api/v1/products/:id`                      | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                                                |
 | DELETE | `/api/v1/products/:id`                      | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                                           |
+| GET    | `/api/v1/sales-documents`                   | all        | Facturas and boletas, newest first. Filters: branch, type, status, customer, number, dates, `unpaid`.                            |
+| GET    | `/api/v1/sales-documents/:id`               | all        | One, with its lines, instalments and payments.                                                                                   |
 | POST   | `/api/v1/sales-documents`                   | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                        |
 | GET    | `/api/v1/stock`                             | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                |
 | GET    | `/api/v1/stock/:id`                         | all        | The same of one product, by its id, also if it was deleted.                                                                      |
@@ -256,14 +258,14 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
 ### Sales documents
 
 `issueSalesDocument(w, input, options)` (`src/services/sales-documents.ts`) is the only way to issue a factura
-or a boleta: stock, number, document and lines in one transaction.
+or a boleta: stock, number, document, lines and receivable in one transaction. `readSalesDocument` loads all of it.
 
 - **It is born `pending`**, and that is the queue of the sending: nothing calls SUNAT inside the transaction.
   After that, only the sending, the voids and the credit notes change `status`. The states are in
   [einvoicing.md](../../docs/erp/einvoicing.md#4-provider-neutral-interface-d3-d4-d6).
 - **It is never edited or deleted.** A trigger refuses to change any other column, and its lines are a ledger.
   A new column that must not change goes in that trigger too.
-- **It always can be sent.** `toIssueRequest(document, lines)` builds the request from the copies saved, never
+- **It always can be sent.** `toIssueRequest(saved)` builds the request from the copies saved, never
   from the customer or products of today, and issuing checks it with `issueRequestSchema` before the commit.
 - **Amounts** come from the price with IGV. The base of the document is its total without IGV, and each line gets
   its part of it: see `src/lib/igv.ts`. Do not round lines on their own.
@@ -272,6 +274,11 @@ or a boleta: stock, number, document and lines in one transaction.
 - A line without a product is free text: with IGV, no stock, `needsReview` in the answer. A product in the unit
   `ZZ`, `HUR` or `DAY` is a service (`isServiceUnit`) and moves no stock either.
 - A branch with documents that are not resolved cannot be deactivated.
+- **Each document has one `receivable`.** A cash sale is born paid, by payments that add up to its total. A credit
+  one has instalments that add up to it, within the days the customer has. `paid` is the sum of
+  `receivable_payment`: whoever adds a payment locks the customer first and changes both.
+- **The credit limit is of the whole company**, in soles: what the customer owes in every branch, each debt at the
+  rate of its document. The customer stays locked until the commit, so two sales at once cannot both fit in it.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
