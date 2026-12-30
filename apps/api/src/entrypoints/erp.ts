@@ -4,6 +4,7 @@ import { createDb } from "@ticketya/db";
 import { sha256Hex, timingSafeEqualHex } from "../lib/hash";
 import { noteErpChange } from "../services/erp-catalog";
 import { confirmDelivery, readDelivery } from "../services/erp-delivery";
+import { listErpSales } from "../services/erp-sales";
 import { endErpSession, findErpIdentity, listErpMembers, redeemErpCode } from "../services/erp-sessions";
 import { listStores } from "../services/stores";
 import type { Bindings } from "../types";
@@ -44,6 +45,10 @@ export class ErpService extends WorkerEntrypoint<Bindings> implements ErpService
 
   async readMessage(secret: string, tenantId: string, messageId: string) {
     return readDelivery(await this.#db(secret), tenantId, messageId);
+  }
+
+  async listSales(secret: string, tenantId: string, range: { from: string; to: string; after?: string }) {
+    return listErpSales(await this.#db(secret), tenantId, range);
   }
 
   /** The database, only for a caller with the shared secret. */
