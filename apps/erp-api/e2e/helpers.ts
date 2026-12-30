@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type APIRequestContext, test as base, expect } from "@playwright/test";
+import { type APIRequestContext, type APIResponse, test as base, expect } from "@playwright/test";
 import { DEV_SESSION_HEADER, type Role, type Session } from "../src/lib/session";
 
 /** A tenant nobody else uses: rows cannot be deleted, so tests never share one. */
@@ -39,4 +39,19 @@ export async function createCompany(newClient: NewClient) {
   const response = await owner.post("/api/v1/company", { data: COMPANY });
   expect(response.status()).toBe(201);
   return { tenantId, owner, company: (await response.json()).company };
+}
+
+/** The same with two branches: anything kept per branch is tested with both. */
+export async function createTwoBranches(newClient: NewClient) {
+  const tenant = await createCompany(newClient);
+  const response = await tenant.owner.post("/api/v1/branches", { data: { name: "Norte", establishmentCode: "0001" } });
+  expect(response.status()).toBe(201);
+  const { branches } = await (await tenant.owner.get("/api/v1/branches")).json();
+  const [main, north] = branches;
+  return { ...tenant, main, north };
+}
+
+/** Status and `error` of a response that should fail. */
+export async function errorOf(response: APIResponse) {
+  return [response.status(), (await response.json()).error];
 }
