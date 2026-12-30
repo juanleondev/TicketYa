@@ -26,6 +26,7 @@ export const AUDIT_HIDDEN_FIELDS = [
   "saleNoteId",
   "recipientId",
   "salesDocumentId",
+  "transferId",
 ];
 
 const filtersSchema = pageQuerySchema.extend({
