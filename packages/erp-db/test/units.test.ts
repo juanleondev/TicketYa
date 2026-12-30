@@ -38,6 +38,8 @@ describe("databaseUrl", () => {
   it("reads each environment from its own variable", () => {
     expect(databaseUrl("local", {})).toContain("127.0.0.1");
     expect(databaseUrl("staging", { ERP_DATABASE_URL_STAGING: staging })).toBe(staging);
+    expect(databaseUrl("preview", { ERP_DATABASE_URL_PREVIEW: staging })).toBe(staging);
+    expect(() => databaseUrl("preview", { ERP_DATABASE_URL_STAGING: staging })).toThrow("ERP_DATABASE_URL_PREVIEW");
     expect(() => databaseUrl("production", { ERP_DATABASE_URL_STAGING: staging })).toThrow(
       "ERP_DATABASE_URL_PRODUCTION",
     );

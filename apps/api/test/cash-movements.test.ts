@@ -405,6 +405,8 @@ describe("admin cash movements", () => {
     );
     expect(rows).toEqual([
       {
+        storeId: onboarding.storeId,
+        storeName: "Tienda principal",
         registerId: onboarding.registerId,
         registerName: "Caja 1",
         series: "NV01",
@@ -417,6 +419,8 @@ describe("admin cash movements", () => {
         openLoansAmount: 0,
       },
       {
+        storeId: onboarding.storeId,
+        storeName: "Tienda principal",
         registerId: onboarding.registerId,
         registerName: "Caja 1",
         series: "NV01",

@@ -33,9 +33,24 @@ Staging and production never accept it: it needs `ERP_ENV` "development" and a v
 | GET    | `/api/health`                   | —          | Never touches the database, so monitors let Neon sleep. `?db=1` checks it, with a session (503 when it fails). |
 | GET    | `/api/v1/me`                    | all        | The session: tenant, user and roles.                                                                           |
 | GET    | `/api/v1/company`               | all        | 404 before it is created.                                                                                      |
-| POST   | `/api/v1/company`               | owner      | 201, or 409 when it exists.                                                                                    |
-| PATCH  | `/api/v1/company`               | owner      | Partial.                                                                                                       |
-| GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity` and `entityId`; `page` and `pageSize`.                                          |
+| POST   | `/api/v1/company`               | owner      | 201, or 409 when it exists. Also creates its first branch, warehouse, series and IGV rate.                     |
+| PATCH  | `/api/v1/company`               | owner      | Partial. 409 to a new RUC once a document was issued.                                                          |
+| GET    | `/api/v1/company/logo`          | all        | The file. `company.logoId` changes with it.                                                                    |
+| PUT    | `/api/v1/company/logo`          | owner      | `{ contentType, data }`: PNG or JPEG in base64, 256 KB at most.                                                |
+| DELETE | `/api/v1/company/logo`          | owner      | Soft delete.                                                                                                   |
+| GET    | `/api/v1/branches`              | all        | Active ones; all with `includeInactive=true`. Also `/branches/:id`.                                            |
+| POST   | `/api/v1/branches`              | owner      | Also creates its default warehouse and series.                                                                 |
+| PATCH  | `/api/v1/branches/:id`          | owner      | Partial. `storeId` links the TicketYa store. `active: false` answers 409 for the last active one.              |
+| GET    | `/api/v1/warehouses`            | all        | Filter `branchId`; `includeInactive` as above.                                                                 |
+| POST   | `/api/v1/warehouses`            | owner      | The branch never changes afterwards.                                                                           |
+| PATCH  | `/api/v1/warehouses/:id`        | owner      | `isDefault: true` replaces the default of the branch, which cannot be deactivated.                             |
+| GET    | `/api/v1/document-series`       | all        | Filters as in warehouses.                                                                                      |
+| POST   | `/api/v1/document-series`       | owner      | One active series per branch and type. Unique in the company.                                                  |
+| PATCH  | `/api/v1/document-series/:id`   | owner      | `nextNumber` and `active`. Once used, the number only goes up.                                                 |
+| DELETE | `/api/v1/document-series/:id`   | owner      | Soft delete, only while unused. Creating it again restores it.                                                 |
+| GET    | `/api/v1/igv-rates`             | all        | `current` is the one that applies today in Lima.                                                               |
+| POST   | `/api/v1/igv-rates`             | owner      | From today on: past days keep their rate.                                                                      |
+| DELETE | `/api/v1/igv-rates/:id`         | owner      | Soft delete, until the day it starts.                                                                          |
 | POST   | `/api/v1/parties/search`        | all        | Customers and suppliers. Words `q`, `role`, `page`, `pageSize`, in the body.                                   |
 | POST   | `/api/v1/parties/lookup`        | all        | Data behind a RUC or DNI: `registered`, `found`, `not_found` or `unavailable`.                                 |
 | POST   | `/api/v1/parties`               | all        | 409 when the document exists. Credit (`paymentTermDays`, `creditLimit`): owner and accountant.                 |
@@ -43,6 +58,7 @@ Staging and production never accept it: it needs `ERP_ENV` "development" and a v
 | PATCH  | `/api/v1/parties/:id`           | all        | Partial; the document changes with `document`. `isSupplier: true` makes a customer a supplier too.             |
 | DELETE | `/api/v1/parties/:id`           | accountant | Soft delete. 409 once it has operations.                                                                       |
 | POST   | `/api/v1/parties/:id/addresses` | all        | Needs `Idempotency-Key`. `PATCH` and `DELETE` on `/:addressId`.                                                |
+| GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity` and `entityId`; `page` and `pageSize`.                                          |
 
 Errors are `{ "error": "<Spanish message>" }`: 400 invalid data, 401 no session, 403 wrong role,
 404 not found in this tenant, 409 conflict or rows in use, 422 idempotency key used with other data.
@@ -98,6 +114,20 @@ Every write goes through `write` (`src/lib/write.ts`):
 - **`Idempotency-Key`** (8 to 100 letters, digits, `-` or `_`; a UUID is fine): repeating the
   request returns the first answer, with `Idempotency-Replayed: true`, and changes nothing. Use
   `requireKey` when a retry would duplicate something.
+
+### Branches
+
+- What must stop a branch from being deactivated (pending documents) adds a check to
+  `branchBlockers`; what is kept per warehouse (stock), to `warehouseBlockers`. Whatever creates
+  that data calls `holdActiveBranch` or `holdActiveWarehouse` first, so nobody can deactivate them
+  meanwhile.
+- The address of a branch is its own: the first one starts with the company's and does not follow it.
+- `takeNumber(tx, tenantId, branchId, type)` gives the next number of a document, inside the
+  transaction that saves it. Nothing else may write `lastNumber`. A database trigger refuses to
+  lower the numbers of a used series, delete it or move it.
+- New series start at 1. A company that already issued `F001` in another system must use other
+  series, or raise `nextNumber` once that system stops issuing with it. Otherwise it would repeat numbers that SUNAT already has.
+- `findIgvRate(tx, tenantId, day)` gives the rate of an issue date. Save a copy in the document.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.

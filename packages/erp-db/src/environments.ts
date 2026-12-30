@@ -2,12 +2,13 @@ import { Client } from "pg";
 
 export const LOCAL_DATABASE_URL = "postgres://erp:erp@127.0.0.1:5432/erp_dev";
 
-export type Environment = "local" | "staging" | "production";
+export type Environment = "local" | "staging" | "production" | "preview";
 
 const VARIABLES: Record<Environment, string> = {
   local: "ERP_DATABASE_URL",
   staging: "ERP_DATABASE_URL_STAGING",
   production: "ERP_DATABASE_URL_PRODUCTION",
+  preview: "ERP_DATABASE_URL_PREVIEW",
 };
 
 /** The host `pg` connects to, which is not always the one of the URL: `?host=` wins. */
@@ -32,6 +33,7 @@ export function databaseUrl(environment: Environment, env: Record<string, string
   if (hostOf(url).split(".")[0]?.endsWith("-pooler")) {
     throw new Error(`${name} is a pooled connection string; migrations need the direct one (without "-pooler").`);
   }
+  if (environment === "preview") return url;
   const other = env[VARIABLES[environment === "staging" ? "production" : "staging"]];
   if (other && hostOf(other) === hostOf(url)) {
     throw new Error("Staging and production must be different Neon projects.");

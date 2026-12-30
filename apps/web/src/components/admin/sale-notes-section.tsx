@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatLimaDateTime, formatPEN, type SaleNoteStatus } from "@ticketya/shared";
+import { formatLimaDateTime, formatPEN, type SaleNoteStatus, type SaleNoteStoreTotal } from "@ticketya/shared";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -19,8 +19,10 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { EmptyState, ErrorState, Field, LoadingRows, limaToday, PageHeader, Spinner } from "./common";
-import { useSellers } from "./queries";
+import { CASH_SUMMARY_KEY, useSellers } from "./queries";
+import { StoreFilter, StoresError, useStoreOptions } from "./store-filter";
 
 const DOC_LABEL = { dni: "DNI", ruc: "RUC", ce: "CE", passport: "Pasaporte" } as const;
 
@@ -35,16 +37,19 @@ function StatusBadge({ status }: { status: SaleNoteStatus }) {
 export function SaleNotesSection() {
   const [from, setFrom] = useState(() => limaToday(-6));
   const [to, setTo] = useState(() => limaToday());
+  const [storeId, setStoreId] = useState("");
   const [sellerId, setSellerId] = useState("");
   const [status, setStatus] = useState<"" | SaleNoteStatus>("");
   const [exported, setExported] = useState<"" | "yes" | "no">("");
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const sellers = useSellers();
+  const stores = useStoreOptions();
+  const manyStores = stores.length > 0;
 
   const rangeInvalid = Boolean(from && to && from > to);
   const notes = useQuery({
-    queryKey: ["admin", "sale-notes", { from, to, sellerId, status, exported, page }],
+    queryKey: ["admin", "sale-notes", { from, to, storeId, sellerId, status, exported, page }],
     queryFn: () =>
       parseResponse(
         adminApi.api.v1.admin["sale-notes"].$get({
@@ -52,6 +57,7 @@ export function SaleNotesSection() {
             page: String(page),
             ...(from ? { from } : {}),
             ...(to ? { to } : {}),
+            ...(storeId ? { storeId } : {}),
             ...(sellerId ? { sellerId } : {}),
             ...(status ? { status } : {}),
             ...(exported ? { exported } : {}),
@@ -77,7 +83,13 @@ export function SaleNotesSection() {
         description="Ventas emitidas desde tus cajas. Las fechas son días en hora de Lima."
       />
 
-      <form className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5" onSubmit={(e) => e.preventDefault()}>
+      <form
+        className={cn(
+          "mb-4 grid gap-3 sm:grid-cols-2",
+          manyStores ? "lg:grid-cols-3 xl:grid-cols-6" : "lg:grid-cols-5",
+        )}
+        onSubmit={(e) => e.preventDefault()}
+      >
         <Field label="Desde" htmlFor="f-from">
           <Input
             id="f-from"
@@ -96,6 +108,9 @@ export function SaleNotesSection() {
             onChange={(e) => resetPage(setTo)(e.target.value)}
           />
         </Field>
+        {manyStores ? (
+          <StoreFilter id="f-store" stores={stores} value={storeId} onChange={resetPage(setStoreId)} />
+        ) : null}
         <Field label="Vendedor" htmlFor="f-seller">
           <NativeSelect
             id="f-seller"
@@ -137,6 +152,7 @@ export function SaleNotesSection() {
         </Field>
       </form>
 
+      <StoresError />
       {rangeInvalid ? (
         <p role="alert" className="mb-4 text-destructive text-sm">
           La fecha inicial no puede ser posterior a la final.
@@ -150,12 +166,16 @@ export function SaleNotesSection() {
       ) : null}
       {notes.data && notes.data.saleNotes.length > 0 ? (
         <>
+          {manyStores ? (
+            <StoreTotals totals={notes.data.storeTotals} showAll={storeId === ""} stale={notes.isPlaceholderData} />
+          ) : null}
           <div className="overflow-x-auto rounded-xl border">
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Número</TableHead>
                   <TableHead>Fecha</TableHead>
+                  {manyStores ? <TableHead>Tienda</TableHead> : null}
                   <TableHead>Vendedor</TableHead>
                   <TableHead>Cliente</TableHead>
                   <TableHead className="text-right">Total</TableHead>
@@ -170,6 +190,7 @@ export function SaleNotesSection() {
                       {note.series}-{String(note.number).padStart(8, "0")}
                     </TableCell>
                     <TableCell>{formatLimaDateTime(note.issuedAt)}</TableCell>
+                    {manyStores ? <TableCell>{note.storeName}</TableCell> : null}
                     <TableCell>{note.sellerName}</TableCell>
                     <TableCell>{note.customerName ?? "—"}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatPEN(note.total)}</TableCell>
@@ -209,12 +230,50 @@ export function SaleNotesSection() {
         </>
       ) : null}
 
-      <SaleNoteDialog id={selectedId} onClose={() => setSelectedId(null)} />
+      <SaleNoteDialog id={selectedId} showStore={manyStores} onClose={() => setSelectedId(null)} />
     </>
   );
 }
 
-function SaleNoteDialog({ id, onClose }: { id: string | null; onClose: () => void }) {
+/** Sales of each store with the current filters, on every page of the list. */
+function StoreTotals({
+  totals,
+  showAll,
+  stale,
+}: {
+  totals: SaleNoteStoreTotal[];
+  showAll: boolean;
+  /** The totals are still those of the previous filters: hidden in place, so none gets a wrong label. */
+  stale: boolean;
+}) {
+  const cards = totals.map((t) => ({ key: t.storeId, name: t.storeName, count: t.issuedCount, total: t.issuedTotal }));
+  if (showAll) {
+    cards.push({
+      key: "all",
+      name: "Todas las tiendas",
+      count: totals.reduce((sum, t) => sum + t.issuedCount, 0),
+      total: totals.reduce((sum, t) => sum + t.issuedTotal, 0),
+    });
+  }
+  return (
+    <section aria-label="Total por tienda" className={cn("mb-4", stale && "invisible")}>
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {cards.map((card) => (
+          <li key={card.key} className={cn("rounded-xl border p-3", card.key === "all" && "bg-muted/60")}>
+            <p className="text-muted-foreground text-sm">{card.name}</p>
+            <p className="font-semibold text-lg tabular-nums">{formatPEN(card.total)}</p>
+            <p className="text-muted-foreground text-xs">
+              {card.count} {card.count === 1 ? "nota emitida" : "notas emitidas"}
+            </p>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-muted-foreground text-xs">Con los filtros elegidos. Las notas anuladas no suman.</p>
+    </section>
+  );
+}
+
+function SaleNoteDialog({ id, showStore, onClose }: { id: string | null; showStore: boolean; onClose: () => void }) {
   const queryClient = useQueryClient();
   const [voiding, setVoiding] = useState(false);
   const [reason, setReason] = useState("");
@@ -237,6 +296,7 @@ function SaleNoteDialog({ id, onClose }: { id: string | null; onClose: () => voi
       queryClient.setQueryData(["admin", "sale-note", id], data);
       queryClient.invalidateQueries({ queryKey: ["admin", "sale-notes"] });
       queryClient.invalidateQueries({ queryKey: ["admin", "unlisted-items"] });
+      queryClient.invalidateQueries({ queryKey: CASH_SUMMARY_KEY });
       toast.success("Nota de venta anulada.");
       setVoiding(false);
       setReason("");
@@ -261,7 +321,9 @@ function SaleNoteDialog({ id, onClose }: { id: string | null; onClose: () => voi
           </DialogTitle>
           <DialogDescription>
             {note
-              ? `${formatLimaDateTime(note.issuedAt)} · ${note.registerName} · ${note.sellerName}`
+              ? [formatLimaDateTime(note.issuedAt), showStore && note.storeName, note.registerName, note.sellerName]
+                  .filter(Boolean)
+                  .join(" · ")
               : "Cargando detalle"}
           </DialogDescription>
         </DialogHeader>

@@ -1,5 +1,5 @@
 {
-  "id": "dfd47638-0fec-46ea-8366-720a2b001d60",
+  "id": "288f37ef-5ea6-47ee-9983-3df783a37593",
   "prevId": "fbdae967-dc86-4897-8dbc-5e30e4510f4e",
   "version": "7",
   "dialect": "postgresql",
@@ -148,6 +148,370 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.branch": {
+      "name": "branch",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ubigeo": {
+          "name": "ubigeo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "phone": {
+          "name": "phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "establishment_code": {
+          "name": "establishment_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "store_id": {
+          "name": "store_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "branch_name_idx": {
+          "name": "branch_name_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"name\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"branch\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "branch_establishment_idx": {
+          "name": "branch_establishment_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "establishment_code",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"branch\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "branch_store_idx": {
+          "name": "branch_store_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "store_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"branch\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "branch_tenant_id_company_tenant_id_fk": {
+          "name": "branch_tenant_id_company_tenant_id_fk",
+          "tableFrom": "branch",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "branch_tenant_id_key": {
+          "name": "branch_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "branch_ubigeo_check": {
+          "name": "branch_ubigeo_check",
+          "value": "\"branch\".\"ubigeo\" ~ '^[0-9]{6}$'"
+        },
+        "branch_establishment_check": {
+          "name": "branch_establishment_check",
+          "value": "\"branch\".\"establishment_code\" ~ '^[0-9]{4}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.warehouse": {
+      "name": "warehouse",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "branch_id": {
+          "name": "branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_default": {
+          "name": "is_default",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "warehouse_name_idx": {
+          "name": "warehouse_name_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "branch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"name\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"warehouse\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "warehouse_default_idx": {
+          "name": "warehouse_default_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "branch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"warehouse\".\"is_default\" and \"warehouse\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "warehouse_tenant_id_company_tenant_id_fk": {
+          "name": "warehouse_tenant_id_company_tenant_id_fk",
+          "tableFrom": "warehouse",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "warehouse_branch_fk": {
+          "name": "warehouse_branch_fk",
+          "tableFrom": "warehouse",
+          "tableTo": "branch",
+          "columnsFrom": [
+            "tenant_id",
+            "branch_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "warehouse_tenant_id_key": {
+          "name": "warehouse_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "warehouse_default_check": {
+          "name": "warehouse_default_check",
+          "value": "\"warehouse\".\"active\" or not \"warehouse\".\"is_default\""
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.company": {
       "name": "company",
       "schema": "",
@@ -175,6 +539,18 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ubigeo": {
+          "name": "ubigeo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -228,6 +604,109 @@
         "company_ruc_check": {
           "name": "company_ruc_check",
           "value": "\"company\".\"ruc\" ~ '^[0-9]{11}$'"
+        },
+        "company_ubigeo_check": {
+          "name": "company_ubigeo_check",
+          "value": "\"company\".\"ubigeo\" ~ '^[0-9]{6}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.company_logo": {
+      "name": "company_logo",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content_type": {
+          "name": "content_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "data": {
+          "name": "data",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "company_logo_current_idx": {
+          "name": "company_logo_current_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"company_logo\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "company_logo_tenant_id_company_tenant_id_fk": {
+          "name": "company_logo_tenant_id_company_tenant_id_fk",
+          "tableFrom": "company_logo",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "company_logo_size_check": {
+          "name": "company_logo_size_check",
+          "value": "octet_length(\"company_logo\".\"data\") <= 262144"
         }
       },
       "isRLSEnabled": false
@@ -311,8 +790,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.party": {
-      "name": "party",
+    "public.igv_rate": {
+      "name": "igv_rate",
       "schema": "",
       "columns": {
         "id": {
@@ -327,120 +806,15 @@
           "primaryKey": false,
           "notNull": true
         },
-        "doc_type": {
-          "name": "doc_type",
-          "type": "text",
+        "valid_from": {
+          "name": "valid_from",
+          "type": "date",
           "primaryKey": false,
           "notNull": true
         },
-        "doc_number": {
-          "name": "doc_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "trade_name": {
-          "name": "trade_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "address": {
-          "name": "address",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "ubigeo": {
-          "name": "ubigeo",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "contact_name": {
-          "name": "contact_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "contact_phone": {
-          "name": "contact_phone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "contact_email": {
-          "name": "contact_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tax_status": {
-          "name": "tax_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tax_condition": {
-          "name": "tax_condition",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tax_checked_at": {
-          "name": "tax_checked_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "is_customer": {
-          "name": "is_customer",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "seller_name": {
-          "name": "seller_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "payment_term_days": {
-          "name": "payment_term_days",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "credit_limit": {
-          "name": "credit_limit",
-          "type": "numeric(14, 2)",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'0.00'"
-        },
-        "is_supplier": {
-          "name": "is_supplier",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "supplier_currency": {
-          "name": "supplier_currency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'PEN'"
-        },
-        "search_text": {
-          "name": "search_text",
-          "type": "text",
+        "percentage": {
+          "name": "percentage",
+          "type": "numeric(4, 2)",
           "primaryKey": false,
           "notNull": true
         },
@@ -472,8 +846,8 @@
         }
       },
       "indexes": {
-        "party_document_idx": {
-          "name": "party_document_idx",
+        "igv_rate_valid_from_idx": {
+          "name": "igv_rate_valid_from_idx",
           "columns": [
             {
               "expression": "tenant_id",
@@ -482,56 +856,23 @@
               "nulls": "last"
             },
             {
-              "expression": "doc_type",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "doc_number",
+              "expression": "valid_from",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "where": "\"party\".\"deleted_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "party_name_idx": {
-          "name": "party_name_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "\"name\" collate \"es-x-icu\"",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
+          "where": "\"igv_rate\".\"deleted_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
         }
       },
       "foreignKeys": {
-        "party_tenant_id_company_tenant_id_fk": {
-          "name": "party_tenant_id_company_tenant_id_fk",
-          "tableFrom": "party",
+        "igv_rate_tenant_id_company_tenant_id_fk": {
+          "name": "igv_rate_tenant_id_company_tenant_id_fk",
+          "tableFrom": "igv_rate",
           "tableTo": "company",
           "columnsFrom": [
             "tenant_id"
@@ -544,189 +885,12 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "party_tenant_id_key": {
-          "name": "party_tenant_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "id"
-          ]
-        }
-      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "party_document_check": {
-          "name": "party_document_check",
-          "value": "case \"party\".\"doc_type\" when 'ruc' then \"party\".\"doc_number\" ~ '^[0-9]{11}$' when 'dni' then \"party\".\"doc_number\" ~ '^[0-9]{8}$'\n        else \"party\".\"doc_type\" in ('ce', 'passport') and \"party\".\"doc_number\" ~ '^[A-Z0-9]{4,12}$' end"
-        },
-        "party_role_check": {
-          "name": "party_role_check",
-          "value": "\"party\".\"is_customer\" or \"party\".\"is_supplier\""
-        },
-        "party_ubigeo_check": {
-          "name": "party_ubigeo_check",
-          "value": "\"party\".\"ubigeo\" ~ '^[0-9]{6}$'"
-        },
-        "party_credit_check": {
-          "name": "party_credit_check",
-          "value": "\"party\".\"payment_term_days\" >= 0 and \"party\".\"credit_limit\" >= 0"
-        },
-        "party_currency_check": {
-          "name": "party_currency_check",
-          "value": "\"party\".\"supplier_currency\" in ('PEN', 'USD')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.party_address": {
-      "name": "party_address",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "party_id": {
-          "name": "party_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "label": {
-          "name": "label",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "address": {
-          "name": "address",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ubigeo": {
-          "name": "ubigeo",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reference": {
-          "name": "reference",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_by": {
-          "name": "deleted_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "party_address_party_idx": {
-          "name": "party_address_party_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "party_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "party_address_tenant_id_company_tenant_id_fk": {
-          "name": "party_address_tenant_id_company_tenant_id_fk",
-          "tableFrom": "party_address",
-          "tableTo": "company",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "party_address_party_fk": {
-          "name": "party_address_party_fk",
-          "tableFrom": "party_address",
-          "tableTo": "party",
-          "columnsFrom": [
-            "tenant_id",
-            "party_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "party_address_tenant_id_key": {
-          "name": "party_address_tenant_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "party_address_ubigeo_check": {
-          "name": "party_address_ubigeo_check",
-          "value": "\"party_address\".\"ubigeo\" ~ '^[0-9]{6}$'"
+        "igv_rate_percentage_check": {
+          "name": "igv_rate_percentage_check",
+          "value": "\"igv_rate\".\"percentage\" >= 0"
         }
       },
       "isRLSEnabled": false

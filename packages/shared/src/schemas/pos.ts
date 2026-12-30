@@ -14,7 +14,9 @@ import { syncPullQuerySchema, syncPullResponseSchema, syncPushRequestSchema, syn
 export const posStoreSchema = z.object({
   id: z.string(),
   name: z.string(),
+  /** Null: tickets print the business address (`settings.address`). Same for `phone`. */
   address: z.string().nullable(),
+  phone: z.string().nullable(),
 });
 export type PosStore = z.infer<typeof posStoreSchema>;
 
