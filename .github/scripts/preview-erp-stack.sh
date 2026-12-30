@@ -24,6 +24,9 @@ database=erp
 app_role=erp_app
 retry_delay=${RETRY_DELAY:-2}
 
+errors=$(mktemp)
+trap 'rm -f "$errors"' EXIT
+
 fail() { echo "::error title=ERP preview::$1" >&2; exit 1; }
 
 # request <token> <method> <url> [json]: prints the body. Waits while Neon runs another operation
@@ -39,7 +42,7 @@ request() {
     body=${response%$'\n'*}
     case "$status" in
       2??) printf '%s' "$body"; return 0 ;;
-      404) return 44 ;;
+      404) echo "$method ${url%%\?*} answered 404" >&2; return 44 ;;
       423 | 429) sleep $((retry_delay * attempt)) ;;
       *) break ;;
     esac
@@ -50,8 +53,8 @@ request() {
 neon() { request "$NEON_API_KEY" "$1" "$neon_api$2" "${3-}"; }
 cloudflare() { request "$CLOUDFLARE_API_TOKEN" "$1" "$cloudflare_api$2" "${3-}"; }
 
-branches() { neon GET "/branches?limit=100" | jq -r '.branches[] | "\(.id) \(.name)"'; }
-branch_id() { branches | awk -v name="pr-$1" '$2 == name { print $1 }'; }
+branches() { neon GET "/branches?limit=100" | jq -r '.branches[].name'; }
+branch_id() { neon GET "/branches?limit=100" | jq -r --arg name "pr-$1" '.branches[] | select(.name == $name) | .id'; }
 hyperdrive_id() {
   cloudflare GET "/hyperdrive/configs?per_page=100" |
     jq -r --arg name "ticketya-erp-pr-$1" '.result[] | select(.name == $name) | .id'
@@ -60,8 +63,8 @@ hyperdrive_id() {
 # Deletes something; already gone is fine.
 remove() {
   local status=0
-  "$@" >/dev/null || status=$?
-  [ "$status" -eq 0 ] || [ "$status" -eq 44 ]
+  "$@" >/dev/null 2>"$errors" || status=$?
+  [ "$status" -eq 0 ] || [ "$status" -eq 44 ] || { cat "$errors" >&2; return 1; }
 }
 
 # Safe to run again. The web Worker goes first, because it is bound to the API; the
@@ -85,7 +88,7 @@ down() {
 # named exactly `pr-<n>` is ever deleted.
 clean_leftovers() {
   local name n state
-  while read -r _ name; do
+  while read -r name; do
     [[ $name =~ ^pr-([0-9]+)$ ]] || continue
     n=${BASH_REMATCH[1]}
     [ "$n" != "$pr" ] || continue
@@ -103,7 +106,7 @@ create_branch() {
   list=$(branches)
   count=$(grep -c . <<<"$list" || true)
   if [ "$count" -ge "$branch_limit" ]; then
-    fail "The Neon project has $count branches and its plan allows $branch_limit: $(awk '{ print $2 }' <<<"$list" | paste -sd, - | sed 's/,/, /g'). Close a pull request with an ERP preview, or delete a branch in Neon, and run this job again."
+    fail "The Neon project has $count branches and its plan allows $branch_limit: $(paste -sd, - <<<"$list" | sed 's/,/, /g'). Close a pull request with an ERP preview, or delete a branch in Neon, and run this job again."
   fi
   response=$(neon POST /branches "$(jq -n --arg name "pr-$pr" '{branch: {name: $name}, endpoints: [{type: "read_write"}]}')") ||
     fail "Neon did not create the branch pr-$pr."
@@ -119,21 +122,36 @@ create_branch() {
   done
 }
 
-up() {
-  local branch owner uri host password origin config id app
+# Leaves the connection string of the owner role in `uri`.
+prepare_database() {
+  local branch owner password
   branch=$(branch_id "$pr")
   if [ -z "$branch" ]; then
     create_branch
     branch=$(branch_id "$pr")
   fi
-
   owner=$(neon GET "/branches/$branch/databases" | jq -r --arg name "$database" '.databases[] | select(.name == $name) | .owner_name')
   [ -n "$owner" ] || fail "The staging project has no database \"$database\" (see packages/erp-db/README.md)."
   uri=$(neon GET "/connection_uri?branch_id=$branch&database_name=$database&role_name=$owner&pooled=false" | jq -r .uri)
   echo "::add-mask::$uri"
   password=${uri#*://*:}
   echo "::add-mask::${password%%@*}"
-  ERP_DATABASE_URL_PREVIEW=$uri pnpm --filter @ticketya/erp-db run db:migrate:preview
+}
+
+migrate() { ERP_DATABASE_URL_PREVIEW=$uri pnpm --filter @ticketya/erp-db run db:migrate:preview; }
+
+up() {
+  local uri existing password host origin config id app
+  existing=$(branch_id "$pr")
+  prepare_database
+  if ! migrate; then
+    [ -n "$existing" ] || fail "The migrations failed on a new copy of staging."
+    # The pull request changed a migration that this preview already had.
+    echo "::warning title=ERP preview::The migrations do not fit the preview's database. Starting again from a copy of staging; what was entered in this preview is lost."
+    neon DELETE "/branches/$existing" >/dev/null
+    prepare_database
+    migrate
+  fi
 
   # The API connects with the role that cannot delete, as in staging. A branch inherits its
   # password from staging, so each preview gets its own.

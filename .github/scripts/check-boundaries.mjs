@@ -15,12 +15,12 @@ const allowed = (from, to) => to === "shared" || from === to;
 
 const root = resolve(process.argv[2] ?? ".");
 // Tracked files and new ones that are not ignored.
-const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "apps", "packages"], {
+const files = execFileSync("git", ["ls-files", "-z", "-co", "--exclude-standard", "apps", "packages"], {
   cwd: root,
   encoding: "utf8",
   maxBuffer: 64 * 1024 * 1024,
 })
-  .split("\n")
+  .split("\0")
   .filter((file) => file && existsSync(join(root, file)));
 
 /** `apps/api/src/x.ts` → `api`. */

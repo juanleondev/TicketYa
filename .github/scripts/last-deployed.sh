@@ -1,14 +1,29 @@
 #!/usr/bin/env bash
-# Prints the commit of `main` that a deploy workflow last finished with, or nothing.
+# Prints the commit of `main` that is deployed in staging, or nothing when that is not certain.
 #
 #   last-deployed.sh <workflow-file>
 #
-# Comparing with it, instead of with the previous push, never loses a change: GitHub cancels a
-# waiting deploy when a newer one arrives, and a deploy can fail. A successful run that skipped
-# the deploy also counts, because nothing had changed until its commit.
-# Needs GH_TOKEN with `actions: read`.
+# It is the commit of the last run whose deploy job started, whatever its place in the list: a
+# re-run of an old one deploys old code. If that job failed, staging may be half deployed, so
+# nothing is printed. Runs that were cancelled while waiting, or that skipped the deploy, do not
+# count. Needs GH_TOKEN with `actions: read`.
 set -euo pipefail
 
-gh api "repos/$GITHUB_REPOSITORY/actions/workflows/${1:?usage: last-deployed.sh <workflow-file>}/runs?branch=main&status=success&per_page=1" \
-  --jq '.workflow_runs[0].head_sha // empty' ||
-  echo "::warning::Could not read the last deploy; deploying everything." >&2
+workflow=${1:?usage: last-deployed.sh <workflow-file>}
+api="repos/$GITHUB_REPOSITORY/actions"
+
+find_last() {
+  local runs id sha conclusion
+  runs=$(gh api "$api/workflows/$workflow/runs?branch=main&status=completed&per_page=50" \
+    --jq '.workflow_runs | sort_by(.run_started_at) | reverse | .[] | "\(.id) \(.head_sha)"') || return 1
+  while read -r id sha; do
+    [ -n "$id" ] || continue
+    conclusion=$(gh api "$api/runs/$id/jobs" \
+      --jq '[.jobs[] | select((.name | startswith("Deploy ")) and .conclusion != "skipped" and (.steps | length > 0))][0].conclusion // empty') || return 1
+    [ -n "$conclusion" ] || continue
+    [ "$conclusion" != success ] || echo "$sha"
+    return 0
+  done <<<"$runs"
+}
+
+find_last || echo "::warning::Could not read the last deploy; deploying everything." >&2

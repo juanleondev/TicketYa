@@ -303,8 +303,9 @@ to staging, whether something changed or not.
 
 A merge deploys only what it affects: files of the app, of the workspace
 packages it uses, or its dependencies in `pnpm-lock.yaml`. The comparison is with
-the last commit deployed, not with the previous merge, so a cancelled or failed
-deploy is picked up by the next one. The root `package.json`,
+the last commit deployed, not with the previous merge, so a cancelled or skipped
+deploy is picked up by the next one. After a failed deploy, the next merge
+deploys everything. The root `package.json`,
 `pnpm-workspace.yaml`, `.nvmrc` and `turbo.json` affect everything.
 
 Each GitHub environment needs two secrets: `CLOUDFLARE_ACCOUNT_ID` and
@@ -392,7 +393,8 @@ resources, fills the placeholders of the `preview` env in both
 A pull request that touches the ERP or `packages/contracts` also gets an ERP
 (`.github/workflows/preview-erp.yml`): Workers `ticketya-erp-*-pr-<n>`, a
 Hyperdrive configuration `ticketya-erp-pr-<n>` and a Neon branch `pr-<n>` of the
-staging database, with its data. All are deleted when the pull request is closed.
+staging database, with its data. If the pull request changes a migration its
+preview already had, the branch is created again from staging. All are deleted when the pull request is closed.
 Neon Free allows 10 branches per project, and Cloudflare Free 10 Hyperdrive
 configurations per account. Before creating a branch, the job deletes the ones
 left by closed pull requests; if there is still no room, it fails and lists them.
