@@ -133,6 +133,8 @@ export interface CreditNoteEffect {
   total: string;
   /** What comes back, by product and warehouse. */
   stock: { key: string; description: string; warehouseId: string; added: string; before: string; after: string }[];
+  /** Nobody said yet if the goods come back. */
+  undecided: boolean;
   /** The debt before, once the other notes on their way take their part, and after this one. */
   owed: string;
   owes: string;
@@ -150,9 +152,10 @@ export function creditNoteEffect(
   const rows = taken(values, lines, currency).flatMap(({ line, quantity, total }) =>
     total === null ? [] : [{ line, quantity, total }],
   );
+  const asks = asksAboutGoods(values, lines, currency);
   const total = sum(rows.map((row) => row.total));
   const stock: CreditNoteEffect["stock"] = [];
-  if (values.returnsGoods === "yes" && asksAboutGoods(values, lines, currency)) {
+  if (asks && values.returnsGoods === "yes") {
     for (const { line, quantity } of rows) {
       if (!line.stock) continue;
       const { warehouseId } = line.stock;
@@ -174,6 +177,7 @@ export function creditNoteEffect(
   return {
     total: toAmount(total),
     stock,
+    undecided: asks && !values.returnsGoods,
     owed: toAmount(owed),
     owes: toAmount(owed.minus(reduces)),
     toReturn: toAmount(total.minus(reduces)),

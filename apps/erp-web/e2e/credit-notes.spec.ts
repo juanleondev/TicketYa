@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, type Tenant, test } from "./helpers";
+import { comeBack, expect, type Tenant, test } from "./helpers";
 import { openShop } from "./stock-data";
 
 interface Sale {
@@ -60,6 +60,7 @@ test("a part comes back: the stock and the debt, before and after", async ({ pag
   await expect(page.getByText("Quedan 3.", { exact: true })).toBeVisible();
   await quantity.fill("2");
   await expect(page.getByText("Dinos si vuelven.")).toBeVisible();
+  await expect(effect(page)).toContainText("El stock depende");
   await page.getByLabel(/^Sí, vuelven/).check();
   await expect(effect(page)).toContainText("S/ 50.00 → S/ 30.00");
   await expect(effect(page).getByRole("list", { name: "Stock" })).toContainText("47 → 49");
@@ -108,6 +109,7 @@ test("a paid boleta: no discounts, and money to give back", async ({ page, tenan
 test("without an answer it is never issued twice", async ({ page, tenant }) => {
   const { sell, notes } = await setUp(tenant);
   const id = await sell();
+  await page.clock.install();
   await page.goto(`/sales/${id}/credit-note`);
   await page.getByLabel(/^Devolución por ítem/).check();
   await page.getByLabel("Cantidad de Corte").fill("1");
@@ -120,6 +122,12 @@ test("without an answer it is never issued twice", async ({ page, tenant }) => {
   await confirm(page);
   await expect(page.getByText("No sabemos si la nota se emitió")).toBeVisible();
   await page.unroute("**/credit-notes");
+  // Now nothing is left of that line, but the note is still the one that was sent.
+  await comeBack(page);
+  await expect(page.getByText("Es por S/ 20.00")).toBeVisible();
+  // Leaving asks first: the key of the note would be lost.
+  await page.getByRole("link", { name: "Ver el comprobante" }).click();
+  await page.getByRole("button", { name: "Seguir editando" }).click();
   await page.getByRole("button", { name: "Reintentar" }).click();
   await expect(heading(page, "Nota de crédito de factura FC01-1")).toBeVisible();
   expect(await notes(id)).toBe(1);
@@ -139,6 +147,23 @@ test("what was credited meanwhile is not offered again", async ({ page, tenant }
   await expect(page.getByText("De la línea 2 quedan 0 por devolver.")).toBeVisible();
   await expect(page.getByLabel("Cantidad de Corte")).toHaveCount(0);
   await expect(page.getByLabel("Cantidad de Clavo de acero")).toBeVisible();
+});
+
+test("a whole return is not offered once another note took a part", async ({ page, tenant }) => {
+  const { sell } = await setUp(tenant);
+  const id = await sell();
+  await page.clock.install();
+  await page.goto(`/sales/${id}/credit-note`);
+  await page.getByLabel(/^Devolución total/).check();
+  await page.getByLabel(/^No vuelven/).check();
+  const lines = [{ position: 2, quantity: "1" }];
+  const other = { reasonCode: "07", reason: "Otra", returnsGoods: false, lines };
+  await tenant.write("POST", `/api/v1/sales-documents/${id}/credit-notes`, other);
+  await comeBack(page);
+  await expect(page.getByLabel(/^Devolución total/)).toHaveCount(0);
+  await review(page);
+  await expect(page.getByText("Elige el motivo.")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("only the owner, and only of what SUNAT accepted", async ({ page, tenant }) => {

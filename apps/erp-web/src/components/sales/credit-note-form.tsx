@@ -116,23 +116,28 @@ function CreditNoteForm({
   const client = useQueryClient();
   const form = useRef<HTMLFormElement>(null);
   const saveKey = useSaveKey();
-  const [values, setValues] = useState(EMPTY_CREDIT_NOTE);
+  const [written, setValues] = useState(EMPTY_CREDIT_NOTE);
   // Nothing is marked as wrong before the first attempt. Each one looks for what is.
   const [attempts, setAttempts] = useState(0);
   const [reviewing, setReviewing] = useState(false);
   /** It got no answer: it may have been issued, and only the same request can tell. */
-  const [unconfirmed, setUnconfirmed] = useState<IssueCreditNoteRequest | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<{ json: IssueCreditNoteRequest; total: string } | null>(null);
 
   const { currency } = document;
   const lines = creditableLines(document, creditable);
   const reasons = reasonsFor(document, creditable);
+  // After another note, the document can no longer be credited whole.
+  const values = reasons.some((code) => code === written.reasonCode)
+    ? written
+    : { ...written, reasonCode: "" as const };
   const checked = checkCreditNote(values, lines, currency);
   const errors = attempts > 0 ? checked.errors : {};
   const effect = creditNoteEffect(values, lines, document, creditable);
   const credits = values.reasonCode && CREDIT_NOTE_REASONS[values.reasonCode].credits;
 
   const issue = useMutation({
-    mutationFn: async ({ json, again }: { json: IssueCreditNoteRequest; again: boolean }) => {
+    mutationFn: async ({ again, ...sent }: { json: IssueCreditNoteRequest; total: string; again: boolean }) => {
+      const { json } = sent;
       let notSaved = false;
       try {
         const response = await api["sales-documents"][":id"]["credit-notes"].$post(
@@ -142,7 +147,7 @@ function CreditNoteForm({
         notSaved = provesNotSaved(response, again);
         return (await parseResponse(response)).document;
       } catch (error) {
-        setUnconfirmed(notSaved ? null : json);
+        setUnconfirmed(notSaved ? null : sent);
         if (notSaved) onRefused();
         throw error;
       }
@@ -153,7 +158,7 @@ function CreditNoteForm({
     },
   });
   const sending = issue.isPending || issue.isSuccess;
-  const guard = useLeaveGuard(values !== EMPTY_CREDIT_NOTE && !issue.isSuccess);
+  const guard = useLeaveGuard(written !== EMPTY_CREDIT_NOTE && !issue.isSuccess);
   // Something else was credited meanwhile, and this one no longer fits.
   if (reviewing && !checked.request && !sending) setReviewing(false);
 
@@ -164,17 +169,26 @@ function CreditNoteForm({
 
   if (unconfirmed) {
     return (
-      <Unconfirmed
-        total={formatMoney(effect.total, currency)}
-        documentId={document.id}
-        sending={sending}
-        error={issue.error}
-        onRetry={() => issue.mutate({ json: unconfirmed, again: true })}
-      />
+      <>
+        <Unconfirmed
+          // As it was sent: what is left may already count it.
+          total={formatMoney(unconfirmed.total, currency)}
+          documentId={document.id}
+          sending={sending}
+          error={issue.error}
+          onRetry={() => issue.mutate({ ...unconfirmed, again: true })}
+        />
+        {guard.dialog}
+      </>
     );
   }
   if (lines.length === 0 || reasons.length === 0) {
-    return <EmptyState title="No queda nada por acreditar" description="Sus notas de crédito ya suman el total." />;
+    return (
+      <>
+        <EmptyState title="No queda nada por acreditar" description="Sus notas de crédito ya suman el total." />
+        {guard.dialog}
+      </>
+    );
   }
 
   function set(changes: Partial<CreditNoteValues>) {
@@ -330,7 +344,7 @@ function CreditNoteForm({
           pending={sending}
           error={issue.error}
           onClose={() => setReviewing(false)}
-          onSubmit={() => checked.request && issue.mutate({ json: checked.request, again: false })}
+          onSubmit={() => checked.request && issue.mutate({ json: checked.request, total: effect.total, again: false })}
         >
           <dl className="grid gap-1.5 text-sm">
             <Row label="Comprobante">{documentNumber(document)}</Row>
@@ -398,7 +412,7 @@ function Effect({ effect, document }: { effect: CreditNoteEffect; document: Sale
               ))}
             </ul>
           ) : (
-            <p>El stock no cambia.</p>
+            <p>{effect.undecided ? "El stock depende de si los productos vuelven." : "El stock no cambia."}</p>
           )}
         </div>
       ) : null}

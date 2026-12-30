@@ -97,7 +97,8 @@ describe("creditNoteEffect", () => {
     expect(all.stock).toMatchObject([
       { description: "Clavo", warehouseId: WAREHOUSE, added: "5.0000", before: "-3.0000", after: "2.0000" },
     ]);
-    expect(effect({ reasonCode: "06", returnsGoods: "no" }).stock).toEqual([]);
+    expect(effect({ reasonCode: "06", returnsGoods: "no" })).toMatchObject({ stock: [], undecided: false });
+    expect(effect({ reasonCode: "06" })).toMatchObject({ stock: [], undecided: true });
   });
   it("splits a line as the API does", () => {
     expect(effect({ reasonCode: "07", quantities: { 1: "1" } }).total).toBe("3.33");
