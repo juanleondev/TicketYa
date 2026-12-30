@@ -54,7 +54,7 @@ export class SourceHealth {
 }
 
 /** The live product as the cart and the result cards use catalog products. */
-export function toProduct({ stock: _stock, ...product }: LiveProduct): Product {
+export function toProduct({ stock: _stock, otherBranches: _others, ...product }: LiveProduct): Product {
   return { ...product, active: true, deleted: false, version: 0 };
 }
 
@@ -89,11 +89,24 @@ export function findByCode<T extends Pick<Product, "sku" | "barcode" | "alias">>
  */
 export type ProductCheck =
   | { status: "checking" | "offline" | "failed" | "missing" | "unpriced" }
-  | { status: "confirmed"; product: Product; stock: number | null };
+  | {
+      status: "confirmed";
+      product: Product;
+      stock: number | null;
+      /** Undefined when the source has no branches. */
+      otherBranches?: LiveProduct["otherBranches"];
+    };
 
 export function checkResult(answer: LiveAnswer | null, productId: string): ProductCheck {
   if (!answer) return { status: "failed" };
   const found = answer.products.find((item) => item.id === productId);
-  if (found) return { status: "confirmed", product: toProduct(found), stock: found.stock };
+  if (found) {
+    return {
+      status: "confirmed",
+      product: toProduct(found),
+      stock: found.stock,
+      ...(found.otherBranches && { otherBranches: found.otherBranches }),
+    };
+  }
   return { status: answer.skipped > 0 ? "unpriced" : "missing" };
 }

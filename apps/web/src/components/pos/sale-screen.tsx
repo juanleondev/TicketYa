@@ -24,7 +24,7 @@ import { parseSoles } from "@/lib/pos/money";
 import type { PaymentCheck } from "@/lib/pos/payments";
 import { appendSemanticHits, looksLikeBarcode, type SearchHit } from "@/lib/pos/search";
 import { runSync } from "@/lib/pos/sync-engine";
-import { lookupCode, useSourceSearch } from "@/lib/pos/use-live-search";
+import { isSearchable, lookupCode, useSourceSearch } from "@/lib/pos/use-live-search";
 import { CartPanel } from "./cart-panel";
 import { CustomerDialog } from "./customer-dialog";
 import { PaymentDialog } from "./payment-dialog";
@@ -156,7 +156,10 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       addToCart(found.product, found.live !== undefined);
       const stock = found.live?.stock ?? null;
       if (stock !== null && stock <= 0) {
-        toast.warning(`${found.product.name}: sin stock en ${liveSettings?.source}.`);
+        const others = found.live?.otherBranches;
+        const place = others ? "tu sucursal" : liveSettings?.source;
+        const elsewhere = others?.some((branch) => branch.stock > 0) ? " Otra sucursal sí tiene." : "";
+        toast.warning(`${found.product.name}: sin stock en ${place}.${elsewhere}`);
       }
     } else {
       toast.error(`No se encontró el código ${code}.`);
@@ -286,7 +289,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
             skipped={source.skipped > 0}
             copyAge={copyAge}
             online={online}
-            onAsk={() => void source.ask()}
+            onAsk={isSearchable(liveSettings) ? () => void source.ask() : null}
           />
         ) : null}
 
