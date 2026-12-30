@@ -72,12 +72,6 @@ async function withBalances(
   });
 }
 
-const LEVELS: Record<NonNullable<StockQuery["level"]>, (total: SQL) => SQL> = {
-  positive: (total) => sql`${total} > 0`,
-  zero: (total) => sql`${total} = 0`,
-  negative: (total) => sql`${total} < 0`,
-};
-
 /** Every active product, also without stock, and the others while something of them is left. */
 export async function listStock(
   db: Database,
@@ -93,12 +87,20 @@ export async function listStock(
       quantity: sql<string>`sum(${stockBalance.quantity})`.as("total"),
       // Not the total: 5 in a warehouse and -5 in another is not nothing.
       some: sql<boolean>`bool_or(${stockBalance.quantity} <> 0)`.as("some"),
+      short: sql<boolean>`bool_or(${stockBalance.quantity} < 0)`.as("short"),
     })
     .from(stockBalance)
     .innerJoin(warehouse, ofBalance)
     .where(inPlace(tenantId, place))
     .groupBy(stockBalance.productId)
     .as("totals");
+  const total = sql`coalesce(${totals.quantity}, 0)`;
+  // -5 in a warehouse must be found, also with 10 in another.
+  const levels: Record<NonNullable<StockQuery["level"]>, SQL> = {
+    positive: sql`${total} > 0`,
+    zero: sql`${total} = 0`,
+    negative: sql`${totals.short}`,
+  };
   // One snapshot: otherwise a sale between two queries could show a product under the wrong level.
   return db.transaction(
     async (tx) => {
@@ -106,7 +108,7 @@ export async function listStock(
       const where = and(
         found,
         or(and(eq(product.active, true), isNull(product.deletedAt)), totals.some),
-        level && LEVELS[level](sql`coalesce(${totals.quantity}, 0)`),
+        level && levels[level],
       );
       const [count] = await tx
         .select({ total: sql<number>`count(*)::int` })
