@@ -147,6 +147,12 @@ async function retire({ tx, tenantId, userId }: Write): Promise<Account | undefi
   return old;
 }
 
+/** Whether the saved account should work, by its dates and its RUC. It does not open the secrets. */
+export async function hasUsableAccount(db: Database, tenantId: string): Promise<boolean> {
+  const row = await findAccount(db, tenantId);
+  return row !== undefined && row.validTo >= new Date() && row.ruc === (await getCompany(db, tenantId)).ruc;
+}
+
 /** For the queue, to sign and send. Null when there is none, or it has a `problem`. */
 export async function openSunatAccount(
   db: Database,

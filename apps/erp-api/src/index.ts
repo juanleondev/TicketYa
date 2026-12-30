@@ -5,6 +5,7 @@ import { createRateSource } from "./lib/rate-source";
 import { enqueueSends, type SendJob } from "./lib/send-queue";
 import { loadExchangeRate } from "./services/exchange-rates";
 import { checkStock } from "./services/stock-reads";
+import { recordAlerts } from "./services/sunat-alerts";
 import { dispatchDocument, findOverdue } from "./services/sunat-sending";
 import type { Bindings } from "./types";
 
@@ -32,6 +33,7 @@ export default {
     try {
       const jobs = [
         loadExchangeRate(db, createRateSource(env)),
+        recordAlerts(db, new Date(scheduledTime)),
         findOverdue(db).then((overdue) => enqueueSends(env, overdue)),
       ];
       // Once a day, in the run of 12:00 in Lima.
