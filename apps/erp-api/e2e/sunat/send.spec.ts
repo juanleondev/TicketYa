@@ -102,13 +102,13 @@ test.describe("sending to SUNAT from workerd", () => {
 
   test("does not take the login to another place", async () => {
     const other = await standIn(() => ({ body: "" }));
-    const { outcome } = await run(() => ({ status: 307, body: "", location: other.url }), {
-      do: "issue",
-      request: factura(),
-    });
-    expect(outcome.kind).toBe("unknown");
-    expect(other.calls).toHaveLength(0);
-    await other.close();
+    try {
+      const reply = () => ({ status: 307, body: "", location: other.url });
+      expect((await run(reply, { do: "issue", request: factura() })).outcome.kind).toBe("unknown");
+      expect(other.calls).toHaveLength(0);
+    } finally {
+      await other.close();
+    }
   });
 
   test("looks a factura up, with its receipt", async () => {

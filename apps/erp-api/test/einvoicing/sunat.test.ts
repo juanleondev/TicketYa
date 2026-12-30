@@ -86,10 +86,16 @@ describe("sendBill", () => {
       bill(cdr("2017")),
       { kind: "rejected", issues: [{ code: "2017", message: 'Descripción de "F001-1"' }] },
     ],
-    ["CDR 2325: certificate", bill(cdr("2325")), { kind: "rejected" }],
+    ["CDR 2325: certificate", bill(cdr("2325")), { kind: "rejected", accountProblem: true }],
+    ["CDR 2109: sent before", bill(cdr("2109")), { kind: "already_registered", invalid: false }],
+    ["CDR 2987: voided", bill(cdr("2987")), { kind: "already_registered", invalid: true }],
     ["CDR 1001", bill(cdr("1001")), { kind: "not_reported", retryable: false }],
     ["CDR with a padded number", bill(cdr("0", { id: "F001-00000001" })), { kind: "accepted" }],
-    ["CDR of another document", bill(cdr("0", { id: "F001-11" })), { kind: "unknown" }],
+    [
+      "CDR of another document",
+      bill(cdr("0", { id: "F001-11" })),
+      { kind: "unknown", receipt: { fileName: `R-${RUC}-01-F001-1.zip` } },
+    ],
     ["CDR that is not a ZIP", bill("bm8gZXMgdW4gemlw"), { kind: "unknown" }],
     ["no CDR", bill(""), { kind: "unknown" }],
     ["0109: down", fault("0109"), { kind: "not_reported", retryable: true }],
@@ -98,6 +104,7 @@ describe("sendBill", () => {
     ["0140: in process", fault("0140"), { kind: "processing" }],
     ["0151: name", fault("0151"), { kind: "not_reported", retryable: false }],
     ["0306: XML", fault("0306"), { kind: "not_reported", retryable: false }],
+    ["0403: note of nothing", fault("0403"), { kind: "not_reported", retryable: false }],
     ["1033: sent before", fault("1033"), { kind: "already_registered", invalid: false }],
     ["0402: sent before", fault("402"), { kind: "already_registered", invalid: false }],
     ["1032: voided", fault("1032"), { kind: "already_registered", invalid: true }],
@@ -106,8 +113,9 @@ describe("sendBill", () => {
     ["fault without code", fault("x"), { kind: "unknown", issues: [{ code: "FAULT" }] }],
     ["HTTP 429", { status: 429 }, { kind: "not_reported", retryable: true }],
     ["HTTP 401", { status: 401 }, { kind: "account_blocked" }],
+    ["HTTP 401 in a fault without code", { status: 401, body: fault("x") }, { kind: "account_blocked" }],
     ["HTTP 503", { status: 503 }, { kind: "unknown", issues: [{ code: "HTTP_503" }] }],
-    ["a redirect", { status: 302 }, { kind: "unknown" }],
+    ["a redirect", { status: 302 }, { kind: "unknown", issues: [{ code: "UNREADABLE" }] }],
     ["a page that is not SOAP", { status: 200 }, { kind: "unknown" }],
     ["a cut connection", new Error("reset"), { kind: "unknown", issues: [{ code: "NO_ANSWER" }] }],
   ])("understands %s", async (_, reply, expected) => {
@@ -131,6 +139,7 @@ describe("sendBill", () => {
     const payload = { fileName: "20000000002-01-F001-1", xml: "", hash: "" };
     await expect(provider.issue(payload)).rejects.toThrow("issuer.ruc");
     await expect(provider.getStatus({ ...ref, issuerRuc: "20000000002" })).rejects.toThrow("issuer.ruc");
+    await expect(provider.getVoidStatus({ ...ref, issuerRuc: "20000000002" }, "123")).rejects.toThrow("issuer.ruc");
     expect(calls).toHaveLength(0);
   });
 });
@@ -157,12 +166,15 @@ describe("lookups", () => {
       { kind: "accepted", registered: { hash: "abc=" } },
     ],
     [
-      "accepted, without its CDR",
-      [state("0001"), fault("0109")],
+      "accepted, and SUNAT has no CDR",
+      [state("0001"), withCdr("")],
       { kind: "accepted", registered: { hash: null }, receipt: null },
     ],
+    ["accepted, but its CDR did not come", [state("0001"), new Error("timeout")], { kind: "unknown" }],
+    ["accepted, with the CDR of another", [state("0001"), withCdr(cdr("0", { id: "F001-9" }))], { kind: "unknown" }],
+    ["accepted, and then a wrong login", [state("0001"), fault("0102")], { kind: "account_blocked" }],
     ["rejected", [state("0002"), withCdr(cdr("2017"))], { kind: "rejected", issues: [{ code: "2017" }] }],
-    ["rejected, without its CDR", [state("0002"), { status: 500 }], { kind: "rejected", receipt: null }],
+    ["rejected, and SUNAT has no CDR", [state("0002"), withCdr("")], { kind: "rejected", receipt: null }],
     ["a state and a CDR that disagree", [state("0001"), withCdr(cdr("2017"))], { kind: "unknown" }],
     ["voided", [state("0003")], { kind: "voided" }],
     ["a RUC it does not know", [state("0008")], { kind: "unknown", issues: [{ code: "0008" }] }],
@@ -207,6 +219,8 @@ describe("voids", () => {
     ["2323: voided before", fault("2323"), { kind: "already_registered", what: "document" }],
     ["2957: too late", fault("2957"), { kind: "refused" }],
     ["2105: not registered", fault("2105"), { kind: "not_reported", retryable: false }],
+    ["1032: voided before", fault("1032"), { kind: "already_registered", what: "document" }],
+    ["0140: in process", fault("0140"), { kind: "processing" }],
     ["0130: down", fault("0130"), { kind: "not_reported", retryable: true }],
     ["0102: login", fault("0102"), { kind: "account_blocked" }],
     ["timeout", new Error("timeout"), { kind: "unknown" }],
@@ -227,6 +241,9 @@ describe("voids", () => {
     ["too late", ticket("99", noticeCdr("2957")), { kind: "refused", issues: [{ code: "2957" }] }],
     ["wrong data", ticket("99", noticeCdr("2105")), { kind: "not_reported", retryable: false }],
     ["voided before", ticket("99", noticeCdr("2323")), { kind: "already_registered", what: "document" }],
+    ["voided boleta", ticket("99", noticeCdr("2987")), { kind: "already_registered", what: "document" }],
+    ["certificate", ticket("99", noticeCdr("2325")), { kind: "not_reported", accountProblem: true }],
+    ["an error as its state", ticket("0306"), { kind: "not_reported", retryable: false }],
     ["errors without a CDR", ticket("99"), { kind: "unknown" }],
     ["unknown ticket", fault("0127"), { kind: "unknown" }],
     ["service down", fault("0109"), { kind: "unknown" }],

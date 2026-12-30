@@ -20,6 +20,8 @@ export const FAKE_SCENARIOS = [
   /** Accepted with observations. */
   "observed",
   "rejected",
+  /** Rejected because of the company's certificate: the next ones would be too. */
+  "bad_certificate",
   /** Wrong data: SUNAT did not register it. */
   "invalid",
   /** SUNAT is down. */
@@ -111,6 +113,7 @@ export class FakeProvider implements EInvoicingProvider {
     const { fileName, hash } = payload;
     const saved: Record<string, Stored> = {
       rejected: { state: "rejected", hash },
+      bad_certificate: { state: "rejected", hash },
       processing: { state: "processing", hash },
       conflict: { state: "accepted", hash: "another document" },
       refused: { state: "accepted", hash, keep: true },
@@ -128,6 +131,10 @@ export class FakeProvider implements EInvoicingProvider {
         return { kind: "not_reported", retryable: false, issues: [INVALID] };
       case "rejected":
         return { kind: "rejected", issues: [REJECTED], receipt: receiptOf(fileName) };
+      case "bad_certificate": {
+        const receipt = receiptOf(fileName);
+        return { kind: "rejected", issues: [BAD_CERTIFICATE], receipt, accountProblem: true };
+      }
       case "processing":
         return { kind: "processing" };
       case "timeout_after_accepting":
@@ -179,6 +186,10 @@ export class FakeProvider implements EInvoicingProvider {
         return { kind: "not_reported", retryable: false, issues: [NOT_REGISTERED], receipt: receiptOf(ticket) };
       }
       refused ||= known?.keep ?? false;
+    }
+    if (scenario === "bad_certificate") {
+      const receipt = receiptOf(ticket);
+      return { kind: "not_reported", retryable: false, issues: [BAD_CERTIFICATE], receipt, accountProblem: true };
     }
     if (scenario === "invalid" || scenario === "rejected") {
       return { kind: "not_reported", retryable: false, issues: [INVALID], receipt: null };
@@ -233,6 +244,7 @@ const TIMEOUT: Issue = { code: "TIMEOUT", message: "SUNAT no respondió a tiempo
 const REGISTERED: Issue = { code: "1033", message: "El comprobante fue registrado previamente (simulado)" };
 const INVALID: Issue = { code: "1001", message: "El dato ingresado no cumple con el estándar (simulado)" };
 const REJECTED: Issue = { code: "2017", message: "El dato ingresado del receptor no es válido (simulado)" };
+const BAD_CERTIFICATE: Issue = { code: "2325", message: "El certificado no es válido (simulado)" };
 const OBSERVED: Issue = { code: "4000", message: "El comprobante tiene observaciones (simulado)" };
 const NOT_REGISTERED: Issue = { code: "2105", message: "Comprobante a dar de baja no registrado (simulado)" };
 const TOO_LATE: Issue = { code: "2957", message: "Excede el plazo para darlo de baja (simulado)" };

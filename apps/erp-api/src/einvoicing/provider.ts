@@ -34,12 +34,16 @@ export type Registered = {
 /** SUNAT's signed answer (CDR), as it came. It must be kept. */
 export type Receipt = { fileName: string; zip: Uint8Array };
 
+/**
+ * `accountProblem` comes with an answer about one document whose cause is the certificate: it stands,
+ * but the next ones would fail too. Stop sending for the company, as with `account_blocked`.
+ */
 export type SendOutcome =
   | { kind: "accepted"; registered: Registered; observations: Issue[]; receipt: Receipt | null }
   /** SUNAT has it and has not answered yet. */
   | { kind: "processing" }
-  /** SUNAT said no and the number is used up. */
-  | { kind: "rejected"; issues: Issue[]; receipt: Receipt | null }
+  /** SUNAT said no and the number is used up. `accountProblem`: see below. */
+  | { kind: "rejected"; issues: Issue[]; receipt: Receipt | null; accountProblem?: true }
   /** SUNAT does not have it. The same number can be sent again. */
   | { kind: "not_reported"; retryable: boolean; issues: Issue[] }
   /** Login, permissions or certificate: every other document would fail too. */
@@ -49,8 +53,8 @@ export type SendOutcome =
    * `invalid`: and it counts as rejected or voided.
    */
   | { kind: "already_registered"; invalid: boolean; issues: Issue[] }
-  /** It may have arrived: ask before sending again. */
-  | { kind: "unknown"; issues: Issue[] };
+  /** It may have arrived: ask before sending again. `receipt`: SUNAT did answer, but we cannot read it. Keep it. */
+  | { kind: "unknown"; issues: Issue[]; receipt?: Receipt };
 
 export type StatusOutcome = SendOutcome | { kind: "not_found" } | { kind: "voided" };
 
@@ -60,7 +64,7 @@ export type VoidOutcome =
   /** The document cannot be voided. */
   | { kind: "refused"; issues: Issue[]; receipt: Receipt | null }
   /** Nothing was voided. Unless `retryable`, the notice must be corrected first. */
-  | { kind: "not_reported"; retryable: boolean; issues: Issue[]; receipt: Receipt | null }
+  | { kind: "not_reported"; retryable: boolean; issues: Issue[]; receipt: Receipt | null; accountProblem?: true }
   | { kind: "account_blocked"; issues: Issue[] }
   /**
    * `document`: SUNAT already has a void of one of the documents. `notice`: it has a notice with this
@@ -69,7 +73,7 @@ export type VoidOutcome =
   | { kind: "already_registered"; what: "document" | "notice"; issues: Issue[] }
   /** SUNAT does not show the document as voided, at least not yet. */
   | { kind: "not_found" }
-  | { kind: "unknown"; issues: Issue[] };
+  | { kind: "unknown"; issues: Issue[]; receipt?: Receipt };
 
 export interface EInvoicingProvider {
   /** How boletas reach SUNAT decides their deadline: 5 days one by one, 7 in a summary. */

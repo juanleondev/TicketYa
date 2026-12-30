@@ -70,6 +70,12 @@ export function readCdr(content: string | null, sent?: string): Cdr | null {
   };
 }
 
+/** An answer that `readCdr` could not read, to keep it as it came. */
+export function unreadReceipt(content: string | null, name: string): { receipt?: Receipt } {
+  const zip = new Uint8Array(Buffer.from(content ?? "", "base64"));
+  return zip.length ? { receipt: { fileName: `R-${name}.zip`, zip } } : {};
+}
+
 /** "4252 - The text" */
 function observation(note: string | null): Issue[] {
   if (!note) return [];

@@ -9,7 +9,7 @@ export type Answer =
   /** What is inside the answer of the method. */
   | { kind: "result"; xml: string }
   /** `code` has 4 digits, or is empty if SUNAT did not give one. */
-  | { kind: "fault"; code: string; message: string }
+  | { kind: "fault"; code: string; message: string; status: number }
   /** No SOAP in the answer: usually a page of a proxy in front of SUNAT. */
   | { kind: "http"; status: number }
   /** Time ran out or the connection was cut: SUNAT may have done what we asked. */
@@ -28,36 +28,38 @@ export async function callSunat(
   login: SolLogin,
   transport: Transport,
 ): Promise<Answer> {
+  // Outside the `try`: a mistake of ours must not look like SUNAT's silence.
+  const init: RequestInit = {
+    method: "POST",
+    headers: { "content-type": "text/xml; charset=utf-8", soapaction: `"urn:${method}"` },
+    body: envelope(method, parameters, login),
+    // The login must not follow a redirect to somewhere else.
+    redirect: "manual",
+    signal: AbortSignal.timeout(transport.timeoutMs),
+  };
   let status: number;
   let xml: string;
   try {
-    const response = await transport.fetch(url, {
-      method: "POST",
-      headers: { "content-type": "text/xml; charset=utf-8", soapaction: `"urn:${method}"` },
-      body: envelope(method, parameters, login),
-      // The login must not follow a redirect to somewhere else.
-      redirect: "manual",
-      signal: AbortSignal.timeout(transport.timeoutMs),
-    });
+    const response = await transport.fetch(url, init);
     status = response.status;
     xml = decodeXml(new Uint8Array(await response.arrayBuffer()));
   } catch {
     return { kind: "no_answer" };
   }
   const [fault] = elements(xml, "Fault");
-  if (fault !== undefined) return readFault(fault);
+  if (fault !== undefined) return readFault(fault, status);
   const [result] = elements(xml, `${method}Response`);
   return status === 200 && result !== undefined ? { kind: "result", xml: result } : { kind: "http", status };
 }
 
 /** The code is at the end of `faultcode` ("soap-env:Client.0402") or is the whole `faultstring`. */
-function readFault(fault: string): Answer {
+function readFault(fault: string, status: number): Answer {
   const faultCode = textOf(fault, "faultcode") ?? "";
   const faultString = textOf(fault, "faultstring") ?? "";
   const code = /(?:^|[.:])(\d{1,4})$/.exec(faultCode)?.[1] ?? /^\d{1,4}$/.exec(faultString)?.[0];
   const detail = textOf(fault, "message") ?? textOf(fault, "detail");
   const message = /^\d*$/.test(faultString) ? (detail ?? faultString) : faultString;
-  return { kind: "fault", code: code?.padStart(4, "0") ?? "", message: (message || faultCode).slice(0, 500) };
+  return { kind: "fault", code: code?.padStart(4, "0") ?? "", message: (message || faultCode).slice(0, 500), status };
 }
 
 function envelope(method: string, parameters: Record<string, string>, { ruc, user, password }: SolLogin): string {

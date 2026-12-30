@@ -9,9 +9,17 @@ import {
   type VoidOutcome,
 } from "../provider";
 import { type IssueRequestInput, issueRequestSchema, type VoidRequestInput, voidRequestSchema } from "../request";
-import { readCdr, zipPayload } from "./cdr";
+import { readCdr, unreadReceipt, zipPayload } from "./cdr";
 import type { SigningCertificate } from "./certificate";
-import { cdrOutcome, lookupFailure, sendFailure, UNREADABLE, voidCdrOutcome, voidFailure } from "./outcomes";
+import {
+  cdrOutcome,
+  lookupFailure,
+  sendFailure,
+  ticketFailure,
+  UNREADABLE,
+  voidCdrOutcome,
+  voidFailure,
+} from "./outcomes";
 import { textOf } from "./read-xml";
 import { sign } from "./sign";
 import { type Answer, callSunat, type SolLogin, type Transport, toBase64 } from "./soap";
@@ -54,8 +62,10 @@ export class SunatProvider implements EInvoicingProvider {
   async issue(payload: Payload): Promise<SendOutcome> {
     const answer = await this.send("sendBill", payload);
     if (answer.kind !== "result") return sendFailure(answer);
-    const cdr = readCdr(textOf(answer.xml, "applicationResponse"), payload.fileName);
-    return cdr ? cdrOutcome(cdr, payload) : { kind: "unknown", issues: [UNREADABLE] };
+    const content = textOf(answer.xml, "applicationResponse");
+    const cdr = readCdr(content, payload.fileName);
+    if (cdr) return cdrOutcome(cdr, payload);
+    return { kind: "unknown", issues: [UNREADABLE], ...unreadReceipt(content, payload.fileName) };
   }
 
   async getStatus(ref: DocumentRef): Promise<StatusOutcome> {
@@ -68,13 +78,18 @@ export class SunatProvider implements EInvoicingProvider {
     if (code !== 1 && code !== 2) return { kind: "unknown", issues: [issue] };
 
     // The state alone does not say whose document it is: the CDR may bring its hash.
-    const receipt = await this.consult("getStatusCdr", ref);
-    const cdr = receipt?.kind === "result" ? readCdr(textOf(receipt.xml, "content"), fileNameOf(ref)) : null;
+    const second = await this.consult("getStatusCdr", ref);
+    if (second?.kind !== "result") return second ? lookupFailure(second) : { kind: "unknown", issues: [NO_LOOKUP] };
     const kind = code === 1 ? "accepted" : "rejected";
-    if (cdr) {
-      const outcome = cdrOutcome(cdr);
-      return outcome.kind === kind ? outcome : { kind: "unknown", issues: [issue, cdr.issue] };
+    const content = textOf(second.xml, "content");
+    if (content) {
+      const cdr = readCdr(content, fileNameOf(ref));
+      const outcome = cdr && cdrOutcome(cdr);
+      if (outcome?.kind === kind) return outcome;
+      const issues = [issue, cdr?.issue ?? UNREADABLE];
+      return { kind: "unknown", issues, ...unreadReceipt(content, fileNameOf(ref)) };
     }
+    // SUNAT answered that it has no CDR to give.
     if (kind === "rejected") return { kind, issues: [issue], receipt: null };
     const registered = { total: null, customerId: null, issueDate: null, hash: null };
     return { kind, registered, observations: [], receipt: null };
@@ -88,6 +103,7 @@ export class SunatProvider implements EInvoicingProvider {
   }
 
   async getVoidStatus(ref: DocumentRef, ticket?: string): Promise<VoidOutcome> {
+    this.checkIssuer(ref.issuerRuc);
     if (ticket) return this.readTicket(ticket);
     const answer = await this.consult("getStatus", ref);
     if (!answer) return { kind: "unknown", issues: [NO_LOOKUP] };
@@ -104,8 +120,11 @@ export class SunatProvider implements EInvoicingProvider {
     const { code, issue } = statusOf(answer.xml);
     if (code === 98) return { kind: "processing", ticket };
     // Without its CDR we ask again: it is the proof, and it must be kept.
-    const cdr = readCdr(textOf(answer.xml, "content"));
-    return cdr ? voidCdrOutcome(cdr) : { kind: "unknown", issues: [issue, UNREADABLE] };
+    const content = textOf(answer.xml, "content");
+    const cdr = readCdr(content);
+    if (cdr) return voidCdrOutcome(cdr);
+    if (!content && code !== 0 && code !== 99) return ticketFailure(issue);
+    return { kind: "unknown", issues: [issue, UNREADABLE], ...unreadReceipt(content, `ticket-${ticket}`) };
   }
 
   private send(method: "sendBill" | "sendSummary", payload: Payload): Promise<Answer> {
