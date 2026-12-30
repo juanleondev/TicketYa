@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { posApi } from "@/lib/api";
 import { buildSaleNoteDraft, cartTotals } from "@/lib/pos/cart";
+import { currentRequest, hasFreeLine } from "@/lib/pos/document";
 import { useCatalogIndex, useOnline, usePaymentMethods } from "@/lib/pos/hooks";
 import { issueSaleNote } from "@/lib/pos/issue";
 import { LIVE_MIN_LENGTH, liveHits } from "@/lib/pos/live-search";
@@ -24,7 +25,7 @@ import { parseSoles } from "@/lib/pos/money";
 import type { PaymentCheck } from "@/lib/pos/payments";
 import { appendSemanticHits, looksLikeBarcode, type SearchHit } from "@/lib/pos/search";
 import { runSync } from "@/lib/pos/sync-engine";
-import { lookupCode, useSourceSearch } from "@/lib/pos/use-live-search";
+import { isSearchable, lookupCode, useSourceSearch } from "@/lib/pos/use-live-search";
 import { CartPanel } from "./cart-panel";
 import { CustomerDialog } from "./customer-dialog";
 import { PaymentDialog } from "./payment-dialog";
@@ -156,7 +157,10 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       addToCart(found.product, found.live !== undefined);
       const stock = found.live?.stock ?? null;
       if (stock !== null && stock <= 0) {
-        toast.warning(`${found.product.name}: sin stock en ${liveSettings?.source}.`);
+        const others = found.live?.otherBranches;
+        const place = others ? "tu sucursal" : liveSettings?.source;
+        const elsewhere = others?.some((branch) => branch.stock > 0) ? " Otra sucursal sí tiene." : "";
+        toast.warning(`${found.product.name}: sin stock en ${place}.${elsewhere}`);
       }
     } else {
       toast.error(`No se encontró el código ${code}.`);
@@ -178,6 +182,15 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
     if (index.findExact(typed) || looksLikeBarcode(typed)) void addScanned(typed);
   }
 
+  // `documents` is missing in bootstraps stored before it existed.
+  const request = currentRequest(cart, bootstrap.documents ?? null);
+
+  function openPayment() {
+    // From here on the document on screen changes only by the seller, not by a sync with another default.
+    if (request) dispatch({ type: "setRequest", request });
+    setPaymentOpen(true);
+  }
+
   async function issue(check: PaymentCheck) {
     if (!seller) return;
     const draft = buildSaleNoteDraft(cart, {
@@ -189,6 +202,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       tendered: check.tendered,
       issuedAt: new Date().toISOString(),
       newId,
+      request: request && request.document !== "none" ? { ...request, document: request.document } : null,
     });
     // Same validation as the server, so a stored note is never rejected for its shape.
     if (!saleNoteInputSchema.safeParse({ ...draft, number: 1 }).success) {
@@ -286,7 +300,7 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
             skipped={source.skipped > 0}
             copyAge={copyAge}
             online={online}
-            onAsk={() => void source.ask()}
+            onAsk={isSearchable(liveSettings) ? () => void source.ask() : null}
           />
         ) : null}
 
@@ -294,12 +308,12 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
       </section>
 
       <div className="lg:sticky lg:top-20 lg:self-start">
-        <CartPanel onCheckout={() => setPaymentOpen(true)} onEditCustomer={() => setCustomerOpen(true)} />
+        <CartPanel onCheckout={openPayment} onEditCustomer={() => setCustomerOpen(true)} />
       </div>
 
       {cart.items.length > 0 && (
         <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-card/95 p-3 backdrop-blur lg:hidden">
-          <Button className="h-14 w-full text-lg shadow-lg shadow-primary/25" onClick={() => setPaymentOpen(true)}>
+          <Button className="h-14 w-full text-lg shadow-lg shadow-primary/25" onClick={openPayment}>
             Cobrar {formatPEN(total)} · {cart.items.length} {cart.items.length === 1 ? "ítem" : "ítems"}
           </Button>
         </div>
@@ -319,6 +333,10 @@ export function SaleScreen({ bootstrap }: { bootstrap: Bootstrap }) {
         onOpenChange={setPaymentOpen}
         total={total}
         methods={methods}
+        request={request}
+        onRequestChange={(next) => dispatch({ type: "setRequest", request: next })}
+        customer={cart.customer}
+        hasFreeLine={total === 0 || hasFreeLine(cart.items)}
         onConfirm={issue}
       />
       <CustomerDialog

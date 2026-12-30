@@ -64,3 +64,12 @@ export function readDevSession(header: string): Session | null {
     return null;
   }
 }
+
+/**
+ * Header of a failed answer when nothing was ever saved with its `Idempotency-Key`. Without it, after an
+ * answer that was lost, an error does not say if the first request got through.
+ */
+export const NOT_SAVED_HEADER = "Idempotency-Not-Saved";
+
+/** Header of the 409 of a screen that was opened with another session: nothing was even tried. */
+export const SESSION_CHANGED_HEADER = "Session-Changed";

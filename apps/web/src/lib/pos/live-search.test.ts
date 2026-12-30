@@ -100,6 +100,13 @@ describe("live results", () => {
 });
 
 describe("checkResult", () => {
+  it("keeps the other branches apart from the product that goes to the cart", () => {
+    const otherBranches = [{ name: "Norte", stock: 4 }];
+    const check = checkResult({ products: [item("1", { stock: null, otherBranches })], skipped: 0 }, "1");
+    expect(check).toMatchObject({ status: "confirmed", stock: null, otherBranches });
+    expect(check.status === "confirmed" && "otherBranches" in check.product).toBe(false);
+  });
+
   it("confirms price and stock, or says why it could not", () => {
     expect(checkResult({ products: [item("1", { price: 1200, stock: 0 })], skipped: 0 }, "1")).toMatchObject({
       status: "confirmed",

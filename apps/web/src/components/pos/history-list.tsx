@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { type LocalSaleNote, localDb } from "@/lib/local-db";
 import { customerDocLabel } from "@/lib/pos/customer";
+import { documentLabel } from "@/lib/pos/document";
 import { usePrintNote } from "./print-provider";
 
 type StatusFilter = "all" | LocalSaleNote["syncStatus"];
@@ -136,6 +137,7 @@ function HistoryRow({ note, onReprint }: { note: LocalSaleNote; onReprint: () =>
             <StatusIcon aria-hidden />
             {status.label}
           </Badge>
+          {note.requestedDocument && <Badge variant="outline">{documentLabel(note.requestedDocument)} pedida</Badge>}
         </div>
         <p className="text-muted-foreground text-sm">
           {formatLimaDateTime(note.issuedAt)}

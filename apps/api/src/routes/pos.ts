@@ -58,7 +58,7 @@ export const posRoutes = new Hono<AppEnv>()
         }),
         db.query.register.findFirst({
           where: and(eq(schema.register.tenantId, tenantId), eq(schema.register.id, c.get("registerId"))),
-          columns: { id: true, name: true, series: true, lastNumber: true },
+          columns: { id: true, name: true, series: true, lastNumber: true, defaultDocument: true },
         }),
         listPaymentMethods(db, tenantId, true),
         listPosSellers(db, tenantId),
@@ -69,16 +69,18 @@ export const posRoutes = new Hono<AppEnv>()
       ],
     );
     if (!settings || !store || !register) fail(404, "El negocio aún no está configurado.");
+    const { defaultDocument, ...posRegister } = register;
     const body: PosBootstrapResponse = {
       settings: toTicketSettings(settings),
       store,
-      register,
+      register: posRegister,
       paymentMethods,
       sellers,
       synonyms,
       openLoans,
       liveSearch: live,
       sharedCatalogs: partners.length > 0,
+      documents: settings.erpEnabledAt ? { default: defaultDocument } : null,
     };
     return c.json(body);
   })
@@ -130,6 +132,7 @@ export const posRoutes = new Hono<AppEnv>()
       c.get("tenantId"),
       c.req.valid("json").productIds,
       (task) => c.executionCtx.waitUntil(task),
+      c.get("storeId"),
     );
     return c.json(body);
   })

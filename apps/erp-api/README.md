@@ -95,11 +95,22 @@ answer is 409 and nothing is read or saved.
 | GET    | `/api/v1/sales-documents`                         | all        | Facturas and boletas, newest first. Filters: branch, type, status, customer, number, dates, `unpaid`.                                    |
 | GET    | `/api/v1/sales-documents/:id`                     | all        | One, with its lines, instalments and payments.                                                                                           |
 | POST   | `/api/v1/sales-documents`                         | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                                                |
+| GET    | `/api/v1/collections`                             | sales      | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
+| POST   | `/api/v1/collections`                             | sales      | For one or several documents of a customer, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
+| POST   | `/api/v1/collections/:id/void`                    | owner      | `{ reason }`. The documents owe again. Nothing is erased.                                                                                |
+| GET    | `/api/v1/receivables/statement`                   | sales      | What a customer owed and what changed it, by currency. `customerId`, `branchId`, `from`, `to` (a year at most). Also for the accountant. |
+| GET    | `/api/v1/receivables/aging`                       | sales      | What each customer owes today by days overdue, by currency. `status`, `branchId`, `customerId`, `currency`. Also for the accountant.     |
 | GET    | `/api/v1/stock`                                   | all        | By product and warehouse, in any branch. Filters of products, `branchId`, `warehouseId`, `level`.                                        |
 | GET    | `/api/v1/stock/:id`                               | all        | The same of one product, by its id, also if it was deleted.                                                                              |
 | GET    | `/api/v1/stock/movements`                         | all        | Newest first. `productId`, `branchId`, `warehouseId`, `from`, `to`. Only of the branches they read.                                      |
+| GET    | `/api/v1/stock-transfers`                         | branches   | Those that leave or go to their branches. Filters `branchId` (and `direction`), `status`, `withDifferences`.                             |
+| GET    | `/api/v1/stock-transfers/:id`                     | branches   | With its lines: what was sent and what arrived.                                                                                          |
+| POST   | `/api/v1/stock-transfers`                         | warehouse  | Sends. Needs `Idempotency-Key` and to work in the branch it leaves. Answers `shortages` too.                                             |
+| POST   | `…/:id/receive`                                   | warehouse  | Of the branch it goes to. Every line; a `note` if something differs. 409 if it is not on the road.                                       |
+| POST   | `…/:id/cancel`                                    | warehouse  | Of the branch it left, with a `reason`: the goods go back. 409 if it is not on the road.                                                 |
 | GET    | `/api/v1/sales-documents/:id/sending`             | sales      | Where it is with SUNAT: every attempt, what it answered and when it is tried again.                                                      |
 | POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
+| GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, how many of each reason, and whether any is being sent.                       |
 | GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
 | POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
 | GET    | `/api/v1/audit-log`                               | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.                                     |
@@ -165,7 +176,9 @@ Every write goes through `write` (`src/lib/write.ts`):
   whoever has the database guess the password.
 - **`Idempotency-Key`** (8 to 100 letters, digits, `-` or `_`; a UUID is fine): repeating the
   request returns the first answer, with `Idempotency-Replayed: true`, and changes nothing. Use
-  `requireKey` when a retry would duplicate something.
+  `requireKey` when a retry would duplicate something. An error with `Idempotency-Not-Saved: true` means that
+  nothing was saved with that key, so it is safe to correct the data and send it with another one. After a lost
+  answer, an error without it proves nothing: repeat the same request.
 
 ### Access per branch
 
@@ -317,6 +330,14 @@ or a boleta: stock, number, document, lines and receivable in one transaction. `
 - **The credit limit is of the whole company**, in soles: what the customer owes in every branch, each debt at the
   rate of its document. The customer stays locked until the commit, so two sales at once cannot both fit in it.
 
+**Transfers** (`src/services/stock-transfers.ts`) have two steps. Sending takes the goods out of the first
+warehouse (`transfer_out`); while the status is `sent` they are on the road, in the balance of no warehouse. What is
+in transit is the sum of the lines of those transfers. Receiving puts in the second one everything that was sent
+(`transfer_in`), and the difference with what arrived is an `adjustment` there, with the same source and line. So a
+transfer alone never changes the total of the company, transit included, and what was lost stays in sight. Whoever
+sends works in the first branch and whoever receives in the second: neither needs access to the other. A warehouse
+with a transfer on the road, from it or to it, cannot be deactivated.
+
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
 
@@ -346,6 +367,12 @@ Issuing leaves the document `pending` and a message in the queue `ERP_SENDS`. `d
   nothing polls Neon. The scheduled run looks for documents whose message was lost.
 - A problem of the account **pauses the whole business** (`sunat_pause`) until its owner resumes it.
 - Whoever changes `status` from somewhere else locks the document, and sets `send_next_at` if it has to be sent.
+- **Another kind of thing that goes to SUNAT** (a void, a guide) uses the same queue. Its table has `status`,
+  `send_next_at` and `send_tries` with the same meaning, and `sunat_file` and `sunat_attempt` a column that points to it.
+  Describe it as a `Sendable` (`src/services/sendable.ts`) and pass it to `dispatch`. A ticket that SUNAT gave is in
+  `progress.past`, for `lookUp` to ask with it. Its messages (`SendJob`) must say of which kind they are, and `queue` in
+  `src/index.ts` choose by it. Add it also to `findOverdue` and `wakeDocuments`. `sunat_pause` points to a sales document,
+  so something that is about none, such as a guide between branches, first needs its own column there.
 - To see each answer in development, write its tag in a line: `[sunat:rejected]`. The list is `FAKE_SCENARIOS`.
 
 ### Secrets of each business

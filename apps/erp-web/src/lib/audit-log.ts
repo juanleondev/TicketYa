@@ -8,6 +8,7 @@ export const ENTITIES: Record<string, string> = {
   company: "Empresa",
   company_logo: "Logo",
   branch: "Sucursal",
+  collection: "Cobro",
   warehouse: "Almacén",
   document_series: "Serie",
   igv_rate: "IGV",
@@ -16,6 +17,7 @@ export const ENTITIES: Record<string, string> = {
   party_address: "Dirección de entrega",
   purchase: "Compra",
   product: "Producto",
+  stock_transfer: "Traslado",
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
@@ -37,8 +39,11 @@ const VERBS: Record<string, string> = {
   registered: "Registró",
   voided: "Anuló",
   loaded: "Cargó",
+  received: "Recibió",
+  cancelled: "Anuló",
   reloaded: "Volvió a cargar",
   sent: "Envió a SUNAT",
+  "stock_transfer.sent": "Envió",
   retried: "Reintentó el envío",
   resumed: "Reanudó",
 };
@@ -141,11 +146,28 @@ const FIELDS: Record<string, string> = {
   exempt: "Exonerado",
   unaffected: "Inafecto",
   movesStock: "Mueve stock",
+  fromWarehouseId: "Almacén de salida",
+  toWarehouseId: "Almacén de llegada",
+  fromBranchId: "Sucursal de salida",
+  toBranchId: "Sucursal de llegada",
+  note: "Nota",
+  sentAt: "Enviado",
+  sentBy: "Envió",
+  receivedAt: "Recibido",
+  receivedBy: "Recibió",
+  receivedNote: "Nota de llegada",
+  hasDifferences: "Llegó distinto",
+  cancelledAt: "Anulado",
+  cancelledBy: "Anuló",
+  cancelReason: "Motivo de la anulación",
   paymentCondition: "Forma de pago",
   document: "Comprobante",
   amount: "Importe",
   paid: "Pagado",
   dueDate: "Vence",
+  customer: "Cliente",
+  method: "Medio de pago",
+  documents: "Comprobantes",
   solUser: "Usuario SOL",
   validTo: "Vigente hasta",
   namesRuc: "El certificado dice el RUC",
@@ -165,8 +187,18 @@ const VALUES: Record<string, Record<string, string>> = {
     despatch_guide: "Guía de remisión",
   },
   documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },
+  method: {
+    cash: "Efectivo",
+    wallet: "Billetera digital",
+    card: "Tarjeta",
+    transfer: "Transferencia",
+    other: "Otro",
+    retention: "Retención",
+  },
   paymentCondition: { cash: "Al contado", credit: "Al crédito" },
   status: {
+    sent: "En camino",
+    received: "Recibido",
     pending: "Por enviar a SUNAT",
     sending: "Enviando a SUNAT",
     processing: "En proceso en SUNAT",
@@ -185,13 +217,16 @@ const VALUES: Record<string, Record<string, string>> = {
   },
 };
 
-/** `allBranches` says the same as `branches`, and whoever resumed is the user of the entry. */
-const HIDDEN = new Set<string>([...AUDIT_HIDDEN_FIELDS, "allBranches", "resumedBy"]);
+/**
+ * `allBranches` says the same as `branches`, and whoever resumed is the user of the entry. The customer is
+ * shown by the name that comes with it.
+ */
+const HIDDEN = new Set<string>([...AUDIT_HIDDEN_FIELDS, "allBranches", "resumedBy", "customerId"]);
 
 /** `company.updated`: "Cambió · Empresa". */
 export function describeAction(action: string, entity: string): string {
   const verb = action.slice(action.lastIndexOf(".") + 1);
-  return `${VERBS[verb] ?? verb} · ${ENTITIES[entity] ?? entity}`;
+  return `${VERBS[action] ?? VERBS[verb] ?? verb} · ${ENTITIES[entity] ?? entity}`;
 }
 
 export interface Change {
@@ -227,6 +262,9 @@ function text(field: string, value: unknown, branchNames: BranchNames): string {
     if (name) return name;
   }
   if (field === "branches" && Array.isArray(value)) return value.map((id) => branchNames[id] ?? id).join(", ") || "—";
+  if (/BranchId$/.test(field) && typeof value === "string") return branchNames[value] ?? value;
+  if (field === "lines" && Array.isArray(value) && value.every((item) => typeof item === "string"))
+    return value.join(", ") || "—";
   if (field === "issues" && Array.isArray(value)) {
     return value.map(({ code, message }) => `${message} (${code})`).join("; ") || "—";
   }

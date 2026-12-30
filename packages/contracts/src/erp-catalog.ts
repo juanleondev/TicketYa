@@ -1,4 +1,4 @@
-import type { CatalogChangesRequest } from "./catalog";
+import type { CatalogChangesRequest, CatalogLookupRequest } from "./catalog";
 import type { Message } from "./message";
 
 /**
@@ -7,4 +7,6 @@ import type { Message } from "./message";
  */
 export interface ErpCatalog {
   changes(secret: string, request: CatalogChangesRequest): Promise<Message<"catalog.changes">>;
+  /** Price and stock at this moment. */
+  lookup(secret: string, request: CatalogLookupRequest): Promise<Message<"catalog.lookup">>;
 }

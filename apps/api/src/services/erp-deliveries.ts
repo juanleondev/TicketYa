@@ -27,7 +27,7 @@ async function findEnabledAt(db: Database, tenantId: string): Promise<Date | nul
   return settings?.erpEnabledAt ?? null;
 }
 
-async function requireErp(db: Database, tenantId: string): Promise<Date> {
+export async function requireErp(db: Database, tenantId: string): Promise<Date> {
   return (await findEnabledAt(db, tenantId)) ?? fail(409, "Este negocio no tiene el ERP.");
 }
 
