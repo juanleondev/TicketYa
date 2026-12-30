@@ -1,6 +1,6 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { toLimaDateString } from "@ticketya/shared";
-import { and, asc, desc, eq, gte, inArray, isNotNull, lt, lte, notExists, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gte, inArray, isNotNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Issue } from "../einvoicing/provider";
 import { VOID_DAYS } from "../einvoicing/voiding";
@@ -19,7 +19,7 @@ import type { Bindings } from "../types";
 import { attentionReason, lastDay, NORMAL_WAIT_MS, WATCHED_STATUSES } from "./sunat-deadlines";
 import { sendingState } from "./sunat-sending";
 
-const { auditLog, salesDocument, salesVoid, sunatAnswer, sunatAttempt, UNRESOLVED_STATUSES } = schema;
+const { auditLog, registerSale, salesDocument, salesVoid, sunatAnswer, sunatAttempt, UNRESOLVED_STATUSES } = schema;
 
 const DAY_MS = 24 * 60 * 60_000;
 /** One that failed is news for this long: its document is valid, and nobody may want to do anything about it. */
@@ -54,6 +54,12 @@ export async function listSunatAttention(
         lastDay: sql<string>`${lastDay}::text`.as("last_day"),
         status: salesDocument.status,
         reason: attentionReason(now).as("reason"),
+        fromRegister: sql<boolean>`${exists(
+          db
+            .select({ id: registerSale.id })
+            .from(registerSale)
+            .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.documentId, salesDocument.id))),
+        )}`.as("from_register"),
       })
       .from(salesDocument)
       .where(
@@ -88,19 +94,22 @@ export async function listSunatAttention(
     AttentionReason,
     number
   >;
-  const issues = await lastIssues(
-    db,
-    tenantId,
-    "documentId",
-    rows.map(({ id }) => id),
-  );
+  const ids = rows.map(({ id }) => id);
+  const [issues, registered] = await Promise.all([
+    lastIssues(db, tenantId, "documentId", ids),
+    findRegistered(db, tenantId, ids),
+  ]);
   return {
     page,
     pageSize,
     total: counted.reduce((total, { documents }) => total + documents, 0),
     sending,
     counts,
-    documents: rows.map((row) => ({ ...row, issues: issues.get(row.id) ?? [] })) as AttentionDocument[],
+    documents: rows.map((row) => ({
+      ...row,
+      registered: registered.has(row.id),
+      issues: issues.get(row.id) ?? [],
+    })) as AttentionDocument[],
     ...voids,
   };
 }
@@ -247,6 +256,26 @@ export async function listSunatDays(
       .offset((page - 1) * pageSize),
   ]);
   return { page, pageSize, total: counted?.total ?? 0, days };
+}
+
+/** Those whose last send SUNAT answered with `already_registered`. */
+async function findRegistered(db: Database, tenantId: string, ids: string[]): Promise<Set<string | null>> {
+  if (ids.length === 0) return new Set();
+  const rows = await db
+    .selectDistinctOn([sunatAttempt.documentId], {
+      documentId: sunatAttempt.documentId,
+      outcome: sunatAnswer.outcome,
+    })
+    .from(sunatAttempt)
+    .leftJoin(
+      sunatAnswer,
+      and(eq(sunatAnswer.tenantId, sunatAttempt.tenantId), eq(sunatAnswer.attemptId, sunatAttempt.id)),
+    )
+    .where(
+      and(eq(sunatAttempt.tenantId, tenantId), inArray(sunatAttempt.documentId, ids), eq(sunatAttempt.kind, "send")),
+    )
+    .orderBy(sunatAttempt.documentId, desc(sunatAttempt.id));
+  return new Set(rows.flatMap(({ documentId, outcome }) => (outcome === "already_registered" ? [documentId] : [])));
 }
 
 /** Of the last answer that has any: a lookup that finds another document under the number says nothing. */
