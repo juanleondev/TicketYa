@@ -18,6 +18,8 @@ export const ENTITIES: Record<string, string> = {
   product_group: "Grupo",
   brand: "Marca",
   sales_document: "Comprobante de venta",
+  sunat_account: "Conexión con SUNAT",
+  sunat_pause: "Pausa del envío a SUNAT",
   unit: "Unidad",
   user_access: "Acceso de usuario",
 };
@@ -29,6 +31,9 @@ const VERBS: Record<string, string> = {
   restored: "Recuperó",
   loaded: "Cargó",
   reloaded: "Volvió a cargar",
+  sent: "Envió a SUNAT",
+  retried: "Reintentó el envío",
+  resumed: "Reanudó",
 };
 
 const FIELDS: Record<string, string> = {
@@ -41,6 +46,7 @@ const FIELDS: Record<string, string> = {
   allowNegativeStock: "Vender sin stock",
   phone: "Teléfono",
   establishmentCode: "Código de establecimiento",
+  storeId: "Tienda de TicketYa",
   active: "En uso",
   isDefault: "Principal",
   type: "Tipo",
@@ -109,6 +115,14 @@ const FIELDS: Record<string, string> = {
   total: "Total",
   movesStock: "Mueve stock",
   status: "Estado",
+  solUser: "Usuario SOL",
+  validTo: "Vigente hasta",
+  namesRuc: "El certificado dice el RUC",
+  newCertificate: "Subió un certificado",
+  newPassword: "Escribió la contraseña SOL",
+  issues: "Respuesta de SUNAT",
+  resumedAt: "Reanudado",
+  resumedBy: "Reanudado por",
 };
 
 /** `allBranches` says the same as `branches`. */

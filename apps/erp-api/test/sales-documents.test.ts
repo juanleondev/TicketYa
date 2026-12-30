@@ -160,15 +160,14 @@ describe("what is saved", () => {
     await expect(as((w) => deleteProduct(w, nail))).rejects.toMatchObject({ status: 409 });
   });
 
-  it("no column can be edited, only its state; and nothing can be deleted", async () => {
+  it("no column can be edited, only those of its sending; and nothing can be deleted", async () => {
     const { tenantId, issue, saved } = await setUp();
     const { id } = (await issue()).document;
     const before = await saved(id);
     const where = sql`where id = ${id}`;
     const values: Record<string, string> = { uuid: "gen_random_uuid()", boolean: "false", date: "'2020-01-01'" };
-    const columns = Object.values(getTableColumns(salesDocument)).filter(
-      ({ name }) => name !== "status" && name !== "updated_at",
-    );
+    const ofTheSending = ["status", "send_next_at", "send_tries", "updated_at"];
+    const columns = Object.values(getTableColumns(salesDocument)).filter(({ name }) => !ofTheSending.includes(name));
     for (const { name } of columns) {
       const { rows } = await db.execute<{ type: string }>(
         sql`select data_type as type from information_schema.columns where table_name = 'sales_document' and column_name = ${name}`,

@@ -6,7 +6,7 @@ import type { Session } from "@ticketya/erp-api/session";
 import { useSyncExternalStore } from "react";
 import { useWorkspace } from "@/components/shell/workspace";
 import { forgetSent, readUnconfirmed, rememberSent, type SentDocument, sendDocument } from "@/lib/issuing";
-import { type Draft, EMPTY_DRAFT } from "@/lib/sales-document";
+import { type Draft, EMPTY_DRAFT, isEmpty } from "@/lib/sales-document";
 
 interface Issuing {
   draft: Draft;
@@ -17,10 +17,16 @@ interface Issuing {
   /** Why the last one was not issued. */
   refusal: unknown;
   issued: { answer: IssueSalesDocumentResponse; branchName: string } | null;
+  /** The user already saw it. */
+  seen: boolean;
+  /** Key of the last one that was sent from the draft. The others came from other tabs, and must not touch it. */
+  draftKey: string | null;
 }
 
 /** One for each cache, and so for each session: nobody finds what someone else was writing. */
 const stores = new WeakMap<QueryClient, Store>();
+
+const warn = (event: BeforeUnloadEvent) => event.preventDefault();
 
 /** Not in the cache itself: it tells React a moment later, and a field that is typed in quickly would lose letters. */
 class Store {
@@ -29,6 +35,10 @@ class Store {
   read = () => this.state;
   write = (changes: Partial<Issuing>) => {
     this.state = { ...this.state, ...changes };
+    // Closing the tab or reloading would lose it, from any section.
+    const unsaved = !isEmpty(this.state.draft) || this.state.sending !== null;
+    if (unsaved) window.addEventListener("beforeunload", warn);
+    else window.removeEventListener("beforeunload", warn);
     for (const listener of this.listeners) listener();
   };
   subscribe = (listener: () => void) => {
@@ -46,6 +56,8 @@ function storeOf(client: QueryClient, session: Session): Store {
     unconfirmed: readUnconfirmed(session),
     refusal: null,
     issued: null,
+    seen: false,
+    draftKey: null,
   });
   stores.set(client, store);
   return store;
@@ -61,6 +73,9 @@ export function useIssuing() {
   const { read, write, subscribe } = storeOf(client, session);
   const state = useSyncExternalStore(subscribe, read, read);
 
+  /** What it was written from is done with; a draft that is another sale stays. */
+  const withoutDraftOf = ({ key }: SentDocument) => (key === read().draftKey ? { draft: EMPTY_DRAFT } : {});
+
   async function send(sent: SentDocument, again: boolean) {
     // Not the state of the screen: the second click of two arrives before it is drawn.
     if (read().sending) return;
@@ -73,14 +88,15 @@ export function useIssuing() {
     }
     forgetSent(session, sent.key);
     if (outcome.status === "refused") {
-      write({ sending: null, unconfirmed: null, refusal: outcome.error });
+      write({ sending: null, unconfirmed: readUnconfirmed(session), refusal: outcome.error });
       return;
     }
     write({
       sending: null,
       unconfirmed: null,
-      draft: EMPTY_DRAFT,
       issued: { answer: outcome.answer, branchName: sent.summary.branchName },
+      seen: false,
+      ...withoutDraftOf(sent),
     });
     client.invalidateQueries({ queryKey: ["stock"] });
     client.invalidateQueries({ queryKey: ["list"] });
@@ -91,8 +107,13 @@ export function useIssuing() {
     setDraft: (change: (draft: Draft) => Draft) => write({ draft: change(read().draft), refusal: null }),
     /** Issues a new document. Its key is its own: only `retry` repeats one. */
     issue: (sent: Omit<SentDocument, "key">) => {
-      // While another one may exist, nothing new goes out: it could be the same sale.
-      if (!read().unconfirmed) void send({ ...sent, key: crypto.randomUUID() }, false);
+      // While one may exist, also from another tab, nothing new goes out: it could be the same sale.
+      const unconfirmed = read().unconfirmed ?? readUnconfirmed(session);
+      if (read().sending) return;
+      if (unconfirmed) return write({ unconfirmed, refusal: null });
+      const key = crypto.randomUUID();
+      write({ draftKey: key });
+      void send({ ...sent, key }, false);
     },
     retry: () => {
       const { unconfirmed } = read();
@@ -103,8 +124,9 @@ export function useIssuing() {
       const { unconfirmed } = read();
       if (!unconfirmed) return;
       forgetSent(session, unconfirmed.key);
-      write({ unconfirmed: null, refusal: null, draft: EMPTY_DRAFT });
+      write({ unconfirmed: readUnconfirmed(session), refusal: null, ...withoutDraftOf(unconfirmed) });
     },
     startAnother: () => write({ issued: null, refusal: null, unconfirmed: readUnconfirmed(session) }),
+    markSeen: () => write({ seen: true }),
   };
 }

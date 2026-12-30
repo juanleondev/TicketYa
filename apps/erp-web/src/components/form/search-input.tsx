@@ -2,7 +2,7 @@
 
 import { Combobox } from "@base-ui/react/combobox";
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, type Ref, useEffect, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { apiErrorMessage } from "@/lib/api";
 
@@ -20,6 +20,7 @@ export function SearchInput<Item>({
   itemKey,
   itemLabel,
   renderItem,
+  isExact,
   onChoose,
   none,
   invalid = false,
@@ -36,6 +37,8 @@ export function SearchInput<Item>({
   itemKey: (item: Item) => string;
   itemLabel: (item: Item) => string;
   renderItem: (item: Item) => ReactNode;
+  /** Whether the text is a code of the item. Then Enter takes it without waiting to see it, as a scanner does. */
+  isExact?: (item: Item, text: string) => boolean;
   onChoose: (item: Item) => void;
   /** When nothing is found. */
   none: string;
@@ -57,23 +60,42 @@ export function SearchInput<Item>({
     // Prices and stock change: the next search asks again.
     staleTime: 0,
     gcTime: 0,
+    refetchOnWindowFocus: false,
   });
   // Never those of another text: Enter would take the wrong one.
   const current = text === wanted && results.isSuccess && !results.isFetching;
   const items = current ? results.data : [];
+  const highlighted = useRef<Item | undefined>(undefined);
+
+  function choose(item: Item) {
+    setTyped("");
+    setEntered(null);
+    onChoose(item);
+  }
+  // The text that was there when Enter was pressed, before its results arrived.
+  const [entered, setEntered] = useState<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each text, when its results are there.
+  useEffect(() => {
+    if (!current || entered !== wanted) return;
+    setEntered(null);
+    const [first] = items;
+    // Nobody saw the others: without a doubt about which one, or the list waits open.
+    if (first && (items.length === 1 || isExact?.(first, wanted))) choose(first);
+  }, [current, entered, wanted]);
 
   return (
     <Combobox.Root<Item>
       value={null}
       onValueChange={(item, { reason }) => {
         if (reason !== "item-press" || item === null) return;
-        setTyped("");
-        onChoose(item);
+        choose(item);
       }}
       inputValue={typed}
       onInputValueChange={(next, { reason }) => {
         // Base UI also writes here on its own, such as on leaving the field.
-        if (reason === "input-change") setTyped(next);
+        if (reason !== "input-change") return;
+        setTyped(next);
+        setEntered(null);
       }}
       open={open && wanted !== ""}
       onOpenChange={setOpen}
@@ -81,6 +103,9 @@ export function SearchInput<Item>({
       filteredItems={items}
       itemToStringLabel={itemLabel}
       autoHighlight
+      onItemHighlighted={(item) => {
+        highlighted.current = item;
+      }}
       openOnInputClick
     >
       <Combobox.Input
@@ -94,6 +119,15 @@ export function SearchInput<Item>({
         maxLength={100}
         render={<Input className="h-11 lg:h-9" />}
         onKeyDown={(event) => {
+          if (event.key === "Enter" && wanted && !(current && open && highlighted.current)) {
+            // Base UI would close the list, and it would not open again with the results.
+            event.preventBaseUIHandler();
+            event.preventDefault();
+            setOpen(true);
+            setText(wanted);
+            setEntered(wanted);
+            return;
+          }
           if (event.key !== "Escape") return;
           event.preventBaseUIHandler();
           if (typed) event.stopPropagation();

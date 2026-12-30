@@ -6,10 +6,17 @@ import { ANONYMOUS_LIMIT, type IssueSalesDocumentRequest } from "@ticketya/erp-a
 import type { Role } from "@ticketya/erp-api/session";
 import { decimal, sum, toQuantity } from "@ticketya/erp-db/decimal";
 import { isValidRuc } from "@ticketya/shared";
-import { parsePositive } from "./amounts";
+import { type Currency, parseAmount } from "./amounts";
+import {
+  type CheckedPayment,
+  checkPayment,
+  EMPTY_PAYMENT,
+  isUntouched,
+  type PaymentDraft,
+  withoutAmounts,
+} from "./payment";
 
 export type DocumentType = IssueSalesDocumentRequest["type"];
-export type Currency = IssueSalesDocumentRequest["currency"];
 export type UnitCode = keyof typeof SUNAT_UNITS;
 
 export const DOCUMENT_TYPES: Record<DocumentType, string> = { factura: "Factura", boleta: "Boleta" };
@@ -31,12 +38,19 @@ export interface Draft {
   customer: Party | null;
   currency: Currency;
   lines: DraftLine[];
+  payment: PaymentDraft;
 }
 
-export const EMPTY_DRAFT: Draft = { type: "factura", customer: null, currency: "PEN", lines: [] };
+export const EMPTY_DRAFT: Draft = {
+  type: "factura",
+  customer: null,
+  currency: "PEN",
+  lines: [],
+  payment: EMPTY_PAYMENT,
+};
 export const MAX_LINES = 500;
 
-export const isEmpty = ({ customer, lines }: Draft) => !customer && lines.length === 0;
+export const isEmpty = ({ customer, lines, payment }: Draft) => !customer && lines.length === 0 && isUntouched(payment);
 
 /** As in the API. */
 export const canIssue = (roles: readonly Role[]) => roles.some((role) => role === "owner" || role === "sales");
@@ -71,10 +85,14 @@ export const changeCurrency = (draft: Draft, currency: Currency): Draft =>
           ...line,
           unitPrice: line.product ? productLine(line.product, currency).unitPrice : "",
         })),
+        payment: withoutAmounts(draft.payment),
       };
 
-export const parseQuantity = (text: string) => parsePositive(text, { digits: 7, decimals: 4 });
-export const parsePrice = (text: string) => parsePositive(text, { digits: 9, decimals: 7 });
+/** Above zero, and with no more digits before the point than the API takes. */
+const within = (value: string | null, digits: number) =>
+  value && Number(value) > 0 && (value.split(".")[0] ?? "").length <= digits ? value : null;
+export const parseQuantity = (text: string) => within(parseAmount(text, "quantity"), 7);
+export const parsePrice = (text: string, currency: Currency) => within(parseAmount(text, "price", currency), 9);
 
 type LineField = "description" | "quantity" | "unitPrice";
 export type LineErrors = Partial<Record<LineField, string>>;
@@ -87,17 +105,21 @@ export interface CheckedDraft {
   lineTotals: Record<string, string>;
   /** Of the lines that are complete. Null without any. */
   totals: ReturnType<typeof totalsOf> | null;
+  payment: CheckedPayment;
   /** Null while something is wrong. The same amounts as in `totals` come out of it. */
   request: Omit<IssueSalesDocumentRequest, "branchId"> | null;
 }
 
 /** Checks a draft as the API will, and works out its totals with the same code. */
-export function checkDraft({ type, customer, currency, lines }: Draft, igvPercentage: string): CheckedDraft {
+export function checkDraft(
+  { type, customer, currency, lines, payment }: Draft,
+  { igvPercentage, today }: { igvPercentage: string; today: string },
+): CheckedDraft {
   const lineErrors: Record<string, LineErrors> = {};
   const complete: { line: DraftLine; quantity: string; unitPrice: string }[] = [];
   for (const line of lines) {
     const quantity = parseQuantity(line.quantity);
-    const unitPrice = parsePrice(line.unitPrice);
+    const unitPrice = parsePrice(line.unitPrice, currency);
     const errors: LineErrors = {
       ...(line.product || line.description.trim() ? {} : { description: "Escribe qué vendes." }),
       ...(quantity ? {} : { quantity: "Cantidad no válida." }),
@@ -131,24 +153,28 @@ export function checkDraft({ type, customer, currency, lines }: Draft, igvPercen
       customerError = `Una boleta de más de S/ ${ANONYMOUS_LIMIT} necesita los datos del cliente.`;
   }
 
+  const paid = checkPayment(payment, { total: totals?.total ?? null, currency, customer, today });
   const ready = lines.length > 0 && !customerError && Object.keys(lineErrors).length === 0;
   return {
     lineErrors,
     customerError,
     lineTotals: Object.fromEntries(complete.map((item) => [item.line.key, lineTotal(item)])),
     totals,
-    request: ready
-      ? {
-          type,
-          customerId: customer?.id ?? null,
-          currency,
-          lines: complete.map(({ line, quantity, unitPrice }) =>
-            line.product
-              ? { productId: line.product.id, quantity, unitPrice }
-              : { description: line.description.trim(), unit: line.unit, quantity, unitPrice },
-          ),
-        }
-      : null,
+    payment: paid,
+    request:
+      ready && paid.request
+        ? {
+            type,
+            customerId: customer?.id ?? null,
+            currency,
+            payment: paid.request,
+            lines: complete.map(({ line, quantity, unitPrice }) =>
+              line.product
+                ? { productId: line.product.id, quantity, unitPrice }
+                : { description: line.description.trim(), unit: line.unit, quantity, unitPrice },
+            ),
+          }
+        : null,
   };
 }
 
@@ -175,9 +201,14 @@ export function stockLeft(
  */
 export function priceWarnings(
   { product, unitPrice }: DraftLine,
-  { roles, igvPercentage, rate }: { roles: readonly Role[]; igvPercentage: string; rate: string | null },
+  {
+    roles,
+    igvPercentage,
+    currency,
+    rate,
+  }: { roles: readonly Role[]; igvPercentage: string; currency: Currency; rate: string | null },
 ): string[] {
-  const typed = parsePrice(unitPrice);
+  const typed = parsePrice(unitPrice, currency);
   if (!product || !typed || rate === null || !roles.some((role) => COST_ROLES.includes(role))) return [];
   const soles = decimal(typed).times(rate);
   const warnings: string[] = [];

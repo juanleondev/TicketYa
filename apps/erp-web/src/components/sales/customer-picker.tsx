@@ -2,7 +2,7 @@
 
 import type { Party } from "@ticketya/erp-api/schemas/parties";
 import { PlusIcon, XIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { SearchInput } from "@/components/form/search-input";
 import { PartyDialog } from "@/components/parties/party-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
@@ -25,6 +25,16 @@ export function CustomerPicker({
   const { api } = useWorkspace();
   const id = useId();
   const [adding, setAdding] = useState(false);
+  const change = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  // What had the focus is gone after choosing, and after "Cambiar".
+  const customerId = customer?.id;
+  const before = useRef(customerId);
+  useEffect(() => {
+    if (before.current === customerId) return;
+    before.current = customerId;
+    (customerId ? change : search).current?.focus();
+  }, [customerId]);
   const message = error ? (
     <p id={`${id}-error`} role="alert" className="text-destructive text-sm">
       {error}
@@ -44,6 +54,7 @@ export function CustomerPicker({
             ) : null}
           </div>
           <Button
+            ref={change}
             variant="outline"
             size="lg"
             className="h-11 lg:h-9"
@@ -63,6 +74,7 @@ export function CustomerPicker({
       <div className="flex flex-wrap gap-2">
         <div className="min-w-60 flex-1">
           <SearchInput<Party>
+            inputRef={search}
             label="Buscar cliente"
             placeholder="Busca por nombre, RUC o DNI"
             queryKey={["customer"]}
@@ -77,6 +89,7 @@ export function CustomerPicker({
                 <span className="text-muted-foreground text-xs tabular-nums">{formatDocument(party)}</span>
               </span>
             )}
+            isExact={(party, text) => party.docNumber.toLowerCase() === text.toLowerCase()}
             none="Ningún cliente coincide. Puedes registrarlo."
             invalid={Boolean(error)}
             describedBy={error ? `${id}-error` : undefined}

@@ -5,6 +5,7 @@ import { CircleCheckIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { formatMoney, formatQuantity } from "@/lib/amounts";
+import { formatDate } from "@/lib/dates";
 import { DOC_TYPES } from "@/lib/parties";
 import { DOCUMENT_TYPES } from "@/lib/sales-document";
 
@@ -12,15 +13,21 @@ import { DOCUMENT_TYPES } from "@/lib/sales-document";
 export function IssuedDocument({
   answer: { document, shortages, notice },
   branchName,
+  onSeen,
   onAnother,
 }: {
   answer: IssueSalesDocumentResponse;
   branchName: string;
+  onSeen: () => void;
   onAnother: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   // The form is gone, and with it the focus.
-  useEffect(() => heading.current?.focus(), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when it appears.
+  useEffect(() => {
+    heading.current?.focus();
+    onSeen();
+  }, []);
   const { customer } = document;
   const nameOf = (productId: string) =>
     document.lines.find((line) => line.productId === productId)?.description ?? "Un producto";
@@ -40,6 +47,11 @@ export function IssuedDocument({
       </p>
       <p className="mt-1 text-sm">
         {customer ? `${customer.name} · ${DOC_TYPES[customer.docType]} ${customer.docNumber}` : "Sin datos del cliente"}
+      </p>
+      <p className="text-sm">
+        {document.payment.condition === "cash"
+          ? "Pagada al contado"
+          : `Al crédito, vence el ${formatDate(document.payment.dueDate)}`}
       </p>
       <p className="text-muted-foreground text-sm">Sucursal {branchName}</p>
       {shortages.length > 0 || notice || document.needsReview ? (

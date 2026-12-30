@@ -4,7 +4,8 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { SUNAT_UNITS } from "@ticketya/erp-api/schemas/product-catalogs";
 import type { Product } from "@ticketya/erp-api/schemas/products";
 import { PlusIcon, Trash2Icon } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
+import { AmountInput } from "@/components/form/amount-input";
 import { SearchInput } from "@/components/form/search-input";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
@@ -94,11 +95,10 @@ export function DocumentLines({
   const left = stockLeft(lines, stock);
 
   async function find(q: string): Promise<Found[]> {
-    const query = { q, pageSize: "10" };
     const [{ products }, found] = await Promise.all([
-      parseResponse(api.products.$get({ query })),
-      // It only informs: without it, products are found all the same.
-      parseResponse(api.stock.$get({ query: { ...query, branchId: branch.id } })).catch(() => null),
+      parseResponse(api.products.$get({ query: { q, pageSize: "10" } })),
+      // It only informs: without it, products are found all the same. More of them, as it also has deactivated ones.
+      parseResponse(api.stock.$get({ query: { q, pageSize: "50", branchId: branch.id } })).catch(() => null),
     ]);
     return products.map((product) => {
       const row = found?.stock.find((item) => item.product.id === product.id);
@@ -110,6 +110,7 @@ export function DocumentLines({
     const existing = lines.find((line) => line.product?.id === product.id);
     // Most likely they want more of it, and two lines of the same would go unnoticed.
     if (existing) return focus(existing.key, "quantity");
+    if (full) return;
     const line = productLine(product, currency);
     goTo.current = { key: line.key, field: "quantity" };
     onChange((current) => [...current, line]);
@@ -122,6 +123,7 @@ export function DocumentLines({
   const set = (key: string, changes: Partial<DraftLine>) =>
     onChange((current) => current.map((line) => (line.key === key ? { ...line, ...changes } : line)));
 
+  const full = lines.length >= MAX_LINES;
   const nothing = showErrors && lines.length === 0;
   return (
     <div className="grid gap-4">
@@ -158,19 +160,17 @@ export function DocumentLines({
             none="Ningún producto coincide. Puedes agregar una línea libre."
             invalid={nothing}
             describedBy={nothing ? `${id}-nothing` : undefined}
+            isExact={({ code, sku, barcode, previousCode }, text) =>
+              [code, sku, barcode, previousCode].some((own) => own?.toLowerCase() === text.toLowerCase())
+            }
             onChoose={add}
           />
         </div>
-        <Button
-          variant="outline"
-          size="lg"
-          className="h-11 lg:h-9"
-          onClick={addFree}
-          disabled={lines.length >= MAX_LINES}
-        >
+        <Button variant="outline" size="lg" className="h-11 lg:h-9" onClick={addFree} disabled={full}>
           <PlusIcon /> Línea libre
         </Button>
       </div>
+      {full ? <p className="text-sm text-warning">Un comprobante tiene como máximo {MAX_LINES} líneas.</p> : null}
       {lines.length === 0 ? (
         <p
           id={`${id}-nothing`}
@@ -183,8 +183,8 @@ export function DocumentLines({
         <div>
           <div aria-hidden className={cn("hidden gap-3 pb-2 text-muted-foreground text-xs md:grid", COLUMNS)}>
             <span>Descripción</span>
-            <span>Cantidad</span>
-            <span>Precio</span>
+            <span className="text-right">Cantidad</span>
+            <span className="text-right">Precio</span>
             <span className="text-right">Importe</span>
           </div>
           <ul aria-label="Líneas" className="divide-y border-y">
@@ -230,7 +230,7 @@ export function DocumentLines({
         {short ? (
           <span className="block text-warning">No alcanza: el stock quedaría en {formatQuantity(rest)}.</span>
         ) : null}
-        {priceWarnings(line, { roles: session.roles, igvPercentage, rate }).map((warning) => (
+        {priceWarnings(line, { roles: session.roles, igvPercentage, currency, rate }).map((warning) => (
           <span key={warning} className="block text-warning">
             {warning}.
           </span>
@@ -263,29 +263,30 @@ function Line({
   onRemove: () => void;
   onDone: () => void;
 }) {
-  const input = (field: "description" | "quantity" | "unitPrice", label: string, className?: string) => (
+  const enter = (event: KeyboardEvent) => {
+    // On to the next product, without the mouse.
+    if (event.key === "Enter" && !event.nativeEvent.isComposing) onDone();
+  };
+  const field = (
+    name: "description" | "quantity" | "unitPrice",
+    label: string,
+    control: (props: object) => ReactNode,
+  ) => (
     <div className="grid content-start gap-1">
-      <label htmlFor={fieldId(field)} className="text-muted-foreground text-xs md:sr-only">
+      <label htmlFor={fieldId(name)} className="text-muted-foreground text-xs md:sr-only">
         {label}
       </label>
-      <Input
-        id={fieldId(field)}
-        value={line[field]}
-        inputMode={field === "description" ? "text" : "decimal"}
-        maxLength={field === "description" ? 500 : 20}
-        autoComplete="off"
-        className={cn("h-11 lg:h-9", className)}
-        aria-invalid={errors[field] ? true : undefined}
-        aria-describedby={errors[field] ? `${fieldId(field)}-error` : undefined}
-        onChange={(event) => onChange({ [field]: event.target.value })}
-        onKeyDown={(event) => {
-          // On to the next product, without the mouse.
-          if (event.key === "Enter") onDone();
-        }}
-      />
-      {errors[field] ? (
-        <p id={`${fieldId(field)}-error`} className="text-destructive text-xs">
-          {errors[field]}
+      {control({
+        id: fieldId(name),
+        value: line[name],
+        className: "h-11 lg:h-9",
+        "aria-invalid": errors[name] ? true : undefined,
+        "aria-describedby": errors[name] ? `${fieldId(name)}-error` : undefined,
+        onKeyDown: enter,
+      })}
+      {errors[name] ? (
+        <p id={`${fieldId(name)}-error`} className="text-destructive text-xs">
+          {errors[name]}
         </p>
       ) : null}
     </div>
@@ -297,7 +298,14 @@ function Line({
           <p className="font-medium text-sm">{line.product.name}</p>
         ) : (
           <div className="grid gap-2 sm:grid-cols-[1fr_9rem]">
-            {input("description", "Descripción")}
+            {field("description", "Descripción", (props) => (
+              <Input
+                {...props}
+                autoComplete="off"
+                maxLength={500}
+                onChange={(event) => onChange({ description: event.target.value })}
+              />
+            ))}
             <div className="grid content-start gap-1">
               <label htmlFor={fieldId("unit")} className="text-muted-foreground text-xs md:sr-only">
                 Unidad
@@ -319,8 +327,18 @@ function Line({
         )}
         <div className="mt-1 text-muted-foreground text-xs">{notes}</div>
       </div>
-      {input("quantity", "Cantidad", "tabular-nums")}
-      {input("unitPrice", "Precio", "tabular-nums")}
+      {field("quantity", "Cantidad", (props) => (
+        <AmountInput {...props} kind="quantity" value={line.quantity} onChange={(quantity) => onChange({ quantity })} />
+      ))}
+      {field("unitPrice", "Precio", (props) => (
+        <AmountInput
+          {...props}
+          kind="price"
+          currency={currency}
+          value={line.unitPrice}
+          onChange={(unitPrice) => onChange({ unitPrice })}
+        />
+      ))}
       <p className="self-center text-right font-medium text-sm tabular-nums md:self-start md:pt-2.5">
         <span className="sr-only">Importe: </span>
         {total ? formatMoney(total, currency) : "—"}

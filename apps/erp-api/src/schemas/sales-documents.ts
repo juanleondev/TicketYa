@@ -36,6 +36,8 @@ const lineRequestSchema = z
     if (line.productId && line.unit) ctx.addIssue({ code: "custom", path: ["unit"] });
   });
 
+export const salesDocumentParamSchema = z.object({ id: uuid });
+
 // Strict: ignoring a field, such as a date or a number, would look like it was used.
 export const issueSalesDocumentRequestSchema = z.strictObject({
   branchId: uuid,

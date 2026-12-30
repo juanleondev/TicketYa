@@ -13,6 +13,7 @@ import {
   stockLeft,
 } from "./sales-document";
 
+const NOW = { igvPercentage: "18.00", today: "2026-12-30" };
 const product = (more: Partial<Product> = {}) =>
   ({
     id: "nail",
@@ -23,7 +24,8 @@ const product = (more: Partial<Product> = {}) =>
     unit: { id: "u", name: "Unidad", sunatCode: "NIU" },
     ...more,
   }) as Product;
-const party = (docType: Party["docType"], docNumber: string) => ({ id: "p", docType, docNumber }) as Party;
+const party = (docType: Party["docType"], docNumber: string) =>
+  ({ id: "p", docType, docNumber, name: "Ana", paymentTermDays: 0, creditLimit: "0.00" }) as Party;
 const COMPANY = party("ruc", "20999999027");
 const line = (more: Partial<DraftLine> = {}): DraftLine => ({ ...productLine(product(), "PEN"), ...more });
 const draft = (more: Partial<Draft> = {}): Draft => ({ ...EMPTY_DRAFT, customer: COMPANY, lines: [line()], ...more });
@@ -31,7 +33,7 @@ const draft = (more: Partial<Draft> = {}): Draft => ({ ...EMPTY_DRAFT, customer:
 test("works out the totals and what to send", () => {
   const free = { ...freeLine(), description: "  Corte ", unit: "ZZ" as const, unitPrice: "88" };
   const lines = [line({ quantity: "2" }), line({ product: product({ igvType: "exempt" }), unitPrice: "5" }), free];
-  const checked = checkDraft(draft({ lines }), "18.00");
+  const checked = checkDraft(draft({ lines }), NOW);
   expect(checked.totals).toEqual({
     taxed: "95.76",
     exempt: "5.00",
@@ -43,29 +45,30 @@ test("works out the totals and what to send", () => {
     type: "factura",
     customerId: "p",
     currency: "PEN",
+    payment: { condition: "cash", payments: [{ method: "cash" }] },
     lines: [
-      { productId: "nail", quantity: "2", unitPrice: "12.5" },
-      { productId: "nail", quantity: "1", unitPrice: "5" },
-      { description: "Corte", unit: "ZZ", quantity: "1", unitPrice: "88" },
+      { productId: "nail", quantity: "2", unitPrice: "12.50" },
+      { productId: "nail", quantity: "1", unitPrice: "5.00" },
+      { description: "Corte", unit: "ZZ", quantity: "1", unitPrice: "88.00" },
     ],
   });
 });
 
 test("marks what is wrong in each line, and sends nothing", () => {
   const bad = line({ quantity: "0", unitPrice: "3,45" });
-  const checked = checkDraft(draft({ lines: [line(), bad, { ...freeLine(), key: "free" }] }), "18.00");
+  const checked = checkDraft(draft({ lines: [line(), bad, { ...freeLine(), key: "free" }] }), NOW);
   expect(checked.lineErrors[bad.key]).toEqual({ quantity: "Cantidad no válida.", unitPrice: "Precio no válido." });
   expect(checked.lineErrors.free).toEqual({ description: "Escribe qué vendes.", unitPrice: "Escribe el precio." });
   expect(checked.request).toBeNull();
   // The others still add up.
   expect(checked.totals?.total).toBe("12.50");
   const tiny = line({ quantity: "0.001", unitPrice: "1" });
-  expect(checkDraft(draft({ lines: [tiny] }), "18.00").lineErrors[tiny.key]).toBeDefined();
-  expect(checkDraft(draft({ lines: [] }), "18.00").request).toBeNull();
+  expect(checkDraft(draft({ lines: [tiny] }), NOW).lineErrors[tiny.key]).toBeDefined();
+  expect(checkDraft(draft({ lines: [] }), NOW).request).toBeNull();
 });
 
 test("asks for the customer when SUNAT does", () => {
-  const error = (more: Partial<Draft>) => checkDraft(draft(more), "18.00").customerError;
+  const error = (more: Partial<Draft>) => checkDraft(draft(more), NOW).customerError;
   expect(error({})).toBeUndefined();
   expect(error({ customer: null })).toBeDefined();
   expect(error({ customer: party("dni", "12345678") })).toContain("RUC");
@@ -99,6 +102,7 @@ test("warns of a low price only to who sees the cost", () => {
     priceWarnings(line({ unitPrice, product: product({ lastCostPen: "10.0000000", ...more }) }), {
       roles,
       igvPercentage: "18.00",
+      currency: rate === "1" ? "PEN" : "USD",
       rate,
     });
   // 10 without IGV is 11.80 with it.

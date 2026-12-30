@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { formatMoney, formatQuantity, parseAmount, parsePositive } from "./amounts";
+import { formatAmount, formatMoney, formatQuantity, parseAmount } from "./amounts";
 
 test("reads amounts as people type them, exactly", () => {
   for (const text of ["1500.5", "1,500.50", " S/ 1500.50 ", "S/.1,500.5", "001500.50"]) {
@@ -15,11 +15,22 @@ test("never guesses", () => {
   }
 });
 
-test("reads prices and quantities, never zero nor with more digits than fit", () => {
-  const read = (text: string) => parsePositive(text, { digits: 4, decimals: 3 });
-  expect(["1,250.50", " S/ 007 ", ".5", "0.125", "2.1000"].map(read)).toEqual(["1250.5", "7", "0.5", "0.125", "2.1"]);
-  for (const text of ["", "0", "0.000", "3,45", "1.2345", "12345", "-1", "1e3", "1.", "."])
-    expect(read(text)).toBeNull();
+test("keeps the decimals of each kind, and rejects more instead of rounding", () => {
+  expect(parseAmount("3.7500000", "price")).toBe("3.75");
+  expect(parseAmount("0.1234567", "price")).toBe("0.1234567");
+  expect(parseAmount("0.12345678", "price")).toBeNull();
+  expect(parseAmount("1,200.0000", "quantity")).toBe("1200");
+  expect(parseAmount("0.0625", "quantity")).toBe("0.0625");
+  expect(parseAmount("0.00001", "quantity")).toBeNull();
+});
+
+test("shows thousands, and what cannot be read as it was typed", () => {
+  expect(formatAmount("1500.5")).toBe("1,500.50");
+  expect(formatAmount("999999999999.99")).toBe("999,999,999,999.99");
+  expect(formatAmount("1234567.1234567", "price")).toBe("1,234,567.1234567");
+  expect(formatAmount("12000", "quantity")).toBe("12,000");
+  expect(formatAmount("3,45")).toBe("3,45");
+  expect(formatAmount("")).toBe("");
 });
 
 test("writes amounts and quantities", () => {
@@ -27,4 +38,14 @@ test("writes amounts and quantities", () => {
   expect(plain(formatMoney("1250.50", "PEN"))).toBe("S/ 1,250.50");
   expect(plain(formatMoney("1250.50", "USD"))).toBe("US$ 1,250.50");
   expect([formatQuantity("12.0000"), formatQuantity("-1250.5000")]).toEqual(["12", "-1,250.5"]);
+});
+
+test("a symbol of another currency is never ignored, nor a decimal comma", () => {
+  expect(parseAmount("US$ 10", "price", "USD")).toBe("10.00");
+  expect(parseAmount("$10.5", "price", "USD")).toBe("10.50");
+  expect(parseAmount("S/ 45.90", "price", "USD")).toBeNull();
+  expect(parseAmount("US$ 10", "price")).toBeNull();
+  expect(parseAmount("S/ 3", "quantity")).toBeNull();
+  expect(parseAmount("0,250", "quantity")).toBeNull();
+  expect(parseAmount("0,250")).toBeNull();
 });

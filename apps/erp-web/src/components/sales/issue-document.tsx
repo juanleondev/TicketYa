@@ -10,24 +10,22 @@ import { useWorkspace } from "@/components/shell/workspace";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatMoney } from "@/lib/amounts";
+import { type Currency, formatMoney } from "@/lib/amounts";
 import { apiErrorMessage, parseResponse } from "@/lib/api";
 import { CURRENCIES } from "@/lib/parties";
 import {
   type CheckedDraft,
-  type Currency,
   canIssue,
   changeCurrency,
   checkDraft,
   DOCUMENT_TYPES,
-  type DocumentType,
   type Draft,
-  isEmpty,
 } from "@/lib/sales-document";
-import { cn } from "@/lib/utils";
+import { Choice } from "./choice";
 import { CustomerPicker } from "./customer-picker";
 import { DocumentLines } from "./document-lines";
 import { IssuedDocument } from "./issued-document";
+import { PaymentForm } from "./payment-form";
 import { UnconfirmedDocument } from "./unconfirmed-document";
 import { useIssuing } from "./use-issuing";
 
@@ -53,7 +51,8 @@ export function IssueDocument() {
 function Content({ issuing }: { issuing: ReturnType<typeof useIssuing> }) {
   const { company, session, readOnly, branch } = useWorkspace();
   // What already happened comes first, whatever the user may do now.
-  if (issuing.issued) return <IssuedDocument {...issuing.issued} onAnother={issuing.startAnother} />;
+  if (issuing.issued)
+    return <IssuedDocument {...issuing.issued} onSeen={issuing.markSeen} onAnother={issuing.startAnother} />;
   if (issuing.unconfirmed) {
     return (
       <UnconfirmedDocument
@@ -86,7 +85,7 @@ function Content({ issuing }: { issuing: ReturnType<typeof useIssuing> }) {
 }
 
 function DraftForm({
-  issuing: { draft, setDraft, sending, refusal, issue },
+  issuing: { draft: written, setDraft, sending, refusal, issue },
   branch,
 }: {
   issuing: ReturnType<typeof useIssuing>;
@@ -95,6 +94,14 @@ function DraftForm({
   const { api } = useWorkspace();
   const today = toLimaDateString(new Date());
   const form = useRef<HTMLDivElement>(null);
+  // As it is now: it may have been corrected in Clientes since it was chosen.
+  const customerId = written.customer?.id ?? "";
+  const customer = useQuery({
+    queryKey: ["party", customerId],
+    queryFn: async () => (await parseResponse(api.parties[":id"].$get({ param: { id: customerId } }))).party,
+    enabled: customerId !== "",
+  });
+  const draft: Draft = { ...written, customer: written.customer && (customer.data ?? written.customer) };
   // Nothing is marked as wrong before the first attempt. Each one looks for what is.
   const [attempts, setAttempts] = useState(0);
   const [reviewing, setReviewing] = useState(false);
@@ -108,26 +115,20 @@ function DraftForm({
     enabled: dollars,
   });
 
-  // Closing the tab or reloading would lose it. Going to another section does not.
-  const unsaved = !isEmpty(draft) || sending !== null;
-  useEffect(() => {
-    if (!unsaved) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [unsaved]);
   // The first one that is wrong, once it is marked.
   useEffect(() => {
     if (attempts > 0) form.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
   }, [attempts]);
 
-  if (igv.isError) return <ErrorState error={igv.error} onRetry={igv.refetch} />;
-  if (!igv.data) return <Skeleton className="h-64 w-full" />;
+  // With the rate at hand, a refresh that fails must not take away what is being written.
+  if (!igv.data) {
+    return igv.isError ? <ErrorState error={igv.error} onRetry={igv.refetch} /> : <Skeleton className="h-64 w-full" />;
+  }
   const percentage = igv.data.current?.percentage;
   if (!percentage || Number(percentage) === 0) {
     return <EmptyState title="Falta la tasa de IGV de hoy" description="El dueño la registra en Empresa." />;
   }
-  const checked = checkDraft(draft, percentage);
+  const checked = checkDraft(draft, { igvPercentage: percentage, today });
   const rate = dollars ? exchange.data : undefined;
   const missingRate = dollars && !rate;
 
@@ -155,7 +156,13 @@ function DraftForm({
       <fieldset disabled={sending !== null} className="grid min-w-0 gap-4">
         <Section title="Comprobante">
           <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
-            <TypePicker value={draft.type} onChange={(type) => setDraft((current) => ({ ...current, type }))} />
+            <Choice
+              legend="Tipo"
+              name="document-type"
+              options={DOCUMENT_TYPES}
+              value={draft.type}
+              onChange={(type) => setDraft((current) => ({ ...current, type }))}
+            />
             <Field label="Moneda" htmlFor="currency">
               <NativeSelect
                 id="currency"
@@ -195,6 +202,18 @@ function DraftForm({
             onChange={(change) => setDraft((current) => ({ ...current, lines: change(current.lines) }))}
           />
         </Section>
+        <Section title="Pago">
+          <PaymentForm
+            payment={draft.payment}
+            checked={checked.payment}
+            showErrors={attempts > 0}
+            total={checked.totals?.total ?? null}
+            currency={draft.currency}
+            customer={draft.customer}
+            today={today}
+            onChange={(changes) => setDraft((current) => ({ ...current, payment: { ...current.payment, ...changes } }))}
+          />
+        </Section>
       </fieldset>
       <aside aria-label="Resumen" className="grid gap-4 rounded-xl border bg-card p-4 shadow-sm lg:sticky lg:top-20">
         <Totals totals={checked.totals} currency={draft.currency} igvPercentage={percentage} />
@@ -215,6 +234,7 @@ function DraftForm({
           totals={checked.totals}
           igvPercentage={percentage}
           branchName={branch.name}
+          payment={checked.payment.summary}
           notice={rate?.notice ?? null}
           pending={sending !== null}
           error={refusal}
@@ -226,38 +246,12 @@ function DraftForm({
   );
 }
 
-function TypePicker({ value, onChange }: { value: DocumentType; onChange: (type: DocumentType) => void }) {
-  return (
-    <fieldset className="grid gap-1.5">
-      <legend className="mb-1.5 font-medium text-sm">Tipo</legend>
-      <div className="flex gap-1 rounded-lg bg-muted p-1">
-        {Object.entries(DOCUMENT_TYPES).map(([type, label]) => (
-          <label
-            key={type}
-            className={cn(
-              "flex h-9 cursor-pointer items-center rounded-md px-4 text-sm has-focus-visible:ring-3 has-focus-visible:ring-ring/50 lg:h-7",
-              type === value ? "bg-card font-medium text-primary shadow-xs" : "text-muted-foreground",
-            )}
-          >
-            <input
-              type="radio"
-              name="document-type"
-              className="sr-only"
-              checked={type === value}
-              onChange={() => onChange(type as DocumentType)}
-            />
-            {label}
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  );
-}
-
 type RateQuery = {
   data?: { rate: { sell: string }; notice: string | null };
   isError: boolean;
   error: unknown;
+  isFetching: boolean;
+  refetch: () => void;
 };
 
 function ExchangeRate({ query }: { query: RateQuery }) {
@@ -270,9 +264,14 @@ function ExchangeRate({ query }: { query: RateQuery }) {
     );
   }
   return query.isError ? (
-    <p role="alert" className="text-destructive text-sm">
-      {apiErrorMessage(query.error)}
-    </p>
+    <div className="flex flex-wrap items-center gap-3">
+      <p role="alert" className="text-destructive text-sm">
+        {apiErrorMessage(query.error)}
+      </p>
+      <Button variant="outline" size="lg" className="h-11 lg:h-9" disabled={query.isFetching} onClick={query.refetch}>
+        Reintentar
+      </Button>
+    </div>
   ) : (
     <p className="text-muted-foreground text-sm">Buscando el tipo de cambio…</p>
   );
@@ -313,6 +312,7 @@ function ReviewDialog({
   totals,
   igvPercentage,
   branchName,
+  payment,
   notice,
   pending,
   error,
@@ -323,6 +323,7 @@ function ReviewDialog({
   totals: NonNullable<CheckedDraft["totals"]>;
   igvPercentage: string;
   branchName: string;
+  payment: string;
   notice: string | null;
   pending: boolean;
   error: unknown;
@@ -351,7 +352,7 @@ function ReviewDialog({
         {row("Cliente", draft.customer?.name ?? "Sin datos del cliente")}
         {row("Sucursal", branchName)}
         {row("Productos", lines === 1 ? "1 línea" : `${lines} líneas`)}
-        {row("Pago", "Al contado")}
+        {row("Pago", payment)}
       </dl>
       <Totals totals={totals} currency={draft.currency} igvPercentage={igvPercentage} />
       {notice ? <p className="text-sm text-warning">{notice}</p> : null}

@@ -70,3 +70,6 @@ export function readDevSession(header: string): Session | null {
  * answer that was lost, an error does not say if the first request got through.
  */
 export const NOT_SAVED_HEADER = "Idempotency-Not-Saved";
+
+/** Header of the 409 of a screen that was opened with another session: nothing was even tried. */
+export const SESSION_CHANGED_HEADER = "Session-Changed";

@@ -1,5 +1,5 @@
 import type { IssueSalesDocumentRequest, IssueSalesDocumentResponse } from "@ticketya/erp-api/schemas/sales-documents";
-import { NOT_SAVED_HEADER, type Session } from "@ticketya/erp-api/session";
+import { NOT_SAVED_HEADER, SESSION_CHANGED_HEADER, type Session } from "@ticketya/erp-api/session";
 import { z } from "zod";
 import { type Api, parseResponse } from "./api";
 
@@ -67,8 +67,11 @@ export async function sendDocument(api: Api, { key, json }: SentDocument, again:
       { json },
       { headers: { "Idempotency-Key": key }, init: { signal: AbortSignal.timeout(30_000) } },
     );
+    const { headers } = response;
     const status: number = response.status;
-    notSaved = response.headers.get(NOT_SAVED_HEADER) === "true" || (!again && status >= 400 && status < 500);
+    // Any other 409 may come while the same request, resent by the browser, is still being saved.
+    const refused = status >= 400 && status < 500 && (status !== 409 || headers.has(SESSION_CHANGED_HEADER));
+    notSaved = headers.has(NOT_SAVED_HEADER) || (!again && refused);
     return { status: "issued", answer: await parseResponse(response) };
   } catch (error) {
     return { status: notSaved ? "refused" : "unknown", error };
