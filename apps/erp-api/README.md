@@ -138,6 +138,7 @@ for this machine.
 | GET    | `/api/v1/sales-documents/:id/sending`             | sales      | Where it is with SUNAT: every attempt, what it answered and when it is tried again.                                                      |
 | POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
 | GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, how many of each reason, and whether any is being sent.                       |
+| GET    | `/api/v1/sunat-attention/days`                    | all        | Issued against accepted, by day. `branchId`, `from`, `to`; `page` and `pageSize`.                                                        |
 | GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
 | POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
 | GET    | `/api/v1/audit-log`                               | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.                                     |

@@ -242,7 +242,8 @@ What this asks of the code:
 > Voids, credit notes, the queue of guides and closing a document as `expired`, `cancelled` or `superseded` are still a design.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
-requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs. Development and tests use a
+requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs,
+except `apps/erp-web/src/lib/sunat-errors.ts`, which explains the common codes to people. Development and tests use a
 fake adapter that can produce every outcome.
 
 - **Two steps.** `prepare` checks the data, builds the XML and signs it, without calling anyone. `issue` sends that file.
