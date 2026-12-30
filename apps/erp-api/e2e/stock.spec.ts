@@ -113,6 +113,34 @@ test.describe("quantities", () => {
     ]);
   });
 
+  test("a warehouse below zero is found, though another has more", async ({ newClient, db }) => {
+    const { owner, main, north, here, there, add, move } = await setUp(newClient, db);
+    const [nail, tube] = [await add("Clavo"), await add("Tubo")];
+    await move(nail.id, here, "purchase", "10");
+    await move(nail.id, there, "sale", "5");
+    await move(tube.id, here, "purchase", "5");
+    await move(tube.id, there, "sale", "5");
+    const names = async (params: Record<string, string>) =>
+      (await get(owner, "", params)).stock.map((row: { product: { name: string } }) => row.product.name);
+    expect(await names({ level: "negative" })).toEqual(["Clavo", "Tubo"]);
+    expect(await names({ level: "negative", branchId: north.id })).toEqual(["Clavo", "Tubo"]);
+    expect(await names({ level: "negative", branchId: main.id })).toEqual([]);
+    expect(await names({ level: "positive" })).toEqual(["Clavo"]);
+    expect(await names({ level: "zero" })).toEqual(["Tubo"]);
+  });
+
+  test("a service is not a product without stock", async ({ newClient, db }) => {
+    const { owner, add } = await setUp(newClient, db);
+    const data = { name: "Servicio de prueba", sunatCode: "ZZ" };
+    const created = await owner.post("/api/v1/units", { data, headers: { "Idempotency-Key": randomUUID() } });
+    await add("Corte de plancha", { unitId: (await created.json()).unit.id });
+    await add("Plancha");
+    for (const params of [{}, { level: "zero" }]) {
+      const { total, stock } = await get(owner, "", params as Record<string, string>);
+      expect([total, stock.map((row: { product: { name: string } }) => row.product.name)]).toEqual([1, ["Plancha"]]);
+    }
+  });
+
   test("a deactivated product stays in the list while something of it is left", async ({ newClient, db }) => {
     const { owner, here, there, add, move } = await setUp(newClient, db);
     const [left, none, split, deleted] = [await add("A"), await add("B"), await add("C"), await add("D")];

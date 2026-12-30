@@ -52,7 +52,8 @@ complete example. The endpoint takes `pageQuerySchema` plus `q`, the names of yo
 `from` and `to` as Lima days, and answers `total`.
 
 - The search never goes in an address, because names and documents are personal data: `DataList` keeps
-  it in memory, and a list with `search` calls its endpoint with a `POST`.
+  it in memory, and a list with `search` calls its endpoint with a `POST`. The
+  exception is a list of products, which are neither: `GET /stock` takes `q`.
 - Put whatever else decides the rows in `queryKey`, such as the branch.
 - Sort by something that never ties, ending with the id: otherwise a row can be missing between pages.
 - In `excel`, send amounts and quantities as `{ type: "decimal", value }`, with the exact text of the
