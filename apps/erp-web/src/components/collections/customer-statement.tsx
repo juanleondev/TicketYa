@@ -4,7 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import type { StatementResponse } from "@ticketya/erp-api/schemas/receivables";
 import { sum, toAmount } from "@ticketya/erp-db/decimal";
 import { FileSpreadsheetIcon, PrinterIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { type ReactNode, useEffect, useState } from "react";
 import { BackLink, EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { DateFilter } from "@/components/list/list-filters";
 import { useWorkspace } from "@/components/shell/workspace";
@@ -18,12 +19,14 @@ import {
   CURRENCY_NAMES,
   describeEntry,
   explainEntry,
+  PAYMENTS_PATH,
   statementSheets,
   withoutSign,
 } from "@/lib/collections";
 import { formatDate } from "@/lib/dates";
 import { saveXlsx } from "@/lib/files";
 import { useCollectionsNotice, useDebtPlace } from "./collections-notice";
+import { RegisterPayment } from "./register-payment";
 
 /** What a customer owes and why, to see it, print it or send it. */
 export function CustomerStatement({ customerId }: { customerId: string }) {
@@ -87,9 +90,15 @@ function Statement({ customerId }: { customerId: string }) {
   if (status === 404 || (status === 400 && !chosen)) {
     return <EmptyState title="No encontramos este cliente" description="Puede que el enlace esté incompleto." />;
   }
+  // By its totals of today: the debt may be older than this period.
+  const register = query.data ? (
+    <div className="contents print:hidden">
+      <RegisterPayment customer={query.data.customer} owes={query.data.totals.length > 0} />
+    </div>
+  ) : null;
   return (
     <>
-      {query.data ? <Heading statement={query.data} /> : <PageHeader title="Estado de cuenta" />}
+      {query.data ? <Heading statement={query.data} actions={register} /> : <PageHeader title="Estado de cuenta" />}
       <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 print:hidden">
         <DateFilter label="Desde" onChange={setDay("from")} />
         <DateFilter label="Hasta" onChange={setDay("to")} />
@@ -138,12 +147,19 @@ function Statement({ customerId }: { customerId: string }) {
   }
 }
 
-const Heading = ({ statement: { customer, from, to } }: { statement: StatementResponse }) => (
+const Heading = ({
+  statement: { customer, from, to },
+  actions,
+}: {
+  statement: StatementResponse;
+  actions: ReactNode;
+}) => (
   <>
     <p className="hidden font-semibold print:block">Estado de cuenta</p>
     <PageHeader
       title={customer.name}
       description={`${customer.docNumber} · Del ${formatDate(from)} al ${formatDate(to)}`}
+      actions={actions}
     />
   </>
 );
@@ -190,7 +206,16 @@ function AccountTable({
               <TableRow key={`${entry.kind}-${entry.id}`} className="break-inside-avoid">
                 <TableCell className="px-3 align-top tabular-nums">{formatDate(entry.date)}</TableCell>
                 <TableCell className="wrap-anywhere min-w-48 whitespace-normal px-3">
-                  <span className="block font-medium">{describeEntry(entry)}</span>
+                  {entry.kind === "collection" ? (
+                    <Link
+                      href={`${PAYMENTS_PATH}/${entry.id}`}
+                      className="block font-medium text-primary underline-offset-4 hover:underline print:text-inherit"
+                    >
+                      {describeEntry(entry)}
+                    </Link>
+                  ) : (
+                    <span className="block font-medium">{describeEntry(entry)}</span>
+                  )}
                   <span className="block text-muted-foreground tabular-nums">{explainEntry(entry)}</span>
                 </TableCell>
                 <Amount value={entry.kind === "sale" ? entry.amount : null} currency={currency} />
