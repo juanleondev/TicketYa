@@ -30,8 +30,10 @@ import {
 } from "../services/parties";
 import type { AppEnv } from "../types";
 
-const idParam = validate("param", z.object({ id: z.uuid() }));
-const addressParams = validate("param", z.object({ id: z.uuid(), addressId: z.uuid() }));
+// Lower case, as Postgres writes them: the audit log compares ids as text.
+const uuid = z.uuid().toLowerCase();
+const idParam = validate("param", z.object({ id: uuid }));
+const addressParams = validate("param", z.object({ id: uuid, addressId: uuid }));
 const OK: OkResponse = { ok: true };
 
 /** Customers and suppliers. Every role registers them; credit and deletion are for a few. */

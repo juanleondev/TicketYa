@@ -25,13 +25,13 @@ export async function isReferenced<T extends PgTable & { id: PgColumn; tenantId:
     select c.relname as name, c.oid::regclass::text as child, quote_ident(a.attname) as column
     from pg_constraint k
     join pg_class c on c.oid = k.conrelid
-    join pg_attribute a on a.attrelid = k.conrelid and a.attnum = any(k.conkey) and a.attname <> 'tenant_id'
+    join pg_attribute a on a.attrelid = k.conrelid and a.attnum = any(k.conkey) and (a.attname <> 'tenant_id' or cardinality(k.conkey) = 1)
     where k.contype = 'f' and k.confrelid = ${getTableConfig(table).name}::regclass`);
   for (const { name, child, column } of rows) {
     if (ignored.has(name)) continue;
     // Both names come quoted from the catalog.
     const found = await tx.execute(
-      sql`select 1 from ${sql.raw(child)} where tenant_id = ${tenantId} and ${sql.raw(column)} = ${id} limit 1`,
+      sql`select 1 from ${sql.raw(child)} where tenant_id = ${tenantId} and ${sql.raw(column)} = ${column === "tenant_id" ? tenantId : id} limit 1`,
     );
     if (found.rows.length > 0) return true;
   }

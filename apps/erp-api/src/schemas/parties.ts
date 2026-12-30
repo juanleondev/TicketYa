@@ -45,7 +45,11 @@ const partyFields = z.object({
   ubigeo: optionalUbigeo,
   contactName: optionalText(200),
   contactPhone: optionalText(40),
-  contactEmail: z.union([z.literal("").transform(() => null), z.email().max(200)]).nullable(),
+  contactEmail: z
+    .string()
+    .trim()
+    .pipe(z.union([z.literal("").transform(() => null), z.email().max(200)]))
+    .nullable(),
   /** From the lookup, as it answered them. */
   taxStatus: optionalText(60),
   taxCondition: optionalText(60),
@@ -76,6 +80,8 @@ export const updatePartyRequestSchema = partyFields
       .superRefine(checkDocument)
       .optional(),
   })
+  // `docNumber` on its own would be ignored without a word.
+  .strict()
   .refine((changes) => Object.values(changes).some((value) => value !== undefined));
 export type UpdatePartyRequest = z.infer<typeof updatePartyRequestSchema>;
 

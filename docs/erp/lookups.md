@@ -9,15 +9,15 @@ SUNAT register (16 million RUC) is not copied: it does not fit in the database p
 
 ## Services compared (2026-12-30)
 
-| Service                   | Price                                                                 | RUC answer                               | DNI answer | Notes                                                                             |
-| ------------------------- | --------------------------------------------------------------------- | ---------------------------------------- | ---------- | --------------------------------------------------------------------------------- |
-| [Decolecta][dec]          | 1,000 requests a month free. Paid plans: not public, ask              | Name, status, condition, address, ubigeo | Names      | Documented answers and errors. The DNI or RUC travels in the URL of our request.  |
-| [json.pe][json]           | 100 credits free, then S/ 15 a month + IGV for 20,000 (S/ 150 a year) | Name, status, condition, address, ubigeo | Names      | Public prices. The number travels in the body.                                    |
-| [ApiPeruDev][dev]         | Free plan; the prices of the others did not load                      | Name, status, condition and more         | Yes        | Could not be compared in full.                                                    |
-| SUNAT and RENIEC directly | —                                                                     | Web page with a captcha                  | Agreement  | SUNAT has no public API for this. RENIEC needs an agreement and a dedicated line. |
+| Service                   | Price                                                                                                     | RUC answer                               | DNI answer | Notes                                                                             |
+| ------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ---------- | --------------------------------------------------------------------------------- |
+| [Decolecta][dec]          | 1,000 requests a month free on its home page, 100 in its [quickstart][quick]. Paid plans: not public, ask | Name, status, condition, address, ubigeo | Names      | Documented answers and errors. The DNI or RUC travels in the URL of our request.  |
+| [json.pe][json]           | 100 credits free, then S/ 15 a month + IGV for 20,000 (S/ 150 a year)                                     | Name, status, condition, address, ubigeo | Names      | Public prices. The number travels in the body.                                    |
+| [ApiPeruDev][dev]         | Free plan; the prices of the others did not load                                                          | Name, status, condition and more         | Yes        | Could not be compared in full.                                                    |
+| SUNAT and RENIEC directly | —                                                                                                         | Web page with a captcha                  | Agreement  | SUNAT has no public API for this. RENIEC needs an agreement and a dedicated line. |
 
 **Proposal: Decolecta**, with json.pe as the replacement. A business only asks for customers it does
-not have yet, so 1,000 a month should be enough, and json.pe is cheap if it is not. Both are private
+not have yet, so the free requests may be enough (confirm how many there are), and json.pe is cheap if they are not. Both are private
 companies that resell public data: neither promises to stay up, which is why the lookup is optional.
 
 Not verified: the terms of each service, and the adapter against the real service, because nobody
@@ -37,6 +37,7 @@ Names, documents and addresses stay out of the logs. Cloudflare logs the URL of 
 searches and lookups send them in the body of a `POST`. When the service fails, only the status is
 logged.
 
+[quick]: https://decolecta.gitbook.io/docs/getting-started/quickstart.md
 [dec]: https://decolecta.com/
 [doc]: https://decolecta.gitbook.io/docs/servicios/integrations
 [json]: https://json.pe/api-consulta

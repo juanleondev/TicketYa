@@ -18,7 +18,9 @@ export function validationMessage(issues: readonly Issue[]): string {
  * instead of the raw Zod error. Keeps the request types for Hono RPC.
  */
 export function validate<T extends z.ZodType, Target extends keyof ValidationTargets>(target: Target, schema: T) {
-  return zValidator(target, schema, (result) => {
+  return zValidator(target, schema, (result, c) => {
+    // Without the header Hono validates `{}`, and a search would ignore its filters.
+    if (target === "json" && !/\bjson\b/.test(c.req.header("Content-Type") ?? "")) fail(400, validationMessage([]));
     if (!result.success) {
       fail(400, validationMessage((result.error as { issues: Issue[] }).issues));
     }

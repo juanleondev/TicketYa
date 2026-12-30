@@ -59,17 +59,17 @@ test.describe("create", () => {
 
   test("a supplier, and a person with each document", async ({ newClient }) => {
     const { owner } = await createCompany(newClient);
-    expect(await create(owner, { ...SUPPLIER, supplierCurrency: "USD", contactEmail: "", address: " " })).toMatchObject(
-      {
-        isCustomer: false,
-        isSupplier: true,
-        supplierCurrency: "USD",
-        contactEmail: null,
-        address: null,
-        paymentTermDays: 0,
-        creditLimit: "0.00",
-      },
-    );
+    expect(
+      await create(owner, { ...SUPPLIER, supplierCurrency: "USD", contactEmail: " ", address: " " }),
+    ).toMatchObject({
+      isCustomer: false,
+      isSupplier: true,
+      supplierCurrency: "USD",
+      contactEmail: null,
+      address: null,
+      paymentTermDays: 0,
+      creditLimit: "0.00",
+    });
     for (const [docType, docNumber, saved] of [
       ["dni", "00000001", "00000001"],
       ["ce", " x0012345 ", "X0012345"],
@@ -179,6 +179,26 @@ test.describe("update", () => {
     expect((await patch({ document: { docType: "ruc", docNumber: other.docNumber } })).status()).toBe(409);
   });
 
+  test("rejects fields it does not know, and dates that do not exist", async ({ newClient }) => {
+    const { owner } = await createCompany(newClient);
+    const { id } = await create(owner, CUSTOMER);
+    for (const data of [{ docNumber: "20999999035" }, { taxCheckedAt: "0000-06-01T00:00:00Z" }]) {
+      expect((await owner.patch(`${PATH}/${id}`, { data })).status()).toBe(400);
+    }
+  });
+
+  test("an id in upper case is the same party, also in its history", async ({ newClient }) => {
+    const { owner } = await createCompany(newClient);
+    const { id } = await create(owner, CUSTOMER);
+    const { address } = await (await addAddress(owner, id)).json();
+    const url = `${PATH}/${id.toUpperCase()}`;
+    const label = { data: { label: "X" } };
+    expect((await owner.patch(`${url}/addresses/${address.id.toUpperCase()}`, label)).status()).toBe(200);
+    expect((await owner.delete(url)).status()).toBe(200);
+    expect(await audited(owner, id)).toEqual(["party.deleted", "party.created"]);
+    expect(await audited(owner, address.id)).toEqual(["party_address.updated", "party_address.created"]);
+  });
+
   test("concurrent changes to different fields are all kept", async ({ newClient }) => {
     const { owner } = await createCompany(newClient);
     const { id } = await create(owner, CUSTOMER);
@@ -269,12 +289,24 @@ test("search finds by words without accents, by document and by role, in pages",
   expect(await find({ q: "nadie" })).toEqual([]);
   expect(await find({ role: "supplier" })).toEqual(["Ambos S.A.", SUPPLIER.name]);
   expect(await find({ role: "customer" })).toEqual(["Ambos S.A.", "Ñandú Construcción S.A.C."]);
+  // Without its content type, the filters would be ignored.
+  const plain = { headers: { "Content-Type": "text/plain" }, data: '{"q":"nadie"}' };
+  expect((await owner.post(`${PATH}/search`, plain)).status()).toBe(400);
   const page = await search(owner, { page: 2, pageSize: 2 });
   expect(page).toMatchObject({ page: 2, pageSize: 2, total: 3 });
   expect(page.parties).toHaveLength(1);
   for (const data of [{ role: "x" }, { pageSize: 1000 }, { q: 1 }]) {
     expect((await owner.post(`${PATH}/search`, { data })).status()).toBe(400);
   }
+});
+
+test("lists in Spanish alphabetical order", async ({ newClient }) => {
+  const { owner } = await createCompany(newClient);
+  const sorted = ["Álvarez", "BETO", "constructora", "Ñandú", "Olmos", "ZAPATERÍA"];
+  for (const [index, name] of [...sorted].reverse().entries()) {
+    await create(owner, { docType: "dni", docNumber: `1000000${index}`, name, isCustomer: true });
+  }
+  expect(names(await search(owner))).toEqual(sorted);
 });
 
 test.describe("lookup", () => {
@@ -353,6 +385,16 @@ test("roles: all register, only the owner and the accountant give credit or dele
     expect((await client.delete(url)).status()).toBe(403);
     expect((await accountant.delete(url)).status()).toBe(200);
   }
+});
+
+test("approved credit does not pass to another document", async ({ newClient }) => {
+  const { tenantId, owner } = await createCompany(newClient);
+  const { id } = await create(owner, { ...CUSTOMER, creditLimit: "5000", paymentTermDays: 60 });
+  const sales = await newClient(tenantId, "sales");
+  const document = { docType: "ruc", docNumber: "20999999035" };
+  const patch = (client: APIRequestContext, data: object) => client.patch(`${PATH}/${id}`, { data });
+  expect((await patch(sales, { document })).status()).toBe(403);
+  expect((await patch(sales, { document, creditLimit: "0", paymentTermDays: 0 })).status()).toBe(200);
 });
 
 test("another tenant reaches nothing, and unknown ids are not found", async ({ newClient }) => {

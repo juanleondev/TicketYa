@@ -53,6 +53,8 @@ export function normalize(text: string): string {
 const searchTextOf = (row: Pick<PartyRow, "docNumber" | "name" | "tradeName">) =>
   normalize([row.docNumber, row.name, row.tradeName ?? ""].join(" "));
 
+const NO_CREDIT = { paymentTermDays: 0, creditLimit: "0" };
+
 /** Only the owner and the accountant decide how much credit a customer gets. */
 function checkCredit(
   roles: readonly Role[],
@@ -99,7 +101,7 @@ export async function searchParties(
       .select()
       .from(party)
       .where(where)
-      .orderBy(asc(party.name), asc(party.id))
+      .orderBy(sql`${party.name} collate "es-x-icu"`, asc(party.id))
       .limit(pageSize)
       .offset((page - 1) * pageSize),
   ]);
@@ -143,7 +145,7 @@ export async function createParty(
     .returning()
     .catch(rejectDuplicate);
   if (!row) throw new Error("The party was not inserted");
-  checkCredit(roles, { paymentTermDays: 0, creditLimit: "0" }, row);
+  checkCredit(roles, NO_CREDIT, row);
   await audit({ action: "party.created", entity: "party", entityId: row.id, after: row });
   return { ...toParty(row), addresses: [] };
 }
@@ -169,7 +171,8 @@ export async function updateParty(
   } as PartyRow;
   if (!next.isCustomer && !next.isSupplier) fail(400, "Debe ser cliente, proveedor o ambos.");
   checkSupplier(next);
-  checkCredit(roles, before, next);
+  // Credit was approved for the old document, not for whoever the new one belongs to.
+  checkCredit(roles, newDocument ? NO_CREDIT : before, next);
   const { id: _id, createdAt: _c, updatedAt: _u, ...values } = next;
   const [after] = await tx
     .update(party)

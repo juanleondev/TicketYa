@@ -62,7 +62,8 @@ export const party = pgTable(
   (t) => [
     unique("party_tenant_id_key").on(t.tenantId, t.id),
     uniqueIndex("party_document_idx").on(t.tenantId, t.docType, t.docNumber).where(sql`${t.deletedAt} is null`),
-    index("party_name_idx").on(t.tenantId, t.name, t.id),
+    // Spanish order: by default Postgres sorts by bytes, with "Á" and "a" after "Z".
+    index("party_name_idx").on(t.tenantId, sql`${t.name} collate "es-x-icu"`, t.id),
     check(
       "party_document_check",
       sql`case ${t.docType} when 'ruc' then ${t.docNumber} ~ '^[0-9]{11}$' when 'dni' then ${t.docNumber} ~ '^[0-9]{8}$'

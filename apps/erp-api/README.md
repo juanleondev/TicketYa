@@ -40,7 +40,7 @@ Staging and production never accept it: it needs `ERP_ENV` "development" and a v
 | POST   | `/api/v1/parties/lookup`        | all        | Data behind a RUC or DNI: `registered`, `found`, `not_found` or `unavailable`.                                 |
 | POST   | `/api/v1/parties`               | all        | 409 when the document exists. Credit (`paymentTermDays`, `creditLimit`): owner and accountant.                 |
 | GET    | `/api/v1/parties/:id`           | all        | With its delivery addresses. Also finds deleted ones (`deletedAt`).                                            |
-| PATCH  | `/api/v1/parties/:id`           | all        | Partial. `isSupplier: true` makes a customer a supplier too.                                                   |
+| PATCH  | `/api/v1/parties/:id`           | all        | Partial; the document changes with `document`. `isSupplier: true` makes a customer a supplier too.             |
 | DELETE | `/api/v1/parties/:id`           | accountant | Soft delete. 409 once it has operations.                                                                       |
 | POST   | `/api/v1/parties/:id/addresses` | all        | Needs `Idempotency-Key`. `PATCH` and `DELETE` on `/:addressId`.                                                |
 

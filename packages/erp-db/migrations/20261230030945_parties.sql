@@ -53,7 +53,7 @@ ALTER TABLE "party" ADD CONSTRAINT "party_tenant_id_company_tenant_id_fk" FOREIG
 ALTER TABLE "party_address" ADD CONSTRAINT "party_address_tenant_id_company_tenant_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."company"("tenant_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "party_address" ADD CONSTRAINT "party_address_party_fk" FOREIGN KEY ("tenant_id","party_id") REFERENCES "public"."party"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "party_document_idx" ON "party" USING btree ("tenant_id","doc_type","doc_number") WHERE "party"."deleted_at" is null;--> statement-breakpoint
-CREATE INDEX "party_name_idx" ON "party" USING btree ("tenant_id","name","id");--> statement-breakpoint
+CREATE INDEX "party_name_idx" ON "party" USING btree ("tenant_id","name" collate "es-x-icu","id");--> statement-breakpoint
 CREATE INDEX "party_address_party_idx" ON "party_address" USING btree ("tenant_id","party_id","id");--> statement-breakpoint
 SELECT erp_protect_table('party');
 --> statement-breakpoint

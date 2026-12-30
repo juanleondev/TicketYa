@@ -1,5 +1,5 @@
 {
-  "id": "c77ecf65-c673-4426-a5b8-812e33aab598",
+  "id": "dfd47638-0fec-46ea-8366-720a2b001d60",
   "prevId": "fbdae967-dc86-4897-8dbc-5e30e4510f4e",
   "version": "7",
   "dialect": "postgresql",
@@ -510,9 +510,9 @@
               "nulls": "last"
             },
             {
-              "expression": "name",
-              "isExpression": false,
+              "expression": "\"name\" collate \"es-x-icu\"",
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             },
             {
