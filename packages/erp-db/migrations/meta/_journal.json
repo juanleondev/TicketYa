@@ -99,6 +99,13 @@
       "when": 1798614663147,
       "tag": "20261230071103_sunat_account",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798615168240,
+      "tag": "20261230071928_stock_movement_order",
+      "breakpoints": true
     }
   ]
 }
