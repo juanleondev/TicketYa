@@ -476,8 +476,9 @@ Has SUNAT accepted it?
 
 Printing it, or sending its link or PDF, counts as giving it. `document_delivery` keeps when that happened. The registers
 of TicketYa print through `ErpCatalog.printDocument`, which saves it once per document. `document_link` keeps the link: a
-page without an account, `/d/<token>`, that works until someone turns it off (R22). At a register
-it is nearly always given, so **"void the sale" in E6 normally means a credit note**.
+page without an account, `/d/<token>`, that works until someone turns it off (R22). At a register it is nearly always
+given, and nobody there can say that it was not, so **voiding a register sale always issues a credit note**, with reason
+01, or 07 for what an earlier note left.
 
 ## 5. What each document needs
 

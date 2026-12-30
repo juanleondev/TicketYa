@@ -241,6 +241,7 @@ test("what a new note could take, and the stock it would change", async ({ reque
   const { warehouseId } = movements[0];
   expect(await (await read(id)).json()).toEqual({
     untouched: true,
+    returnedAtRegister: false,
     pending: "0.00",
     lines: [
       { position: 1, quantity: "3.0000", total: "30.00", stock: { warehouseId, quantity: "-3.0000" } },

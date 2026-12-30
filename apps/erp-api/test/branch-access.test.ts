@@ -61,6 +61,8 @@ const UNCHECKED_SERVICES: Record<string, string> = {
   "purchase-drafts.ts": "answers yes or no for the whole company",
   "sunat-alerts.ts": "a job of the system, answers nobody",
   "sunat-deadlines.ts": "only what makes a document urgent; whoever reads them checks the branch",
+  "register-sale-follow.ts": "a job of the system, answers nobody",
+  "register-sale-money.ts": "a condition for the queries of others, which check it",
   "sendable.ts": "only for the queue, which acts for the whole business",
   "guide-sending.ts": "only for the queue, which acts for the whole business",
   "users.ts": "gives the access",

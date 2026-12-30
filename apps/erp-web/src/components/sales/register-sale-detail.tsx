@@ -228,7 +228,18 @@ function WhatIsLeft({ sale }: { sale: RegisterSale }) {
       >
         <p>Motivo: {sale.void.reason}</p>
         {sale.status === "void_pending" ? (
-          <p>Su comprobante sigue siendo válido, así que su mercadería todavía no vuelve al stock.</p>
+          <>
+            <p>
+              Su comprobante sigue siendo válido, así que su mercadería todavía no vuelve al stock. Vuelve sola cuando
+              SUNAT acepte su nota de crédito.
+            </p>
+            {sale.documentProblem ? (
+              <p className="font-medium">{sale.documentProblem.message}</p>
+            ) : (
+              <p>La nota de crédito se emite sola cuando SUNAT acepta el comprobante. No tienes que hacer nada.</p>
+            )}
+            {sale.documentProblem?.code === "other" ? <p>La volvemos a intentar varias veces al día.</p> : null}
+          </>
         ) : null}
       </Notice>,
     );

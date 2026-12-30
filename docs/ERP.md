@@ -165,7 +165,13 @@ Rules:
   sale does.
 - **The document asked for at the register** is issued after its stock is saved, with the day it is issued as its date
   and the exact total of the sale. What cannot be issued stays in the sale with its reason until someone fixes it. A void
-  that comes before the document stops it for good; one that comes after stays pending until SUNAT voids the document.
+  that comes before the document stops it for good.
+- **A void that comes after the document** (`apps/erp-api/src/services/register-sale-follow.ts`) stays pending. Once SUNAT
+  has accepted the document, the ERP issues its credit note by itself, and the goods come back when SUNAT accepts the
+  note. If the document is rejected, voided or closed first, no note is needed. A partial credit note issued in the
+  ERP does not void the sale, and what came back with it does not come back twice.
+- **A sale that stands but whose document lost its validity** goes back to `to_invoice`, and waits for someone to issue
+  another one. Its goods and its money do not move.
 - **How the ERP tells the status of a document** (`apps/erp-api/src/services/register-sale-reports.ts`). The message has
   the whole state, so only the last one of each sale matters: `register_sale_report` has one row per sale, with its
   revision and the last one that TicketYa has. Triggers on `register_sale` and `sales_document` write it, whoever makes

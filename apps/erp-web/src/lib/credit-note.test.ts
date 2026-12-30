@@ -24,6 +24,7 @@ const document = {
 } as unknown as SalesDocument;
 const creditable: CreditableResponse = {
   untouched: true,
+  returnedAtRegister: false,
   pending: "0.00",
   lines: [
     { position: 1, quantity: "3.0000", total: "10.00", stock },
@@ -34,12 +35,12 @@ const creditable: CreditableResponse = {
 const lines = creditableLines(document, creditable);
 const values = (more: Partial<CreditNoteValues>): CreditNoteValues => ({ ...EMPTY_CREDIT_NOTE, ...more });
 const check = (more: Partial<CreditNoteValues>) => checkCreditNote(values(more), lines, "PEN");
-const effect = (more: Partial<CreditNoteValues>, balance = "80.00", pending = "0.00") =>
+const effect = (more: Partial<CreditNoteValues>, balance = "80.00", pending = "0.00", returnedAtRegister = false) =>
   creditNoteEffect(
     values(more),
     lines,
     { currency: "PEN", payment: { ...payment, balance } as SalesDocument["payment"] },
-    { pending },
+    { pending, returnedAtRegister },
   );
 
 describe("reasonsFor", () => {
@@ -109,5 +110,6 @@ describe("creditNoteEffect", () => {
     expect(effect(some, "20.00")).toMatchObject({ owed: "20.00", owes: "0.00", toReturn: "30.00" });
     expect(effect(some, "80.00", "60.00")).toMatchObject({ owed: "20.00", owes: "0.00", toReturn: "30.00" });
     expect(effect(some, "0.00", "10.00")).toMatchObject({ owed: "0.00", owes: "0.00", toReturn: "50.00" });
+    expect(effect(some, "0.00", "0.00", true).toReturn).toBe("0.00");
   });
 });
