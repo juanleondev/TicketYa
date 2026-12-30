@@ -65,11 +65,15 @@ describe("what to do", () => {
 
 describe("describeAttempt", () => {
   it("tells sending from asking, and shows what it does not know as it comes", () => {
-    const result = (kind: "send" | "lookup", outcome: string | null) => describeAttempt({ kind, outcome });
+    const result = (kind: "send" | "lookup", outcome: string | null) => describeAttempt({ kind, outcome }, "accepted");
     expect(result("send", "accepted")).toEqual({ action: "Envío", result: "SUNAT lo aceptó" });
     expect(result("lookup", "accepted")).toEqual({ action: "Consulta", result: "SUNAT lo tiene aceptado" });
-    expect(result("lookup", "unknown").result).toBe("SUNAT no respondió");
+    expect(result("lookup", "unknown").result).toBe("No sabemos si SUNAT lo recibió");
     expect(result("send", null).result).toBe("Sin respuesta todavía");
     expect(result("send", "new_one").result).toBe("new_one");
+  });
+  it("in a conflict, what SUNAT accepted is not this document", () => {
+    const { result } = describeAttempt({ kind: "lookup", outcome: "accepted" }, "conflict");
+    expect(result).toBe("SUNAT tiene otro comprobante con este número");
   });
 });

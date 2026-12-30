@@ -6,6 +6,7 @@ import type { FakeStore } from "../einvoicing/fake";
 import { type EInvoicingProvider, InvalidRequestError, type Issue, type Payload } from "../einvoicing/provider";
 import {
   DAYS_TO_SEND,
+  decidingAnswer,
   IN_FLIGHT_MS,
   nextTry,
   type PastAttempt,
@@ -406,20 +407,21 @@ const attemptsOf = (db: Reader, { kind, tenantId, id }: Target) =>
     .where(and(eq(sunatAttempt.tenantId, tenantId), eq(sunatAttempt[kind.owner], id)))
     .orderBy(asc(sunatAttempt.id));
 
-type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "ticket">> & {
+type Detail = Partial<Pick<PastAttempt, "retryable" | "invalid" | "accountProblem" | "ticket">> & {
   issues?: Issue[];
   observations?: Issue[];
 };
 
 function toPast(attempts: Awaited<ReturnType<typeof attemptsOf>>): PastAttempt[] {
   return attempts.map(({ kind, at, outcome, detail }) => {
-    const { retryable, invalid, ticket } = (detail ?? {}) as Detail;
+    const { retryable, invalid, accountProblem, ticket } = (detail ?? {}) as Detail;
     return {
       kind,
       at,
       outcome: outcome as PastAttempt["outcome"],
       ...(retryable !== undefined && { retryable }),
       ...(invalid !== undefined && { invalid }),
+      ...(accountProblem !== undefined && { accountProblem }),
       ...(ticket !== undefined && { ticket }),
     };
   });
@@ -528,11 +530,13 @@ async function readSending(db: Reader, tenantId: string, branches: BranchAccess,
     );
   if (!row) fail(404, NOT_FOUND);
   const attempts = await attemptsOf(db, { kind: SALES_DOCUMENT, tenantId, id: documentId });
+  const past = toPast(attempts);
+  const answer = attempts[decidingAnswer(row.status, past)];
   return {
     row,
     attempts,
-    fileId: attempts[winningSend(toPast(attempts))]?.fileId ?? null,
-    answerId: attempts.findLast(({ receiptName }) => receiptName !== null)?.answerId ?? null,
+    fileId: attempts[winningSend(past)]?.fileId ?? null,
+    answerId: answer?.receiptName ? answer.answerId : null,
   };
 }
 
@@ -548,7 +552,7 @@ export async function getSentFile(db: Database, tenantId: string, branches: Bran
   return { fileName: `${file.name}.xml`, data: Uint8Array.from(new TextEncoder().encode(file.xml)) };
 }
 
-/** The last signed answer of SUNAT (CDR), the zip as it came. */
+/** The signed answer (CDR) with which SUNAT accepted or rejected it, the zip as it came. */
 export async function getReceipt(db: Database, tenantId: string, branches: BranchAccess, documentId: string) {
   const { answerId } = await readSending(db, tenantId, branches, documentId);
   if (!answerId) fail(404, "SUNAT todavía no entrega la constancia (CDR) de este comprobante.");

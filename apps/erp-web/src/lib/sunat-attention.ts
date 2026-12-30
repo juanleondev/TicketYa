@@ -7,6 +7,7 @@ import type { DocumentSending } from "@ticketya/erp-api/schemas/sunat-sending";
 import { toLimaDateString } from "@ticketya/shared";
 import { formatDate } from "./dates";
 
+const OTHER_DOCUMENT = "SUNAT tiene otro comprobante con este número";
 export type Sending = SunatAttentionResponse["sending"];
 
 const COUNTS: Record<AttentionReason, [one: string, many: string]> = {
@@ -45,7 +46,7 @@ export function describeSituation(
   }
   if (status === "conflict") {
     return {
-      title: "SUNAT tiene otro comprobante con este número",
+      title: OTHER_DOCUMENT,
       help: "No emitas otro todavía. Pide a tu contador que lo revise en SUNAT.",
     };
   }
@@ -81,7 +82,7 @@ const SENT: Record<string, string> = {
   not_reported: "SUNAT no lo recibió",
   account_blocked: "SUNAT no aceptó el usuario SOL o el certificado",
   already_registered: "SUNAT ya tenía este número",
-  unknown: "SUNAT no respondió",
+  unknown: "No sabemos si SUNAT lo recibió",
 };
 const LOOKED_UP: Record<string, string> = {
   ...SENT,
@@ -92,10 +93,14 @@ const LOOKED_UP: Record<string, string> = {
   processing: "SUNAT todavía lo está revisando",
 };
 
-/** What was done and what came back. */
-export function describeAttempt({ kind, outcome }: Attempt): { action: string; result: string } {
+/** What was done and what came back. `status`: that of the document. */
+export function describeAttempt({ kind, outcome }: Attempt, status: string): { action: string; result: string } {
   const action = kind === "send" ? "Envío" : "Consulta";
   if (outcome === null) return { action, result: "Sin respuesta todavía" };
+  // What SUNAT said is about whoever has the number.
+  if (status === "conflict" && kind === "lookup" && ["accepted", "rejected", "voided"].includes(outcome)) {
+    return { action, result: OTHER_DOCUMENT };
+  }
   return { action, result: (kind === "send" ? SENT : LOOKED_UP)[outcome] ?? outcome };
 }
 

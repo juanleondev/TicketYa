@@ -22,6 +22,8 @@ export type PastAttempt = {
   retryable?: boolean;
   /** Of `already_registered`. */
   invalid?: boolean;
+  /** Of `rejected`: refused for the company or its certificate, not for the document. */
+  accountProblem?: boolean;
   /** With which to ask about it later, for what SUNAT does not answer at once. */
   ticket?: string;
 };
@@ -98,8 +100,19 @@ export function needsNewFile({ past, canLookUp }: Situation, signedWithCurrentAc
 /** Position in `past` of the send whose file SUNAT has, or else of the last one. */
 export function winningSend(past: PastAttempt[]): number {
   const refused = ["already_registered", "not_reported", "account_blocked"];
-  const last = past.findLastIndex(({ kind, outcome }) => kind === "send" && !refused.includes(outcome ?? ""));
+  const last = past.findLastIndex(
+    ({ kind, outcome, accountProblem }) => kind === "send" && !accountProblem && !refused.includes(outcome ?? ""),
+  );
   return last >= 0 ? last : past.findLastIndex(({ kind }) => kind === "send");
+}
+
+/**
+ * Position in `past` of the answer that settled the document as it is, or -1. The CDR of any other answer is
+ * of something else: a refused resend, or whoever else has the number.
+ */
+export function decidingAnswer(status: string, past: PastAttempt[]): number {
+  const wanted = { accepted: "accepted", voided: "accepted", rejected: "rejected", superseded: "rejected" }[status];
+  return wanted ? past.findLastIndex(({ outcome }) => outcome === wanted) : -1;
 }
 
 export function afterSend(outcome: SendOutcome, { past, canLookUp, hashes }: Situation): Decision {

@@ -179,6 +179,13 @@ test.describe("the files", () => {
   });
 });
 
+test("the CDR of another document with its number is not offered", async ({ newClient }) => {
+  const { owner, issue } = await setUp(newClient);
+  const id = await issue("conflict");
+  expect((await settled(owner, id, "conflict")).files).toEqual({ xml: true, cdr: false });
+  expect((await owner.get(`${PATH}/${id}/sending/cdr`)).status()).toBe(404);
+});
+
 test.describe("a blocked account", () => {
   test("stops everything until the owner resumes it", async ({ newClient }) => {
     const { tenantId, owner, issue } = await setUp(newClient);
