@@ -124,6 +124,7 @@ const FIELDS: Record<string, string> = {
   amount: "Importe",
   paid: "Pagado",
   credited: "Acreditado",
+  toReturn: "Por devolver al cliente",
   dueDate: "Vence",
   affected: "Comprobante que modifica",
   reasonCode: "Motivo",

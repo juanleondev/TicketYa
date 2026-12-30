@@ -27,9 +27,10 @@ import {
   toResponse,
   totalsOf,
 } from "./sales-documents";
-import { moveStock } from "./stock";
+import { moveStock, reverseStock } from "./stock";
 
-const { company, salesDocument, salesDocumentLine, stockMovement, UNRESOLVED_STATUSES } = schema;
+const { company, receivable, receivableCredit, salesDocument, salesDocumentLine, stockMovement, UNRESOLVED_STATUSES } =
+  schema;
 
 /** What is left to credit of a line. */
 type Left = { line: SalesDocumentLineRow; quantity: Decimal; value: Decimal; igv: Decimal; total: Decimal };
@@ -134,15 +135,15 @@ export async function issueCreditNote(
   return { document: toResponse(saved) };
 }
 
+/** Also without a user: the sending works on its own. */
+type System = Pick<Write, "tx" | "tenantId" | "branches" | "audit"> & { userId: string | null };
+
 /**
  * What follows from a credit note once SUNAT accepts it: the goods come back, if they do, and the debt goes
  * down. Call it with the note locked, in the transaction that marks it as `accepted`. It can be called
  * again: the second time does nothing.
  */
-export async function applyCreditNote(
-  w: Pick<Write, "tx" | "tenantId" | "branches" | "audit"> & { userId: string | null },
-  note: SalesDocumentRow,
-): Promise<void> {
+export async function applyCreditNote(w: System, note: SalesDocumentRow): Promise<void> {
   const { tx, tenantId } = w;
   const { affectedId } = note;
   if (!affectedId || (await isCredited(w, note.id))) return;
@@ -187,6 +188,45 @@ export async function applyCreditNote(
     // They came back whatever was closed since.
     { alreadyHappened: true },
   );
+}
+
+/**
+ * Undoes a sale that ended without validity, because SUNAT never took it or because it was voided: its goods
+ * come back, nothing more is owed, and what was paid is money to give back. Call it with the document locked,
+ * in the transaction that changes its status, and before locking products, customers or stock. The second time,
+ * or with a credit note, it does nothing.
+ */
+export async function undoSale(w: System, sale: SalesDocumentRow): Promise<void> {
+  const { tx, tenantId } = w;
+  if (sale.affectedId || (await isCredited(w, sale.id))) return;
+  // Its goods and its debt would come back twice.
+  const applied = await tx
+    .select({ id: receivableCredit.id })
+    .from(receivableCredit)
+    .innerJoin(receivable, and(eq(receivable.tenantId, tenantId), eq(receivable.id, receivableCredit.receivableId)))
+    .where(and(eq(receivableCredit.tenantId, tenantId), eq(receivable.documentId, sale.id)))
+    .limit(1);
+  if (applied.length > 0) throw new Error("A sale with an accepted credit note cannot be undone");
+  const source = { type: "sales_document", id: sale.id } as const;
+  const moved = await tx
+    .select({ productId: stockMovement.productId })
+    .from(stockMovement)
+    .where(
+      and(
+        eq(stockMovement.tenantId, tenantId),
+        eq(stockMovement.sourceType, source.type),
+        eq(stockMovement.sourceId, source.id),
+      ),
+    );
+  // Before the customer, whom the debt locks: see "Order of the locks" in the README.
+  await holdProducts(
+    tx,
+    tenantId,
+    moved.map(({ productId }) => productId),
+    { includeInactive: true },
+  );
+  await creditReceivable(w, sale, sale.id);
+  await reverseStock(w, source);
 }
 
 /** The lines of a note that have stock, each with the line of the sale that it credits. */

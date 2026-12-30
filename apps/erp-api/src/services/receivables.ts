@@ -136,16 +136,17 @@ export async function createReceivable(
 }
 
 /**
- * Takes a credit note off the debt of its sale: first what is still owed, and the rest is money to give
- * back. The caller has the document and the products locked, and checks that it was not applied before.
+ * Takes a credit note off the debt of its sale, or the sale itself when it is undone: first what is still
+ * owed, and the rest is money to give back. The caller has the document and the products locked, and checks
+ * that it was not applied before.
  */
 export async function creditReceivable(
   { tx, tenantId, audit }: Pick<Write, "tx" | "tenantId" | "audit">,
-  note: Document,
+  document: Document,
   saleId: string,
 ): Promise<void> {
-  if (note.customerId) {
-    const customer = and(eq(party.tenantId, tenantId), eq(party.id, note.customerId));
+  if (document.customerId) {
+    const customer = and(eq(party.tenantId, tenantId), eq(party.id, document.customerId));
     await tx.select({ id: party.id }).from(party).where(customer).for("no key update");
   }
   const [before] = await tx
@@ -155,25 +156,31 @@ export async function creditReceivable(
     .for("no key update");
   if (!before) throw new Error("The sale has no receivable");
   const owed = balanceOf(before);
-  const reduces = owed.lt(note.total) ? owed : decimal(note.total);
+  const reduces = owed.lt(document.total) ? owed : decimal(document.total);
+  const toReturn = toAmount(decimal(document.total).minus(reduces));
   await tx.insert(receivableCredit).values({
     tenantId,
     receivableId: before.id,
-    documentId: note.id,
+    documentId: document.id,
     reduces: toAmount(reduces),
-    toReturn: toAmount(decimal(note.total).minus(reduces)),
+    toReturn,
   });
-  if (reduces.eq("0")) return;
   const [after] = await tx
     .update(receivable)
     .set({ credited: toAmount(decimal(before.credited).plus(reduces)) })
     .where(eq(receivable.id, before.id))
     .returning();
-  await audit({ action: "receivable.credited", entity: "receivable", entityId: before.id, before, after });
+  await audit({
+    action: "receivable.credited",
+    entity: "receivable",
+    entityId: before.id,
+    before,
+    after: { document: `${document.series}-${document.number}`, toReturn, ...after },
+  });
 }
 
-export const isCredited = async ({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, noteId: string) =>
+export const isCredited = async ({ tx, tenantId }: Pick<Write, "tx" | "tenantId">, documentId: string) =>
   (await tx.$count(
     receivableCredit,
-    and(eq(receivableCredit.tenantId, tenantId), eq(receivableCredit.documentId, noteId)),
+    and(eq(receivableCredit.tenantId, tenantId), eq(receivableCredit.documentId, documentId)),
   )) > 0;

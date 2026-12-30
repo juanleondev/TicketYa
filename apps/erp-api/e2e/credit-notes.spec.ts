@@ -144,7 +144,13 @@ test("the goods come back and the debt goes down when SUNAT accepts, not before"
   expect(await now()).toEqual(["20.00", "60.00", ["2.0000", "-3.0000"]]);
   const { entries } = await (await owner.get("/api/v1/audit-log?entity=receivable")).json();
   expect(entries).toMatchObject([
-    { action: "receivable.credited", userId: null, before: { credited: "0.00" }, after: { credited: "20.00" } },
+    {
+      action: "receivable.credited",
+      userId: null,
+      before: { credited: "0.00" },
+      after: { document: "FC01-2", credited: "20.00", toReturn: "0.00" },
+    },
+    { action: "receivable.created" },
   ]);
 });
 

@@ -7,7 +7,7 @@ import { systemBranches } from "../src/lib/branch-access";
 import type { Write } from "../src/lib/write";
 import type { IssueCreditNoteRequest, IssueSalesDocumentRequest } from "../src/schemas/sales-documents";
 import { createBranch, updateBranch } from "../src/services/branches";
-import { applyCreditNote, issueCreditNote } from "../src/services/credit-notes";
+import { applyCreditNote, issueCreditNote, undoSale } from "../src/services/credit-notes";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty, deleteParty } from "../src/services/parties";
 import { units } from "../src/services/product-catalogs";
@@ -601,6 +601,31 @@ describe("credit notes", () => {
     await db.update(party).set({ deletedAt: new Date() }).where(eq(party.id, customer.id));
     await db.update(schema.branch).set({ active: false }).where(eq(schema.branch.id, north));
     await accept(note.id);
+    expect(await stockOf(nail)).toEqual(["0.0000"]);
+  });
+
+  it("a sale without validity gives back its goods and its debt, only once", async () => {
+    const { as, nail, issue, customer, accepted, credit, accept, stockOf, paymentOf } = await withNotes();
+    const undo = (id: string) =>
+      as(async (w) => {
+        const [row] = await w.tx.select().from(salesDocument).where(eq(salesDocument.id, id)).for("update");
+        if (row) await undoSale(w, row);
+      });
+    const sale = { type: "factura" as const, customerId: customer.id };
+    const { document } = await issue({ ...sale, payment: { condition: "credit" } });
+    await db.update(receivable).set({ paid: "1" }).where(eq(receivable.documentId, document.id));
+    await Promise.all([undo(document.id), undo(document.id)]);
+    await undo(document.id);
+    expect(await stockOf(nail)).toEqual(["0.0000"]);
+    const payment = { paid: "1.00", credited: "2.00", balance: "0.00", toReturn: "1.00" };
+    expect(await paymentOf(document.id)).toMatchObject(payment);
+
+    // What a note already gave back cannot come back again, and undoing a note is not this.
+    const other = await accepted();
+    const note = await credit(other.id, all);
+    await accept(note.id);
+    await undo(note.id);
+    await expect(undo(other.id)).rejects.toThrow("cannot be undone");
     expect(await stockOf(nail)).toEqual(["0.0000"]);
   });
 });
