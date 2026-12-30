@@ -3,7 +3,7 @@
 import { type CountedAnswer, type CountedProducts, countedProductsSchema } from "@ticketya/erp-api/schemas/fields";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { DetailedError } from "hono/client";
-import { useState } from "react";
+import { type RefObject, useEffect, useState } from "react";
 import { FormDialog } from "@/components/form/fields";
 
 /** What must be asked before saving again, if that is why the API refused. */
@@ -13,10 +13,22 @@ export function countedProductsOf(error: unknown): CountedProducts | null {
   return answer.success ? answer.data : null;
 }
 
-const ANSWERS = [
-  { value: "yes", label: "Sí, ya estaba" },
-  { value: "no", label: "No, todavía no" },
-];
+/**
+ * Saving locks the fields, which takes the focus away. After a failure it goes back to where they were: the question
+ * about the counts while it is open, or else the `button` of the form.
+ */
+export function useFocusAfterFailure(
+  error: unknown,
+  { form, button, asking }: { form: RefObject<HTMLFormElement | null>; button: string; asking: boolean },
+) {
+  useEffect(() => {
+    if (!error) return;
+    const counted = countedProductsOf(error) !== null;
+    if (asking) document.querySelector<HTMLElement>(`[role=dialog] ${counted ? "input" : "[type=submit]"}`)?.focus();
+    // It is about to open.
+    else if (!counted) form.current?.querySelector<HTMLElement>(button)?.focus();
+  }, [error, form, button, asking]);
+}
 
 /**
  * Someone counted these products at about the time they came in, and only people know whether the count saw them.
@@ -26,6 +38,7 @@ const ANSWERS = [
 export function CountedProductsDialog({
   counted: { countedProducts, countsSeen },
   question,
+  yes = "Sí, ya estaba",
   pending,
   error,
   submitLabel,
@@ -36,6 +49,8 @@ export function CountedProductsDialog({
   counted: CountedProducts;
   /** Whether what moves was there when they counted, such as «¿Ya había llegado cuando lo contaron?». */
   question: string;
+  /** The answer when that count already saw the movement. */
+  yes?: string;
   pending: boolean;
   error: unknown;
   submitLabel: string;
@@ -53,7 +68,7 @@ export function CountedProductsDialog({
       title={question}
       description={
         countsSeen === first
-          ? "Se hizo un conteo por esas fechas. Con tu respuesta no se suma dos veces ni falta nada."
+          ? "Se hizo un conteo por esas fechas. Con tu respuesta el stock queda como es."
           : "Alguien contó mientras respondías. Falta tu respuesta para lo que se contó después."
       }
       pending={pending}
@@ -79,7 +94,10 @@ export function CountedProductsDialog({
                   {code} · Conteo N.º {countNumber}, {formatLimaDateTime(countedAt)}
                 </p>
                 <div className="mt-1 flex flex-wrap gap-x-6">
-                  {ANSWERS.map(({ value, label }) => (
+                  {[
+                    { value: "yes", label: yes },
+                    { value: "no", label: "No, todavía no" },
+                  ].map(({ value, label }) => (
                     <label key={value} className="flex min-h-11 items-center gap-2">
                       <input
                         type="radio"
