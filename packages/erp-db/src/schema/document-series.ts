@@ -35,7 +35,7 @@ export const documentSeries = pgTable(
   },
   (t) => [
     unique("document_series_tenant_id_key").on(t.tenantId, t.id),
-    // Unique forever, also when deleted: a series is never shared nor given to another branch.
+    // Also counts deleted rows: creating a deleted series again restores its row, perhaps in another branch.
     uniqueIndex("document_series_series_idx").on(t.tenantId, t.series),
     uniqueIndex("document_series_active_idx")
       .on(t.tenantId, t.branchId, t.type)

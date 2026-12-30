@@ -102,13 +102,14 @@ test("two branches never share a series", async ({ newClient }) => {
   expect((await owner.delete(`${PATH}/${(await find(owner, "FC01")).id}`)).status()).toBe(200);
   expect(await errorOf(await post(main.id, "F002", "factura_credit_note"))).toEqual(used);
 
-  expect((await owner.delete(`${PATH}/${(await find(owner, "F001")).id}`)).status()).toBe(200);
+  const f001 = await find(owner, "F001");
+  expect((await owner.delete(`${PATH}/${f001.id}`)).status()).toBe(200);
   const statuses = await Promise.all([main, north].map(async ({ id }) => (await post(id, "F050")).status()));
   expect(statuses.sort()).toEqual([201, 409]);
 
   // Another company has its own.
   const other = await createCompany(newClient);
-  expect((await find(other.owner, "F001")).id).not.toBe(f002.id);
+  expect((await find(other.owner, "F001")).id).not.toBe(f001.id);
 });
 
 test("an unused series is deleted, and can be created again in another branch", async ({ newClient }) => {

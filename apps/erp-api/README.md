@@ -114,7 +114,7 @@ Every write goes through `write` (`src/lib/write.ts`):
   transaction that saves it. Nothing else may write `lastNumber`. A database trigger refuses to
   lower the numbers of a used series, delete it or move it.
 - New series start at 1. A company that already issued `F001` in another system must use other
-  series, or it would repeat numbers that SUNAT already has.
+  series, or raise `nextNumber` once that system stops issuing with it. Otherwise it would repeat numbers that SUNAT already has.
 - `findIgvRate(tx, tenantId, day)` gives the rate of an issue date. Save a copy in the document.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
