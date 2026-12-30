@@ -274,6 +274,13 @@
       "when": 1798635895250,
       "tag": "20261230130455_supplier_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798637120725,
+      "tag": "20261230132520_register_sale_reports",
+      "breakpoints": true
     }
   ]
 }

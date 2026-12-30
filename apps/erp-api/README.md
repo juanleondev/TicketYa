@@ -506,6 +506,10 @@ writes them: `register_sale` has one row per sale note, with its lines in `regis
 - Documents have no discounts yet, so each line carries the price that was really paid. If the total is not exactly that of
   the sale, or a line ends at S/ 0.00, nothing is issued.
 
+- **TicketYa is told the number and the state of the document** by `src/services/register-sale-reports.ts`. Whoever changes a
+  register sale or its document does nothing for it: triggers mark the sale in `register_sale_report`, and `write`, the queues
+  and the scheduled run call `reportSales` after the commit. See "Message flow" in [docs/ERP.md](../../docs/ERP.md).
+
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
 

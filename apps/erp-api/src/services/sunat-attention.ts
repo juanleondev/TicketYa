@@ -134,7 +134,11 @@ export async function listSunatDays(
 }
 
 /** Of the last answer that has any: a lookup that finds another document under the number says nothing. */
-async function lastIssues(db: Database, tenantId: string, ids: string[]): Promise<Map<string, Issue[]>> {
+export async function lastIssues(
+  db: Pick<Database, "selectDistinctOn">,
+  tenantId: string,
+  ids: string[],
+): Promise<Map<string, Issue[]>> {
   if (ids.length === 0) return new Map();
   const issues = sql<Issue[]>`${sunatAnswer.detail}->'issues'`;
   const rows = await db

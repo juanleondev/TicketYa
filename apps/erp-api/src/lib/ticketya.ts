@@ -1,4 +1,4 @@
-import { type ErpService, erpIdentitySchema, erpMemberSchema, erpStoreSchema } from "@ticketya/contracts";
+import { type ErpService, erpIdentitySchema, erpMemberSchema, erpStoreSchema, type Message } from "@ticketya/contracts";
 import { z } from "zod";
 import type { Bindings } from "../types";
 import { fail } from "./errors";
@@ -34,6 +34,10 @@ export function ticketya(env: Bindings) {
       call(async (service, secret) => erpIdentitySchema.nullable().parse(await service.getIdentity(secret, token))),
     signOut: (token: string) => call((service, secret) => service.signOut(secret, token)),
     catalogChanged: (tenantId: string) => call((service, secret) => service.catalogChanged(secret, tenantId)),
+    saveDocumentStatuses: (tenantId: string, messages: Message<"document.status">[]) =>
+      call(async (service, secret) =>
+        z.array(z.string()).parse(await service.saveDocumentStatuses(secret, tenantId, messages)),
+      ),
     listMembers: (tenantId: string) =>
       call(async (service, secret) => z.array(erpMemberSchema).parse(await service.listMembers(secret, tenantId))),
     listStores: (tenantId: string) =>
