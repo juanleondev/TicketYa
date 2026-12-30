@@ -16,6 +16,7 @@ described in [docs/ERP.md](docs/ERP.md).
 | `apps/web`           | Next.js app (admin panel + POS PWA) deployed to Workers with OpenNext. Proxies `/api/*` to the API Worker through a service binding. |
 | `apps/api`           | Hono API Worker: Better Auth, admin and POS routes, connector ingest, Queue consumer, Cron Triggers and Excel exports.               |
 | `apps/agent`         | Store-side agent that reads an on-premise SQL Server and pushes catalog changes. Compiled to a Windows `.exe` with Bun.              |
+| `apps/erp-api`       | Hono API Worker of the ERP, on Postgres. See [its README](apps/erp-api/README.md).                                                   |
 | `packages/db`        | Drizzle schema for D1 and SQL migrations (including the FTS5 product index).                                                         |
 | `packages/shared`    | Zod schemas, money helpers (integer céntimos), PIN hashing, IDs and the sync protocol.                                               |
 | `packages/search`    | Text normalization shared by local (browser) and server search.                                                                      |
@@ -49,7 +50,7 @@ cp apps/api/.dev.vars.example apps/api/.dev.vars   # then set BETTER_AUTH_SECRET
 # Create the local D1 database and apply the migrations in packages/db/migrations
 pnpm --filter @ticketya/api db:migrate:local
 
-# Run the API (:8787) and the web app (:3000)
+# Run the API (:8787), the web app (:3000) and the ERP API (:8788)
 pnpm dev
 ```
 
