@@ -20,7 +20,9 @@ async function setUp(newClient: NewClient) {
   const { party } = await add("/api/v1/parties", customer);
   const issue = async (scenario = "accepted", more: object = {}) => {
     const lines = [{ description: `Taladro [sunat:${scenario}]`, quantity: "1", unitPrice: "118" }];
-    const { document } = await add(PATH, { branchId: main.id, type: "factura", customerId: party.id, lines, ...more });
+    const payment = { condition: "cash", payments: [{ method: "cash" }] };
+    const sale = { branchId: main.id, type: "factura", customerId: party.id, lines, payment, ...more };
+    const { document } = await add(PATH, sale);
     expect(document.status).toBe("pending");
     return document.id as string;
   };

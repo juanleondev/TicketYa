@@ -4,6 +4,9 @@ import { type APIRequestContext, COMPANY, createTwoBranches, errorOf, expect, ne
 
 const PATH = "/api/v1/sales-documents";
 const UNKNOWN = "01900000-0000-7000-8000-00000000ffff";
+const CASH = { condition: "cash", payments: [{ method: "cash" }] };
+const CREDIT_CUSTOMER = { docType: "ruc", docNumber: "20999999108", name: "Con Crédito S.A." };
+const inDays = (days: number) => toLimaDateString(Date.now() + days * 86_400_000);
 type NewClient = Parameters<typeof createTwoBranches>[0];
 
 const issue = (client: APIRequestContext, data: object, key: string = randomUUID()) =>
@@ -40,6 +43,7 @@ async function setUp(newClient: NewClient) {
     branchId: main.id,
     type: "boleta",
     lines: [{ productId: nail.id, quantity: "2", unitPrice: "12.50" }],
+    payment: CASH,
     ...more,
   });
   const factura = (more: object = {}) => sale({ type: "factura", customerId: business.id, ...more });
@@ -121,7 +125,18 @@ test.describe("issue", () => {
           total: "88.00",
         }),
       ],
+      payment: {
+        condition: "cash",
+        paid: "118.00",
+        balance: "0.00",
+        dueDate: document.issueDate,
+        instalments: [],
+        payments: [{ method: "cash", amount: "118.00", reference: null, paidAt: document.soldAt }],
+      },
     });
+    // SUNAT may have answered meanwhile.
+    const read = await (await owner.get(`${PATH}/${document.id}`)).json();
+    expect(read.document).toEqual({ ...document, status: read.document.status });
     expect(shortages).toEqual([{ productId: nail.id, warehouseId: warehouses[0].id, balance: "-2.5000" }]);
     expect(notice).toBeNull();
     expect(await documentsOf(owner)).toMatchObject([{ action: "sales_document.created", entityId: document.id }]);
@@ -252,6 +267,8 @@ test.describe("refuse", () => {
     const { owner, nail, sale } = await setUp(newClient);
     const field = (name: string) => `Dato inválido en "${name}".`;
     const line = (more: object) => ({ lines: [{ productId: nail.id, quantity: "1", unitPrice: "1", ...more }] });
+    const pay = (more: object) => ({ payment: { condition: "cash", ...more } });
+    const credit = (more: object) => ({ payment: { condition: "credit", ...more } });
     const bad: [object, string][] = [
       [{ branchId: undefined }, field("branchId")],
       [{ branchId: "x" }, field("branchId")],
@@ -274,6 +291,20 @@ test.describe("refuse", () => {
       [line({ productId: undefined }), field("lines.0.description")],
       [line({ unit: "NIU" }), field("lines.0.unit")],
       [line({ productId: undefined, description: "x", unit: "UND" }), field("lines.0.unit")],
+      [{ payment: undefined }, field("payment")],
+      [{ payment: { condition: "later" } }, field("payment.condition")],
+      [pay({}), field("payment.payments")],
+      [pay({ payments: [] }), field("payment.payments")],
+      [pay({ payments: [{ method: "yape" }] }), field("payment.payments.0.method")],
+      [pay({ payments: [{ method: "cash", amount: "0" }] }), field("payment.payments.0.amount")],
+      [pay({ payments: [{ method: "cash", amount: "1.001" }] }), field("payment.payments.0.amount")],
+      [pay({ payments: [{ method: "cash", amount: "5" }, { method: "card" }] }), field("payment.payments.1.amount")],
+      [pay({ payments: [{ method: "cash" }], days: 7 }), field("payment")],
+      [credit({ days: 0 }), field("payment.days")],
+      [credit({ days: 7, instalments: [{ amount: "25", dueDate: inDays(7) }] }), field("payment.days")],
+      [credit({ instalments: [] }), field("payment.instalments")],
+      [credit({ instalments: [{ amount: "25", dueDate: "2027-02-30" }] }), field("payment.instalments.0.dueDate")],
+      [credit({ instalments: Array(2).fill({ amount: "12.50", dueDate: inDays(7) }) }), field("payment.instalments")],
       // Never typed: the API gives them.
       [{ number: 5 }, "Datos inválidos."],
       [{ issueDate: "2026-01-01" }, "Datos inválidos."],
@@ -344,7 +375,12 @@ test.describe("refuse", () => {
 
 test.describe("who", () => {
   test("no session, and a business without a company", async ({ request, newClient }) => {
-    const data = { branchId: UNKNOWN, type: "boleta", lines: [{ description: "x", quantity: "1", unitPrice: "1" }] };
+    const data = {
+      branchId: UNKNOWN,
+      type: "boleta",
+      lines: [{ description: "x", quantity: "1", unitPrice: "1" }],
+      payment: CASH,
+    };
     expect((await issue(request, data)).status()).toBe(401);
     const nobody = await newClient(newTenantId(), "owner");
     expect(await errorOf(await issue(nobody, data))).toEqual([404, "Sucursal no encontrada."]);
@@ -430,5 +466,205 @@ test.describe("once", () => {
     expect(mine).toEqual(Array.from({ length: 50 }, (_, index) => index + 1));
     expect(theirs).toEqual([1, 2, 3, 4, 5]);
     expect(await lastNumber(owner, main.id, "boleta")).toBe(50);
+  });
+});
+
+test.describe("payment", () => {
+  test("a cash sale is settled by payments that add up to its total", async ({ newClient }) => {
+    const { owner, sale } = await setUp(newClient);
+    const pay = (...payments: object[]) => sale({ payment: { condition: "cash", payments } });
+    const { document } = await issued(
+      owner,
+      pay({ method: "wallet", amount: "20", reference: " 00123 " }, { method: "cash", amount: "5.00" }),
+    );
+    expect(document.payment).toMatchObject({
+      paid: "25.00",
+      balance: "0.00",
+      payments: [
+        { method: "wallet", amount: "20.00", reference: "00123" },
+        { method: "cash", amount: "5.00", reference: null },
+      ],
+    });
+    for (const amount of ["24.99", "25.01"]) {
+      expect(await errorOf(await issue(owner, pay({ method: "cash", amount })))).toEqual([
+        400,
+        `Los pagos suman S/ ${amount} y el total es S/ 25.00.`,
+      ]);
+    }
+    expect(await documentsOf(owner)).toHaveLength(1);
+  });
+
+  test("on credit with the days of the customer, fewer, or in instalments", async ({ newClient }) => {
+    const { owner, add, factura } = await setUp(newClient);
+    const { id: customerId } = await add({ ...CREDIT_CUSTOMER, paymentTermDays: 30, creditLimit: "100" });
+    const sell = (more: object = {}) => factura({ customerId, payment: { condition: "credit", ...more } });
+    expect((await issued(owner, sell())).document.payment).toEqual({
+      condition: "credit",
+      paid: "0.00",
+      balance: "25.00",
+      dueDate: inDays(30),
+      instalments: [{ amount: "25.00", dueDate: inDays(30) }],
+      payments: [],
+    });
+    expect((await issued(owner, sell({ days: 7 }))).document.payment.dueDate).toBe(inDays(7));
+    const instalments = [
+      { amount: "10.00", dueDate: inDays(15) },
+      { amount: "15.00", dueDate: inDays(30) },
+    ];
+    expect((await issued(owner, sell({ instalments }))).document.payment).toMatchObject({
+      instalments,
+      dueDate: inDays(30),
+    });
+    const refused: [object, number, string][] = [
+      [{ days: 31 }, 409, '"Con Crédito S.A." tiene 30 días para pagar, y esta venta vence después.'],
+      [
+        { instalments: [{ amount: "25", dueDate: inDays(0) }] },
+        400,
+        "Las cuotas deben vencer después de la fecha de emisión.",
+      ],
+      [
+        { instalments: [{ amount: "24", dueDate: inDays(1) }] },
+        400,
+        "Las cuotas deben sumar el total del comprobante: 25.00.",
+      ],
+    ];
+    for (const [more, status, error] of refused) {
+      expect(await errorOf(await issue(owner, sell(more)))).toEqual([status, error]);
+    }
+    expect(await documentsOf(owner)).toHaveLength(3);
+  });
+
+  test("the limit counts the debt of all the branches, also in dollars", async ({ newClient, newBranchClient }) => {
+    const { owner, tenantId, north, main, add, sale, person } = await setUp(newClient);
+    const { id: customerId } = await add({ ...CREDIT_CUSTOMER, paymentTermDays: 15, creditLimit: "100" });
+    await owner.put(`/api/v1/exchange-rates/${inDays(0)}`, { data: { buy: "3.9", sell: "4" } });
+    const sell = (unitPrice: string, more: object = {}) =>
+      sale({
+        customerId,
+        lines: [{ description: "Servicio", quantity: "1", unitPrice }],
+        payment: { condition: "credit" },
+        ...more,
+      });
+    await issued(owner, sell("20", { currency: "USD" }));
+    const seller = await newBranchClient(tenantId, [north.id], "sales");
+    const over = [409, 'Con esta venta "Con Crédito S.A." debería S/ 100.01 y su límite de crédito es S/ 100.00.'];
+    expect(await errorOf(await issue(seller, sell("20.01", { branchId: north.id })))).toEqual(over);
+    expect(await lastNumber(owner, north.id, "boleta")).toBeNull();
+    await issued(seller, sell("20", { branchId: north.id }));
+    // In cash there is no limit.
+    await issued(owner, sell("500", { payment: CASH }));
+    expect((await issue(owner, sell("0.10", { branchId: main.id }))).status()).toBe(409);
+
+    expect(await errorOf(await issue(owner, sell("1", { customerId: null })))).toEqual([
+      409,
+      "Una venta al crédito necesita un cliente.",
+    ]);
+    expect(await errorOf(await issue(owner, sell("1", { customerId: person.id })))).toEqual([
+      409,
+      '"Rosa Prueba" no tiene crédito. El dueño o el contador puede dárselo.',
+    ]);
+  });
+});
+
+test.describe("read", () => {
+  const list = async (client: APIRequestContext, query = "") => {
+    const response = await client.get(`${PATH}?${query}`);
+    expect(response.status(), await response.text()).toBe(200);
+    return response.json();
+  };
+
+  test("the list, newest first, with each filter", async ({ newClient }) => {
+    const { owner, main, north, person, add, sale, factura } = await setUp(newClient);
+    const { id: customerId } = await add({ ...CREDIT_CUSTOMER, paymentTermDays: 15, creditLimit: "100" });
+    expect(await list(owner)).toEqual({ page: 1, pageSize: expect.any(Number), total: 0, documents: [] });
+    const first = (await issued(owner, sale())).document;
+    const lines = [{ description: "Servicio", quantity: "1", unitPrice: "9" }];
+    const second = (await issued(owner, sale({ branchId: north.id, customerId: person.id, lines }))).document;
+    const third = (await issued(owner, factura({ customerId, payment: { condition: "credit" } }))).document;
+
+    // SUNAT, which is a fake here, accepts them all.
+    await expect.poll(async () => (await list(owner, "status=accepted")).total, { timeout: 20_000 }).toBe(3);
+    const all = await list(owner);
+    expect(all.total).toBe(3);
+    const { lines: _lines, issuer: _issuer, payment, ...summary } = third;
+    const { instalments: _instalments, payments: _payments, ...debt } = payment;
+    expect(all.documents[0]).toEqual({ ...summary, status: "accepted", payment: debt });
+    const today = inDays(0);
+    const cases: [string, { id: string }[]][] = [
+      ["", [third, second, first]],
+      [`branchId=${main.id}`, [third, first]],
+      ["type=boleta", [second, first]],
+      ["status=accepted&type=factura", [third]],
+      ["status=rejected", []],
+      [`customerId=${person.id}`, [second]],
+      ["number=f001-1", [third]],
+      ["number=B001", [first]],
+      ["number=B001-00000001", [first]],
+      ["number=B001-2", []],
+      [`from=${today}&to=${today}`, [third, second, first]],
+      [`from=${inDays(1)}`, []],
+      [`to=${inDays(-1)}`, []],
+      ["unpaid=true", [third]],
+      ["unpaid=false", [second, first]],
+      ["needsReview=true", [second]],
+      ["needsReview=false", [third, first]],
+      ["pageSize=2&page=2", [first]],
+    ];
+    for (const [query, expected] of cases) {
+      const { documents } = await list(owner, query);
+      expect(
+        documents.map(({ id }: { id: string }) => id),
+        query,
+      ).toEqual(expected.map(({ id }) => id));
+    }
+    for (const query of [
+      "type=ticket",
+      "status=x",
+      "number=1",
+      "number=F001-123456789",
+      "from=0000-01-01",
+      "to=2026-02-30",
+      "from=2026-02-02&to=2026-02-01",
+      "unpaid=1",
+      "branchId=x",
+      "customerId=x",
+      "page=0",
+    ]) {
+      expect((await owner.get(`${PATH}?${query}`)).status(), query).toBe(400);
+    }
+  });
+
+  test("every role, and only the documents of their branches and business", async ({ newClient, newBranchClient }) => {
+    const { owner, tenantId, main, north, sale } = await setUp(newClient);
+    const mine = (await issued(owner, sale())).document;
+    const theirs = (await issued(owner, sale({ branchId: north.id }))).document;
+    for (const role of ["sales", "warehouse", "accountant"] as const) {
+      const client = await newBranchClient(tenantId, [main.id], role);
+      const { total, documents } = await list(client);
+      // The accountant reads all the branches.
+      const all = role === "accountant";
+      expect([total, documents.at(-1).id], role).toEqual([all ? 2 : 1, mine.id]);
+      expect((await client.get(`${PATH}/${mine.id}`)).status()).toBe(200);
+      if (all) continue;
+      expect(await errorOf(await client.get(`${PATH}?branchId=${north.id}`))).toEqual([
+        403,
+        "No tienes acceso a esta sucursal.",
+      ]);
+      expect(await errorOf(await client.get(`${PATH}/${theirs.id}`))).toEqual([404, "Comprobante no encontrado."]);
+    }
+    const stranger = await newClient(newTenantId(), "owner");
+    expect((await list(stranger)).total).toBe(0);
+    for (const [client, id] of [
+      [stranger, mine.id],
+      [owner, UNKNOWN],
+    ] as const) {
+      expect(await errorOf(await client.get(`${PATH}/${id}`))).toEqual([404, "Comprobante no encontrado."]);
+    }
+    expect((await owner.get(`${PATH}/x`)).status()).toBe(400);
+  });
+
+  test("no session", async ({ request }) => {
+    expect((await request.get(PATH)).status()).toBe(401);
+    expect((await request.get(`${PATH}/${UNKNOWN}`)).status()).toBe(401);
   });
 });

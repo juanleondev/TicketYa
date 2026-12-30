@@ -23,6 +23,8 @@ export type _BindingsMatchWrangler = Env extends Omit<
 const _bindingsMatchWrangler: _BindingsMatchWrangler = true;
 void _bindingsMatchWrangler;
 
+export { ErpCatalog } from "./entrypoints/catalog";
+
 export default {
   fetch: app.fetch,
   async scheduled({ scheduledTime }, env) {

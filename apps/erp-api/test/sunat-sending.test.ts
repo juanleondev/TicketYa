@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { schema } from "@ticketya/erp-db";
+import { toLimaDateString } from "@ticketya/shared";
 import { and, asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { FakeProvider, type FakeScenario } from "../src/einvoicing/fake";
 import type { StatusOutcome } from "../src/einvoicing/provider";
 import { readCertificate } from "../src/einvoicing/sunat/certificate";
 import { systemBranches } from "../src/lib/branch-access";
+import type { PaymentRequest } from "../src/schemas/sales-documents";
 import { createBranch } from "../src/services/branches";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
@@ -27,6 +29,7 @@ import { createTenant, env, useDb, writeAs } from "./helpers";
 const { auditLog, salesDocument, sunatAnswer, sunatFile, sunatPause } = schema;
 const db = useDb();
 const MINUTE = 60_000;
+const CASH: PaymentRequest = { condition: "cash", payments: [{ method: "cash" }] };
 
 /** A business with a clock of its own and a fake SUNAT that is told what to answer. */
 async function setUp() {
@@ -35,14 +38,21 @@ async function setUp() {
   await as(addInitialIgvRate);
   const branchId = (await as((w) => createBranch(w, { name: "Centro", establishmentCode: "0000" }))).id;
   const customer = await as((w) =>
-    createParty(w, ["owner"], { docType: "ruc", docNumber: "20999999027", name: "Cliente S.A.", isCustomer: true }),
+    createParty(w, ["owner"], {
+      docType: "ruc",
+      docNumber: "20999999027",
+      name: "Cliente S.A.",
+      isCustomer: true,
+      paymentTermDays: 30,
+      creditLimit: "1000",
+    }),
   );
   const sunat = new FakeProvider();
   let clock = Date.now() + MINUTE;
-  const issue = async (type: "factura" | "boleta" = "factura", text = "Corte") => {
+  const issue = async (type: "factura" | "boleta" = "factura", text = "Corte", payment: PaymentRequest = CASH) => {
     const lines = [{ description: text, quantity: "1", unitPrice: "118" }];
     const customerId = type === "factura" ? customer.id : null;
-    const input = { branchId, type, customerId, currency: "PEN" as const, lines };
+    const input = { branchId, type, customerId, currency: "PEN" as const, lines, payment };
     return (await as((w) => issueSalesDocument(w, input))).document.id;
   };
   const dispatch = (documentId: string, more = {}) =>
@@ -105,6 +115,24 @@ describe("one document", () => {
       .where(and(eq(auditLog.tenantId, tenantId), eq(auditLog.action, "sales_document.sent")));
     expect(entry).toMatchObject({ userId: null, before: { status: "pending" }, after: { status: "accepted" } });
     expect(await sendingOf(id)).toMatchObject({ hash: file?.hash, attempts: [{ hasReceipt: true }] });
+  });
+
+  it("a credit factura tells SUNAT when each instalment is paid", async () => {
+    const { issue, follow, filesOf } = await setUp();
+    const instalments = [7, 30].map((days, index) => ({
+      amount: index ? "100.00" : "18.00",
+      dueDate: toLimaDateString(Date.now() + days * 24 * 60 * MINUTE),
+    }));
+    const id = await issue("factura", "Corte", { condition: "credit", instalments });
+    expect((await follow(id)).status).toBe("accepted");
+    const xml = (await filesOf(id))[0]?.xml ?? "";
+    expect(xml).toContain("<cbc:PaymentMeansID>Credito</cbc:PaymentMeansID>");
+    expect(xml).not.toContain("Contado");
+    for (const { amount, dueDate } of instalments) {
+      expect(xml).toMatch(
+        new RegExp(`<cbc:Amount currencyID="PEN">${amount}</cbc:Amount>\\s*<cbc:PaymentDueDate>${dueDate}`),
+      );
+    }
   });
 
   it("SUNAT is down: asks, sends the same file again, and waits longer each time", async () => {

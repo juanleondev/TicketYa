@@ -17,11 +17,18 @@ async function setUp(tenant: Tenant) {
   await add({ name: "Martillo carpintero", sku: "MAR-1", listPrice: "45.90" });
   const customer = (data: object) => tenant.write("POST", "/api/v1/parties", { isCustomer: true, ...data });
   await customer({ docType: "ruc", docNumber: "20999999027", name: "Constructora Prueba S.A." });
+  await customer({
+    docType: "ruc",
+    docNumber: "20999999019",
+    name: "Ferretera Prueba S.A.",
+    paymentTermDays: 30,
+    creditLimit: "1000",
+  });
   await customer({ docType: "dni", docNumber: "12345678", name: "Rosa Prueba" });
 }
 
 const documents = async (tenant: Tenant) =>
-  (await tenant.read<{ total: number }>("/api/v1/audit-log?entity=sales_document")).total;
+  (await tenant.read<{ total: number }>("/api/v1/sales-documents")).total;
 
 const line = (page: Page, number: number) => page.getByRole("listitem", { name: `Línea ${number}`, exact: true });
 const review = (page: Page) => page.getByRole("button", { name: "Revisar y emitir" });
@@ -273,4 +280,143 @@ test("each role, and only in one branch", async ({ page, tenant }) => {
   await expect(dialog(page).getByText("Norte")).toBeVisible();
   await confirm(page).click();
   await expect(issued(page, "B002-1")).toBeVisible();
+});
+
+test("Enter before the results takes the exact code, and never guesses", async ({ page }) => {
+  await page.goto(PATH);
+  await review(page).waitFor();
+  const slow = (path: string) =>
+    page.route(path, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await route.continue();
+    });
+  await slow("**/api/v1/products?*");
+  await slow("**/api/v1/parties/search");
+  const products = page.getByRole("combobox", { name: "Agregar producto" });
+  // As a scanner does.
+  await products.focus();
+  await page.keyboard.type("mar-1");
+  await page.keyboard.press("Enter");
+  await expect(line(page, 1).getByLabel("Descripción")).toHaveCount(0);
+  await expect(line(page, 1).getByText("Martillo carpintero")).toBeVisible();
+
+  await page.getByRole("combobox", { name: "Buscar cliente" }).fill("prueba");
+  await page.keyboard.press("Enter");
+  await expect(option(page, "Constructora Prueba")).toBeVisible();
+  await expect(option(page, "Rosa Prueba")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cambiar" })).toHaveCount(0);
+  await option(page, "Rosa Prueba").click();
+  await expect(page.getByRole("button", { name: "Cambiar" })).toBeFocused();
+});
+
+test("paid with two methods", async ({ page, tenant }) => {
+  await page.goto(PATH);
+  await page.getByText("Boleta", { exact: true }).click();
+  await addProduct(page, "martillo", "Martillo");
+  const payment = (number: number) => page.getByRole("listitem", { name: `Pago ${number}`, exact: true });
+  await page.getByRole("button", { name: "Otro medio de pago" }).click();
+  await expect(payment(1).getByLabel("Monto")).toHaveValue("45.90");
+  await payment(1).getByLabel("Monto").fill("20");
+  await payment(2).getByLabel("Monto").fill("25");
+  await payment(2).getByLabel("Medio de pago").selectOption("Billetera digital");
+  await payment(2).getByLabel("N.º de operación").fill("0099");
+  await review(page).click();
+  await expect(page.getByText("Los pagos suman S/ 45.00 y el total es S/ 45.90.")).toBeVisible();
+  await payment(2).getByLabel("Monto").fill("25.90");
+  await review(page).click();
+  await expect(dialog(page).getByText("Al contado: Efectivo, Billetera digital")).toBeVisible();
+  await confirm(page).click();
+  await expect(issued(page, "B001-1")).toBeVisible();
+  const { documents: list } = await tenant.read<{ documents: Row[] }>("/api/v1/sales-documents");
+  const { document } = await tenant.read<{ document: { payment: object } }>(`/api/v1/sales-documents/${list[0]?.id}`);
+  expect(document.payment).toMatchObject({
+    condition: "cash",
+    payments: [
+      { method: "cash", amount: "20.00" },
+      { method: "wallet", amount: "25.90", reference: "0099" },
+    ],
+  });
+});
+
+test("on credit: only for who has it, in instalments, and within the limit", async ({ page, tenant }) => {
+  await page.goto(PATH);
+  await choose(page, "Buscar cliente", "constructora", "Constructora Prueba");
+  await addProduct(page, "martillo", "Martillo");
+  await page.getByText("Al crédito", { exact: true }).click();
+  await review(page).click();
+  await expect(page.getByText("Constructora Prueba S.A. no tiene crédito.")).toBeVisible();
+  await page.getByRole("button", { name: "Cambiar" }).click();
+  await choose(page, "Buscar cliente", "ferretera", "Ferretera Prueba");
+  await page.getByLabel("Días para pagar").fill("31");
+  await expect(page.getByText("De 1 a 30 días.")).toBeVisible();
+  await page.getByLabel("Cuotas").selectOption("3");
+  const instalment = (number: number) => page.getByRole("listitem", { name: `Cuota ${number}`, exact: true });
+  await expect(instalment(3).getByLabel("Monto")).toHaveValue("15.30");
+  // The total changes after they were made.
+  await line(page, 1).getByLabel("Cantidad").fill("2");
+  await review(page).click();
+  await expect(page.getByText("Las cuotas suman S/ 45.90 y el total es S/ 91.80.")).toBeVisible();
+  await page.getByRole("button", { name: "Repartir de nuevo" }).click();
+  await expect(instalment(3).getByLabel("Monto")).toHaveValue("30.60");
+  await review(page).click();
+  await expect(dialog(page).getByText("Al crédito en 3 cuotas")).toBeVisible();
+  await dialog(page).getByRole("button", { name: "Emitir factura" }).click();
+  await expect(issued(page, "F001-1")).toBeVisible();
+  await expect(page.getByText("Al crédito, vence el")).toBeVisible();
+
+  // Only the API knows what they owe.
+  await page.getByRole("button", { name: "Emitir otro" }).click();
+  await choose(page, "Buscar cliente", "ferretera", "Ferretera Prueba");
+  await addProduct(page, "martillo", "Martillo");
+  await line(page, 1).getByLabel("Cantidad").fill("20");
+  await page.getByText("Al crédito", { exact: true }).click();
+  await review(page).click();
+  await dialog(page).getByRole("button", { name: "Emitir factura" }).click();
+  await expect(dialog(page).getByRole("alert")).toContainText("su límite de crédito");
+  await dialog(page).getByRole("button", { name: "Cancelar" }).click();
+  await expect(line(page, 1).getByLabel("Cantidad")).toHaveValue("20");
+  expect(await documents(tenant)).toBe(1);
+});
+
+test("two tabs: what one does not know, the other cannot forget or send again", async ({ page, context, tenant }) => {
+  const other = await context.newPage();
+  await other.goto(PATH);
+  await other.getByText("Boleta", { exact: true }).click();
+  await addProduct(other, "martillo", "Martillo");
+
+  await writeBoleta(page);
+  await page.route(POST, async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await confirm(page).click();
+  await expect(unconfirmed(page)).toBeVisible();
+  await review(other).click();
+  await confirm(other).click();
+  await expect(unconfirmed(other)).toBeVisible();
+  expect(await documents(tenant)).toBe(1);
+  await other.getByRole("button", { name: "Reintentar" }).click();
+  await expect(issued(other, "B001-1")).toBeVisible();
+  // What was written in this tab is another sale.
+  await other.getByRole("button", { name: "Emitir otro" }).click();
+  await expect(line(other, 1).getByText("Martillo carpintero")).toBeVisible();
+  expect(await documents(tenant)).toBe(1);
+});
+
+test("prices of another currency are refused, and a failed refresh loses nothing", async ({ page, tenant }) => {
+  await tenant.write("PUT", `/api/v1/exchange-rates/${today()}`, { buy: "3.740", sell: "3.750" });
+  await page.goto(PATH);
+  await addProduct(page, "clavo", "Clavo de acero");
+  await page.getByLabel("Moneda").selectOption("Dólares");
+  await line(page, 1).getByLabel("Precio").fill("S/ 12.50");
+  await review(page).click();
+  await expect(line(page, 1).getByText("Precio no válido.")).toBeVisible();
+  await line(page, 1).getByLabel("Precio").fill("US$ 3.40");
+  await expect(page.getByText("US$ 3.40").first()).toBeVisible();
+  await page.route("**/api/v1/igv-rates", (route) => route.fulfill({ status: 500, json: { error: "Falló." } }));
+  await page.getByRole("link", { name: "Clientes" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Clientes" })).toBeVisible();
+  await page.goBack();
+  await expect(line(page, 1).getByLabel("Precio")).toHaveValue("3.40");
+  await expect(review(page)).toBeVisible();
 });

@@ -3,6 +3,7 @@ import { type Database, schema } from "@ticketya/db";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
+import { ERP_PROVIDER } from "../connectors";
 import { filterOnly } from "../lib/sql";
 import { parseConfig } from "./connectors";
 
@@ -20,9 +21,6 @@ const {
 } = schema;
 
 type EventRow = typeof schema.domainEvent.$inferSelect;
-
-/** `connector.config.provider` of the catalog that comes from the ERP. */
-export const ERP_PROVIDER = "erp";
 
 const voider = alias(user, "voider");
 const named = (id: string, name: string) => ({ id, name });
