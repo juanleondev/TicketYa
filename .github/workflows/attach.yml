@@ -1,0 +1,34 @@
+name: Attach evidence
+on:
+  push:
+    branches: ["evidence/pr-*"]
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Attach the files to the PR
+        env:
+          EVIDENCE_TOKEN: ${{ secrets.EVIDENCE_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pr=${GITHUB_REF_NAME#evidence/pr-}
+          [[ $pr =~ ^[0-9]+$ ]]
+          [ -n "$EVIDENCE_TOKEN" ] || { echo "::error::EVIDENCE_GITHUB_TOKEN is not set"; exit 1; }
+          gh --version | head -1
+          if ! gh pr edit --help | grep -q -- --attach; then
+            gh release download -R cli/cli -p 'gh_*_linux_amd64.tar.gz' -D "$RUNNER_TEMP"
+            tar -xzf "$RUNNER_TEMP"/gh_*_linux_amd64.tar.gz -C "$RUNNER_TEMP"
+            export PATH="$(echo "$RUNNER_TEMP"/gh_*_linux_amd64/bin):$PATH"
+            gh --version | head -1
+          fi
+          args=()
+          for f in *; do case $f in *.png|*.jpg|*.webm|*.mp4|*.gif) args+=(--attach "./$f") ;; esac; done
+          GH_TOKEN=$EVIDENCE_TOKEN gh pr edit "$pr" -R "$GITHUB_REPOSITORY" --body-file body.md "${args[@]}"
+      - name: Delete the temporary branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$GITHUB_REF_NAME"
