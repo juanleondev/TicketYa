@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { COMPANY, expect, type Tenant, test } from "./helpers";
+import { COMPANY, expect, leaveUnsaved, type Tenant, test } from "./helpers";
 
 const PATH = "/settings/branches";
 const FIRST = "Sucursal principal";
@@ -115,6 +115,7 @@ test("changes the series of a branch", async ({ page, tenant }) => {
   await dialog.getByRole("button", { name: "Agregar serie" }).click();
   await expect(dialog.getByRole("alert")).toContainText("ya tiene una serie activa de");
   await dialog.getByRole("button", { name: "Cancelar" }).click();
+  await leaveUnsaved(page);
 
   await confirm(page, page.getByRole("button", { name: "Desactivar F001" }), "Desactivar serie");
   await expect(list.filter({ hasText: "F001" })).toContainText("Desactivada");

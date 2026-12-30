@@ -68,6 +68,10 @@ export class SunatProvider implements EInvoicingProvider {
     return { kind: "unknown", issues: [UNREADABLE], ...unreadReceipt(content, payload.fileName) };
   }
 
+  canLookUp({ series }: Pick<DocumentRef, "series">): boolean {
+    return this.endpoints.consult !== null && series.startsWith("F");
+  }
+
   async getStatus(ref: DocumentRef): Promise<StatusOutcome> {
     const answer = await this.consult("getStatus", ref);
     if (!answer) return { kind: "unknown", issues: [NO_LOOKUP] };
@@ -138,7 +142,7 @@ export class SunatProvider implements EInvoicingProvider {
   /** Null when SUNAT has no way to look that document up. */
   private async consult(method: "getStatus" | "getStatusCdr", ref: DocumentRef): Promise<Answer | null> {
     this.checkIssuer(ref.issuerRuc);
-    if (!this.endpoints.consult || !ref.series.startsWith("F")) return null;
+    if (!this.endpoints.consult || !this.canLookUp(ref)) return null;
     return this.call(this.endpoints.consult, method, {
       rucComprobante: ref.issuerRuc,
       tipoComprobante: TYPE_CODES[ref.type],

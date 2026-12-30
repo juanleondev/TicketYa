@@ -3,8 +3,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FoundDocument, Party } from "@ticketya/erp-api/schemas/parties";
 import { type ComponentProps, type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { AmountInput } from "@/components/form/amount-input";
 import { DistrictInput } from "@/components/form/district-input";
 import { Field, FormError, SaveButton } from "@/components/form/fields";
+import { moveWithKeys } from "@/components/form/form-keys";
+import { useLeaveGuard } from "@/components/form/leave-guard";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import {
@@ -143,13 +146,8 @@ export function PartyDialog({
   // Not in the mutations: `onDone` may open another page, and the user may have left already.
   const done = { onSuccess: onDone };
 
-  // Closing the tab or reloading would lose it. Leaving through the screen is asked below.
-  useEffect(() => {
-    if (!changed) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [changed]);
+  // Closing the tab or going back would lose it. Leaving through the screen is asked below.
+  const guard = useLeaveGuard(changed);
 
   function set(next: Partial<PartyValues>) {
     setValues((current) => ({ ...current, ...next }));
@@ -218,7 +216,7 @@ export function PartyDialog({
         // Not `autoFocus`: closing would not give the focus back to the button that opened it.
         initialFocus={opened ? undefined : number}
       >
-        <form ref={form} className="grid gap-4" onSubmit={submit} noValidate>
+        <form ref={form} className="grid gap-4" onSubmit={submit} onKeyDown={moveWithKeys} noValidate>
           <DialogHeader>
             <DialogTitle>{opened ? `Editar ${one}` : `Nuevo ${one}`}</DialogTitle>
             <DialogDescription>
@@ -325,13 +323,22 @@ export function PartyDialog({
                   {credit ? (
                     <>
                       {text("paymentTermDays", "Días de crédito", { inputMode: "numeric", hint: "0 es al contado." })}
-                      {text("creditLimit", "Límite de crédito (S/)", {
-                        inputMode: "decimal",
-                        hint:
+                      <Field
+                        label="Límite de crédito (S/)"
+                        htmlFor={`${id}-creditLimit`}
+                        error={errors.creditLimit}
+                        hint={
                           opened && !sameDocument(values, opened)
                             ? "Es otro documento: confirma su crédito."
-                            : undefined,
-                      })}
+                            : undefined
+                        }
+                      >
+                        <AmountInput
+                          {...control("creditLimit")}
+                          value={values.creditLimit}
+                          onChange={(creditLimit) => set({ creditLimit })}
+                        />
+                      </Field>
                     </>
                   ) : null}
                   {text("sellerName", "Vendedor que lo atiende", { maxLength: 200 })}
@@ -395,6 +402,7 @@ export function PartyDialog({
             </DialogFooter>
           )}
         </form>
+        {guard.dialog}
       </DialogContent>
     </Dialog>
   );

@@ -4,6 +4,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, Fragment, useState } from "react";
 import { PageHeader } from "@/components/common";
 import { FormError, SaveButton, Section, TextField } from "@/components/form/fields";
+import { moveWithKeys } from "@/components/form/form-keys";
+import { useLeaveGuard } from "@/components/form/leave-guard";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { parseResponse } from "@/lib/api";
@@ -37,8 +39,11 @@ function CompanyForm({ canEdit }: { canEdit: boolean }) {
   const [opened, setOpened] = useState(company);
   // Each save starts the fields again with what the server has, so that they always match `opened`.
   const [version, setVersion] = useState(0);
+  const [changed, setChanged] = useState(false);
+  const guard = useLeaveGuard(changed);
   function startAgain(current: typeof company) {
     setOpened(current);
+    setChanged(false);
     setVersion((count) => count + 1);
   }
   const save = useMutation({
@@ -88,7 +93,15 @@ function CompanyForm({ canEdit }: { canEdit: boolean }) {
           : "Escríbelos igual que en tu ficha RUC. Al registrarla creamos tu primera sucursal, con su almacén y sus series."
       }
     >
-      <form className="grid gap-4 md:grid-cols-2" onSubmit={submit} onChange={() => save.reset()}>
+      <form
+        className="grid gap-4 md:grid-cols-2"
+        onSubmit={submit}
+        onKeyDown={moveWithKeys}
+        onChange={() => {
+          setChanged(true);
+          save.reset();
+        }}
+      >
         <Fragment key={canEdit ? version : JSON.stringify(company)}>
           <TextField
             name="ruc"
@@ -137,6 +150,7 @@ function CompanyForm({ canEdit }: { canEdit: boolean }) {
           </div>
         ) : null}
       </form>
+      {guard.dialog}
     </Section>
   );
 }
