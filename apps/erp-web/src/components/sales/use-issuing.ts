@@ -116,6 +116,8 @@ export function useIssuing() {
     const outcome = await sendDocument(api, sent, again);
     if (outcome.status === "unknown") {
       write({ sending: null, unconfirmed: sent, refusal: outcome.error });
+      // It may be there.
+      client.invalidateQueries({ queryKey: ["list"] });
       return;
     }
     forgetSent(session, sent.key);
@@ -157,6 +159,7 @@ export function useIssuing() {
       const { unconfirmed } = read();
       if (!unconfirmed) return;
       forgetSent(session, unconfirmed.key);
+      client.invalidateQueries({ queryKey: ["list"] });
       write({ unconfirmed: readUnconfirmed(session), refusal: null, ...withoutDraftOf(unconfirmed) });
     },
     startAnother: () => write({ issued: null, seen: false, refusal: null, unconfirmed: readUnconfirmed(session) }),

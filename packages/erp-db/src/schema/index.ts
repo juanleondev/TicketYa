@@ -4,6 +4,7 @@ export * from "./branch";
 export * from "./collection";
 export * from "./company";
 export * from "./company-logo";
+export * from "./despatch-guide";
 export * from "./document-series";
 export * from "./exchange-rate";
 export * from "./idempotency";

@@ -11,6 +11,8 @@ export interface ListPage<Row> {
   rows: Row[];
   /** Rows matching the filters, in all pages. */
   total: number;
+  /** Something about all of them, shown above the table: their totals. */
+  summary?: ReactNode;
 }
 
 export interface Column<Row> {
@@ -61,6 +63,6 @@ export async function fetchAllRows<Row>(
     onProgress?.(Math.min(rows.size, expected), expected);
     if (found.length < EXPORT_PAGE_SIZE) break;
   }
-  if (rows.size < expected) throw new ListExportError("La lista cambió mientras se exportaba. Inténtalo de nuevo.");
+  if (rows.size < expected) throw new ListExportError("La lista cambió mientras se leía. Inténtalo de nuevo.");
   return [...rows.values()];
 }

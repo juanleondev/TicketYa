@@ -14,6 +14,11 @@ export const METHODS: Record<PaymentMethodKind, string> = {
   transfer: "Transferencia",
   other: "Otro",
 };
+/** How a debt can be paid later: the customer may pay a part of the IGV to SUNAT in the seller's name. */
+export const COLLECTION_METHODS: Record<PaymentMethodKind | "retention", string> = {
+  ...METHODS,
+  retention: "Retención",
+};
 export const CONDITIONS = { cash: "Al contado", credit: "Al crédito" } as const;
 export const MAX_PAYMENTS = 10;
 export const MAX_INSTALMENTS = 36;

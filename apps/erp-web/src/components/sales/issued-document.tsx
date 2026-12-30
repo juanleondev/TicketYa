@@ -2,8 +2,9 @@
 
 import type { IssueSalesDocumentResponse } from "@ticketya/erp-api/schemas/sales-documents";
 import { CircleCheckIcon } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { formatMoney, formatQuantity } from "@/lib/amounts";
 import { formatDate } from "@/lib/dates";
 import { DOC_TYPES } from "@/lib/parties";
@@ -68,9 +69,17 @@ export function IssuedDocument({
           {document.needsReview ? <li>Tiene líneas sin producto: revisa el stock de lo que entregaste.</li> : null}
         </ul>
       ) : null}
-      <Button size="lg" className="mt-6 h-11" onClick={onAnother}>
-        Emitir otro
-      </Button>
+      <div className="mt-6 flex flex-wrap gap-2">
+        <Button size="lg" className="h-11" onClick={onAnother}>
+          Emitir otro
+        </Button>
+        <Link
+          href={`/sales/${document.id}`}
+          className={buttonVariants({ variant: "outline", size: "lg", className: "h-11" })}
+        >
+          Ver comprobante
+        </Link>
+      </div>
     </section>
   );
 }
