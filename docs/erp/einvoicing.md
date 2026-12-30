@@ -467,7 +467,8 @@ Has SUNAT accepted it?
 ```
 
 Printing it, or sending its link or PDF, counts as giving it. `document_delivery` keeps when that happened. The registers
-of TicketYa print through `ErpCatalog.printDocument`, which saves it once per document. At a register
+of TicketYa print through `ErpCatalog.printDocument`, which saves it once per document. `document_link` keeps the link: a
+page without an account, `/d/<token>`, that works until someone turns it off (R22). At a register
 it is nearly always given, so **"void the sale" in E6 normally means a credit note**.
 
 ## 5. What each document needs
@@ -524,6 +525,8 @@ tolerance accepts the derived values with real price combinations.
    credit it" right?
 5. 10th or 15th business day for a correcting credit note?
 6. Do any sales carry detraction, retention or perception?
+7. Is a secret link enough "identification" to download a document (R22)? Today whoever has the link sees it: it
+   cannot be guessed and can be turned off, but nothing else is asked.
 
 **Only the real SUNAT can answer**, because its test service forgets every document
 
