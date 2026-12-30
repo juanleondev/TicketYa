@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
-import { ComingSoon } from "@/components/common";
+import { PageHeader } from "@/components/common";
+import { PartyList } from "@/components/parties/party-list";
 
 export const metadata: Metadata = { title: "Clientes" };
 
 export default function CustomersPage() {
-  return <ComingSoon title="Clientes" description="Tus clientes, con su RUC o DNI." />;
+  return (
+    <>
+      <PageHeader title="Clientes" description="Tus clientes, con su RUC o DNI." />
+      <PartyList kind="customer" />
+    </>
+  );
 }

@@ -5,12 +5,12 @@ import { DEV_SESSION_COOKIE, encodeDevSession } from "../src/lib/dev-session";
 
 export const COMPANY = { ruc: "20999999991", legalName: "Ferretería Prueba S.A.C." };
 
-interface Tenant {
+export interface Tenant {
   id: string;
   /** Signs the browser in with those roles. */
   signIn: (...roles: Role[]) => Promise<void>;
-  /** Sends a write to the real API as the owner. */
-  write: (method: "POST" | "PATCH", path: string, data: unknown) => Promise<void>;
+  /** Sends a write to the real API as the owner, and gives what it answers. */
+  write: (method: "POST" | "PATCH" | "DELETE", path: string, data?: unknown) => Promise<unknown>;
 }
 
 /** `tenant`: a business nobody else uses, since rows cannot be deleted. Signed in as its owner. */
@@ -26,9 +26,10 @@ export const test = base.extend<{ tenant: Tenant }>({
         const response = await request.fetch(`http://127.0.0.1:8788${path}`, {
           method,
           data,
-          headers: { [DEV_SESSION_HEADER]: session("owner") },
+          headers: { [DEV_SESSION_HEADER]: session("owner"), "Idempotency-Key": randomUUID() },
         });
-        expect(response.ok()).toBe(true);
+        expect(response.ok(), await response.text()).toBe(true);
+        return response.json();
       },
     };
     await tenant.signIn("owner");

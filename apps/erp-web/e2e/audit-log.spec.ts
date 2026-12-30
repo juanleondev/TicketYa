@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { Download, Page } from "@playwright/test";
 import { formatLimaDateTime, toLimaDateString } from "@ticketya/shared";
 import { strFromU8, unzipSync } from "fflate";
-import { COMPANY, expect, test } from "./helpers";
+import { COMPANY, expect, type Tenant, test } from "./helpers";
 
 const PATH = "/settings/audit-log";
 /** Registering the company also creates its first branch, warehouse and series. */
@@ -16,10 +16,7 @@ async function sheetOf(file: Download): Promise<string> {
 }
 
 /** The company and as many changes as asked, the last one named "Cambio <count>". */
-async function changes(
-  tenant: { write: (method: "POST" | "PATCH", path: string, data: unknown) => Promise<void> },
-  count: number,
-) {
+async function changes(tenant: Tenant, count: number) {
   await tenant.write("POST", "/api/v1/company", COMPANY);
   for (let i = 1; i <= count; i++) await tenant.write("PATCH", "/api/v1/company", { legalName: `Cambio ${i}` });
 }
