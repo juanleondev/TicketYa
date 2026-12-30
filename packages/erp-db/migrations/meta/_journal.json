@@ -26,15 +26,29 @@
     {
       "idx": 3,
       "version": "7",
-      "when": 1798600185182,
-      "tag": "20261230030945_parties",
+      "when": 1798598874383,
+      "tag": "20261230024754_branches",
       "breakpoints": true
     },
     {
       "idx": 4,
       "version": "7",
-      "when": 1798601276876,
-      "tag": "20261230032756_exchange_rate",
+      "when": 1798600090373,
+      "tag": "20261230030810_document_series",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798605984227,
+      "tag": "20261230044624_parties",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798606320090,
+      "tag": "20261230045200_exchange_rate",
       "breakpoints": true
     }
   ]
