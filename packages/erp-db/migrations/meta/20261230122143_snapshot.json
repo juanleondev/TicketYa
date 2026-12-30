@@ -1,6 +1,6 @@
 {
-  "id": "dac03bdd-f212-4d7e-939b-1c53ae2d71ec",
-  "prevId": "fea3a164-ef9b-44d2-aad4-549a7cfcd774",
+  "id": "5769cc19-6b51-46ad-bdf0-76051ab1dbd0",
+  "prevId": "a2026f00-bee7-4c5f-aeff-b67bca7c1c6f",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1050,7 +1050,7 @@
           "name": "recipient_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "recipient_doc_type": {
           "name": "recipient_doc_type",
@@ -1072,6 +1072,12 @@
         },
         "sales_document_id": {
           "name": "sales_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "transfer_id": {
+          "name": "transfer_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -1129,6 +1135,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "destination_establishment_code": {
+          "name": "destination_establishment_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "note": {
           "name": "note",
@@ -1275,6 +1287,27 @@
           "method": "btree",
           "with": {}
         },
+        "despatch_guide_transfer_idx": {
+          "name": "despatch_guide_transfer_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "transfer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "despatch_guide_send_idx": {
           "name": "despatch_guide_send_idx",
           "columns": [
@@ -1393,6 +1426,21 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
+        },
+        "despatch_guide_transfer_fk": {
+          "name": "despatch_guide_transfer_fk",
+          "tableFrom": "despatch_guide",
+          "tableTo": "stock_transfer",
+          "columnsFrom": [
+            "tenant_id",
+            "transfer_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1414,7 +1462,11 @@
         },
         "despatch_guide_reason_check": {
           "name": "despatch_guide_reason_check",
-          "value": "\"despatch_guide\".\"reason\" in ('sale', 'other') and (\"despatch_guide\".\"reason\" = 'other') = (\"despatch_guide\".\"reason_text\" is not null)\n        and (\"despatch_guide\".\"reason\" = 'sale' or \"despatch_guide\".\"sales_document_id\" is null)"
+          "value": "\"despatch_guide\".\"reason\" in ('sale', 'branch_transfer', 'other') and (\"despatch_guide\".\"reason\" = 'other') = (\"despatch_guide\".\"reason_text\" is not null)\n        and (\"despatch_guide\".\"reason\" = 'sale' or \"despatch_guide\".\"sales_document_id\" is null)"
+        },
+        "despatch_guide_transfer_check": {
+          "name": "despatch_guide_transfer_check",
+          "value": "(\"despatch_guide\".\"reason\" = 'branch_transfer') = (\"despatch_guide\".\"transfer_id\" is not null)\n        and (\"despatch_guide\".\"reason\" = 'branch_transfer') = (\"despatch_guide\".\"recipient_id\" is null)\n        and (\"despatch_guide\".\"reason\" = 'branch_transfer') = (\"despatch_guide\".\"destination_establishment_code\" is not null)\n        and not (\"despatch_guide\".\"reason\" = 'branch_transfer' and \"despatch_guide\".\"moves_stock\")"
         },
         "despatch_guide_transport_check": {
           "name": "despatch_guide_transport_check",

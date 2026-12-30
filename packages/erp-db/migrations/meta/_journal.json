@@ -220,10 +220,10 @@
       "breakpoints": true
     },
     {
-      "idx": 30,
+      "idx": 31,
       "version": "7",
-      "when": 1798631008973,
-      "tag": "20261230114328_register_sale_links",
+      "when": 1798633303511,
+      "tag": "20261230122143_register_sale_links",
       "breakpoints": true
     }
   ]
