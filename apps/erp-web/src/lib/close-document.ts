@@ -4,21 +4,31 @@ import { toLimaDateString } from "@ticketya/shared";
 import { isIsoDate } from "./dates";
 
 type As = CloseDocumentRequest["as"];
-type Closable = Pick<AttentionDocument, "status" | "reason" | "lastDay" | "type" | "fromRegister">;
+type Closable = Pick<AttentionDocument, "status" | "reason" | "lastDay" | "type" | "fromRegister" | "registered">;
 
-export const isCreditNote = (type: AttentionDocument["type"]) =>
+const isCreditNote = (type: AttentionDocument["type"]) =>
   type === "factura_credit_note" || type === "boleta_credit_note";
+
+const isLate = ({ reason, lastDay }: Closable, now: Date) => reason === "late" || toLimaDateString(now) > lastDay;
+
+/**
+ * SUNAT has a document with its number, and a person has to say whose it is. While there is time, the lookups may
+ * still settle one that is only `registered`.
+ */
+export const isConflict = (document: Closable, now = new Date()) =>
+  document.status === "conflict" || (document.registered && document.status !== "rejected" && isLate(document, now));
 
 /**
  * How a person can close it: the same rules as `closeDocument` in the API, which has the last word. None while
  * SUNAT may still accept it: closing it then would leave a valid document that here does not count.
  */
-export function closingsOf({ status, reason, lastDay, fromRegister }: Closable, now = new Date()): As[] {
+export function closingsOf(document: Closable, now = new Date()): As[] {
+  const { status, fromRegister } = document;
   // The API cannot undo the sale of a register yet, only confirm its document.
-  if (fromRegister) return status === "conflict" ? ["accepted"] : [];
+  if (fromRegister) return isConflict(document, now) ? ["accepted"] : [];
   if (status === "rejected") return ["superseded", "cancelled"];
-  if (status === "conflict") return ["accepted", "superseded"];
-  const late = reason === "late" || toLimaDateString(now) > lastDay;
+  if (isConflict(document, now)) return ["accepted", "superseded"];
+  const late = isLate(document, now);
   if (status === "needs_fix") return ["superseded", "cancelled", ...(late ? ["expired" as const] : [])];
   return late ? ["expired", "cancelled"] : [];
 }
@@ -33,8 +43,8 @@ export function describeClosing(as: As, { status, type }: Closable): { label: st
       };
     case "superseded":
       return {
-        label: note ? "Emitiré otra nota de crédito" : "La venta sigue: emitiré otro comprobante",
-        description: "Este número no se vuelve a usar. El nuevo saldrá con otro.",
+        label: note ? "Corresponde otra nota de crédito" : "La venta sigue, con otro comprobante",
+        description: "Lo emites después de cerrar este, si todavía no lo hiciste. Este número no se vuelve a usar.",
       };
     case "cancelled":
       return {
@@ -44,7 +54,9 @@ export function describeClosing(as: As, { status, type }: Closable): { label: st
     case "expired":
       return {
         label: "Pasó su plazo y SUNAT no lo tiene",
-        description: "Consulta con tu contador qué corresponde emitir.",
+        description: note
+          ? "Consulta con tu contador qué corresponde emitir."
+          : "Si la venta sigue, consulta con tu contador y emite otro comprobante.",
       };
   }
 }
@@ -55,11 +67,26 @@ export const asksPortal = ({ status }: Closable) => status !== "rejected";
 /** The goods and the debt of a sale come back, unless SUNAT has it. A credit note never applied its own. */
 export const asksGoods = (as: As | "", { type }: Closable) => as !== "" && as !== "accepted" && !isCreditNote(type);
 
+/** Where the goods are. For the API those `with_customer` are also back, until the sale is issued again. */
+type Goods = "never_left" | "returned" | "with_customer";
+
+/** The answers that can be true. */
+export const goodsOf = (as: As): Goods[] =>
+  as === "superseded"
+    ? ["never_left", "with_customer"]
+    : as === "expired"
+      ? ["never_left", "returned", "with_customer"]
+      : ["never_left", "returned"];
+
+/** The sale stands without a valid document. */
+export const needsAnother = ({ as, goods }: Pick<ClosingTyped, "as" | "goods">, { type }: Closable) =>
+  !isCreditNote(type) && (as === "superseded" || (as === "expired" && goods === "with_customer"));
+
 export interface ClosingTyped {
   as: As | "";
   reason: string;
   checkedInSunat: boolean;
-  goods: "never_left" | "returned" | "";
+  goods: Goods | "";
   /** When they were back: only if it was not now. */
   back: { day: string; time: string } | null;
 }
@@ -73,11 +100,11 @@ export function checkClosing(typed: ClosingTyped, document: Closable) {
   const errors: ClosingErrors = {};
   if (!as) errors.as = "Elige qué pasó.";
   if (reason.length < 10) errors.reason = "Explica el motivo con al menos 10 letras.";
-  if (document.status === "conflict" && !checkedInSunat) errors.checkedInSunat = "Primero búscalo en SUNAT.";
+  if (isConflict(document) && !checkedInSunat) errors.checkedInSunat = "Primero búscalo en SUNAT.";
   const needsGoods = asksGoods(as, document);
   if (needsGoods && !goods) errors.goods = "Elige una respuesta.";
   // Lima is always UTC-5.
-  const returnedAt = needsGoods && asksWhen(typed) && back ? `${back.day}T${back.time}:00-05:00` : null;
+  const returnedAt = needsGoods && goods === "returned" && back ? `${back.day}T${back.time}:00-05:00` : null;
   if (returnedAt && !(back && isIsoDate(back.day) && /^\d\d:\d\d$/.test(back.time))) {
     errors.back = "Escribe el día y la hora.";
   }
@@ -86,12 +113,8 @@ export function checkClosing(typed: ClosingTyped, document: Closable) {
     as,
     reason,
     checkedInSunat: asksPortal(document) && checkedInSunat,
-    ...(needsGoods && goods && { goods }),
+    ...(needsGoods && goods && { goods: goods === "never_left" ? goods : ("returned" as const) }),
     ...(returnedAt && { returnedAt: new Date(returnedAt).toISOString() }),
   };
   return { errors, request };
 }
-
-/** If the sale stands they are with the customer: they count as back only until it is issued again. */
-export const asksWhen = ({ as, goods }: Pick<ClosingTyped, "as" | "goods">) =>
-  goods === "returned" && as !== "superseded";

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { asksGoods, asksPortal, type ClosingTyped, checkClosing, closingsOf } from "./close-document";
+import {
+  asksGoods,
+  asksPortal,
+  type ClosingTyped,
+  checkClosing,
+  closingsOf,
+  goodsOf,
+  needsAnother,
+} from "./close-document";
 
 type Closable = Parameters<typeof closingsOf>[0];
 const document = (values: Partial<Closable>): Closable => ({
@@ -8,6 +16,7 @@ const document = (values: Partial<Closable>): Closable => ({
   reason: "stopped",
   lastDay: "2026-12-30",
   fromRegister: false,
+  registered: false,
   ...values,
 });
 const typed = (values: Partial<ClosingTyped> = {}): ClosingTyped => ({
@@ -34,6 +43,12 @@ describe("closingsOf", () => {
       expect(of({ status, reason: "due_soon" })).toEqual([]);
       expect(of({ status, reason: "due_soon" }, LATE)).toEqual(["expired", "cancelled"]);
     }
+  });
+  it("one whose number SUNAT has is a conflict once the lookups had their time", () => {
+    const registered = { status: "unknown", registered: true } as const;
+    expect(of(registered)).toEqual([]);
+    expect(of(registered, LATE)).toEqual(["accepted", "superseded"]);
+    expect(of({ ...registered, fromRegister: true }, LATE)).toEqual(["accepted"]);
   });
   it("that of a register sale can only be confirmed", () => {
     expect(of({ fromRegister: true })).toEqual([]);
@@ -68,7 +83,9 @@ describe("checkClosing", () => {
     expect(checkClosing(cancelled, document({})).request?.returnedAt).toBe("2026-12-30T01:30:00.000Z");
     expect(checkClosing({ ...cancelled, back: { day: "29", time: "" } }, document({})).errors.back).toBeDefined();
     expect(checkClosing({ ...cancelled, back: null }, document({})).request).not.toHaveProperty("returnedAt");
-    expect(checkClosing({ ...cancelled, as: "superseded" }, document({})).request).not.toHaveProperty("returnedAt");
+    const standing = checkClosing({ ...cancelled, as: "superseded", goods: "with_customer" }, document({})).request;
+    expect(standing).toMatchObject({ goods: "returned" });
+    expect(standing).not.toHaveProperty("returnedAt");
   });
 });
 
@@ -77,4 +94,14 @@ it("asks for the portal and the goods only where they matter", () => {
   expect(asksPortal(document({ status: "needs_fix" }))).toBe(true);
   expect(asksGoods("accepted", document({}))).toBe(false);
   expect(asksGoods("cancelled", document({ type: "boleta_credit_note" }))).toBe(false);
+});
+
+it("has a true answer for the goods the customer has, and then the sale needs another document", () => {
+  expect(goodsOf("superseded")).not.toContain("returned");
+  expect(goodsOf("cancelled")).not.toContain("with_customer");
+  expect(goodsOf("expired")).toEqual(["never_left", "returned", "with_customer"]);
+  expect(needsAnother({ as: "expired", goods: "with_customer" }, document({}))).toBe(true);
+  expect(needsAnother({ as: "expired", goods: "returned" }, document({}))).toBe(false);
+  expect(needsAnother({ as: "superseded", goods: "never_left" }, document({}))).toBe(true);
+  expect(needsAnother({ as: "superseded", goods: "" }, document({ type: "boleta_credit_note" }))).toBe(false);
 });

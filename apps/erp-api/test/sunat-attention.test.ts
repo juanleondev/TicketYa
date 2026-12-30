@@ -153,6 +153,25 @@ describe("issued against accepted", () => {
 });
 
 describe("the list", () => {
+  it("says which number SUNAT already has, by its last send", async () => {
+    const { tenantId, issue, list } = await setUp();
+    const sunat = new FakeProvider();
+    const taken = await issue("boleta");
+    const other = await issue("boleta");
+    for (const [documentId, scenario] of [
+      [taken, "conflict"],
+      [other, "rejected"],
+    ] as const) {
+      sunat.next(scenario);
+      await dispatchJob(db, env, { tenantId, documentId }, { provider: sunat });
+    }
+    const { documents } = await list(1);
+    expect(Object.fromEntries(documents.map(({ id, registered }) => [id, registered]))).toEqual({
+      [taken]: true,
+      [other]: false,
+    });
+  });
+
   it("has the most urgent first, in pages, and counts all of them", async () => {
     const { issue, age, list } = await setUp();
     const delayed = await issue("boleta");

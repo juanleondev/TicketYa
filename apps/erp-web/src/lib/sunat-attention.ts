@@ -35,12 +35,16 @@ export function describeDeadline({ status, lastDay }: Deadline, now = new Date()
   return days === 0 ? "Vence hoy" : days === 1 ? "Vence mañana" : `Vence el ${formatDate(lastDay)}`;
 }
 
-/** Who can close it by hand: whoever reads this, the owner from the panel, or nobody because it is of a register. */
-export type Closing = "here" | "owner" | "not_yet";
+/**
+ * Who can close it by hand: whoever reads this, the owner from the panel, or nobody because it is of a register.
+ * `unknown`: where nothing says if it is of a register.
+ */
+export type Closing = "here" | "owner" | "not_yet" | "unknown";
 
 const CLOSE: Record<Closing, string> = {
   here: "Ciérralo",
   owner: "El dueño puede cerrarlo en «Comprobantes por revisar»",
+  unknown: "El dueño puede cerrarlo en «Comprobantes por revisar», salvo que sea de una venta de caja",
   not_yet: "Es de una venta de caja y todavía no se puede cerrar: avísanos",
 };
 
@@ -49,7 +53,7 @@ export function describeSituation(
   { status, reason }: Pick<AttentionDocument, "status" | "reason">,
   sending: Sending,
   mayRetry: boolean,
-  closing: Closing = "owner",
+  closing: Closing,
 ): { title: string; help: string } {
   if (status === "rejected") {
     return { title: "SUNAT lo rechazó", help: `No es válido y su número ya no se puede usar. ${CLOSE[closing]}.` };
@@ -57,7 +61,7 @@ export function describeSituation(
   if (status === "conflict") {
     return {
       title: OTHER_DOCUMENT,
-      help: `No emitas otro todavía. Busca de quién es en el portal de SUNAT. ${CLOSE[closing]}${closing === "here" ? " con lo que encuentres" : ""}.`,
+      help: `No emitas otro todavía. Busca de quién es en el portal de SUNAT. ${closing === "not_yet" ? "Es de una venta de caja: el dueño solo puede confirmar que es este mismo. Si es de otro, avísanos" : `${CLOSE[closing]}${closing === "here" ? " con lo que encuentres" : ""}`}.`,
     };
   }
   // Nothing in it can be changed, so sending it again would end the same.

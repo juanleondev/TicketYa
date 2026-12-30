@@ -84,18 +84,19 @@ export async function listSunatAttention(
     AttentionReason,
     number
   >;
-  const issues = await lastIssues(
-    db,
-    tenantId,
-    rows.map(({ id }) => id),
-  );
+  const ids = rows.map(({ id }) => id);
+  const [issues, registered] = await Promise.all([lastIssues(db, tenantId, ids), findRegistered(db, tenantId, ids)]);
   return {
     page,
     pageSize,
     total: counted.reduce((total, { documents }) => total + documents, 0),
     sending,
     counts,
-    documents: rows.map((row) => ({ ...row, issues: issues.get(row.id) ?? [] })) as AttentionDocument[],
+    documents: rows.map((row) => ({
+      ...row,
+      registered: registered.has(row.id),
+      issues: issues.get(row.id) ?? [],
+    })) as AttentionDocument[],
   };
 }
 
@@ -137,6 +138,26 @@ export async function listSunatDays(
       .offset((page - 1) * pageSize),
   ]);
   return { page, pageSize, total: counted?.total ?? 0, days };
+}
+
+/** Those whose last send SUNAT answered with `already_registered`. */
+async function findRegistered(db: Database, tenantId: string, ids: string[]): Promise<Set<string | null>> {
+  if (ids.length === 0) return new Set();
+  const rows = await db
+    .selectDistinctOn([sunatAttempt.documentId], {
+      documentId: sunatAttempt.documentId,
+      outcome: sunatAnswer.outcome,
+    })
+    .from(sunatAttempt)
+    .leftJoin(
+      sunatAnswer,
+      and(eq(sunatAnswer.tenantId, sunatAttempt.tenantId), eq(sunatAnswer.attemptId, sunatAttempt.id)),
+    )
+    .where(
+      and(eq(sunatAttempt.tenantId, tenantId), inArray(sunatAttempt.documentId, ids), eq(sunatAttempt.kind, "send")),
+    )
+    .orderBy(sunatAttempt.documentId, desc(sunatAttempt.id));
+  return new Set(rows.flatMap(({ documentId, outcome }) => (outcome === "already_registered" ? [documentId] : [])));
 }
 
 /** Of the last answer that has any: a lookup that finds another document under the number says nothing. */

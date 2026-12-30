@@ -9,13 +9,21 @@ import { InputError, parseResponse } from "@/lib/api";
 import {
   asksGoods,
   asksPortal,
-  asksWhen,
   type ClosingTyped,
   checkClosing,
   closingsOf,
   describeClosing,
+  goodsOf,
+  isConflict,
+  needsAnother,
 } from "@/lib/close-document";
 import { useSaveKey } from "@/lib/save-key";
+
+const GOODS = {
+  never_left: "No, nunca salieron",
+  returned: "Sí, y ya volvieron",
+  with_customer: "Sí, y los tiene el cliente",
+};
 
 /** The owner settles a document that the sending cannot. `onClosed` gets if the sale is to be issued again. */
 export function CloseDocumentDialog({
@@ -49,14 +57,18 @@ export function CloseDocumentDialog({
     await parseResponse(
       api["sales-documents"][":id"].close.$post({ param: { id: document.id }, json: request }, saveKey(request)),
     );
-    onClosed(request.as === "superseded");
+    onClosed(needsAnother(typed, document));
   }, onClose);
   const { as, goods, back } = typed;
   return (
     <FormDialog
       destructive
       title={`Cerrar ${name}`}
-      description="Ya no se enviará a SUNAT. No se borra, y esto no se puede deshacer."
+      description={
+        document.fromRegister
+          ? "Es de una venta de caja: solo se puede confirmar que es este mismo. Si es de otro, avísanos."
+          : "Ya no se enviará a SUNAT. No se borra, y esto no se puede deshacer."
+      }
       submitLabel="Cerrar comprobante"
       {...save}
     >
@@ -67,7 +79,10 @@ export function CloseDocumentDialog({
             name="as"
             {...describeClosing(option, document)}
             checked={as === option}
-            onChange={() => change({ as: option })}
+            // An answer about the goods that no longer fits must not stay.
+            onChange={() =>
+              change({ as: option, ...(goods && !goodsOf(option).includes(goods) && { goods: "", back: null }) })
+            }
           />
         ))}
       </Options>
@@ -78,7 +93,7 @@ export function CloseDocumentDialog({
             name="checkedInSunat"
             label="Busqué este número en el portal"
             description={
-              document.status === "conflict"
+              isConflict(document)
                 ? "Y miré de quién es el comprobante que aparece."
                 : "Y no aparece. Hace falta si SUNAT pudo recibirlo."
             }
@@ -90,20 +105,19 @@ export function CloseDocumentDialog({
       {asksGoods(as, document) ? (
         <>
           <Options legend="¿Los productos salieron del almacén?" error={shown.goods} disabled={save.pending}>
-            <Option
-              name="goods"
-              label="No, nunca salieron"
-              checked={goods === "never_left"}
-              onChange={() => change({ goods: "never_left" })}
-            />
-            <Option
-              name="goods"
-              label={as === "superseded" ? "Sí, salieron" : "Sí, y ya volvieron"}
-              checked={goods === "returned"}
-              onChange={() => change({ goods: "returned" })}
-            />
+            {as
+              ? goodsOf(as).map((option) => (
+                  <Option
+                    key={option}
+                    name="goods"
+                    label={GOODS[option]}
+                    checked={goods === option}
+                    onChange={() => change({ goods: option })}
+                  />
+                ))
+              : null}
           </Options>
-          {asksWhen(typed) ? (
+          {goods === "returned" ? (
             <Options legend="¿Cuándo volvieron?" error={shown.back} disabled={save.pending}>
               <Option name="when" label="Ahora" checked={back === null} onChange={() => change({ back: null })} />
               <Option
@@ -137,7 +151,7 @@ export function CloseDocumentDialog({
           ) : null}
           <p className="text-muted-foreground text-sm">
             El stock y la deuda de esta venta se devuelven, y lo que el cliente pagó queda por devolver.
-            {as === "superseded" ? " Emite el nuevo comprobante enseguida." : null}
+            {needsAnother(typed, document) ? " Si todavía no emitiste el nuevo comprobante, hazlo enseguida." : null}
           </p>
         </>
       ) : null}
