@@ -33,6 +33,18 @@ The web app also sends `x-erp-acting-as`, the user and tenant its screen was ope
 in `src/lib/session.ts`). If the session is now another one, because of a sign-in in another tab, the
 answer is 409 and nothing is read or saved.
 
+### Sample data
+
+To try it with the size of a real business, with `pnpm dev` running and `pnpm --filter @ticketya/erp-db db:migrate:local` done:
+
+```sh
+pnpm --filter @ticketya/erp-api sample-data      # less than a minute; --products 500 --sales 1000 is faster
+```
+
+It creates a new invented business and prints how to sign in: two branches with their store, register,
+series and warehouse, 12,500 products and 60,000 sold lines. Registers sell from the ERP's catalog. Only
+for this machine.
+
 ## Endpoints
 
 | Method | Path                                              | Roles      | Notes                                                                                                                                    |

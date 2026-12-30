@@ -58,8 +58,10 @@ const plainText = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
+type SearchableProduct = Pick<ProductRow, "code" | "sku" | "previousCode" | "barcode" | "name">;
+
 /** Codes are also indexed without separators, so "TUB1/2" and "TUB12" find "TUB-1/2". */
-function searchTextOf({ code, sku, previousCode, barcode, name }: Omit<ProductRow, "searchText">): string {
+export function searchTextOf({ code, sku, previousCode, barcode, name }: SearchableProduct): string {
   const codes = [sku, previousCode, barcode].filter((value) => value !== null);
   const texts = [paddedCode(code), ...codes.map(normalizeText), ...codes.map(joinCode), normalizeText(name)];
   return [...new Set([...texts, plainText(name)])].join(" ");
@@ -273,7 +275,7 @@ export async function createProduct(w: Write, roles: readonly Role[], input: Cre
   const code = await nextCode(w);
   const [row] = await tx
     .insert(product)
-    .values({ ...values, tenantId, code, searchText: searchTextOf({ ...values, code } as ProductRow) })
+    .values({ ...values, tenantId, code, searchText: searchTextOf({ ...values, code }) })
     .returning()
     .catch(onConflict);
   if (!row) throw new Error("The product was not inserted");
