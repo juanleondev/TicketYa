@@ -80,6 +80,7 @@ answer is 409 and nothing is read or saved.
 | POST   | `/api/v1/products`              | warehouse  | Needs `Idempotency-Key`. 409 when an active one has the `sku` or `barcode`.                                    |
 | PATCH  | `/api/v1/products/:id`          | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                              |
 | DELETE | `/api/v1/products/:id`          | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                         |
+| POST   | `/api/v1/sales-documents`       | sales      | Issues a factura or a boleta. Needs `Idempotency-Key`. Warns in `shortages` and `notice`.                      |
 | GET    | `/api/v1/audit-log`             | owner      | Newest first. Filters `entity`, `entityId` and the Lima days `from` and `to`; `page` and `pageSize`.           |
 | POST   | `/api/v1/audit-log/search`      | owner      | The same with everything in the body, plus `q`: text in the values before or after.                            |
 | GET    | `/api/v1/users`                 | owner      | People of the business in TicketYa, with their roles and branches. `isTenantOwner` ones cannot be changed.     |
@@ -179,7 +180,7 @@ the whole business: they pass `systemBranches()`.
   `branchBlockers`; what is kept per warehouse (stock), to `warehouseBlockers`. Whatever creates
   that data calls `holdActiveBranch` or `holdActiveWarehouse` first, so nobody can deactivate them
   meanwhile. Both take the `w` of the write.
-- The address of a branch is its own: the first one starts with the company's and does not follow it.
+- The address of a branch is its own: the first one starts with the company's and does not follow it. But documents of the establishment `0000`, the fiscal address, print the company's.
 - `takeNumber(w, branchId, type)` gives the next number of a document, inside the
   transaction that saves it. Nothing else may write `lastNumber`. A database trigger refuses to
   lower the numbers of a used series, delete it or move it.
@@ -233,6 +234,26 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
 - A movement keeps a copy of the unit and the cost. The cost only goes to `COST_ROLES`.
 - A new kind of document adds its name to `STOCK_SOURCES` (`packages/erp-db/src/schema/stock.ts`); it needs
   no migration.
+
+### Sales documents
+
+`issueSalesDocument(w, input, options)` (`src/services/sales-documents.ts`) is the only way to issue a factura
+or a boleta: stock, number, document and lines in one transaction.
+
+- **It is born `pending`**, and that is the queue of the sending: nothing calls SUNAT inside the transaction.
+  After that, only the sending, the voids and the credit notes change `status`. The states are in
+  [einvoicing.md](../../docs/erp/einvoicing.md#4-provider-neutral-interface-d3-d4-d6).
+- **It is never edited or deleted.** A trigger refuses to change any other column, and its lines are a ledger.
+  A new column that must not change goes in that trigger too.
+- **It always can be sent.** `toIssueRequest(document, lines)` builds the request from the copies saved, never
+  from the customer or products of today, and issuing checks it with `issueRequestSchema` before the commit.
+- **Amounts** come from the price with IGV. The base of the document is its total without IGV, and each line gets
+  its part of it: see `src/lib/igv.ts`. Do not round lines on their own.
+- `movesStock: false` is for goods that already left with something else, such as a guide. `soldAt` is for a sale
+  made earlier, which nothing that changed since then can stop: the document has the date of today and keeps both.
+- A line without a product is free text: with IGV, no stock, `needsReview` in the answer. A product in the unit
+  `ZZ`, `HUR` or `DAY` is a service (`isServiceUnit`) and moves no stock either.
+- A branch with documents that are not resolved cannot be deactivated.
 
 Queues and scheduled jobs have no request: use `openDb`, `inTransaction`, `runOnce` and
 `recordAudit` (with `userId: null`), and close the database at the end.
