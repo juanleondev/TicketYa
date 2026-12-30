@@ -247,7 +247,57 @@ describe("delivery", () => {
     await passTime();
     await deliver();
     expect(sent).toHaveLength(1);
-    expect((await events(note))[0]).toMatchObject({ delivery_attempts: 2, delivery_error: null });
+    expect((await events(note))[0]).toMatchObject({ delivery_attempts: 1, delivery_error: null });
+  });
+
+  it("counts the waits again once the queue is back", async () => {
+    const { sell, deliver, events, passTime } = await setup();
+    const note = await sell();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const down = { sendBatch: () => Promise.reject(new Error("Queue down")) } as unknown as Queue<Message>;
+    const waits: number[] = [];
+    for (const queue of [down, down, down, down, undefined, undefined, down]) {
+      await passTime();
+      const now = Date.now();
+      await deliver(queue);
+      waits.push(Math.round((((await events(note))[0].next_delivery_at ?? 0) - now) / 60_000));
+    }
+    expect(waits).toEqual([5, 20, 80, 320, 60, 240, 5]);
+  });
+
+  it("reads only the sales it sends, not the history of the business", async () => {
+    const { tenantId, sell, deliver } = await setup();
+    for (let n = 0; n < 40; n++) await sell();
+    await deliver();
+    for (let n = 0; n < 5; n++) await sell();
+    let read = 0;
+    const counting = new Proxy(env.DB, {
+      get(target, key) {
+        const value = Reflect.get(target, key);
+        if (key !== "prepare") return typeof value === "function" ? value.bind(target) : value;
+        return (query: string) => (query.startsWith("select") ? count(target.prepare(query)) : target.prepare(query));
+      },
+    });
+    const count = (statement: D1PreparedStatement): D1PreparedStatement =>
+      new Proxy(statement, {
+        get(target, key) {
+          if (key === "bind") return (...values: unknown[]) => count(target.bind(...values));
+          if (key === "raw") {
+            return async () => {
+              const { meta } = await target.all();
+              read += meta.rows_read;
+              return target.raw();
+            };
+          }
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    const { queue, sent } = createFakeQueue<Message>();
+    await deliverSales({ DB: counting, SALES_QUEUE: queue }, createDb(counting), tenantId);
+    expect(sent).toHaveLength(5);
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThan(90);
   });
 
   it("sends the others when one sale cannot be built", async () => {
@@ -319,6 +369,29 @@ describe("sales from before the ERP", () => {
     await deliver();
     expect((await events(old))[1]).toMatchObject({ type: "sale_note.voided", delivery_hold: "skipped" });
     expect(sent).toEqual([]);
+  });
+
+  it("classifies a history longer than one statement can change", async () => {
+    const { tenantId, ids, enable, sell, deliver, sent } = await setup(null);
+    const old = Date.now() - 10 * HOUR;
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO sale_note (id, tenant_id, store_id, register_id, series, number, seller_id, subtotal, items_discount, discount, total, issued_at, received_at, created_at, updated_at) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2500) SELECT ?1 || i, ?1, ?2, ?3, 'OLD', i, ?4, 0, 0, 0, 0, ?5, ?5, ?5, ?5 FROM n",
+      ).bind(tenantId, ids.storeId, ids.registerId, ids.sellerId, old),
+      env.DB.prepare(
+        "INSERT INTO domain_event (id, tenant_id, type, aggregate_id, payload, created_at) SELECT 'e' || id, tenant_id, 'sale_note.issued', id, '{}', created_at FROM sale_note WHERE tenant_id = ?",
+      ).bind(tenantId),
+    ]);
+    await enable(HOUR);
+    const note = await sell();
+    await deliver();
+    expect(sent.map((message) => message.type === "sale_note.issued" && message.data.saleNoteId)).toEqual([note.id]);
+    const skipped = await env.DB.prepare(
+      "SELECT count(*) AS n FROM domain_event WHERE tenant_id = ? AND delivery_hold = 'skipped'",
+    )
+      .bind(tenantId)
+      .first();
+    expect(skipped).toEqual({ n: 2500 });
   });
 
   it("holds a sale issued before and received later, with its void, for someone to decide", async () => {

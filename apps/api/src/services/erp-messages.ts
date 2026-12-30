@@ -3,6 +3,7 @@ import { type Database, schema } from "@ticketya/db";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
+import { filterOnly } from "../lib/sql";
 import { parseConfig } from "./connectors";
 
 const {
@@ -42,19 +43,19 @@ export async function loadSales(db: Database, tenantId: string, saleIds: string[
       .innerJoin(register, eq(register.id, saleNote.registerId))
       .innerJoin(user, eq(user.id, saleNote.sellerId))
       .leftJoin(voider, eq(voider.id, saleNote.voidedBy))
-      .where(and(eq(saleNote.tenantId, tenantId), inArray(saleNote.id, saleIds))),
+      .where(and(filterOnly(saleNote.tenantId, tenantId), inArray(saleNote.id, saleIds))),
     db
       .select({ item: saleNoteItem, externalId: product.externalId, config: connector.config })
       .from(saleNoteItem)
       .leftJoin(product, eq(product.id, saleNoteItem.productId))
       .leftJoin(connector, eq(connector.id, product.connectorId))
-      .where(and(eq(saleNoteItem.tenantId, tenantId), inArray(saleNoteItem.saleNoteId, saleIds)))
+      .where(and(filterOnly(saleNoteItem.tenantId, tenantId), inArray(saleNoteItem.saleNoteId, saleIds)))
       .orderBy(asc(saleNoteItem.position)),
     db
       .select({ payment: saleNotePayment, kind: paymentMethod.kind })
       .from(saleNotePayment)
       .innerJoin(paymentMethod, eq(paymentMethod.id, saleNotePayment.paymentMethodId))
-      .where(and(eq(saleNotePayment.tenantId, tenantId), inArray(saleNotePayment.saleNoteId, saleIds))),
+      .where(and(filterOnly(saleNotePayment.tenantId, tenantId), inArray(saleNotePayment.saleNoteId, saleIds))),
     db
       .select({ pricesIncludeIgv: tenantSettings.pricesIncludeIgv })
       .from(tenantSettings)
@@ -117,7 +118,7 @@ export function buildMessage(event: EventRow, sales: LoadedSales): Message {
     });
   }
 
-  const hasCustomer = sale.customerDocType ?? sale.customerDocNumber ?? sale.customerName;
+  const hasCustomer = sale.customerDocType || sale.customerDocNumber || sale.customerName;
   return createMessage({
     ...envelope,
     type: "sale_note.issued",

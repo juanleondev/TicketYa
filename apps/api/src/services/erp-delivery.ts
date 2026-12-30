@@ -2,6 +2,7 @@ import { fitsInQueue, type Message } from "@ticketya/contracts";
 import { createDb, type Database, schema } from "@ticketya/db";
 import { and, asc, eq, inArray, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
+import { filterOnly } from "../lib/sql";
 import type { Bindings } from "../types";
 import { buildMessage, loadSales } from "./erp-messages";
 
@@ -18,6 +19,10 @@ const VOIDED = "sale_note.voided";
 const BATCH_SIZE = 25;
 /** The cron comes back in 10 minutes for the rest. */
 const MAX_BATCHES = 20;
+/** Events classified per statement: D1 refuses to change hundreds of thousands of rows at once. */
+const CLASSIFY_SIZE = 1000;
+/** Statements per run. A long history takes several; the newest events go first. */
+const MAX_CLASSIFY = 10;
 /** `sendBatch` takes 256 KB in all, a little of it for its own use. */
 const MAX_BATCH_BYTES = 250_000;
 
@@ -31,10 +36,20 @@ const RETRY = {
   failed: { first: 5 * MINUTE, max: 6 * 60 * MINUTE },
 };
 
-function nextDelivery({ first, max }: { first: number; max: number }): SQL {
-  const wait = sql`min(${max}, ${first} << (2 * min(${domainEvent.deliveryAttempts} - 1, 10)))`;
-  return sql`${Date.now()} + ${wait}`;
+/**
+ * How it ended and when to try again. Attempts in a row with the same outcome are counted, or a
+ * queue that was down for hours would leave its sales without a repeat for days. A dead letter was
+ * queued like any other, so it does not start the count again.
+ */
+function outcome({ first, max }: { first: number; max: number }, startsAgain: SQL) {
+  const attempts = sql`case when ${startsAgain} then 1 else ${domainEvent.deliveryAttempts} end`;
+  return {
+    deliveryAttempts: attempts,
+    nextDeliveryAt: sql`${Date.now()} + min(${max}, ${first} << (2 * min(${attempts} - 1, 10)))`,
+  };
 }
+
+const wasQueued = sql`(${domainEvent.deliveryError} is null or ${domainEvent.deliveryError} = 'dead_letter')`;
 
 /** Events that are still to be delivered, in the words of `domain_event_delivery_idx`. */
 const undelivered = and(isNull(domainEvent.confirmedAt), isNull(domainEvent.deliveryHold));
@@ -48,40 +63,55 @@ const undelivered = and(isNull(domainEvent.confirmedAt), isNull(domainEvent.deli
 async function classify(db: Database, tenantId: string, enabledAt: Date): Promise<void> {
   const enabled = enabledAt.getTime();
   const now = Date.now();
-  const unclassified = (type: string) =>
-    and(
-      eq(domainEvent.tenantId, tenantId),
-      eq(domainEvent.type, type),
-      undelivered,
-      isNull(domainEvent.nextDeliveryAt),
-    );
   const issue = alias(domainEvent, "issue");
-  await db.batch([
+  // Newest first: in the index, events with the same time are in the order they were inserted.
+  const unclassified = (type: string) =>
     db
+      .select({ id: domainEvent.id })
+      .from(domainEvent)
+      .where(
+        and(
+          eq(domainEvent.tenantId, tenantId),
+          eq(domainEvent.type, type),
+          undelivered,
+          isNull(domainEvent.nextDeliveryAt),
+        ),
+      )
+      .orderBy(sql`rowid desc`)
+      .limit(CLASSIFY_SIZE);
+
+  for (let n = 0; n < MAX_CLASSIFY; n++) {
+    const { meta } = await db
       .update(domainEvent)
       .set({
         deliveryHold: sql`case when ${saleNote.receivedAt} < ${enabled} then 'skipped' when ${saleNote.issuedAt} < ${enabled} then 'review' end`,
         nextDeliveryAt: sql`case when ${saleNote.receivedAt} >= ${enabled} and ${saleNote.issuedAt} >= ${enabled} then ${now} end`,
       })
       .from(saleNote)
-      .where(and(unclassified(ISSUED), eq(saleNote.tenantId, tenantId), eq(saleNote.id, domainEvent.aggregateId))),
-    db
-      .update(domainEvent)
-      .set({
-        deliveryHold: sql`${issue.deliveryHold}`,
-        nextDeliveryAt: sql`case when ${issue.deliveryHold} is null then ${now} end`,
-      })
-      .from(issue)
-      .where(
-        and(
-          unclassified(VOIDED),
-          eq(issue.tenantId, tenantId),
-          eq(issue.aggregateId, domainEvent.aggregateId),
-          eq(issue.type, ISSUED),
-          or(isNull(issue.deliveryHold), eq(issue.deliveryHold, "skipped")),
-        ),
+      .where(and(inArray(domainEvent.id, unclassified(ISSUED)), eq(saleNote.id, domainEvent.aggregateId)));
+    if (meta.changes < CLASSIFY_SIZE) break;
+  }
+  // Voids of sales still to be decided stay here, so all of them are looked at: they are few.
+  await db
+    .update(domainEvent)
+    .set({
+      deliveryHold: sql`${issue.deliveryHold}`,
+      nextDeliveryAt: sql`case when ${issue.deliveryHold} is null then ${now} end`,
+    })
+    .from(issue)
+    .where(
+      and(
+        eq(domainEvent.tenantId, tenantId),
+        eq(domainEvent.type, VOIDED),
+        undelivered,
+        isNull(domainEvent.nextDeliveryAt),
+        eq(issue.tenantId, tenantId),
+        eq(issue.aggregateId, domainEvent.aggregateId),
+        eq(issue.type, ISSUED),
+        // Classified, and not waiting for a decision.
+        or(eq(issue.deliveryHold, "skipped"), and(isNull(issue.deliveryHold), isNotNull(issue.nextDeliveryAt))),
       ),
-  ]);
+    );
 }
 
 /** Reserves the next events, so that a sync and the cron running at once do not send the same ones. */
@@ -113,16 +143,16 @@ async function claim(db: Database, tenantId: string): Promise<EventRow[]> {
 async function markPublished(db: Database, tenantId: string, ids: string[]): Promise<void> {
   await db
     .update(domainEvent)
-    .set({ publishedAt: new Date(), deliveryError: null, nextDeliveryAt: nextDelivery(RETRY.unconfirmed) })
-    .where(and(eq(domainEvent.tenantId, tenantId), inArray(domainEvent.id, ids)));
+    .set({ publishedAt: new Date(), deliveryError: null, ...outcome(RETRY.unconfirmed, sql`not ${wasQueued}`) })
+    .where(and(filterOnly(domainEvent.tenantId, tenantId), inArray(domainEvent.id, ids)));
 }
 
 async function markFailed(db: Database, tenantId: string, ids: string[], error: DeliveryError): Promise<void> {
   if (ids.length === 0) return;
   await db
     .update(domainEvent)
-    .set({ deliveryError: error, nextDeliveryAt: nextDelivery(RETRY.failed) })
-    .where(and(eq(domainEvent.tenantId, tenantId), inArray(domainEvent.id, ids)));
+    .set({ deliveryError: error, ...outcome(RETRY.failed, wasQueued) })
+    .where(and(filterOnly(domainEvent.tenantId, tenantId), inArray(domainEvent.id, ids)));
 }
 
 function splitBySize(messages: Message[]): Message[][] {

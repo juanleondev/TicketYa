@@ -169,9 +169,10 @@ down() {
   # The web Worker goes first: it depends on the API Worker through its service binding.
   if worker_exists "$web_worker"; then wrangler delete "$web_worker" --force || failed=1; fi
   # Cloudflare refuses to delete a queue's consumer Worker, and a queue still bound to a Worker.
+  # A Worker that is not the consumer (its last deploy failed) is fine: what follows would tell.
   if worker_exists "$api_worker"; then
     for queue in "${consumed_queues[@]}"; do
-      if queue_exists "$queue"; then wrangler queues consumer remove "$queue" "$api_worker" || failed=1; fi
+      if queue_exists "$queue"; then wrangler queues consumer remove "$queue" "$api_worker" || true; fi
     done
   fi
   if worker_exists "$api_worker"; then wrangler delete "$api_worker" --force || failed=1; fi
