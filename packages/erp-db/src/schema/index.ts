@@ -10,4 +10,5 @@ export * from "./igv-rate";
 export * from "./party";
 export * from "./product";
 export * from "./product-catalogs";
+export * from "./sunat-account";
 export * from "./user-access";
