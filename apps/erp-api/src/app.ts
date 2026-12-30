@@ -9,6 +9,7 @@ import { authRoutes } from "./routes/auth";
 import { branchRoutes } from "./routes/branches";
 import { collectionRoutes } from "./routes/collections";
 import { companyRoutes } from "./routes/company";
+import { despatchGuideRoutes } from "./routes/despatch-guides";
 import { documentSeriesRoutes } from "./routes/document-series";
 import { exchangeRateRoutes } from "./routes/exchange-rates";
 import { healthRoutes } from "./routes/health";
@@ -49,6 +50,7 @@ const app = new Hono<AppEnv>()
   .route("/v1/brands", brandRoutes)
   .route("/v1/collections", collectionRoutes)
   .route("/v1/company", companyRoutes)
+  .route("/v1/despatch-guides", despatchGuideRoutes)
   .route("/v1/document-series", documentSeriesRoutes)
   .route("/v1/exchange-rates", exchangeRateRoutes)
   .route("/v1/igv-rates", igvRateRoutes)

@@ -54,12 +54,15 @@ const WRONG = "[aria-invalid=true], input:invalid";
 export function PartyDialog({
   kind,
   party = null,
+  docNumber = "",
   onDone,
   onClose,
 }: {
   kind: PartyKind;
   /** The one to edit. */
   party?: Party | null;
+  /** What was already typed of the document of a new one. */
+  docNumber?: string;
   onDone: (party: Party) => void;
   onClose: () => void;
 }) {
@@ -72,7 +75,7 @@ export function PartyDialog({
   const field = useRef<HTMLElement>(null);
   // What it was opened with, although the page behind loads something newer.
   const [opened] = useState(party);
-  const [initial] = useState(() => valuesOf(party, kind));
+  const [initial] = useState(() => ({ ...valuesOf(party, kind), ...(docNumber && { docNumber }) }));
   const [values, setValues] = useState(initial);
   // Nothing is marked as wrong before the first attempt to save. Each one looks for what is.
   const [attempts, setAttempts] = useState(0);

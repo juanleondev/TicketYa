@@ -46,6 +46,7 @@ test("has what SUNAT rejected, with its reason, and not what it accepted", async
         type: "boleta",
         series: expect.any(String),
         number: 2,
+        customerId: null,
         customerName: null,
         currency: "PEN",
         total: "118.00",
@@ -79,6 +80,20 @@ test("each one sees only their branches", async ({ newClient, newBranchClient })
   const seller = await newBranchClient(tenantId, [main.id], "sales");
   expect(await total(seller)).toBe(1);
   expect((await seller.get(`${PATH}?branchId=${north.id}`)).status()).toBe(403);
+});
+
+test("compares what each day issued with what SUNAT accepted", async ({ newClient, newBranchClient }) => {
+  const { tenantId, owner, main, north, issue } = await setUp(newClient);
+  await issue("accepted", main.id);
+  await issue("rejected", main.id);
+  await issue("accepted", north.id);
+  const days = async (client: typeof owner) => (await (await client.get(`${PATH}/days`)).json()).days;
+  const day = { day: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), rejected: 1, closed: 0, open: 0 };
+  await expect.poll(() => days(owner), { timeout: 20_000 }).toEqual([{ ...day, issued: 3, accepted: 2 }]);
+  expect(await days(await newBranchClient(tenantId, [main.id], "sales"))).toEqual([{ ...day, issued: 2, accepted: 1 }]);
+  for (const query of ["from=2027-01-02&to=2027-01-01", "from=x", "branchId=x"]) {
+    expect((await owner.get(`${PATH}/days?${query}`)).status(), query).toBe(400);
+  }
 });
 
 test("refuses wrong filters and people without a session", async ({ newClient, request }) => {

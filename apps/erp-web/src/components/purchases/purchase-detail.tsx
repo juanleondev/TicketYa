@@ -1,0 +1,226 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import type { Purchase } from "@ticketya/erp-api/schemas/purchases";
+import { formatLimaDateTime } from "@ticketya/shared";
+import Link from "next/link";
+import { BackLink, EmptyState, ErrorState, Item, ItemSection, Notice, PageHeader } from "@/components/common";
+import { placesQuery } from "@/components/inventory/places";
+import { useWorkspace } from "@/components/shell/workspace";
+import { buttonVariants } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { formatAmount, formatMoney } from "@/lib/amounts";
+import { apiErrorStatus, parseResponse } from "@/lib/api";
+import { formatDate } from "@/lib/dates";
+import { CURRENCIES } from "@/lib/parties";
+import { formatPurchase, formatTerm, IGV_LABELS } from "@/lib/purchases";
+import { formatQuantity } from "@/lib/stock";
+import { cn } from "@/lib/utils";
+import { canBuyIn, canSeePurchases, NoPurchases } from "./purchase-list";
+import { PurchaseStatus } from "./purchase-status";
+
+export function PurchaseDetail({ id }: { id: string }) {
+  const { api, session } = useWorkspace();
+  const allowed = canSeePurchases(session.roles);
+  const query = useQuery({
+    queryKey: ["purchase", id.toLowerCase()],
+    queryFn: async () => (await parseResponse(api.purchases[":id"].$get({ param: { id } }))).purchase,
+    enabled: allowed,
+  });
+  if (!allowed) return <NoPurchases />;
+  return (
+    <>
+      <BackLink href="/purchases">Compras</BackLink>
+      {content()}
+    </>
+  );
+
+  function content() {
+    // 400: the address was typed or cut, and it is not an id. 404: also one of a branch the user may not see.
+    if ([400, 404].includes(apiErrorStatus(query.error) ?? 0)) {
+      return (
+        <EmptyState
+          title="No encontramos esta compra"
+          description="Puede que el enlace esté incompleto o que sea de una sucursal a la que no tienes acceso."
+        />
+      );
+    }
+    if (!query.data) {
+      if (query.isError) return <ErrorState error={query.error} onRetry={query.refetch} />;
+      return (
+        <div className="grid gap-3" role="status" aria-label="Cargando">
+          <Skeleton className="h-8 w-72 max-w-full" />
+          <Skeleton className="h-64 w-full" />
+        </div>
+      );
+    }
+    return (
+      <>
+        {query.isError ? (
+          <div className="mb-4">
+            <ErrorState error={query.error} onRetry={query.refetch} />
+          </div>
+        ) : null}
+        <PurchaseData purchase={query.data} />
+      </>
+    );
+  }
+}
+
+function PurchaseData({ purchase }: { purchase: Purchase }) {
+  const { session } = useWorkspace();
+  const { supplier, currency, payable } = purchase;
+  return (
+    <>
+      <PageHeader
+        title={formatPurchase(purchase)}
+        description={supplier?.name ?? "Sin proveedor"}
+        actions={
+          purchase.status === "draft" && !purchase.deletedAt && canBuyIn(session, purchase.branchId) ? (
+            <Link href={`/purchases/${purchase.id}/edit`} className={buttonVariants({ size: "lg" })}>
+              Continuar
+            </Link>
+          ) : null
+        }
+      />
+      <div className="grid gap-4">
+        {purchase.deletedAt ? (
+          <Notice title="Este borrador está eliminado">
+            Se eliminó el {formatLimaDateTime(purchase.deletedAt)}. Se conserva para el historial.
+          </Notice>
+        ) : purchase.status === "draft" ? (
+          <Notice title="Es un borrador">Todavía no ingresó stock ni generó una deuda.</Notice>
+        ) : null}
+        {purchase.voidedAt ? (
+          <Notice title="Esta compra está anulada">
+            Se anuló el {formatLimaDateTime(purchase.voidedAt)}: {purchase.voidReason}
+          </Notice>
+        ) : null}
+        <div className="grid items-start gap-4 md:grid-cols-2">
+          <ItemSection title="Documento">
+            <Item label="Estado">
+              <PurchaseStatus status={purchase.status} />
+            </Item>
+            <Item label="Proveedor">
+              {supplier ? (
+                <>
+                  <Link href={`/suppliers/${supplier.id}`} className="text-primary underline-offset-4 hover:underline">
+                    {supplier.name}
+                  </Link>
+                  <span className="block text-muted-foreground tabular-nums">RUC {supplier.docNumber}</span>
+                </>
+              ) : null}
+            </Item>
+            <Item label="Fecha de emisión">{purchase.issueDate && formatDate(purchase.issueDate)}</Item>
+            <Item label="Ingreso al almacén">
+              <Place purchase={purchase} />
+            </Item>
+            {purchase.registeredAt ? <Item label="Registrada">{formatLimaDateTime(purchase.registeredAt)}</Item> : null}
+          </ItemSection>
+          <ItemSection title="Pago">
+            <Item label="Condición">{formatTerm(purchase.paymentTermDays)}</Item>
+            <Item label="Moneda">
+              {CURRENCIES[currency]}
+              {purchase.exchangeRate ? (
+                <span className="tabular-nums">, a S/ {purchase.exchangeRate} por dólar</span>
+              ) : null}
+            </Item>
+            {payable && purchase.status === "registered" ? (
+              <>
+                <Item label="Vence">{formatDate(payable.dueDate)}</Item>
+                <Item label="Por pagar">
+                  <span className="font-medium tabular-nums">{formatMoney(payable.balance, currency)}</span>
+                </Item>
+              </>
+            ) : null}
+          </ItemSection>
+        </div>
+        <Lines purchase={purchase} />
+      </div>
+    </>
+  );
+}
+
+function Place({ purchase }: { purchase: Purchase }) {
+  const { api } = useWorkspace();
+  const { data } = useQuery(placesQuery(api));
+  const branch = data?.branches.find(({ id }) => id === purchase.branchId);
+  const warehouse = data?.warehouses.find(({ id }) => id === purchase.warehouseId);
+  const place = [branch?.name, warehouse?.name].filter(Boolean).join(", ");
+  return [purchase.receivedDate && formatDate(purchase.receivedDate), place].filter(Boolean).join(" · ") || "—";
+}
+
+function Lines({ purchase }: { purchase: Purchase }) {
+  const { lines, currency } = purchase;
+  // The unit cost has up to 7 decimals: all of them, as in the document.
+  const cost = (value: string) => `${currency === "PEN" ? "S/" : "US$"} ${formatAmount(value, "price")}`;
+  // What the discount or the exchange rate left different from what the document says.
+  const showsNet = lines.some(
+    ({ unitCost, netCostPen }) => netCostPen !== null && Number(netCostPen) !== Number(unitCost),
+  );
+  const totals: [string, string | null][] = [
+    ["Descuento", Number(purchase.discount) > 0 ? `- ${formatMoney(purchase.discount, currency)}` : null],
+    ["Valor de compra", purchase.base && formatMoney(purchase.base, currency)],
+    [
+      purchase.igvRate ? `IGV (${purchase.igvRate.replace(/\.?0+$/, "")}%)` : "IGV",
+      purchase.igv && formatMoney(purchase.igv, currency),
+    ],
+    ["Total", purchase.total && formatMoney(purchase.total, currency)],
+  ];
+  return (
+    <section className="rounded-xl border bg-card shadow-sm" aria-labelledby="lines">
+      <h2 id="lines" className="p-4 pb-2 font-medium">
+        Productos
+      </h2>
+      {lines.length === 0 ? (
+        <p className="px-4 pb-4 text-muted-foreground text-sm">No tiene productos todavía.</p>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="pl-4">Producto</TableHead>
+              <TableHead className="text-right">Cantidad</TableHead>
+              <TableHead className="text-right">Costo unitario</TableHead>
+              {showsNet ? <TableHead className="text-right">Costo real en soles</TableHead> : null}
+              <TableHead className="pr-4">IGV</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {lines.map((line) => (
+              <TableRow key={line.id}>
+                <TableCell className="w-full max-w-0 min-w-48 pl-4">
+                  <span className="line-clamp-3 whitespace-normal font-medium">{line.productName}</span>
+                  <span className="block text-muted-foreground tabular-nums">{line.productCode}</span>
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {formatQuantity(line.quantity)} <span className="text-muted-foreground">{line.unitName}</span>
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{line.unitCost ? cost(line.unitCost) : "—"}</TableCell>
+                {showsNet ? (
+                  <TableCell className="text-right tabular-nums">
+                    {line.netCostPen ? `S/ ${formatAmount(line.netCostPen, "price")}` : "—"}
+                  </TableCell>
+                ) : null}
+                <TableCell className="pr-4">{line.igvType ? IGV_LABELS[line.igvType] : "—"}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      <dl className="ml-auto grid w-full max-w-xs gap-1 p-4 text-sm empty:hidden">
+        {totals.map(([label, value]) =>
+          value ? (
+            <div
+              key={label}
+              className={cn("flex justify-between gap-4", label === "Total" && "border-t pt-1 font-medium")}
+            >
+              <dt>{label}</dt>
+              <dd className="tabular-nums">{value}</dd>
+            </div>
+          ) : null,
+        )}
+      </dl>
+    </section>
+  );
+}
