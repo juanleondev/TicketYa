@@ -35,19 +35,28 @@ export function BranchSettings() {
   const [dialog, setDialog] = useState<ReactNode>(null);
   const open: OpenDialog = (draw) => setDialog(draw(() => setDialog(null)));
 
+  const enabled = company !== null;
   const branches = useQuery({
+    enabled,
     queryKey: ["branches", "all"],
     queryFn: async () => (await parseResponse(api.branches.$get(ALL))).branches,
   });
   const warehouses = useQuery({
+    enabled,
     queryKey: ["warehouses", "all"],
     queryFn: async () => (await parseResponse(api.warehouses.$get(ALL))).warehouses,
   });
   const series = useQuery({
+    enabled,
     queryKey: ["document-series", "all"],
     queryFn: async () => (await parseResponse(api["document-series"].$get(ALL))).series,
   });
-  const failed = [branches, warehouses, series].filter((query) => query.isError && !query.data);
+  // Also when there is an older list: it may lack what was just saved.
+  const failed = [branches, warehouses, series].filter((query) => query.isError);
+
+  const failure = failed[0] ? (
+    <ErrorState error={failed[0].error} onRetry={() => failed.map((query) => query.refetch())} />
+  ) : null;
 
   return (
     <>
@@ -72,10 +81,9 @@ export function BranchSettings() {
             </Link>
           }
         />
-      ) : failed[0] ? (
-        <ErrorState error={failed[0].error} onRetry={() => failed.map((query) => query.refetch())} />
       ) : branches.data && warehouses.data && series.data ? (
         <div className="grid gap-6">
+          {failure}
           {branches.data.map((branch) => (
             <BranchSection
               key={branch.id}
@@ -88,9 +96,11 @@ export function BranchSettings() {
           ))}
         </div>
       ) : (
-        <div role="status" aria-label="Cargando">
-          <Skeleton className="h-80 w-full" />
-        </div>
+        (failure ?? (
+          <div role="status" aria-label="Cargando">
+            <Skeleton className="h-80 w-full" />
+          </div>
+        ))
       )}
       {dialog}
     </>
@@ -285,12 +295,14 @@ function BranchSection({
               actions={
                 editable ? (
                   <>
-                    <RowButton
-                      name={row.series}
-                      onClick={() => open((onClose) => <SeriesNumberDialog series={row} onClose={onClose} />)}
-                    >
-                      Cambiar número
-                    </RowButton>
+                    {row.nextNumber > MAX_DOCUMENT_NUMBER ? null : (
+                      <RowButton
+                        name={row.series}
+                        onClick={() => open((onClose) => <SeriesNumberDialog series={row} onClose={onClose} />)}
+                      >
+                        Cambiar número
+                      </RowButton>
+                    )}
                     <RowButton
                       name={row.series}
                       onClick={() =>
@@ -320,7 +332,9 @@ function BranchSection({
                         onClick={() =>
                           confirm({
                             title: `Eliminar ${row.series}`,
-                            description: "Todavía no tiene comprobantes, así que puedes eliminarla.",
+                            description: row.active
+                              ? `${branch.name} no podrá emitir este comprobante hasta que agregues otra serie: ${DOCUMENT_TYPES[row.type]}.`
+                              : "Todavía no tiene comprobantes, así que puedes eliminarla.",
                             label: "Eliminar serie",
                             destructive: true,
                             run: () => parseResponse(api["document-series"][":id"].$delete({ param: { id: row.id } })),

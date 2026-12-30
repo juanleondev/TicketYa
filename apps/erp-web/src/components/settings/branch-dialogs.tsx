@@ -5,7 +5,6 @@ import type { BranchResponse } from "@ticketya/erp-api/schemas/branches";
 import {
   type DocumentType,
   documentTypeSchema,
-  MAX_DOCUMENT_NUMBER,
   SERIES_PREFIX,
   type SeriesResponse,
 } from "@ticketya/erp-api/schemas/document-series";
@@ -14,7 +13,7 @@ import { useState } from "react";
 import { Field, FormDialog, TextField } from "@/components/form/fields";
 import { useWorkspace } from "@/components/shell/workspace";
 import { NativeSelect } from "@/components/ui/native-select";
-import { parseResponse } from "@/lib/api";
+import { InputError, parseResponse } from "@/lib/api";
 import { changesFrom, optionalText, text } from "@/lib/forms";
 import { UbigeoField } from "./company-settings";
 
@@ -30,13 +29,13 @@ export const DOCUMENT_TYPES: Record<DocumentType, string> = {
   despatch_guide: "Guía de remisión",
 };
 
+/** `required` accepts a text of only spaces. */
+const NOT_BLANK = { pattern: ".*\\S.*", title: "Escribe un nombre." };
+
 /** Closes the dialog once the screen shows the change. */
 function useSave(run: (data: FormData) => Promise<unknown>, onClose: () => void) {
   const queryClient = useQueryClient();
-  const refresh = () =>
-    Promise.all(
-      ["branches", "warehouses", "document-series"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
-    );
+  const refresh = () => queryClient.invalidateQueries();
   const { mutate, isPending, error } = useMutation({
     mutationFn: run,
     onSuccess: async () => {
@@ -73,7 +72,7 @@ export function BranchDialog({ branch, onClose }: { branch?: Branch; onClose: ()
       submitLabel={branch ? "Guardar cambios" : "Agregar sucursal"}
       {...save}
     >
-      <TextField name="name" label="Nombre" defaultValue={branch?.name} required maxLength={200} />
+      <TextField name="name" label="Nombre" defaultValue={branch?.name} required {...NOT_BLANK} maxLength={200} />
       <TextField
         name="establishmentCode"
         label="Código de establecimiento"
@@ -116,20 +115,21 @@ export function WarehouseDialog({
       submitLabel={warehouse ? "Guardar cambios" : "Agregar almacén"}
       {...save}
     >
-      <TextField name="name" label="Nombre" defaultValue={warehouse?.name} required maxLength={200} />
+      <TextField name="name" label="Nombre" defaultValue={warehouse?.name} required {...NOT_BLANK} maxLength={200} />
     </FormDialog>
   );
 }
 
-function NumberField({ hint, ...props }: { hint: string; min?: number; defaultValue?: number; required?: boolean }) {
+/** Not `type="number"`: the wheel of the mouse would change it, and a used series never goes back. */
+function NumberField({ hint, ...props }: { hint: string; defaultValue?: number; required?: boolean }) {
   return (
     <TextField
       name="nextNumber"
       label="Próximo número"
       hint={hint}
-      type="number"
-      min={1}
-      max={MAX_DOCUMENT_NUMBER}
+      inputMode="numeric"
+      pattern="\s*0*[1-9]\d{0,7}\s*"
+      title="Un número entero, de 1 a 99999999."
       {...props}
     />
   );
@@ -140,12 +140,12 @@ export function NewSeriesDialog({ branch, onClose }: { branch: Branch; onClose: 
   const [type, setType] = useState<DocumentType>("factura");
   const letter = SERIES_PREFIX[type];
   const save = useSave(async (data) => {
-    const number = text(data, "nextNumber");
     const json = {
       branchId: branch.id,
       type,
       series: text(data, "series").toUpperCase(),
-      ...(number ? { nextNumber: Number(number) } : {}),
+      // Always sent: without it, a series that was deleted comes back with its old number.
+      nextNumber: Number(text(data, "nextNumber") || 1),
     };
     return parseResponse(api["document-series"].$post({ json }));
   }, onClose);
@@ -191,7 +191,9 @@ export function SeriesNumberDialog({ series, onClose }: { series: Series; onClos
   const used = series.lastNumber !== null;
   const save = useSave(async (data) => {
     const nextNumber = Number(text(data, "nextNumber"));
-    if (nextNumber === series.nextNumber) return null;
+    if (used && nextNumber < series.nextNumber) {
+      throw new InputError(`Ya usaste los números anteriores: escribe ${series.nextNumber} o uno mayor.`);
+    }
     return parseResponse(api["document-series"][":id"].$patch({ param: { id: series.id }, json: { nextNumber } }));
   }, onClose);
   return (
@@ -205,12 +207,7 @@ export function SeriesNumberDialog({ series, onClose }: { series: Series; onClos
       submitLabel="Guardar número"
       {...save}
     >
-      <NumberField
-        hint={used ? `Desde ${series.nextNumber}.` : "Desde 1."}
-        min={used ? series.nextNumber : 1}
-        defaultValue={series.nextNumber}
-        required
-      />
+      <NumberField hint={used ? `Desde ${series.nextNumber}.` : "Desde 1."} defaultValue={series.nextNumber} required />
     </FormDialog>
   );
 }

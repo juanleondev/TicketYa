@@ -92,7 +92,12 @@ export function FormDialog({
   children?: ReactNode;
 }) {
   return (
-    <Dialog open onOpenChange={(open) => (open || pending ? undefined : onClose())}>
+    <Dialog
+      open
+      // A second click on the button that opened it, or a stray one, must not lose what was typed.
+      disablePointerDismissal
+      onOpenChange={(open) => (open || pending ? undefined : onClose())}
+    >
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <form
           className="grid gap-4"
@@ -105,10 +110,7 @@ export function FormDialog({
             <DialogTitle>{title}</DialogTitle>
             {description ? <DialogDescription>{description}</DialogDescription> : null}
           </DialogHeader>
-          {/* Nothing typed while it saves, since it would be lost. */}
-          <fieldset disabled={pending} className="contents">
-            {children}
-          </fieldset>
+          {children}
           <FormError error={error} />
           <DialogFooter>
             <Button type="button" variant="outline" size="lg" onClick={onClose} disabled={pending}>

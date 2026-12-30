@@ -130,6 +130,12 @@ test("changes the series of a branch", async ({ page, tenant }) => {
   await expect(list.filter({ hasText: "F010" })).toContainText("Próximo número: 300");
   await confirm(page, page.getByRole("button", { name: "Eliminar F010" }), "Eliminar serie");
   await expect(list.filter({ hasText: "F010" })).toHaveCount(0);
+  // Added again, it starts in 1 as the form says, not where it was.
+  await page.getByRole("button", { name: "Agregar serie" }).dblclick();
+  await dialog.getByLabel("Serie", { exact: true }).fill("F010");
+  await dialog.getByRole("button", { name: "Agregar serie" }).click();
+  await expect(list.filter({ hasText: "F010" })).toContainText("Próximo número: 1");
+  await confirm(page, page.getByRole("button", { name: "Eliminar F010" }), "Eliminar serie");
   await confirm(page, page.getByRole("button", { name: "Reactivar F001" }), "Reactivar serie");
   await expect(list.filter({ hasText: "F001" })).not.toContainText("Desactivado");
 });
@@ -149,7 +155,9 @@ test("a series with documents only goes up and cannot be deleted", async ({ page
   await page.getByRole("button", { name: "Cambiar número F001" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("su número solo puede subir y no podrás regresarlo");
-  await expect(dialog.getByLabel("Próximo número")).toHaveAttribute("min", "8");
+  await dialog.getByLabel("Próximo número").fill("5");
+  await dialog.getByRole("button", { name: "Guardar número" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("escribe 8 o uno mayor");
 });
 
 test("shows a failure and recovers", async ({ page, tenant }) => {
@@ -161,6 +169,21 @@ test("shows a failure and recovers", async ({ page, tenant }) => {
   await page.unroute("**/api/v1/warehouses?*");
   await failure.getByRole("button", { name: "Reintentar" }).click();
   await expect(section(page, FIRST)).toBeVisible();
+});
+
+test("says when the list could not be read again after a save", async ({ page, tenant }) => {
+  await openWithCompany(page, tenant);
+  await page.getByRole("button", { name: "Agregar almacén" }).click();
+  await page.route("**/api/v1/warehouses?*", (route) => route.abort());
+  await page.getByRole("dialog").getByLabel("Nombre").fill("Depósito");
+  await page.getByRole("dialog").getByRole("button", { name: "Agregar almacén" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const failure = page.getByRole("alert").filter({ hasText: "No se pudo cargar la información" });
+  await expect(failure).toBeVisible();
+  await page.unroute("**/api/v1/warehouses?*");
+  await failure.getByRole("button", { name: "Reintentar" }).click();
+  await expect(rows(section(page, FIRST), "Almacenes")).toHaveCount(2);
+  await expect(failure).toHaveCount(0);
 });
 
 test("other roles only read", async ({ page, tenant }) => {
