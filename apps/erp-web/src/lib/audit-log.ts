@@ -1,4 +1,5 @@
 import { AUDIT_HIDDEN_FIELDS } from "@ticketya/erp-api/schemas/audit-log";
+import { describeRoles } from "./users";
 
 /** Spanish names of what the audit log records. Whatever is missing here is shown as it comes. */
 export const ENTITIES: Record<string, string> = {
@@ -15,6 +16,7 @@ export const ENTITIES: Record<string, string> = {
   product_group: "Grupo",
   brand: "Marca",
   unit: "Unidad",
+  user_access: "Acceso de usuario",
 };
 
 const VERBS: Record<string, string> = {
@@ -65,9 +67,13 @@ const FIELDS: Record<string, string> = {
   bytes: "Tamaño (bytes)",
   familyId: "Familia",
   sunatCode: "Código SUNAT",
+  userId: "Usuario",
+  roles: "Roles",
+  branches: "Sucursales",
 };
 
-const HIDDEN = new Set(AUDIT_HIDDEN_FIELDS);
+/** `allBranches` says the same as `branches`. */
+const HIDDEN = new Set<string>([...AUDIT_HIDDEN_FIELDS, "allBranches"]);
 
 /** `company.updated`: "Cambió · Empresa". */
 export function describeAction(action: string, entity: string): string {
@@ -81,30 +87,35 @@ export interface Change {
   after: string;
 }
 
+/** By id. A branch that is missing here is shown by its id. */
+export type BranchNames = Readonly<Record<string, string>>;
+
 const isRow = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-function text(value: unknown): string {
+function text(field: string, value: unknown, branchNames: BranchNames): string {
+  if (field === "roles" && Array.isArray(value)) return describeRoles(value) || "—";
+  if (field === "branches" && value === "all") return "Todas";
+  if (field === "branches" && Array.isArray(value)) return value.map((id) => branchNames[id] ?? id).join(", ") || "—";
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "Sí" : "No";
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
 /** The fields that changed, in the order of the row. */
-export function describeChanges({
-  action,
-  before,
-  after,
-}: {
-  action: string;
-  before: unknown;
-  after: unknown;
-}): Change[] {
+export function describeChanges(
+  { action, before, after }: { action: string; before: unknown; after: unknown },
+  branchNames: BranchNames = {},
+): Change[] {
   // Rows are only marked as deleted, so both sides are the same row: say what was deleted, or is back.
   const old = isRow(before) && !action.endsWith(".restored") ? before : {};
   const current = isRow(after) && !action.endsWith(".deleted") ? after : {};
   return [...new Set([...Object.keys(old), ...Object.keys(current)])]
     .filter((field) => !HIDDEN.has(field))
-    .map((field) => ({ field: FIELDS[field] ?? field, before: text(old[field]), after: text(current[field]) }))
+    .map((field) => ({
+      field: FIELDS[field] ?? field,
+      before: text(field, old[field], branchNames),
+      after: text(field, current[field], branchNames),
+    }))
     .filter((change) => change.before !== change.after);
 }

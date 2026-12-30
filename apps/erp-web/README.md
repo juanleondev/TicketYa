@@ -21,9 +21,12 @@ of the API. A deployed ERP answers 401 until A6.
    session the screen was opened with: after a sign-in as someone else in another tab, the API refuses
    its requests, and the screens start again with an empty cache.
 3. `useWorkspace()` also gives the session, the company and the branch the user works in, which only the
-   user changes. It is null without branches, or until they choose another when theirs is closed. Send
-   `branch.id` with everything kept per branch, and put it in the query key, so that changing the
-   branch reloads the screen.
+   user changes. It is null without branches, until they choose another when theirs is closed, and
+   while an owner or accountant sees all of them (`allBranches`). For everything kept per branch:
+   - Lists send `branchFilter` and put it in the query key, so that changing the branch reloads the
+     screen. In `allBranches`, add `branchColumn()` (`src/lib/branches.ts`).
+   - What creates or changes something sends `branch.id`, and is disabled while `readOnly` has a reason,
+     which it shows. The API checks it again.
 4. `src/components/common.tsx` has the page header and the empty and error states.
 
 ### Lists
@@ -49,8 +52,8 @@ complete example. The endpoint takes `pageQuerySchema` plus `q`, the names of yo
 
 ```sh
 pnpm --filter @ticketya/erp-web test        # logic, in Node
-pnpm --filter @ticketya/erp-web test:e2e    # screens on desktop and tablet, with the real API
+pnpm --filter @ticketya/erp-web test:e2e    # screens on desktop and tablet, with the real APIs
 ```
 
-The e2e suite needs the local Postgres and ports 3001 and 8788 free. It creates its own database and
+The e2e suite needs the local Postgres and ports 3001, 8788 and 8797 free. It creates its own database and
 drops it at the end. Rows cannot be deleted, so each test uses its own business (`tenant`).
