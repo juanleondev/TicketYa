@@ -7,7 +7,7 @@ import { BranchAccess } from "../src/lib/branch-access";
 import type { Write } from "../src/lib/write";
 import { createBranch, updateBranch } from "../src/services/branches";
 import { units } from "../src/services/product-catalogs";
-import { createProduct, deleteProduct, recordLastCost, updateProduct } from "../src/services/products";
+import { createProduct, deleteProduct, recordLastCosts, updateProduct } from "../src/services/products";
 import { moveStock, reverseStock, type StockLine, type StockSource } from "../src/services/stock";
 import { updateWarehouse } from "../src/services/warehouses";
 import { createTenant, useDb, writeAs } from "./helpers";
@@ -71,7 +71,7 @@ async function setUp() {
 describe("moveStock", () => {
   it("saves the movement, with its copies, and the balance", async () => {
     const { tenantId, as, main, a, line, document, move, buy, left, history, verify } = await setUp();
-    await as((w) => recordLastCost(w, a, { pen: "3.5", usd: null }));
+    await as((w) => recordLastCosts(w, new Map([[a, { pen: "3.5", usd: null }]])));
     await buy("10.5", { unitCost: "3.1234567" });
     const occurredAt = new Date("2026-01-02T03:04:05.678Z");
     const sale = { ...document(), occurredAt };

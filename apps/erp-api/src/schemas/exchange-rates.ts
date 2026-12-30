@@ -3,14 +3,14 @@ import { limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/share
 import { z } from "zod";
 
 /** Soles per dollar, as text: `"3.752"`. The limits of TicketYa, which catch a misplaced point. */
-const valueSchema = z
+export const exchangeRateValueSchema = z
   .string()
   // Aborts, because `decimal` throws on what is not a number.
   .regex(/^\d{1,2}(\.\d{1,3})?$/, { abort: true })
   .refine((value) => decimal(value).gte("1") && decimal(value).lte("20"));
 
 export const saveExchangeRateRequestSchema = z
-  .object({ buy: valueSchema, sell: valueSchema })
+  .object({ buy: exchangeRateValueSchema, sell: exchangeRateValueSchema })
   .refine(({ buy, sell }) => decimal(sell).gte(decimal(buy)), { path: ["sell"] });
 export type SaveExchangeRateRequest = z.infer<typeof saveExchangeRateRequestSchema>;
 

@@ -131,8 +131,22 @@
     {
       "idx": 18,
       "version": "7",
-      "when": 1798617762977,
-      "tag": "20261230080242_credit_notes",
+      "when": 1798618519871,
+      "tag": "20261230081519_purchases",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798618759926,
+      "tag": "20261230081919_supplier_credit_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798620209262,
+      "tag": "20261230084329_credit_notes",
       "breakpoints": true
     }
   ]
