@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { download } from "../lib/download";
+import { trySendSoon } from "../lib/send-queue";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
 import { requireBranch } from "../middleware/branch";
@@ -12,7 +14,9 @@ import {
   searchDespatchGuidesRequestSchema,
 } from "../schemas/despatch-guides";
 import { idParamSchema } from "../schemas/fields";
+import type { DocumentSendingResponse } from "../schemas/sunat-sending";
 import { getDespatchGuide, issueDespatchGuide, listDespatchGuides } from "../services/despatch-guides";
+import { getGuideReceipt, getGuideSending, getSentGuide, retryGuide } from "../services/sunat-sending";
 import type { AppEnv } from "../types";
 
 export const despatchGuideRoutes = new Hono<AppEnv>()
@@ -47,5 +51,30 @@ export const despatchGuideRoutes = new Hono<AppEnv>()
     const body: IssueDespatchGuideResponse = await write(c, (w) => issueDespatchGuide(w, roles, c.req.valid("json")), {
       requireKey: true,
     });
+    await trySendSoon(c.env, [{ tenantId: c.get("tenantId"), guideId: body.guide.id }]);
     return c.json(body, 201);
+  })
+  // Whoever hands over the goods has to know if they may leave.
+  .get("/:id/sending", validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const sending = await getGuideSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    const body: DocumentSendingResponse = { sending };
+    return c.json(body);
+  })
+  .get("/:id/sending/xml", validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const { fileName, data } = await getSentGuide(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    return c.body(data, 200, download("application/xml", fileName));
+  })
+  .get("/:id/sending/cdr", validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    const { fileName, data } = await getGuideReceipt(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    return c.body(data, 200, download("application/zip", fileName));
+  })
+  .post("/:id/sending/retry", requireRole("sales", "warehouse"), validate("param", idParamSchema), async (c) => {
+    const { id } = c.req.valid("param");
+    await trySendSoon(c.env, [await write(c, (w) => retryGuide(w, id))]);
+    const sending = await getGuideSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
+    const body: DocumentSendingResponse = { sending };
+    return c.json(body, 202);
   });

@@ -85,6 +85,9 @@ async function retire({ tx, tenantId, userId }: Write): Promise<Account | undefi
   return old;
 }
 
+export const currentGuideAccountId = async (db: Reader, tenantId: string): Promise<string | null> =>
+  (await findAccount(db, tenantId))?.id ?? null;
+
 /** For the queue. Null when there are none, or they have a `problem`. */
 export async function openGuideCredentials(
   db: Database,

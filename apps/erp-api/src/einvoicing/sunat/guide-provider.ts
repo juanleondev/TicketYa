@@ -77,7 +77,8 @@ function readTicket({ status, body }: Extract<RestAnswer, { kind: "result" }>, p
   if (cdr && (code === 0 || !isAccepted(cdr.code))) return cdrOutcome(cdr, payload);
   if (code === 99 && !content && textIn(body, "indCdrGenerado") !== "1" && errors.length) {
     if (errors.some(isUnknownTicket)) return { kind: "not_found", issues: errors };
-    return guideSendFailure({ kind: "error", status, issues: errors });
+    const failure = guideSendFailure({ kind: "error", status, issues: errors });
+    return failure.kind === "account_blocked" ? { ...failure, ended: true } : failure;
   }
   // Without its CDR we ask again: it is the proof, and it must be kept.
   const issues = [...errors, ...(cdr ? [cdr.issue] : []), UNREADABLE];
