@@ -30,6 +30,7 @@ import { closeDocument } from "../services/close-document";
 import { closeVoid } from "../services/close-void";
 import { getCreditable, issueCreditNote } from "../services/credit-notes";
 import { addDelivery, listDeliveries } from "../services/document-deliveries";
+import { tryFollow } from "../services/register-sale-follow";
 import { getSalesDocument, issueSalesDocument, listSalesDocuments } from "../services/sales-documents";
 import { requestVoid } from "../services/sales-voids";
 import {
@@ -133,6 +134,7 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     async (c) => {
       const { id } = c.req.valid("param");
       await write(c, (w) => closeVoid(w, id, c.req.valid("json")));
+      await tryFollow(c.get("db"), c.env, c.get("tenantId"));
       const sending = await getVoidSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
       const body: DocumentSendingResponse = { sending };
       return c.json(body);
@@ -188,6 +190,7 @@ export const salesDocumentRoutes = new Hono<AppEnv>()
     async (c) => {
       const { id } = c.req.valid("param");
       await write(c, (w) => closeDocument(w, id, c.req.valid("json")));
+      await tryFollow(c.get("db"), c.env, c.get("tenantId"));
       const sending = await getDocumentSending(c.get("db"), c.get("tenantId"), c.get("branches"), id);
       const body: DocumentSendingResponse = { sending };
       return c.json(body);

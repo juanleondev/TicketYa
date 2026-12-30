@@ -18,7 +18,16 @@ import type {
 } from "../schemas/refunds";
 import { SYMBOLS } from "./receivables";
 
-const { branch, customerRefund, party, receivable, receivableCredit, salesDocument } = schema;
+const {
+  branch,
+  customerRefund,
+  party,
+  receivable,
+  receivableCredit,
+  registerSale,
+  registerSaleDocument,
+  salesDocument,
+} = schema;
 type Reader = Pick<Database, "select">;
 /** The credit note, or the sale itself when it was undone. */
 const source = alias(salesDocument, "source");
@@ -67,6 +76,17 @@ const returned = sql<string>`coalesce((select sum(${customerRefund.amount}) from
   where ${customerRefund.tenantId} = ${receivableCredit.tenantId} and ${customerRefund.creditId} = ${receivableCredit.id}
     and ${customerRefund.voidedAt} is null), 0)::numeric(14, 2)`;
 
+/**
+ * Not money that the register handles: that of a sale void in TicketYa was given back there, and that of one that stands
+ * is still paid, whatever happened to its document.
+ */
+const notOfRegister = sql`not exists (select 1 from ${registerSaleDocument}
+  join ${registerSale} on ${registerSale.tenantId} = ${registerSaleDocument.tenantId}
+    and ${registerSale.id} = ${registerSaleDocument.registerSaleId}
+  where ${registerSaleDocument.tenantId} = ${receivable.tenantId}
+    and ${registerSaleDocument.documentId} = ${receivable.documentId}
+    and (${registerSale.voidedAt} is not null or ${registerSale.documentId} is distinct from ${receivable.documentId}))`;
+
 /** Money of customers that nobody gave back yet, the oldest first. */
 export async function listPendingRefunds(
   db: Reader,
@@ -80,6 +100,7 @@ export async function listPendingRefunds(
     customerId ? eq(receivable.customerId, customerId) : undefined,
     creditId ? eq(receivableCredit.id, creditId) : undefined,
     sql`${receivableCredit.toReturn} > ${returned}`,
+    notOfRegister,
   );
   const [counted] = await db
     .select({ total: count() })
@@ -124,7 +145,13 @@ export async function recordRefund(w: Write, input: RecordRefundRequest): Promis
   if (!credit) fail(404, CREDIT_NOT_FOUND);
   // After the lock: a query sees only what was saved when it starts.
   const [found] = await tx
-    .select({ branchId: receivable.branchId, currency: receivable.currency, soldDate, returned })
+    .select({
+      branchId: receivable.branchId,
+      currency: receivable.currency,
+      soldDate,
+      returned,
+      pending: sql<boolean>`${notOfRegister}`,
+    })
     .from(receivableCredit)
     .innerJoin(receivable, ofReceivable)
     .innerJoin(salesDocument, ofSale)
@@ -132,6 +159,7 @@ export async function recordRefund(w: Write, input: RecordRefundRequest): Promis
   if (!found) throw new Error("A credit has no document");
   branches.assertCanWrite(found.branchId, CREDIT_NOT_FOUND);
   if (refundedDate < found.soldDate) fail(409, "La devolución no puede ser anterior a la venta.");
+  if (!found.pending) fail(409, "Este dinero es de una venta de caja: se devuelve en la caja.");
   const pending = decimal(credit.toReturn).minus(decimal(found.returned));
   if (pending.lte("0")) fail(409, "Este dinero ya se devolvió.");
   if (decimal(amount).gt(pending)) {

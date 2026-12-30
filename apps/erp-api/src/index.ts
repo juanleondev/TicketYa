@@ -6,6 +6,7 @@ import { enqueueSends, type SendJob } from "./lib/send-queue";
 import { handleSales, isSalesQueue } from "./queues/sales";
 import { loadExchangeRate } from "./services/exchange-rates";
 import { issueRequestedDocuments } from "./services/register-sale-documents";
+import { followDocuments, tryFollow } from "./services/register-sale-follow";
 import { settleWaitingSales } from "./services/register-sales";
 import { checkStock } from "./services/stock-reads";
 import { recordAlerts } from "./services/sunat-alerts";
@@ -41,6 +42,7 @@ export default {
         findOverdue(db).then((overdue) => enqueueSends(env, overdue)),
         // In this order, but the documents of the others are not stopped by a sale that cannot take its stock.
         settleWaitingSales(db).finally(async () => enqueueSends(env, await issueRequestedDocuments(db))),
+        followDocuments(db).then((notes) => enqueueSends(env, notes)),
       ];
       // Once a day, in the run of 12:00 in Lima.
       if (new Date(scheduledTime).getUTCHours() === 17) jobs.push(checkStock(db));
@@ -72,6 +74,8 @@ async function handleSends(batch: MessageBatch<SendJob>, env: Bindings): Promise
         message.retry({ delaySeconds: 60 });
       }
     }
+    // What SUNAT answered may be about a sale of a register.
+    for (const tenantId of new Set(batch.messages.map(({ body }) => body.tenantId))) await tryFollow(db, env, tenantId);
   } finally {
     await close();
   }

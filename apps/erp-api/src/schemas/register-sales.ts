@@ -15,7 +15,7 @@ export const REGISTER_SALE_STATUSES = [
   "voided",
 ] as const;
 export const REGISTER_SALE_WAITING_REASONS = ["no_branch"] as const;
-export const REGISTER_SALE_DOCUMENT_PROBLEMS = ["customer", "amounts", "other"] as const;
+export const REGISTER_SALE_DOCUMENT_PROBLEMS = ["customer", "amounts", "other", "document"] as const;
 export const REGISTER_SALE_PROBLEMS = ["free_text", "other_catalog", "unknown_product"] as const;
 
 export const registerSaleListQuerySchema = pageQuerySchema
@@ -68,7 +68,10 @@ export const registerSaleSummarySchema = z.object({
       status: z.enum(SALES_DOCUMENT_STATUSES),
     })
     .nullable(),
-  /** Why the one they asked for was not issued. `other` is tried again by itself; the rest wait for someone. */
+  /**
+   * Why the one they asked for was not issued, or with status `void_pending`, why its credit note was not. `other` is
+   * tried again by itself; the rest wait for someone. `document`: SUNAT did not take the one it had, or it was voided.
+   */
   documentProblem: z.object({ code: z.enum(REGISTER_SALE_DOCUMENT_PROBLEMS), message: z.string() }).nullable(),
   needsReview: z.boolean(),
   void: z.object({ at: isoDateTimeSchema, reason: z.string(), by: z.string().nullable() }).nullable(),

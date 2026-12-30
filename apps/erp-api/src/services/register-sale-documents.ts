@@ -17,7 +17,7 @@ import { findMessage, getRegisterSale, readItems, SALE_NOT_FOUND } from "./regis
 import { asSystem, changeSale, type Hold, lockSale, notInTheFuture, type Sale } from "./register-sales";
 import { holdCustomer, issueSalesDocument } from "./sales-documents";
 
-const { party, registerSale } = schema;
+const { party, registerSale, registerSaleDocument } = schema;
 type Problem = NonNullable<Sale["documentProblem"]>;
 type DocumentType = NonNullable<Sale["requestedDocument"]>;
 
@@ -181,6 +181,9 @@ async function issueFor(
       `El comprobante saldría por S/ ${document.total} y la venta fue de S/ ${before.total}.`,
     );
   }
+  await hold.tx
+    .insert(registerSaleDocument)
+    .values({ tenantId: hold.tenantId, registerSaleId: before.id, documentId: document.id });
   const after = await changeSale(hold, before, {
     status: "invoiced",
     documentId: document.id,

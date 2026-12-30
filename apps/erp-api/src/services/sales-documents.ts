@@ -261,7 +261,7 @@ export async function issueSalesDocument(
   return { document: toResponse(saved), shortages, notice: rate?.notice ?? null };
 }
 
-const nameOf = ({ series, number }: InvoicedGuide) => `${series}-${number}`;
+export const nameOf = ({ series, number }: InvoicedGuide) => `${series}-${number}`;
 
 /** What a document prints of the company and of the branch that issues it. */
 export function issuerCopies(

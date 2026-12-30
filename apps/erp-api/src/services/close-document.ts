@@ -34,14 +34,12 @@ export async function closeDocument(
     fail(409, "Este comprobante ya no se puede cerrar.");
   }
   const undone = as !== "accepted" && row.affectedId === null;
-  if (undone && !goods) fail(400, "Indica si los productos llegaron a salir del almacén.");
+  // Its goods left with the sale of the register, and only come back if that is void: see `followDocuments`.
+  const ofRegister = undone && (await isOfRegisterSale(w, documentId));
+  if (undone && !ofRegister && !goods) fail(400, "Indica si los productos llegaron a salir del almacén.");
   const backAt = goods === "returned" && returnedAt ? new Date(returnedAt) : undefined;
   if (backAt && (backAt < row.soldAt || backAt.getTime() > now.getTime() + CLOCK_SLACK_MS)) {
     fail(400, "La hora en que volvieron los productos debe estar entre la venta y ahora.");
-  }
-  if (undone && (await isOfRegisterSale(w, documentId))) {
-    // Its goods left with the sale of the register, which stays linked to this document. E6 will settle both.
-    fail(409, "Este comprobante es de una venta de caja y todavía no se puede cerrar a mano.");
   }
   // The customer has a paper that nobody would send. One that SUNAT rejected has no value either way.
   if (as === "cancelled" && row.status !== "rejected") {
@@ -72,7 +70,7 @@ export async function closeDocument(
       status: as,
       reason,
       checkedInSunat,
-      ...(undone && { goods, returnedAt: backAt?.toISOString() }),
+      ...(undone && !ofRegister && { goods, returnedAt: backAt?.toISOString() }),
     },
   });
   if (undone)
@@ -82,9 +80,9 @@ export async function closeDocument(
 }
 
 async function isOfRegisterSale({ tx, tenantId }: Write, documentId: string): Promise<boolean> {
-  const { registerSale } = schema;
-  const mine = and(eq(registerSale.tenantId, tenantId), eq(registerSale.documentId, documentId));
-  return (await tx.$count(registerSale, mine)) > 0;
+  const { registerSaleDocument } = schema;
+  const mine = and(eq(registerSaleDocument.tenantId, tenantId), eq(registerSaleDocument.documentId, documentId));
+  return (await tx.$count(registerSaleDocument, mine)) > 0;
 }
 
 /** SUNAT already said the last word: the document has no validity. */
