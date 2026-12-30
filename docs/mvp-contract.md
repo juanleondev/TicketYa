@@ -49,6 +49,9 @@ updating this document.
 | `phone`           | `requireCompanion`: `Authorization: Bearer <companionToken>`; SHA-256 hex in `companion_link.token_hash`, link not revoked or expired, register active | `tenantId`, `registerId`, `storeId`, `companionLinkId` |
 | `public`          | none                                                                                                                                                   |                                                        |
 
+Writes with the admin session also need the `Origin` of the app (`APP_URL`), which browsers always
+send; any other, or none, answers 403.
+
 Device tokens: 32 random bytes, base64url, returned once by
 `POST /api/v1/admin/registers/:id/activate`; re-activation replaces the hash
 (the old device gets 401). An inactive register (`active = false`) gets 403 on every device route

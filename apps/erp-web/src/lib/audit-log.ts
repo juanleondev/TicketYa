@@ -11,6 +11,10 @@ export const ENTITIES: Record<string, string> = {
   exchange_rate: "Tipo de cambio",
   party: "Cliente o proveedor",
   party_address: "Dirección de entrega",
+  product_family: "Familia",
+  product_group: "Grupo",
+  brand: "Marca",
+  unit: "Unidad",
 };
 
 const VERBS: Record<string, string> = {
@@ -55,6 +59,8 @@ const FIELDS: Record<string, string> = {
   supplierCurrency: "Moneda",
   label: "Nombre",
   reference: "Referencia",
+  familyId: "Familia",
+  sunatCode: "Código SUNAT",
 };
 
 const HIDDEN = new Set(AUDIT_HIDDEN_FIELDS);

@@ -7,6 +7,7 @@ import type { CompanyResponse, CreateCompanyRequest, LogoRequest, UpdateCompanyR
 import { createBranch } from "./branches";
 import { hasIssued } from "./document-series";
 import { addInitialIgvRate } from "./igv-rates";
+import { addDefaultUnits } from "./product-catalogs";
 
 const { company, companyLogo } = schema;
 type Company = typeof company.$inferSelect;
@@ -42,7 +43,7 @@ export async function getCompany(db: Database, tenantId: string) {
   return toResponse(db, await findCompany(db, tenantId));
 }
 
-/** The company ready to work: with its first branch, a warehouse, series and the IGV rate. */
+/** The company ready to work: with its first branch, a warehouse, series, the IGV rate and units. */
 export async function createCompany(w: Write, input: CreateCompanyRequest) {
   const { tx, tenantId, audit } = w;
   const [row] = await tx
@@ -53,6 +54,7 @@ export async function createCompany(w: Write, input: CreateCompanyRequest) {
   if (!row) throw new Error("The company was not inserted");
   await audit({ action: "company.created", entity: "company", entityId: row.id, after: row });
   await addInitialIgvRate(w);
+  await addDefaultUnits(w);
   const { address, ubigeo } = row;
   await createBranch(w, { name: "Sucursal principal", establishmentCode: "0000", address, ubigeo });
   return toResponse(tx, row);
