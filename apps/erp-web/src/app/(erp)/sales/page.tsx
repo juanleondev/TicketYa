@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { ComingSoon } from "@/components/common";
+import { SalesHome } from "@/components/sales/sales-home";
 
 export const metadata: Metadata = { title: "Ventas" };
 
 export default function SalesPage() {
-  return <ComingSoon title="Ventas" description="Facturas, boletas, notas de crédito y cotizaciones." />;
+  return <SalesHome />;
 }

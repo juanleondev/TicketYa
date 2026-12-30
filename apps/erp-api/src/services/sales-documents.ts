@@ -1,22 +1,23 @@
 import { type Database, newId, schema } from "@ticketya/erp-db";
-import { decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
+import { decimal, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { isValidRuc, toLimaDateString } from "@ticketya/shared";
 import { and, asc, desc, eq, gte, isNull, lte, type SQL, sql } from "drizzle-orm";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/request";
 import type { BranchAccess } from "../lib/branch-access";
+import { isTooSmall, priceLines, totalsOf } from "../lib/document-amounts";
 import { fail } from "../lib/errors";
-import { splitIgv, withoutIgv } from "../lib/igv";
 import { inSnapshot, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
-import type {
-  IssueSalesDocumentRequest,
-  IssueSalesDocumentResponse,
-  SalesDocument,
-  SalesDocumentListQuery,
-  SalesDocumentSummary,
-  SalesDocumentsResponse,
+import {
+  ANONYMOUS_LIMIT,
+  type IssueSalesDocumentRequest,
+  type IssueSalesDocumentResponse,
+  type SalesDocument,
+  type SalesDocumentListQuery,
+  type SalesDocumentSummary,
+  type SalesDocumentsResponse,
 } from "../schemas/sales-documents";
 import { holdActiveBranch } from "./branches";
 import { takeNumber } from "./document-series";
@@ -54,10 +55,7 @@ export interface SavedDocument {
   instalments: InstalmentRow[];
   payments: PaymentRow[];
 }
-type LineAmounts = Pick<SalesDocumentLineRow, "igvType" | "value" | "igv" | "total">;
 
-/** Above it, SUNAT wants to know who bought (R8 of docs/erp/einvoicing.md). */
-const ANONYMOUS_LIMIT = "700";
 /** Longest code SUNAT accepts in a line. */
 const MAX_CODE_LENGTH = 30;
 
@@ -131,6 +129,8 @@ export async function issueSalesDocument(
     return { ...own, quantity: toQuantity(quantity), unitPrice: toUnitPrice(unitPrice) };
   });
   const amounts = priceLines(copies, igvRate.percentage);
+  const tooSmall = amounts.findIndex(isTooSmall);
+  if (tooSmall >= 0) fail(409, `El importe de la línea ${tooSmall + 1} es demasiado pequeño para un comprobante.`);
   const totals = totalsOf(amounts);
   if (!customer && currency === "USD") fail(409, "Una boleta en dólares necesita los datos del cliente.");
   if (!customer && decimal(totals.total).gt(ANONYMOUS_LIMIT)) {
@@ -203,7 +203,7 @@ export async function issueSalesDocument(
     .values(
       copies.map((line, index) => ({
         ...line,
-        ...(amounts[index] as LineAmounts & { unitValue: string }),
+        ...(amounts[index] as (typeof amounts)[number]),
         tenantId,
         documentId: id,
         position: index + 1,
@@ -245,38 +245,6 @@ async function defaultWarehouse({ tx, tenantId }: Write, branchId: string): Prom
       ),
     );
   return row?.id ?? fail(409, "La sucursal no tiene un almacén principal.");
-}
-
-/** The amounts of each line. Prices have IGV; those of exempt and unaffected products have none in them. */
-function priceLines(
-  lines: Pick<SalesDocumentLineRow, "igvType" | "quantity" | "unitPrice">[],
-  percentage: string,
-): (LineAmounts & { unitValue: string })[] {
-  const totals = lines.map(({ quantity, unitPrice }) => toAmount(decimal(quantity).times(decimal(unitPrice))));
-  const taxed = totals.filter((_, index) => lines[index]?.igvType === "taxed");
-  const split = splitIgv(taxed, percentage).values();
-  return lines.map(({ igvType, unitPrice }, index) => {
-    const total = totals[index] as string;
-    const unitValue = igvType === "taxed" ? toUnitPrice(withoutIgv(unitPrice, percentage)) : unitPrice;
-    const { value, igv } = igvType === "taxed" ? (split.next().value ?? {}) : { value: total, igv: "0.00" };
-    if (!value || !igv) throw new Error("A taxed line was not split");
-    if (decimal(value).eq("0") || decimal(unitValue).eq("0")) {
-      fail(409, `El importe de la línea ${index + 1} es demasiado pequeño para un comprobante.`);
-    }
-    return { igvType, unitValue, value, igv, total };
-  });
-}
-
-function totalsOf(lines: LineAmounts[]) {
-  const valueIn = (type: LineAmounts["igvType"]) =>
-    toAmount(sum(lines.filter(({ igvType }) => igvType === type).map(({ value }) => value)));
-  return {
-    taxed: valueIn("taxed"),
-    exempt: valueIn("exempt"),
-    unaffected: valueIn("unaffected"),
-    igv: toAmount(sum(lines.map(({ igv }) => igv))),
-    total: toAmount(sum(lines.map(({ total }) => total))),
-  };
 }
 
 /** Once it has a number it must be possible to send it, so what SUNAT would refuse stops here. */
