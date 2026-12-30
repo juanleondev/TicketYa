@@ -438,6 +438,20 @@ test.describe("once", () => {
     expect((await issue(owner, sale({ type: "factura" }), key)).status()).toBe(422);
   });
 
+  test("a failed answer says that nothing was saved with its key", async ({ newClient }) => {
+    const { owner, sale, factura } = await setUp(newClient);
+    const key = randomUUID();
+    const refused = await issue(owner, factura({ customerId: null }), key);
+    expect(refused.status()).toBe(409);
+    expect(refused.headers()["idempotency-not-saved"]).toBe("true");
+    // Refused before looking at the key: it proves nothing.
+    expect((await issue(owner, { type: "boleta" }, key)).headers()["idempotency-not-saved"]).toBeUndefined();
+    expect((await issue(owner, sale(), key)).status()).toBe(201);
+    const other = await issue(owner, sale({ currency: "USD" }), key);
+    expect(other.status()).toBe(422);
+    expect(other.headers()["idempotency-not-saved"]).toBeUndefined();
+  });
+
   test("50 documents at once in a series get 50 consecutive numbers", async ({ newClient }) => {
     const { owner, main, north, sale } = await setUp(newClient);
     const all = Array.from({ length: 50 }, () => issue(owner, sale()));
