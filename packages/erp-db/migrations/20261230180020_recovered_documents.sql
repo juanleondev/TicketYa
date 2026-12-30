@@ -9,6 +9,7 @@ CREATE TABLE "recovered_document" (
 	"total" numeric(14, 2) NOT NULL,
 	"problem" text,
 	"in_conflict" boolean DEFAULT false NOT NULL,
+	"links" integer DEFAULT 0 NOT NULL,
 	"document_id" uuid,
 	"created_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
@@ -22,6 +23,6 @@ ALTER TABLE "recovered_document" ADD CONSTRAINT "recovered_document_tenant_id_co
 ALTER TABLE "recovered_document" ADD CONSTRAINT "recovered_document_document_fk" FOREIGN KEY ("tenant_id","document_id") REFERENCES "public"."sales_document"("tenant_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "recovered_document_number_idx" ON "recovered_document" USING btree ("tenant_id","series","number");--> statement-breakpoint
 CREATE UNIQUE INDEX "recovered_document_problem_idx" ON "recovered_document" USING btree ("tenant_id","sale_note_id") WHERE "recovered_document"."number" is null;--> statement-breakpoint
-CREATE UNIQUE INDEX "recovered_document_document_idx" ON "recovered_document" USING btree ("tenant_id","document_id");--> statement-breakpoint
+CREATE INDEX "recovered_document_document_idx" ON "recovered_document" USING btree ("tenant_id","document_id");--> statement-breakpoint
 CREATE INDEX "recovered_document_sale_idx" ON "recovered_document" USING btree ("tenant_id","sale_note_id");--> statement-breakpoint
 SELECT erp_protect_table('recovered_document');

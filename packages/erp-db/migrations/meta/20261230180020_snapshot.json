@@ -1,5 +1,5 @@
 {
-  "id": "69644b9c-a1b9-48d6-bc44-ec00dcefcffc",
+  "id": "3315d64b-4757-46f8-ae40-d36254261a6e",
   "prevId": "a2f308b1-6495-48c1-aa8c-685a6894bacd",
   "version": "7",
   "dialect": "postgresql",
@@ -5750,6 +5750,13 @@
           "notNull": true,
           "default": false
         },
+        "links": {
+          "name": "links",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "document_id": {
           "name": "document_id",
           "type": "uuid",
@@ -5837,7 +5844,7 @@
               "nulls": "last"
             }
           ],
-          "isUnique": true,
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}

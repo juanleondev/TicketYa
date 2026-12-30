@@ -2,7 +2,7 @@ import { parseMessage } from "@ticketya/contracts";
 import { type Database, schema } from "@ticketya/erp-db";
 import { centsToAmount } from "@ticketya/erp-db/decimal";
 import { limaDayRange } from "@ticketya/shared";
-import { and, asc, eq, gte, lt, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, gte, lt, lte, type SQL, sql } from "drizzle-orm";
 import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import type {
@@ -141,6 +141,8 @@ export async function readItems(
   db: Reader,
   tenantId: string,
   { id, saleNoteId }: Pick<Row, "id" | "saleNoteId">,
+  /** Without the links made after it. */
+  until?: Date | null,
 ): Promise<SaleItem[]> {
   const items = await db
     .select()
@@ -150,7 +152,13 @@ export async function readItems(
   const links = await db
     .select()
     .from(registerSaleLink)
-    .where(and(eq(registerSaleLink.tenantId, tenantId), eq(registerSaleLink.saleNoteId, saleNoteId)))
+    .where(
+      and(
+        eq(registerSaleLink.tenantId, tenantId),
+        eq(registerSaleLink.saleNoteId, saleNoteId),
+        until ? lte(registerSaleLink.linkedAt, until) : undefined,
+      ),
+    )
     .orderBy(asc(registerSaleLink.linkedAt), asc(registerSaleLink.messageId));
   // The last one stays.
   const newest = new Map(links.map((link) => [link.itemId, link]));

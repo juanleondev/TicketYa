@@ -56,6 +56,14 @@ export async function recoveredNotesFor({ tx, tenantId }: Reader, affectedId: st
   return rows as Recovered[];
 }
 
+/** The sale has a document now, so none of those it had before waits any more. */
+export async function endRecovered({ tx, tenantId }: Writer, saleNoteId: string, documentId: string): Promise<void> {
+  await tx
+    .update(recoveredDocument)
+    .set({ documentId })
+    .where(and(waiting(tenantId, saleNoteId), inArray(recoveredDocument.type, ["factura", "boleta"])));
+}
+
 /** The document that was just issued has the number again, and SUNAT may have it. */
 export async function takeRecovered({ tx, tenantId }: Writer, row: Row, documentId: string): Promise<void> {
   const { id, inConflict } = row;
@@ -84,11 +92,22 @@ export async function takeRecovered({ tx, tenantId }: Writer, row: Row, document
 }
 
 /** What was known of a document that was issued again. */
-export async function findRecovered({ tx, tenantId }: Reader, documentId: string): Promise<Row | undefined> {
+export async function findRecovered(
+  { tx, tenantId }: Reader,
+  { id, series, number }: Pick<typeof salesDocument.$inferSelect, "id" | "series" | "number">,
+): Promise<Row | undefined> {
   const [row] = await tx
     .select()
     .from(recoveredDocument)
-    .where(and(eq(recoveredDocument.tenantId, tenantId), eq(recoveredDocument.documentId, documentId)));
+    .where(
+      and(
+        eq(recoveredDocument.tenantId, tenantId),
+        eq(recoveredDocument.documentId, id),
+        // Not the ones that it replaced.
+        eq(recoveredDocument.series, series),
+        eq(recoveredDocument.number, number),
+      ),
+    );
   return row;
 }
 

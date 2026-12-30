@@ -44,7 +44,8 @@ const statusSchema = z.object({
       }
     })
     .pipe(documentStatusV1Schema),
+  links: z.number().int().nonnegative(),
 });
 
-export const parseStatuses = (json: string): { tenantId: string; status: DocumentStatusV1 }[] =>
-  readRows(json, statusSchema, "documents.sql").map(({ tenant_id, status }) => ({ tenantId: tenant_id, status }));
+export const parseStatuses = (json: string): { tenantId: string; status: DocumentStatusV1; links: number }[] =>
+  readRows(json, statusSchema, "documents.sql").map(({ tenant_id, ...row }) => ({ ...row, tenantId: tenant_id }));

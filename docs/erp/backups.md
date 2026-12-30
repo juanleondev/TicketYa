@@ -222,7 +222,8 @@ The list says what happens with each one, and ends with an error if any has to b
   and, as soon as the ERP opens, void the old one if the ERP has it as accepted (it has 7 days), or close it by hand if not. Until then the void of
   the sale waits. The sale then waits in "Ventas de caja", and whoever issues it gives it the number that it had.
 - `CHECK: its sale is already void here`: the document is valid at SUNAT, or was credited, and the ERP will not have it. Look at it in SUNAT's portal.
-- `CHECK: the copy has it as valid`: it was voided after the copy. Record it in the ERP before anyone credits it.
+- `CHECK: the copy has it as valid, and SUNAT does not`: it was voided after the copy. As soon as the ERP opens, void it there too. Until then the
+  void of its sale waits.
 
 It saves them in `recovered_document` and issues nothing yet. Each sale takes its own from there when it comes again, or in the next scheduled run if the
 copy has it without one:
@@ -236,6 +237,9 @@ copy has it without one:
 - One that a person had issued with another customer comes back with the customer of the sale, or waits in "Ventas de caja" if it was a
   factura and the sale had no RUC. TicketYa does not know who it was for: look at the printed one.
 - A sale with a product that the copy does not have waits for a person, who knows if it had IGV.
+- A document has no IGV if its product had none, and TicketYa does not know that. **If someone changed the IGV of a product after the copy, change it
+  again before getting the sales**: open the ERP first, correct the products, and then go on.
+- A sale with a line that was linked to a product waits until TicketYa sends the link again.
 - **A credit note made by hand** has to be issued again from its document, for the same total: it takes the number that it had. Until
   then, the void of its sale waits.
 

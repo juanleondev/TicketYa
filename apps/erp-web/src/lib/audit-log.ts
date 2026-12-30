@@ -51,6 +51,7 @@ const VERBS: Record<string, string> = {
   updated: "Cambió",
   deleted: "Eliminó",
   restored: "Recuperó",
+  recovered: "Recuperó del respaldo",
   drafted: "Guardó el borrador",
   registered: "Registró",
   voided: "Anuló",

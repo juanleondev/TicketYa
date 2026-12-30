@@ -112,7 +112,7 @@ export function salesDocuments(
     connect,
     async load(tx, tenantId, id) {
       const saved = await readSalesDocument(tx, tenantId, systemBranches(), id);
-      const known = await findRecovered({ tx, tenantId }, id);
+      const known = await findRecovered({ tx, tenantId }, saved.document);
       // TicketYa does not know the one of a credit note.
       const recovered = known && { knowsDate: known.issuedAt !== null };
       return { issuerRuc: saved.document.issuerRuc, pausedBy: { documentId: id }, saved, recovered };

@@ -48,8 +48,9 @@ async function setUp() {
     },
     ...{ void: null, creditNotes: [], ...more },
   });
-  const load = (...statuses: DocumentStatusV1[]) => {
-    const results = statuses.map((status) => ({ tenant_id: tenantId, status: JSON.stringify(status) }));
+  const load = (...statuses: DocumentStatusV1[]) => loadWith(0, ...statuses);
+  const loadWith = (links: number, ...statuses: DocumentStatusV1[]) => {
+    const results = statuses.map((status) => ({ tenant_id: tenantId, status: JSON.stringify(status), links }));
     return loadDocuments(db, parseStatuses(JSON.stringify([{ success: true, results }])), { apply: true });
   };
   const documents = () =>
@@ -71,7 +72,7 @@ async function setUp() {
       now = Math.max(now, at.getTime());
     }
   };
-  return { ...base, newSale, statusOf, load, documents, names, deliver, sunat, send };
+  return { ...base, newSale, statusOf, load, loadWith, documents, names, deliver, sunat, send };
 }
 
 const creditNote = (more: Partial<DocumentStatusV1["creditNotes"][number]> = {}) => ({
@@ -223,8 +224,8 @@ describe("what the copy has in another way", () => {
     expect(await names()).toEqual([]);
     expect(await saved(message)).toMatchObject({ documentProblem: "document", documentProblemDetail: reason });
     const other = newSale();
-    await load(statusOf(other, { number: 9 }));
     await load(statusOf(other, lost));
+    await load(statusOf(other, { number: 9 }));
     await deliver(other);
     expect(await names()).toEqual(["B001-9"]);
   });
@@ -256,6 +257,31 @@ describe("what the copy has in another way", () => {
     await deliver(message, linkOf(message, 0, drill));
     expect(await documents()).toMatchObject([{ number: 7, total: "118.00", igv: "18.00" }]);
     expect(await left(drill)).toBe(-2);
+  });
+
+  it("waits for the links that it already had, which say if a line had IGV", async () => {
+    const { sale, linkOf, statusOf, loadWith, deliver, documents, drill, cable, tenantId } = await setUp();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const message = sale([{ quantity: 2, unitPrice: 5900 }], { requestedDocument: "boleta" });
+    await db.update(product).set({ igvType: "exempt" }).where(eq(product.tenantId, tenantId));
+    await loadWith(2, statusOf(message, { issuedAt: new Date(Date.UTC(2026, 11, 20, 10, 30)).toISOString() }));
+    await deliver(message, linkOf(message, 0, drill, 0));
+    expect(await documents()).toEqual([]);
+    // Linked again after its document.
+    await deliver(linkOf(message, 0, cable, 45));
+    expect(await documents()).toMatchObject([{ number: 7, total: "118.00", igv: "0.00" }]);
+  });
+
+  it("the document of a second restore goes before the one of the first", async () => {
+    const { newSale, voidOf, statusOf, load, deliver, names, saved } = await setUp();
+    const message = newSale();
+    await load(statusOf(message, { number: 9 }));
+    await load(statusOf(message, { number: 100 }));
+    await deliver(message);
+    expect(await names()).toEqual(["B001-100"]);
+    // Nothing is left waiting that could stop its void.
+    expect(await deliver(voidOf(message))).toEqual([]);
+    expect(await saved(message)).toMatchObject({ status: "void_pending" });
   });
 
   it("says when the sale has another document, or SUNAT voided the one it has", async () => {
@@ -371,6 +397,45 @@ describe("a sale that was void", () => {
     expect(await saved(message)).toMatchObject({ status: "voided" });
   });
 
+  it("that ended without a document gets none, and no credit note of one that SUNAT voided", async () => {
+    const { newSale, voidOf, statusOf, load, receive, deliver, documents, names, saved, send, tenantId } =
+      await setUp();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const cancelled = { number: null, series: null, issuedAt: null, state: "cancelled" as const };
+    const [gone, standing, voided] = [newSale(), newSale(), newSale()];
+    expect(await load(statusOf(gone, cancelled, { void: VOID }))).toMatchObject([{ what: "void" }]);
+    await deliver(gone);
+    expect(await names()).toEqual([]);
+    expect(await deliver(voidOf(gone))).toEqual([]);
+    expect(await saved(gone)).toMatchObject({ status: "voided" });
+    for (const message of [standing, voided]) await receive(message);
+    await issueRequestedDocuments(db, { tenantId });
+    for (const { id } of await documents()) await send(id);
+    expect(await load(statusOf(standing, cancelled, { void: VOID }))).toMatchObject([{ what: "invalid" }]);
+    const own = (await saved(voided))?.documentId;
+    const same = (await documents()).find(({ id }) => id === own)?.number ?? 0;
+    expect(await load(statusOf(voided, { number: same, state: "voided" }, { void: VOID }))).toMatchObject([
+      { what: "invalid" },
+    ]);
+    const voids = ["sale_note.voided", "sale_note.voided"];
+    expect(await deliver(voidOf(standing), voidOf(voided))).toEqual(voids);
+    expect((await names()).filter((name) => name.startsWith("BC"))).toEqual([]);
+  });
+
+  it("a credit note in conflict comes back in conflict", async () => {
+    const { newSale, voidOf, statusOf, load, deliver, documents, saved, send, tenantId } = await setUp();
+    const message = newSale();
+    const reason = "Una nota de crédito de su comprobante, BC01-3, tiene un problema con SUNAT.";
+    const waiting = { requestId: null, state: "pending" as const, reason };
+    await load(statusOf(message, {}, { void: waiting, creditNotes: [creditNote({ state: "pending" })] }));
+    await deliver(message, voidOf(message));
+    await send((await documents())[0]?.id ?? "");
+    await followDocuments(db, tenantId);
+    await followDocuments(db, tenantId);
+    expect((await documents()).at(-1)).toMatchObject({ series: "BC01", number: 3, status: "conflict" });
+    expect(await saved(message)).toMatchObject({ status: "void_pending", documentProblem: "document" });
+  });
+
   it("without a valid document its goods come back by themselves", async () => {
     const { newSale, voidOf, statusOf, load, deliver, names, saved, left, drill } = await setUp();
     const message: NoteMessage = newSale();
@@ -388,8 +453,8 @@ it("says which documents are of a business that the copy does not have, and chan
   const known = await loadDocuments(
     db,
     [
-      { tenantId, status },
-      { tenantId: "another", status },
+      { tenantId, status, links: 0 },
+      { tenantId: "another", status, links: 0 },
     ],
     { apply: false },
   );

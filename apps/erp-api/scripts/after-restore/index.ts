@@ -113,7 +113,7 @@ async function documents(args: string[]) {
   const known = await withDb("ERP_RESTORE_DATABASE_URL", (db) => loadDocuments(db, statuses, values));
   console.table(known.map(({ tenantId, name, total, what }) => ({ tenant: tenantId, name, total, what: WHAT[what] })));
   console.log(
-    `${known.length} documents that the copy does not have as TicketYa. ${values.apply ? "Loaded." : NOT_APPLIED}`,
+    `${known.length} documents that the copy does not have as TicketYa. ${values.apply ? 'Loaded, but the "NOT LOADED" ones.' : NOT_APPLIED}`,
   );
   if (known.some(isUrgent)) process.exitCode = 2;
 }

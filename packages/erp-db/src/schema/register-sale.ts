@@ -227,7 +227,9 @@ export const recoveredDocument = pgTable(
     problem: text("problem"),
     /** SUNAT had something under its number that nobody had checked. It is issued again to wait for that person, as before. */
     inConflict: boolean("in_conflict").notNull().default(false),
-    /** The one that has the number again. Null until it is issued. */
+    /** Links of its lines that TicketYa has. Until they are all here, a product without IGV could be missing. */
+    links: integer("links").notNull().default(0),
+    /** The one that has the number again, or the one that the sale got instead. Null while the sale waits. */
     documentId: uuid("document_id"),
     ...timestamps,
   },
@@ -235,7 +237,7 @@ export const recoveredDocument = pgTable(
     unique("recovered_document_tenant_id_key").on(t.tenantId, t.id),
     uniqueIndex("recovered_document_number_idx").on(t.tenantId, t.series, t.number),
     uniqueIndex("recovered_document_problem_idx").on(t.tenantId, t.saleNoteId).where(sql`${t.number} is null`),
-    uniqueIndex("recovered_document_document_idx").on(t.tenantId, t.documentId),
+    index("recovered_document_document_idx").on(t.tenantId, t.documentId),
     index("recovered_document_sale_idx").on(t.tenantId, t.saleNoteId),
     foreignKey({
       name: "recovered_document_document_fk",
