@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { COMPANY, expect, type Tenant, test } from "./helpers";
+import { COMPANY, comeBack, expect, type Tenant, test } from "./helpers";
 
 const PATH = "/sales/attention";
 const banner = (page: Page) => page.getByRole("status").filter({ hasText: "SUNAT" });
@@ -52,7 +52,7 @@ test("the notice is on every screen and leads to what SUNAT rejected, with its r
   await banner(page).getByRole("link", { name: "Revisar" }).click();
   await expect(page).toHaveURL(PATH);
   await expect(row(page, "SUNAT lo rechazó")).toContainText("Respuesta de SUNAT");
-  await expect(row(page, "SUNAT lo rechazó")).toContainText("Emite otro comprobante");
+  await expect(row(page, "SUNAT lo rechazó")).toContainText("Ciérralo");
   await expect(page.getByRole("button", { name: /otra vez/ })).toHaveCount(0);
   await expect(banner(page)).toHaveCount(0);
 });
@@ -126,7 +126,7 @@ test("one with wrong data is not to be sent again as it is", async ({ page, tena
   await issue("invalid");
   await waitFor(tenant, 1);
   await page.goto(PATH);
-  await expect(row(page, "dato errado")).toContainText("conserva su número");
+  await expect(row(page, "dato errado")).toContainText("No emitas otro sin cerrar este");
   await expect(page.getByRole("button", { name: /otra vez/ })).toHaveCount(0);
 });
 
@@ -142,6 +142,7 @@ test("those of other branches are not forgotten", async ({ page, tenant }) => {
   await expect(page.getByText("Hay 1 más en otras sucursales")).toBeVisible();
   await page.getByLabel("Sucursal").selectOption("Todas las sucursales");
   await expect(page.getByRole("columnheader", { name: "Sucursal" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cerrar B001-1" })).toBeVisible();
   await expect(row(page, "SUNAT lo rechazó")).toBeVisible();
 });
 
@@ -205,6 +206,122 @@ test("a common rejection is explained, with what can be done", async ({ page, te
   await expect(row(page, "SUNAT lo rechazó")).toContainText("regístralo de nuevo");
   await page.getByRole("link", { name: "Ir a clientes" }).click();
   await expect(page).toHaveURL("/customers");
+});
+
+const statusOf = async (tenant: Tenant, id: string) =>
+  (await tenant.read<{ sending: { status: string } }>(`/api/v1/sales-documents/${id}/sending`)).sending.status;
+
+test("the owner closes a rejected one, and is told to issue the sale again", async ({ page, tenant }) => {
+  const { issue } = await setUp(tenant);
+  const id = await issue("rejected");
+  await waitFor(tenant, 1);
+  await page.goto(PATH);
+  await page.getByRole("button", { name: "Cerrar B001-1" }).click();
+  const dialog = page.getByRole("dialog", { name: "Cerrar B001-1" });
+  const save = dialog.getByRole("button", { name: "Cerrar comprobante" });
+  await expect(dialog.getByLabel(/Pasó su plazo|Es este mismo|Busqué/)).toHaveCount(0);
+  await save.click();
+  await expect(dialog.getByText("Elige qué pasó.")).toBeVisible();
+  await expect(dialog.getByText("al menos 10 letras")).toBeVisible();
+  await dialog.getByLabel(/La venta sigue/).check();
+  await dialog.getByLabel("Motivo").fill("La dirección estaba mal escrita");
+  await save.click();
+  await expect(dialog.getByText("Elige una respuesta.")).toBeVisible();
+  expect(await statusOf(tenant, id)).toBe("rejected");
+  // An answer that does not fit the other one does not stay.
+  await dialog.getByLabel("Sí, y los tiene el cliente").check();
+  await dialog.getByLabel(/La venta se canceló/).check();
+  await expect(dialog.getByLabel(/^Sí, y ya volvieron/)).not.toBeChecked();
+  await dialog.getByLabel(/La venta sigue/).check();
+  await dialog.getByLabel("Sí, y los tiene el cliente").check();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Todo está en orden")).toBeVisible();
+  expect(await statusOf(tenant, id)).toBe("superseded");
+  await expect(page.getByText("Cerraste B001-1")).toBeVisible();
+  await page.getByRole("link", { name: "emítelo ahora" }).click();
+  await expect(page).toHaveURL("/sales/new");
+  await expect(banner(page)).toHaveCount(0);
+});
+
+test("after closing the one just issued, the link opens an empty form and not its receipt", async ({
+  page,
+  tenant,
+}) => {
+  await setUp(tenant);
+  await page.clock.install();
+  await page.goto("/sales/new");
+  await page.getByText("Boleta", { exact: true }).click();
+  await page.getByRole("button", { name: "Línea libre" }).click();
+  await page.getByLabel("Descripción").fill("Corte [sunat:rejected]");
+  await page.getByLabel("Precio").fill("10");
+  await page.getByRole("button", { name: "Revisar y emitir" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Emitir boleta" }).click();
+  await expect(page.getByRole("heading", { name: "B001-1 emitida" })).toBeVisible();
+  await waitFor(tenant, 1);
+  await page.getByRole("link", { name: "Ventas" }).first().click();
+  await comeBack(page);
+  await banner(page).getByRole("link", { name: "Revisar" }).click();
+  await page.getByRole("button", { name: "Cerrar B001-1" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/La venta sigue/).check();
+  await dialog.getByLabel("No, nunca salieron").check();
+  await dialog.getByLabel("Motivo").fill("La dirección estaba mal escrita");
+  await dialog.getByRole("button", { name: "Cerrar comprobante" }).click();
+  await page.getByRole("link", { name: "emítelo ahora" }).click();
+  await expect(page.getByText("Todavía no agregas productos")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "B001-1 emitida" })).toHaveCount(0);
+});
+
+test("a cancelled sale: when the goods came back, and what the API refuses", async ({ page, tenant }) => {
+  const { issue } = await setUp(tenant);
+  const id = await issue("rejected");
+  await waitFor(tenant, 1);
+  await page.goto(PATH);
+  await page.getByRole("button", { name: "Cerrar B001-1" }).click();
+  const dialog = page.getByRole("dialog", { name: "Cerrar B001-1" });
+  const save = dialog.getByRole("button", { name: "Cerrar comprobante" });
+  await dialog.getByLabel(/La venta se canceló/).check();
+  await dialog.getByLabel("Sí, y ya volvieron").check();
+  await dialog.getByLabel(/^Antes/).check();
+  await dialog.getByLabel("Motivo").fill("El cliente se arrepintió");
+  await save.click();
+  await expect(dialog.getByText("Escribe el día y la hora.")).toBeVisible();
+  await dialog.getByLabel("Día").fill("01/01/2020");
+  await dialog.getByLabel("Hora", { exact: true }).fill("10:00");
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText("debe estar entre la venta y ahora");
+  await dialog.getByLabel("Ahora").check();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(await statusOf(tenant, id)).toBe("cancelled");
+  await expect(page.getByText("Cerraste")).toHaveCount(0);
+});
+
+test("in a conflict, first the portal of SUNAT. Only the owner closes it", async ({ page, tenant }) => {
+  const { issue } = await setUp(tenant);
+  const id = await issue("conflict");
+  await waitFor(tenant, 1);
+  await page.goto(PATH);
+  await page.getByRole("button", { name: "Cerrar B001-1" }).click();
+  const dialog = page.getByRole("dialog", { name: "Cerrar B001-1" });
+  const save = dialog.getByRole("button", { name: "Cerrar comprobante" });
+  await dialog.getByLabel(/Es este mismo comprobante/).check();
+  await expect(dialog.getByText("¿Los productos salieron")).toHaveCount(0);
+  await dialog.getByLabel("Motivo").fill("Es la misma boleta, con el mismo total");
+  await save.click();
+  await expect(dialog.getByText("Primero búscalo en SUNAT.")).toBeVisible();
+  await dialog.getByLabel(/Busqué este número/).check();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(await statusOf(tenant, id)).toBe("accepted");
+
+  await issue("rejected");
+  await waitFor(tenant, 1);
+  await tenant.signIn("sales");
+  await page.reload();
+  await expect(row(page, "SUNAT lo rechazó")).toContainText("El dueño puede cerrarlo");
+  await expect(page.getByRole("button", { name: /^Cerrar/ })).toHaveCount(0);
 });
 
 test("compares each day what was issued with what SUNAT accepted", async ({ page, tenant }) => {

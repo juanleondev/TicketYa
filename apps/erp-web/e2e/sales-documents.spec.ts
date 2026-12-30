@@ -109,7 +109,7 @@ test("what happened with SUNAT, its files, and sending it again", async ({ page,
   await page.goto(`/sales/${rejected}`);
   await expect(history).toContainText("SUNAT lo rechazó");
   await expect(history).toContainText("Respuesta de SUNAT");
-  await expect(page.getByText("Emite otro comprobante")).toBeVisible();
+  await expect(page.getByText("El dueño puede cerrarlo en «Comprobantes por revisar»")).toBeVisible();
   await expect(again).toHaveCount(0);
   for (const [button, file] of [
     ["Descargar XML", /^\d{11}-03-B001-1\.xml$/],
