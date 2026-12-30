@@ -70,6 +70,9 @@ export function readCdr(content: string | null, sent?: string): Cdr | null {
   };
 }
 
+/** In base64, every ZIP starts like this. */
+export const isZip = (content: string) => content.startsWith("UEsD");
+
 /** An answer that `readCdr` could not read, to keep it as it came. */
 export function unreadReceipt(content: string | null, name: string): { receipt?: Receipt } {
   const zip = new Uint8Array(Buffer.from(content ?? "", "base64"));

@@ -4,9 +4,9 @@ Research for ClickUp task D1, closed on 2026-12-29. It feeds D2 (facturas and
 boletas), D3 (sending), D4 (credit notes and voids), D5 (alerts), D6 (guides) and
 E6 (voiding a sale).
 
-> **Pending.** Nothing was sent to SUNAT yet, not even to its test service.
+> **Pending.** Nothing was sent to the real SUNAT yet, only to its test service.
 >
-> - [ ] One accepted document of each type in the test service: factura, boleta, credit note and void (D3, D4).
+> - [x] One accepted document of each type in the test service: factura, boleta, credit note and void (D3, D4).
 > - [ ] Before production, from the owner and as secrets: certificate, secondary SOL user, guide API credentials.
 > - [ ] The accountant answers the questions in section 6.
 
@@ -23,21 +23,37 @@ Sources were read through a tool that extracts text from the page or PDF, using 
 retrieved on 27-29 December 2026 unless noted. The accountant should check the articles in
 section 2 against the originals before launch.
 
+## Proven against the test service
+
+On 2026-12-30, with invented data and a certificate made on the spot, `e-beta.sunat.gob.pe` accepted from our code:
+
+- **Facturas**: cash, instalments, dollars, exempt and unaffected lines, discounts, free goods, detraction, a guide, amounts
+  of cents, and every unit of `SUNAT_UNITS`.
+- **Boletas**: with DNI, foreigner's card, passport and RUC, in dollars, and without a customer (type `0`, number `-`).
+- **Credit notes** of both, whole, by quantity and by amount, with the reasons 01 to 07, 09 and 10.
+- **Voids** of facturas (RA) and boletas (RC), in soles and dollars, numbered from 50001.
+
+What it taught us, with its answers in `apps/erp-api/test/einvoicing/answers`:
+
+- **It rejects with a fault, not with a CDR**, also for 2000-3999, and often with HTTP 200.
+- **Its CDR does not bring `DocumentHash`.** A document found by a lookup is ours if we had sent that number.
+- **The notice that voids a boleta** needs the IGV rate (2992), also without IGV, and refuses the total of free goods (2256).
+- **With about 5 calls at once, its gateway answers some with a bare HTTP 401**, without SOAP. It is not about the login: calls one
+  after the other never get it. `callSunat` tries those again for some seconds, and the queue sends two at a time.
+- **Amounts may differ by up to 1.00** from what SUNAT works out, in the total and in the IGV of a line (3279, 3103), as
+  `request.ts` says. A customer's name of 2 characters is rejected (2022).
+
 ## Not proven
 
-Check these first against SUNAT's beta service. Our tests validate the XML and its signature with
-independent tools, which does not mean that SUNAT accepts them.
+The test service accepts any SOL user and password, any date and any RUC of a customer, and forgets every document. So
+these are still open, and only the real SUNAT can answer them:
 
-- That it accepts the XML and the signature (RSA-SHA1, as in its manual) of each type of document.
-- A boleta without a customer: type `0` and number `-`; in the notice that voids it, type `-` too.
-- Notices for documents in dollars, and notices numbered from 50001.
-- The minimum of 3 characters for the customer's name.
+- What it answers to a wrong login. We expect a fault with 0102; a bare 401 pauses the business only if it lasts.
 - How it answers a file it already has, for facturas and for boletas.
-- What each error code means for us (`sunat/outcomes.ts`). It comes from SUNAT's list, not from real answers.
-- That a CDR brings the hash of the document (`DocumentHash`). If it brings another value there, a document of ours
-  found by a lookup would look like someone else's.
-- The codes of the lookup service. The test service does not have it, so only production can prove them.
-- That the test service answers HTTP 401 to calls less than a second apart [unconfirmed]. We read a 401 as a wrong login.
+- Its deadlines, and voids or credit notes of documents it does not have.
+- Whether the real one also rejects with faults, and whether its CDR brings the hash.
+- What each error code means for us (`sunat/outcomes.ts`), beyond 0127, 0306, 1036, 2335 and a few of 2000-3999.
+- The codes of the lookup service. The test service does not have it.
 
 ## 1. How documents reach SUNAT
 
@@ -77,7 +93,7 @@ document or per month.
 
 ### How SUNAT's answers map to section 4
 
-This is **our reading**. D3 proves it against the beta service.
+This is **our reading**, proven only in part: see the start of this page.
 
 | SUNAT answers                                              | Our outcome                                                                                              |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -87,6 +103,7 @@ This is **our reading**. D3 proves it against the beta service.
 | Fault 2000-3999                                            | `rejected`, without a CDR, except the "already registered" codes                                         |
 | Fault about the user, password, permissions or certificate | `account_blocked`                                                                                        |
 | Fault that says the service is unavailable, or HTTP 429    | `not_reported`, retryable                                                                                |
+| HTTP 401 without SOAP                                      | Try again for some seconds; if it lasts, `account_blocked`                                               |
 | Ticket in process (98)                                     | `processing`                                                                                             |
 | Ticket finished, but its CDR is missing or unreadable      | `unknown`: ask for the ticket again, because the CDR must be kept (R21)                                  |
 | Timeout, cut connection, HTTP 5xx or an unreadable answer  | `unknown`: ask `getStatusCdr` before any resend, except for boletas (section 4)                          |
@@ -113,7 +130,7 @@ if SUNAT had accepted the first one, it answers that the number is already regis
 - **Boletas go one by one** (`boletaChannel: "individual"`), so their deadline is 5 days (R2). The daily summary is
   only for voiding them, or as a last resort on days 6 and 7 (not built).
 - The adapter saves the signed XML **before** sending, and a resend uses that same file. So here we do know the hash
-  beforehand, and compare it with the one in the CDR to know if a document is ours.
+  beforehand, and compare it with the one in the CDR, if it brings one, to know if a document is ours.
 - **Boletas cannot be looked up**: the manual limits the service to series that start with F ([official][man], annex 2).
   Section 4 says what to do instead.
 
@@ -230,7 +247,7 @@ What this asks of the code:
 ## 4. Provider-neutral interface (D3, D4, D6)
 
 > "Provider" below means whoever is on the other side: today, SUNAT itself. Sending facturas and boletas is built
-> (`apps/erp-api/src/einvoicing/sending.ts` has the rules) and tested with the fake adapter, not against SUNAT.
+> (`apps/erp-api/src/einvoicing/sending.ts` has the rules) and tested with the fake adapter, and by hand against SUNAT's test service.
 > The guide's XML and its checks are built too (`guide.ts`, `sunat/guide-ubl.ts`), and checked only against the UBL 2.1
 > schema: no test environment was found for guides, so SUNAT has not seen one.
 > The client of SUNAT's service of guides (`sunat/guide-provider.ts`, `sunat/guide-rest.ts`) is tested only with answers
@@ -258,8 +275,8 @@ fake adapter that can produce every outcome.
   ([official][man], annex 2). `getStatus` says `unknown` for a boleta, never `not_found`. After a timeout, **send the same
   file again**: SUNAT accepts it, or answers `already_registered`, which for a file we had already sent means that it
   arrived. If it is also `invalid`, SUNAT has it as rejected or voided and a person must look.
-- **`registered` often carries only the hash**, or nothing: SUNAT's receipt does not repeat the total. When it is empty,
-  the proof that the document is ours is that we had already sent that number.
+- **`registered` often carries only the customer**: SUNAT's receipt does not repeat the total, and that of its test
+  service has no hash. Then the proof that the document is ours is that we had already sent that number.
 - **SUNAT accepts or refuses a void notice as a whole**, up to 500 documents of one day. One document per notice keeps a
   wrong one from stopping the others. A void's `already_registered` says `what` SUNAT had: a void of the document, or just a
   notice with that number, which may be another system's and proves nothing.
@@ -481,11 +498,10 @@ tolerance accepts the derived values with real price combinations.
 5. 10th or 15th business day for a correcting credit note?
 6. Do any sales carry detraction, retention or perception?
 
-**To test against SUNAT's beta service (D3, D4)**
+**Only the real SUNAT can answer**, because its test service forgets every document
 
 1. The codes that mean "already registered", and what `getStatusCdr` answers for each type of document.
 2. Whether a resend of the same signed file after a timeout is recognised as the same document.
-3. The tolerance of the totals when IGV is taken out of the price.
 
 [nube-price]: https://www.nubefact.com/precios
 [nube-man]: https://docs.google.com/document/d/1QWWSILBbjd4MDkJl7vCkL2RZvkPh0IC7Wa67BvoYIhA/edit
