@@ -37,6 +37,10 @@ export const attentionDocumentSchema = z.object({
   /** The states are in docs/erp/einvoicing.md. */
   status: z.enum(["pending", "sending", "processing", "unknown", "needs_fix", "conflict", "rejected"]),
   reason: z.enum(ATTENTION_REASONS),
+  /** Of a sale of a register, whose document cannot be closed by hand yet: `/sales-documents/:id/close`. */
+  fromRegister: z.boolean(),
+  /** SUNAT answered the last send that it already has this number, and no lookup has settled whose it is. */
+  registered: z.boolean(),
   /** What SUNAT said the last time it gave a reason. */
   issues: z.array(issueSchema),
 });

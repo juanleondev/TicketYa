@@ -44,13 +44,23 @@ describe("what to do", () => {
   });
   it("only one SUNAT rejected is to be issued again: any other may still be accepted", () => {
     for (const status of ["pending", "unknown", "needs_fix", "conflict"] as const) {
-      expect(describeSituation({ status, reason: "late" }, "on", true).help).toMatch(/^No emitas otro/);
+      expect(describeSituation({ status, reason: "late" }, "on", true, "here").help).toMatch(/^No emitas otro/);
     }
-    expect(describeSituation({ status: "rejected", reason: "stopped" }, "on", true).help).toContain("Emite otro");
+    expect(describeSituation({ status: "rejected", reason: "stopped" }, "on", true, "here").help).toContain(
+      "ya no se puede usar",
+    );
+  });
+  it("says who can close it, and never promises it for the document of a register sale", () => {
+    const help = (closing: "here" | "owner" | "not_yet" | "unknown") =>
+      describeSituation({ status: "needs_fix", reason: "stopped" }, "on", true, closing).help;
+    expect(help("here")).toContain("Ciérralo");
+    expect(help("owner")).toContain("El dueño puede cerrarlo");
+    expect(help("unknown")).toContain("salvo que sea de una venta de caja");
+    expect(help("not_yet")).toContain("todavía no se puede cerrar");
   });
   it("never says that it is being tried when nothing is sent, nor offers what the user cannot do", () => {
     const help = (sending: "on" | "paused" | "not_ready", mayRetry: boolean) =>
-      describeSituation({ status: "pending", reason: "delayed" }, sending, mayRetry).help;
+      describeSituation({ status: "pending", reason: "delayed" }, sending, mayRetry, "owner").help;
     expect(help("on", true)).toBe("Lo seguimos intentando. También puedes enviarlo ahora.");
     expect(help("on", false)).toBe("Lo seguimos intentando.");
     expect(help("paused", true)).not.toContain("intentando");

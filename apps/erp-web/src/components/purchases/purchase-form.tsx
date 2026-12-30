@@ -31,6 +31,7 @@ import { formatMoney } from "@/lib/amounts";
 import { apiErrorMessage, apiErrorStatus, InputError, parseResponse } from "@/lib/api";
 import { formatDate, isIsoDate } from "@/lib/dates";
 import { CURRENCIES } from "@/lib/parties";
+import { METHODS } from "@/lib/payment";
 import {
   changeCurrency,
   checkPurchase,
@@ -38,6 +39,7 @@ import {
   EMPTY_PURCHASE,
   type FormLine,
   igvTypeOf,
+  isCash,
   type LineProduct,
   newLine,
   type PurchaseErrors,
@@ -395,6 +397,28 @@ function PurchaseForm({
                   onText={(paymentTermDays) => set({ paymentTermDays })}
                 />
               </Field>
+              {isCash(values) ? (
+                <>
+                  <Field {...field("payment", "Cómo la pagaste")}>
+                    <Select
+                      {...control("payment")}
+                      options={{ "": "Elige uno", ...METHODS, unpaid: "Todavía no la pago" }}
+                      value={values.payment}
+                      onChange={({ target }) => set({ payment: target.value as PurchaseValues["payment"] })}
+                    />
+                  </Field>
+                  {["", "cash", "unpaid"].includes(values.payment) ? null : (
+                    <Field {...field("reference", "N.º de operación (opcional)")}>
+                      <Text
+                        {...control("reference")}
+                        maxLength={100}
+                        value={values.reference}
+                        onText={(reference) => set({ reference })}
+                      />
+                    </Field>
+                  )}
+                </>
+              ) : null}
               <Field {...field("currency", "Moneda")}>
                 <Select
                   {...control("currency")}
@@ -550,7 +574,9 @@ function PurchaseForm({
               Guardar borrador
             </Button>
             <p className="text-muted-foreground text-sm">
-              Al registrarla ingresa el stock y se genera la deuda. Después ya no se cambia, solo se anula.
+              {isCash(values) && values.payment && values.payment !== "unpaid"
+                ? "Al registrarla ingresa el stock y queda pagada. Después ya no se cambia, y para anularla primero el dueño anula el pago."
+                : "Al registrarla ingresa el stock y se genera la deuda. Después ya no se cambia, solo se anula."}
             </p>
           </div>
         </fieldset>
