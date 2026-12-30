@@ -1,7 +1,7 @@
 import { app } from "./app";
 import { handleIngestBatch } from "./queues/ingest";
 import { handleSalesDeadLetters, isSalesDeadLetterQueue } from "./queues/sales-dlq";
-import { runScheduledSyncs } from "./services/connectors";
+import { retryRestores, runScheduledSyncs } from "./services/connectors";
 import { deliverAllSales } from "./services/erp-delivery";
 import type { Bindings, IngestMessage } from "./types";
 
@@ -24,6 +24,7 @@ export default {
   async scheduled(controller: ScheduledController, env: Bindings, ctx: ExecutionContext) {
     // On its own: a catalog sync that fails must not hold back the sales, nor the reverse.
     ctx.waitUntil(deliverAllSales(env));
+    ctx.waitUntil(retryRestores(env, controller.scheduledTime));
     const started = await runScheduledSyncs(env, controller.scheduledTime);
     console.log(`Cron ${controller.cron}: started ${started} connector sync(s)`);
   },

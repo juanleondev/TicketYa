@@ -3,6 +3,7 @@ import type {
   ConnectorsResponse,
   CreateConnectorResponse,
   ProductSearchResponse,
+  ResumeConnectorResponse,
   SaveSusiiConnectorResponse,
   SusiiPreviewResponse,
   SyncRunsResponse,
@@ -26,6 +27,7 @@ import {
   listConnectors,
   listRuns,
   previewSusii,
+  resumeAgent,
   SYNC_RUNNING,
   saveSusiiConnector,
   startConnectorSync,
@@ -92,6 +94,11 @@ export const adminConnectorRoutes = new Hono<AppEnv>()
       if (error instanceof ProviderNotConfiguredError) fail(400, "El proveedor del catálogo no está configurado.");
       failWithSource(error);
     }
+  })
+  .post("/:id/resume", async (c) => {
+    const connector = await resumeAgent(c.env, c.get("db"), c.get("tenantId"), c.req.param("id"));
+    const body: ResumeConnectorResponse = { connector };
+    return c.json(body);
   })
   .get("/:id/runs", validate("query", syncRunsQuerySchema), async (c) => {
     const db = c.get("db");

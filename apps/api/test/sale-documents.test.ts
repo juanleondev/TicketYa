@@ -155,7 +155,7 @@ describe("in the sale notes", () => {
     await save(status(id, 1, { creditNotes: [refused, creditNote] }));
     const { type, series, number } = samples.documentAccepted.data.document;
     const document = {
-      ...{ type, series, number, state: "accepted", reason: null, void: null },
+      ...{ type, series, number, state: "accepted", reason: null, void: null, voidReason: null },
       creditNotes: [{ series: "BC01", number: 2, amount: 100, state: "accepted" }],
     };
     const { saleNotes } = await listSaleNotes(db, tenantId, query);
@@ -185,6 +185,19 @@ describe("in the sale notes", () => {
     expect(await listed(tenantId, "review")).toEqual([inReview, rejected].sort());
     expect(await listed(tenantId, "voided")).toEqual([voided, cancelled].sort());
     expect(await listed(tenantId)).toEqual([...ids, without, asked, askedAndVoided, known].sort());
+  });
+
+  it("keeps what a pending void waits for apart from the reason of its document", async () => {
+    const { tenantId, sell, status, save } = await setup();
+    const id = await sell();
+    const document = async () => (await getSaleNoteDetail(db, tenantId, id)).document;
+    const reason = "SUNAT no aceptó la nota de crédito.";
+    await save(status(id, 1, { void: { requestId: null, state: "pending", reason } }));
+    expect(await document()).toMatchObject({ reason: null, void: "pending", voidReason: reason });
+    await save(status(id, 2, { void: { requestId: null, state: "pending", reason: null } }));
+    expect(await document()).toMatchObject({ reason: null, voidReason: null });
+    await save(status(id, 3, { void: { requestId: null, state: "rejected", reason } }));
+    expect(await document()).toMatchObject({ reason, void: "rejected", voidReason: null });
   });
 
   it("a void keeps the document as the ERP last said", async () => {

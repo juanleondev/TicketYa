@@ -214,7 +214,9 @@ function take<Provider, Facts extends BaseFacts, Outcome extends AnyOutcome>(
     const lease = new Date(now.getTime() + LEASE_MS);
     let file = files.at(-1);
     let failed: FailedCall | undefined;
-    if (step.do === "send" && (!file || kind.needsNewFile(on, file.accountId === (account?.id ?? null)))) {
+    // One asked for without a file was sent after the backup that was restored (`after-restore sent`). It is signed again
+    // to compare it with what SUNAT has.
+    if (!file || (step.do === "send" && kind.needsNewFile(on, file.accountId === (account?.id ?? null)))) {
       const made = await prepare(kind, on, tx);
       if ("issues" in made) {
         file = undefined;
@@ -647,11 +649,15 @@ async function readGuideSending(db: Reader, tenantId: string, branches: BranchAc
   return { row, ...whichCount(row.status, attempts, withTickets(toPast(attempts))) };
 }
 
+/** One marked as sent after restoring a backup has no file: it was signed again later. */
+const fileThatCounts = (attempts: Awaited<ReturnType<typeof attemptsOf>>, past: PastAttempt[]) =>
+  attempts[winningSend(past)]?.fileId ?? attempts.findLast(({ fileId }) => fileId)?.fileId ?? null;
+
 function whichCount(status: string, attempts: Awaited<ReturnType<typeof attemptsOf>>, past: PastAttempt[]) {
   const answer = attempts[decidingAnswer(status, past)];
   return {
     attempts,
-    fileId: attempts[winningSend(past)]?.fileId ?? null,
+    fileId: fileThatCounts(attempts, past),
     answerId: answer?.receiptName ? answer.answerId : null,
   };
 }
@@ -740,7 +746,7 @@ export async function getVoidSending(
 ): Promise<DocumentSending> {
   const row = await readVoid(db, tenantId, branches, documentId);
   const attempts = await attemptsOf(db, { kind: SALES_VOID, tenantId, id: row.id });
-  const fileId = attempts[winningSend(toPast(attempts))]?.fileId ?? null;
+  const fileId = fileThatCounts(attempts, toPast(attempts));
   const sending = await describeSending(db, tenantId, row, attempts, fileId);
   return { ...sending, lastDay: daysAfter(row.issueDate, VOID_DAYS), files: { xml: false, cdr: false } };
 }

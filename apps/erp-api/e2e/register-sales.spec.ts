@@ -384,10 +384,10 @@ test("TicketYa gets the number and the state of each document, without anyone as
   await expect.poll(async () => (await told(wrong))?.state, soon).toBe("accepted");
   expect((await told(wrong))?.document).toMatchObject({ number: 2, reason: null });
 
-  // Its document is still valid until SUNAT voids it.
+  // Its credit note voids it. While SUNAT answers it is `pending`, which can be too short to be seen here.
   await voidSale(boleta);
-  await expect.poll(async () => (await told(boleta))?.void?.state, soon).toBe("pending");
-  expect((await told(boleta))?.state).toBe("accepted");
+  await expect.poll(async () => (await told(boleta))?.void?.state, soon).toBe("accepted");
+  expect((await told(boleta))?.creditNotes).toMatchObject([{ number: 1, amount: 25_500, state: "accepted" }]);
 
   const note = await sell(1);
   await voidSale(note);

@@ -10,7 +10,7 @@ import {
   type SusiiPreviewResponse,
   type SyncRun,
 } from "@ticketya/shared";
-import { and, desc, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { ERP_PROVIDER, getCatalogProvider, ProviderNotConfiguredError, type SourceEnv } from "../connectors";
 import {
   hasPrice,
@@ -258,6 +258,74 @@ export async function saveSusiiConnector(
   }
   const saved = await getConnector(db, tenantId, row.id);
   return toAdminConnector(saved, await lastRunOf(db, tenantId, row.id));
+}
+
+/** Prefix of the runs that bring back the products of an agent. The other ids are UUIDs. */
+const RESTORE = "restore_";
+
+/**
+ * Goes back to an agent that another source replaced. The sources that TicketYa asks, as the ERP, are paused,
+ * and the queue brings back the products that the agent had: only its consumer may give them new versions.
+ */
+export async function resumeAgent(
+  env: Pick<Bindings, "INGEST_QUEUE">,
+  db: Database,
+  tenantId: string,
+  id: string,
+): Promise<AdminConnector> {
+  const agent = await getConnector(db, tenantId, id);
+  if (agent.type !== "sqlserver_agent") fail(400, "Solo se puede volver a usar un agente SQL Server.");
+  if (agent.status === "paused") {
+    const runId = `${RESTORE}${newId()}`;
+    const ofTenant = eq(connector.tenantId, tenantId);
+    await db.batch([
+      db.insert(syncRun).values({ id: runId, tenantId, connectorId: id, mode: "incremental", startedAt: new Date() }),
+      db
+        .update(connector)
+        .set({ status: "active" })
+        .where(and(ofTenant, eq(connector.id, id))),
+      db
+        .update(connector)
+        .set({ status: "paused" })
+        .where(and(ofTenant, eq(connector.type, "rest_api"))),
+    ]);
+    // Until it is done, the registers keep what they had. If it is lost, the cron sends it again.
+    await sendRestore(env, { tenantId, connectorId: id, runId }).catch((error) =>
+      console.error("Restore not queued", { connectorId: id, error }),
+    );
+  }
+  return toAdminConnector(await getConnector(db, tenantId, id), await lastRunOf(db, tenantId, id));
+}
+
+const sendRestore = (
+  env: Pick<Bindings, "INGEST_QUEUE">,
+  { tenantId, connectorId, runId }: { tenantId: string; connectorId: string; runId: string },
+) =>
+  env.INGEST_QUEUE.send({
+    tenantId,
+    connectorId,
+    restore: true,
+    batch: { mode: "incremental", runId, index: 0, final: true, totalBatches: 1, products: [] },
+  });
+
+/** Cron: sends again the returns to an agent that failed or never ended. After a day, its nightly full copy did it. */
+export async function retryRestores(env: Bindings, now = Date.now()): Promise<number> {
+  const pending = await createDb(env.DB)
+    .select({ tenantId: syncRun.tenantId, connectorId: syncRun.connectorId, runId: syncRun.id })
+    .from(syncRun)
+    .innerJoin(connector, eq(connector.id, syncRun.connectorId))
+    .where(
+      and(
+        gte(syncRun.id, RESTORE),
+        lt(syncRun.id, `${RESTORE}~`),
+        ne(syncRun.status, "succeeded"),
+        eq(connector.status, "active"),
+        gt(syncRun.startedAt, new Date(now - 24 * 60 * 60_000)),
+        lte(syncRun.startedAt, new Date(now - SYNC_INTERVAL_MS + CRON_SLACK_MS)),
+      ),
+    );
+  for (const run of pending) await sendRestore(env, run);
+  return pending.length;
 }
 
 /**
