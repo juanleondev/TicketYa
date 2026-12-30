@@ -14,4 +14,6 @@ export function createDb(pool: Pool): Database {
 
 export type Database = NodePgDatabase<typeof schema>;
 export type Transaction = PgTransaction<NodePgQueryResultHKT, typeof schema, ExtractTablesWithRelations<typeof schema>>;
+/** For a row whose id is needed before inserting it. */
+export { uuidv7 as newId } from "uuidv7";
 export { schema };
