@@ -314,7 +314,8 @@ async function lastCounted(
 /**
  * The `occurredAt` of goods that moved at some moment between `since` and `until` (now by default) that nobody wrote
  * down. It only matters for the products someone counted in between, and only the user knows whether the last of
- * those counts already saw it: that is `answer`. Without it, 409.
+ * those counts already saw it: that is `answer`. Without it, 409. Hold the products before with "no key update":
+ * a count of them that is being saved would not be seen.
  */
 export async function movedBetween(
   hold: Hold,

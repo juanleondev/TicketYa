@@ -338,6 +338,14 @@ test("asks whether a count already saw what arrives or comes back", async ({ pag
   await confirm.click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole("group", { name: "Tubo PVC" }).getByLabel("No, todavía no").check();
+  // Someone counts the tubes again: only that is asked again.
+  await count(north.warehouseId, { [tube]: "0" });
+  await confirm.click();
+  await expect(dialog.getByText("Alguien contó mientras respondías.")).toBeVisible();
+  await expect(yes).toBeChecked();
+  const stillNot = dialog.getByRole("group", { name: "Tubo PVC" }).getByLabel("No, todavía no");
+  await expect(stillNot).not.toBeChecked();
+  await stillNot.check();
   await confirm.click();
   await expect(page.getByText("Recibido", { exact: true })).toBeVisible();
   await expect(dialog).toHaveCount(0);

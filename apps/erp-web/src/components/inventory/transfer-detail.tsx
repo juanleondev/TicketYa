@@ -340,7 +340,6 @@ function ReceiveForm({ transfer, here, onClose }: { transfer: Transfer; here: bo
       </form>
       {asking ? (
         <CountedProductsDialog
-          key={asking.counted.countsSeen}
           counted={asking.counted}
           question="¿Ya había llegado cuando lo contaron?"
           pending={receive.isPending || receive.isSuccess}
@@ -361,6 +360,7 @@ function CancelDialog({ transfer, onClose }: { transfer: Transfer; onClose: () =
   const { api } = useWorkspace();
   const client = useQueryClient();
   const keyOf = useSaveKey();
+  const [reason, setReason] = useState("");
   const [asking, setAsking] = useState<{ json: CancelTransferRequest; counted: CountedProducts } | null>(null);
   const cancel = useMutation({
     mutationFn: (json: CancelTransferRequest) =>
@@ -371,36 +371,40 @@ function CancelDialog({ transfer, onClose }: { transfer: Transfer; onClose: () =
     },
     onSettled: () => refreshStock(client),
   });
-  return (
-    <>
-      <FormDialog
-        title={`Anular el traslado N.º ${transfer.number}`}
-        description={`Los productos vuelven a ${describeEnd(transfer.from)}. Hazlo solo si no llegaron.`}
+  // One dialog at a time, and the reason comes back if they close the question.
+  if (asking) {
+    return (
+      <CountedProductsDialog
+        counted={asking.counted}
+        question="¿Ya estaba en el almacén cuando lo contaron?"
         pending={cancel.isPending}
-        error={asking ? null : cancel.error}
-        onClose={onClose}
-        onSubmit={(data) => cancel.mutate({ reason: text(data, "reason") }, { onSuccess: onClose })}
+        error={countedProductsOf(cancel.error) ? null : cancel.error}
         submitLabel="Anular traslado"
         destructive
-      >
-        <TextField name="reason" label="Motivo" required maxLength={500} />
-      </FormDialog>
-      {asking ? (
-        <CountedProductsDialog
-          key={asking.counted.countsSeen}
-          counted={asking.counted}
-          question="¿Ya estaba en el almacén cuando lo contaron?"
-          pending={cancel.isPending}
-          error={countedProductsOf(cancel.error) ? null : cancel.error}
-          submitLabel="Anular traslado"
-          destructive
-          onAnswer={(answer) => cancel.mutate({ ...asking.json, ...answer }, { onSuccess: onClose })}
-          onClose={() => {
-            setAsking(null);
-            cancel.reset();
-          }}
-        />
-      ) : null}
-    </>
+        onAnswer={(answer) => cancel.mutate({ ...asking.json, ...answer }, { onSuccess: onClose })}
+        onClose={() => {
+          setAsking(null);
+          cancel.reset();
+        }}
+      />
+    );
+  }
+  return (
+    <FormDialog
+      title={`Anular el traslado N.º ${transfer.number}`}
+      description={`Los productos vuelven a ${describeEnd(transfer.from)}. Hazlo solo si no llegaron.`}
+      pending={cancel.isPending}
+      error={cancel.error}
+      onClose={onClose}
+      onSubmit={(data) => {
+        const reason = text(data, "reason");
+        setReason(reason);
+        cancel.mutate({ reason }, { onSuccess: onClose });
+      }}
+      submitLabel="Anular traslado"
+      destructive
+    >
+      <TextField name="reason" label="Motivo" defaultValue={reason} required maxLength={500} />
+    </FormDialog>
   );
 }

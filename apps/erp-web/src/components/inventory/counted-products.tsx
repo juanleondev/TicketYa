@@ -3,6 +3,7 @@
 import { type CountedAnswer, type CountedProducts, countedProductsSchema } from "@ticketya/erp-api/schemas/fields";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { DetailedError } from "hono/client";
+import { useState } from "react";
 import { FormDialog } from "@/components/form/fields";
 
 /** What must be asked before saving again, if that is why the API refused. */
@@ -19,8 +20,8 @@ const ANSWERS = [
 
 /**
  * Someone counted these products at about the time they came in, and only people know whether the count saw them.
- * Nothing is chosen beforehand: a wrong answer leaves the stock wrong. Give it `key={counted.countsSeen}`: if the API
- * asks again, it is about other counts.
+ * Nothing is chosen beforehand: a wrong answer leaves the stock wrong. If the API
+ * asks again, with other `counted`, only what was counted since then is left to answer.
  */
 export function CountedProductsDialog({
   counted: { countedProducts, countsSeen },
@@ -42,41 +43,61 @@ export function CountedProductsDialog({
   onAnswer: (answer: CountedAnswer) => void;
   onClose: () => void;
 }) {
+  // Of each count: another one of the same product needs another answer.
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [first] = useState(countsSeen);
+  const keyOf = ({ id, countNumber, countedAt }: CountedProducts["countedProducts"][number]) =>
+    `${id} ${countNumber} ${countedAt}`;
   return (
     <FormDialog
       title={question}
-      description="Se hizo un conteo por esas fechas. Con tu respuesta no se suma dos veces ni falta nada."
+      description={
+        countsSeen === first
+          ? "Se hizo un conteo por esas fechas. Con tu respuesta no se suma dos veces ni falta nada."
+          : "Alguien contó mientras respondías. Falta tu respuesta para lo que se contó después."
+      }
       pending={pending}
       error={error}
       submitLabel={submitLabel}
       destructive={destructive}
       onClose={onClose}
-      onSubmit={(data) =>
+      onSubmit={() =>
         onAnswer({
-          countedProductIds: countedProducts.filter(({ id }) => data.get(id) === "yes").map(({ id }) => id),
+          countedProductIds: countedProducts.filter((product) => answers[keyOf(product)] === "yes").map(({ id }) => id),
           countsSeen,
         })
       }
     >
       <ul className="divide-y">
-        {countedProducts.map(({ id, code, name, countNumber, countedAt }) => (
-          <li key={id} className="py-3 first:pt-0 last:pb-0">
-            <fieldset disabled={pending}>
-              <legend className="font-medium">{name}</legend>
-              <p className="text-muted-foreground text-sm tabular-nums">
-                {code} · Conteo N.º {countNumber}, {formatLimaDateTime(countedAt)}
-              </p>
-              <div className="mt-1 flex flex-wrap gap-x-6">
-                {ANSWERS.map(({ value, label }) => (
-                  <label key={value} className="flex min-h-11 items-center gap-2">
-                    <input type="radio" name={id} value={value} required className="size-4 accent-primary" />
-                    {label}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          </li>
-        ))}
+        {countedProducts.map((product) => {
+          const { id, code, name, countNumber, countedAt } = product;
+          return (
+            <li key={keyOf(product)} className="py-3 first:pt-0 last:pb-0">
+              <fieldset disabled={pending}>
+                <legend className="font-medium">{name}</legend>
+                <p className="text-muted-foreground text-sm tabular-nums">
+                  {code} · Conteo N.º {countNumber}, {formatLimaDateTime(countedAt)}
+                </p>
+                <div className="mt-1 flex flex-wrap gap-x-6">
+                  {ANSWERS.map(({ value, label }) => (
+                    <label key={value} className="flex min-h-11 items-center gap-2">
+                      <input
+                        type="radio"
+                        name={id}
+                        value={value}
+                        checked={answers[keyOf(product)] === value}
+                        onChange={() => setAnswers((current) => ({ ...current, [keyOf(product)]: value }))}
+                        required
+                        className="size-4 accent-primary"
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </li>
+          );
+        })}
       </ul>
     </FormDialog>
   );

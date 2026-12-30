@@ -283,6 +283,7 @@ export async function receiveTransfer(w: Write, id: string, input: ReceiveTransf
   const hasDifferences = moves.length > lines.length;
   if (hasDifferences && !input.note) fail(400, "Llegó una cantidad distinta de la enviada: escribe qué pasó.");
 
+  await holdProducts(tx, tenantId, productsOf(lines), { includeInactive: true, lock: "no key update" });
   // Of what did not arrive, nothing enters: there is nothing to ask.
   const arrived = lines.filter((line) => !decimal(received.get(line.id) ?? "0").eq("0"));
   const counted = { since: before.sentAt, warehouseId: before.toWarehouseId, productIds: productsOf(arrived) };
@@ -325,6 +326,7 @@ export async function cancelTransfer(
   const { tx, tenantId, userId, branches, audit } = w;
   const { row: before, lines } = await lockSent(w, id);
   branches.assertCanWrite(before.fromBranchId);
+  await holdProducts(tx, tenantId, productsOf(lines), { includeInactive: true, lock: "no key update" });
   const counted = { since: before.sentAt, warehouseId: before.fromWarehouseId, productIds: productsOf(lines) };
   await reverseStock(w, { type: "transfer", id, occurredAt: await movedBetween(w, counted, answer) });
   const cancelledAt = new Date();
