@@ -4,19 +4,22 @@ import type { AttentionDocument } from "@ticketya/erp-api/schemas/sunat-attentio
 import { toLimaExcelSerial } from "@ticketya/shared";
 import { TriangleAlertIcon } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { EmptyState } from "@/components/common";
 import { DataList } from "@/components/list/data-list";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { formatAmount } from "@/lib/amounts";
 import { parseResponse } from "@/lib/api";
 import { branchColumn } from "@/lib/branches";
+import { closingsOf, isCreditNote } from "@/lib/close-document";
 import { formatDate } from "@/lib/dates";
 import type { Column, ListQuery } from "@/lib/list";
 import { canRetry, describeDeadline, describeIssues, describeSituation, type Sending } from "@/lib/sunat-attention";
 import { explainRefusal } from "@/lib/sunat-errors";
+import { CloseDocumentDialog } from "./close-document";
 import { RetrySending } from "./retry-sending";
 import { SendingPause } from "./sending-pause";
 import { useAttention } from "./use-attention";
@@ -33,7 +36,13 @@ type Row = AttentionDocument & { branchName: string };
 
 const formatNumber = ({ series, number }: AttentionDocument) => `${series}-${number}`;
 
-function columnsOf(sending: Sending, mayRetry: boolean, allBranches: boolean): Column<Row>[] {
+interface Rights {
+  mayRetry: boolean;
+  /** Opens the form to close one. Only for the owner. */
+  onCloseDocument: ((row: Row) => void) | null;
+}
+
+function columnsOf(sending: Sending, { mayRetry, onCloseDocument }: Rights, allBranches: boolean): Column<Row>[] {
   return [
     ...(allBranches ? [branchColumn<Row>()] : []),
     {
@@ -74,7 +83,8 @@ function columnsOf(sending: Sending, mayRetry: boolean, allBranches: boolean): C
     {
       header: "Qué pasó",
       cell: (row) => {
-        const { title, help } = describeSituation(row, sending, mayRetry);
+        const closing = row.fromRegister && row.status !== "conflict" ? "not_yet" : onCloseDocument ? "here" : "owner";
+        const { title, help } = describeSituation(row, sending, mayRetry, closing);
         return (
           <div className="grid min-w-64 gap-1 whitespace-normal">
             <span className="font-medium">{title}</span>
@@ -82,6 +92,16 @@ function columnsOf(sending: Sending, mayRetry: boolean, allBranches: boolean): C
             {row.issues.length > 0 ? <span>{describeIssues(row.issues)}</span> : null}
             <span className="text-muted-foreground">{help}</span>
             {mayRetry && canRetry(row, sending) ? <RetrySending id={row.id} name={formatNumber(row)} /> : null}
+            {onCloseDocument && closingsOf(row).length > 0 ? (
+              <Button
+                variant="outline"
+                className="h-11 w-fit lg:h-8"
+                aria-label={`Cerrar ${formatNumber(row)}`}
+                onClick={() => onCloseDocument(row)}
+              >
+                Cerrar
+              </Button>
+            ) : null}
           </div>
         );
       },
@@ -144,7 +164,13 @@ export function AttentionList() {
   const sending = here?.sending ?? "on";
   const elsewhere = here && everywhere ? everywhere.total - here.total : 0;
   const mayRetry = readOnly === null && (isOwner || session.roles.includes("sales"));
-  const columns = useMemo(() => columnsOf(sending, mayRetry, allBranches), [sending, mayRetry, allBranches]);
+  const mayClose = readOnly === null && isOwner;
+  const [closing, setClosing] = useState<Row | null>(null);
+  const [issueAgain, setIssueAgain] = useState<string | null>(null);
+  const columns = useMemo(
+    () => columnsOf(sending, { mayRetry, onCloseDocument: mayClose ? setClosing : null }, allBranches),
+    [sending, mayRetry, mayClose, allBranches],
+  );
   const fetchPage = useCallback(
     async ({ page, pageSize }: ListQuery) => {
       const query = { page, pageSize, ...(branchId && { branchId }) };
@@ -164,6 +190,22 @@ export function AttentionList() {
         <p className="mb-4 text-sm">
           Hay {elsewhere} más en otras sucursales. Elige otra arriba, en «Sucursal», para verlos.
         </p>
+      ) : null}
+      {issueAgain ? (
+        <Alert className="mb-6">
+          <AlertTitle>Cerraste {issueAgain}</AlertTitle>
+          <AlertDescription>
+            <Link href="/sales/new">Emite ahora el nuevo comprobante</Link>, para que el stock y la deuda queden al día.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {closing ? (
+        <CloseDocumentDialog
+          document={closing}
+          name={formatNumber(closing)}
+          onClose={() => setClosing(null)}
+          onClosed={(again) => setIssueAgain(again && !isCreditNote(closing.type) ? formatNumber(closing) : null)}
+        />
       ) : null}
       <DataList
         queryKey={["sunat-attention", branchId ?? "all"]}

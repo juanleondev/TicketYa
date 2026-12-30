@@ -54,6 +54,7 @@ test("has what SUNAT rejected, with its reason, and not what it accepted", async
         lastDay: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
         status: "rejected",
         reason: "stopped",
+        fromRegister: false,
         issues: [{ code: expect.any(String), message: expect.any(String) }],
       },
     ],

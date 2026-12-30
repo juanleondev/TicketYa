@@ -45,7 +45,16 @@ describe("what to do", () => {
     for (const status of ["pending", "unknown", "needs_fix", "conflict"] as const) {
       expect(describeSituation({ status, reason: "late" }, "on", true).help).toMatch(/^No emitas otro/);
     }
-    expect(describeSituation({ status: "rejected", reason: "stopped" }, "on", true).help).toContain("Emite otro");
+    expect(describeSituation({ status: "rejected", reason: "stopped" }, "on", true).help).toContain(
+      "ya no se puede usar",
+    );
+  });
+  it("says who can close it, and never promises it for the document of a register sale", () => {
+    const help = (closing?: "here" | "owner" | "not_yet") =>
+      describeSituation({ status: "needs_fix", reason: "stopped" }, "on", true, closing).help;
+    expect(help("here")).toContain("Ciérralo");
+    expect(help()).toContain("El dueño puede cerrarlo");
+    expect(help("not_yet")).toContain("todavía no se puede cerrar");
   });
   it("never says that it is being tried when nothing is sent, nor offers what the user cannot do", () => {
     const help = (sending: "on" | "paused" | "not_ready", mayRetry: boolean) =>

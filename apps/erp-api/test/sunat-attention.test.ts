@@ -71,7 +71,7 @@ describe("when a document needs attention", () => {
     const { issue, credit, list } = await setUp();
     const id = await credit(await issue(type, "accepted"));
     const [document] = (await list(days)).documents;
-    expect(document).toMatchObject({ id, type: `${type}_credit_note`, reason: "due_soon" });
+    expect(document).toMatchObject({ id, type: `${type}_credit_note`, reason: "due_soon", fromRegister: false });
     expect((await list(days + 1)).documents[0]?.reason).toBe("late");
   });
 

@@ -87,7 +87,8 @@ use `GET /sunat-attention`; the reasons are in `ATTENTION_REASONS`. After an act
 `useRefreshSending` once `waitForAnswer` ends: the queue answers a moment later. The notice is read again when the
 user moves to another screen, never on a timer, so that a screen left open does not keep the database awake. The common
 rejections are explained in `src/lib/sunat-errors.ts`, by code; `/sales/attention/days` compares each day what was issued
-with what was accepted.
+with what was accepted. The owner closes from there what the sending cannot settle: `src/lib/close-document.ts` offers only
+what fits each state, as `closeDocument` in the API does, and the API has the last word.
 
 ### Issuing documents
 

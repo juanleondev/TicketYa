@@ -1,5 +1,5 @@
 import { type Database, schema } from "@ticketya/erp-db";
-import { and, asc, desc, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import type { Issue } from "../einvoicing/provider";
 import type { BranchAccess } from "../lib/branch-access";
 import {
@@ -15,7 +15,7 @@ import type { Bindings } from "../types";
 import { attentionReason, lastDay, WATCHED_STATUSES } from "./sunat-deadlines";
 import { sendingState } from "./sunat-sending";
 
-const { salesDocument, sunatAnswer, sunatAttempt, UNRESOLVED_STATUSES } = schema;
+const { registerSale, salesDocument, sunatAnswer, sunatAttempt, UNRESOLVED_STATUSES } = schema;
 
 /**
  * Sales documents that SUNAT has not accepted and somebody has to know about, most urgent first.
@@ -45,6 +45,12 @@ export async function listSunatAttention(
         lastDay: sql<string>`${lastDay}::text`.as("last_day"),
         status: salesDocument.status,
         reason: attentionReason(now).as("reason"),
+        fromRegister: sql<boolean>`${exists(
+          db
+            .select({ id: registerSale.id })
+            .from(registerSale)
+            .where(and(eq(registerSale.tenantId, tenantId), eq(registerSale.documentId, salesDocument.id))),
+        )}`.as("from_register"),
       })
       .from(salesDocument)
       .where(
