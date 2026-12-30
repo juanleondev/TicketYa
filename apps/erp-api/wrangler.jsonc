@@ -31,6 +31,13 @@
       "name": "ticketya-erp-api",
       "vars": { "ERP_ENV": "production" },
       "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_PRODUCTION_HYPERDRIVE_ID__" }]
+    },
+    // One per pull request that touches the ERP. .github/scripts/preview-erp-stack.sh replaces
+    // `pr-xxx` and the placeholder before deploying.
+    "preview": {
+      "name": "ticketya-erp-api-pr-xxx",
+      "vars": { "ERP_ENV": "preview" },
+      "hyperdrive": [{ "binding": "ERP_DB", "id": "__ERP_PREVIEW_HYPERDRIVE_ID__" }]
     }
   }
 }

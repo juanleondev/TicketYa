@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type AdminRegister, formatLimaDateTime } from "@ticketya/shared";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useRouter } from "next/navigation";
@@ -23,17 +23,16 @@ import { adminApi, apiErrorMessage, parseResponse } from "@/lib/api";
 import { saveDeviceRegistration, useDeviceRegistration } from "@/lib/device";
 import { localDb } from "@/lib/local-db";
 import { EmptyState, ErrorState, Field, LoadingRows, PageHeader, Spinner } from "./common";
-import { useRegisters } from "./queries";
+import { useRegisters, useStores } from "./queries";
 
 export function RegistersSection() {
   const registers = useRegisters();
-  const stores = useQuery({
-    queryKey: ["admin", "stores"],
-    queryFn: () => parseResponse(adminApi.api.v1.admin.stores.$get()),
-  });
+  const stores = useStores();
+  const activeStores = stores.data?.stores.filter((store) => store.active) ?? [];
   const device = useDeviceRegistration();
   const [creating, setCreating] = useState(false);
   const [confirming, setConfirming] = useState<AdminRegister | null>(null);
+  const [toggling, setToggling] = useState<AdminRegister | null>(null);
 
   return (
     <>
@@ -41,15 +40,15 @@ export function RegistersSection() {
         title="Cajas"
         description="Cada caja emite notas con su propia serie. Activa un dispositivo para que pueda vender."
         actions={
-          <Button onClick={() => setCreating(true)} disabled={!stores.data || stores.data.stores.length === 0}>
+          <Button onClick={() => setCreating(true)} disabled={activeStores.length === 0}>
             Nueva caja
           </Button>
         }
       />
 
-      {stores.data && stores.data.stores.length > 0 ? (
+      {activeStores.length > 0 ? (
         <p className="mb-4 text-muted-foreground text-sm">
-          {stores.data.stores.length === 1 ? "Tienda" : "Tiendas"}: {stores.data.stores.map((s) => s.name).join(", ")}
+          {activeStores.length === 1 ? "Tienda" : "Tiendas"}: {activeStores.map((s) => s.name).join(", ")}
         </p>
       ) : null}
 
@@ -85,7 +84,7 @@ export function RegistersSection() {
                     <TableCell className="text-right tabular-nums">{register.lastNumber}</TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1">
-                        {register.hasDevice ? (
+                        {!register.active ? null : register.hasDevice ? (
                           <Badge variant="secondary">Activada</Badge>
                         ) : (
                           <Badge variant="outline">Sin dispositivo</Badge>
@@ -95,14 +94,16 @@ export function RegistersSection() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={!register.active}
-                        onClick={() => setConfirming(register)}
-                      >
-                        Activar este dispositivo
-                      </Button>
+                      <div className="flex justify-end gap-2">
+                        {register.active ? (
+                          <Button size="sm" variant="outline" onClick={() => setConfirming(register)}>
+                            Activar este dispositivo
+                          </Button>
+                        ) : null}
+                        <Button size="sm" variant="ghost" onClick={() => setToggling(register)}>
+                          {register.active ? "Desactivar" : "Reactivar"}
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 );
@@ -112,8 +113,9 @@ export function RegistersSection() {
         </div>
       ) : null}
 
-      <CreateRegisterDialog open={creating} onClose={() => setCreating(false)} stores={stores.data?.stores ?? []} />
+      <CreateRegisterDialog open={creating} onClose={() => setCreating(false)} stores={activeStores} />
       <ActivateDialog register={confirming} onClose={() => setConfirming(null)} />
+      {toggling ? <ToggleRegisterDialog register={toggling} onClose={() => setToggling(null)} /> : null}
     </>
   );
 }
@@ -132,7 +134,8 @@ function CreateRegisterDialog({
   const [name, setName] = useState("");
   const [series, setSeries] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const selectedStore = storeId || stores[0]?.id || "";
+  // The chosen store may have been deactivated since.
+  const selectedStore = stores.find((s) => s.id === storeId)?.id ?? stores[0]?.id ?? "";
   const seriesValid = /^[A-Z0-9]{2,8}$/.test(series.trim().toUpperCase());
 
   const create = useMutation({
@@ -180,6 +183,11 @@ function CreateRegisterDialog({
                 </NativeSelectOption>
               ))}
             </NativeSelect>
+            {stores.length > 1 ? (
+              <p className="text-muted-foreground text-xs">
+                No se puede cambiar después: para otra tienda, crea otra caja.
+              </p>
+            ) : null}
           </Field>
           <Field label="Nombre" htmlFor="reg-name">
             <Input id="reg-name" value={name} onChange={(e) => setName(e.target.value)} className="h-10" />
@@ -209,6 +217,58 @@ function CreateRegisterDialog({
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Deactivates or reactivates a register. */
+function ToggleRegisterDialog({ register, onClose }: { register: AdminRegister; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: (target: AdminRegister) =>
+      parseResponse(
+        adminApi.api.v1.admin.registers[":id"].$patch({ param: { id: target.id }, json: { active: !target.active } }),
+      ),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "registers"] });
+      toast.success(`${data.register.name} quedó ${data.register.active ? "activa" : "desactivada"}.`);
+      onClose();
+    },
+  });
+
+  const verb = register.active ? "Desactivar" : "Reactivar";
+  return (
+    <Dialog open onOpenChange={(open) => (open || toggle.isPending ? undefined : onClose())}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {verb} {register.name} ({register.series})
+          </DialogTitle>
+          <DialogDescription>
+            {register.active
+              ? "Su equipo dejará de vender. Si le quedan ventas sin enviar, las enviará cuando tenga conexión. Puedes reactivarla cuando quieras."
+              : "El equipo que ya tenía podrá vender de nuevo, sin activarlo otra vez."}
+          </DialogDescription>
+        </DialogHeader>
+        {toggle.isError ? (
+          <p role="alert" className="rounded-lg bg-destructive/10 p-2 text-destructive text-sm">
+            {apiErrorMessage(toggle.error, "No se pudo cambiar la caja.")}
+          </p>
+        ) : null}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={toggle.isPending}>
+            Cancelar
+          </Button>
+          <Button
+            variant={register.active ? "destructive" : "default"}
+            disabled={toggle.isPending}
+            onClick={() => toggle.mutate(register)}
+          >
+            {toggle.isPending ? <Spinner /> : null}
+            {verb} caja
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -265,7 +325,7 @@ function ActivateDialog({ register, onClose }: { register: AdminRegister | null;
           <DialogDescription>
             Este navegador quedará vinculado a {register?.name} (serie {register?.series}) y abrirá la caja.
             {register?.hasDevice
-              ? " La caja ya tenía un dispositivo: dejará de funcionar y deberás volver a activarlo."
+              ? " La caja ya tenía un dispositivo: dejará de funcionar. Antes de seguir, revisa que ese equipo haya enviado todas sus ventas."
               : ""}
           </DialogDescription>
         </DialogHeader>

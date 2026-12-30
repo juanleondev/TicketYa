@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PreToolUse hook: run format/lint, typecheck and tests before `gh pr create`.
-# These checks no longer run in CI, so this is the gate before opening a PR.
+# The Checks workflow runs them again on the pull request; this finds the errors before it exists.
 # Exit 2 blocks the tool call and feeds stderr back to Claude.
 set -uo pipefail
 
@@ -13,8 +13,8 @@ esac
 cd "${CLAUDE_PROJECT_DIR:-$(pwd)}" || exit 0
 export NEXT_TELEMETRY_DISABLED=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 TURBO_UI=false
 
-log=$(mktemp -t pre-pr-checks)
-shim_dir=$(mktemp -d -t pre-pr-checks-bin)
+log=$(mktemp -t pre-pr-checks.XXXXXX)
+shim_dir=$(mktemp -d -t pre-pr-checks-bin.XXXXXX)
 trap 'rm -rf "$log" "$shim_dir"' EXIT
 
 # Turbo needs a `pnpm` binary on PATH; fall back to a corepack shim.

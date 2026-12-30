@@ -10,7 +10,7 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "lint": "biome check .",
+    "lint": "biome check . && node .github/scripts/check-boundaries.mjs",
     "lint:fix": "biome check --write .",
     "format": "biome format --write ."
   },

@@ -83,8 +83,8 @@ http://localhost:3000/pos for the POS.
 6. **Sell** at `/pos`: unlock with a seller's PIN, search or type a free-text
    item, add a payment method, confirm and print the ticket. Notes appear in
    the POS history and, once synced, in the admin panel home (`/admin`).
-7. **Export** from `/admin/exports`: pick a date range (Lima days), seller,
-   register or status and download the `.xlsx`.
+7. **Export** from `/admin/exports`: pick a date range (Lima days), store
+   (when there are several), seller or status and download the `.xlsx`.
 
 The POS keeps working without a connection: notes and the outbox live in
 IndexedDB and are pushed to the API when it is reachable again.
@@ -191,7 +191,8 @@ slow, change prices or add products.
   `register.device_token_hash`; the POS sends the token as
   `Authorization: Bearer` on every device request. Re-activating a register
   replaces the hash, so the previous device gets 401. Inactive registers
-  (`active = false`) also get 401.
+  (`active = false`) can only send the notes, cash movements and vouchers they
+  already recorded; everything else gets 403 and the POS stops selling.
 - **Seller PIN.** A PIN is 4 to 6 digits. It is hashed with PBKDF2-SHA256
   (20,000 iterations, random salt) in `packages/shared` (`hashPin`,
   `verifyPin`) and stored as `pbkdf2$<iterations>$<salt>$<hash>`.
@@ -202,7 +203,8 @@ slow, change prices or add products.
   against the hash. A 4-digit PIN has only 10,000 possibilities, so the PBKDF2
   cost (20,000 iterations) is the only brake. Each successful bootstrap replaces
   the cached hashes. Recommended: prefer 6-digit PINs for sellers who handle
-  cash, re-activate a lost device to cut off its sync, and revisit the model
+  cash, activate the register of a lost device on another one to
+  cut off its sync (deactivating the register only stops it from selling), and revisit the model
   before the public launch (see the risks in `docs/STACK.md`).
 
 ## Semantic search
@@ -238,13 +240,14 @@ logged and never fail the sync.
 ## Excel export
 
 `POST /api/v1/admin/exports` builds an `.xlsx` synchronously in the API Worker
-(`apps/api/src/lib/xlsx.ts`, a minimal writer on top of fflate), with three
-sheets: **Notas** (sale notes), **Ítems** and **Pagos** (payments), with
-Spanish headers and Lima dates. The file is stored in R2 under
+(`apps/api/src/lib/xlsx.ts`, a minimal writer on top of fflate), with the
+sheets **Notas** (sale notes), **Ítems**, **Pagos** (payments) and **Movimientos**
+(cash movements), plus **Resumen** (totals per store) for businesses with
+several stores, with Spanish headers and Lima dates. The file is stored in R2 under
 `tenants/<tenantId>/exports/<batchId>.xlsx`, and the matching notes are marked
 with `exportedAt` and the batch id.
-The filters are a Lima date range plus optional seller, register and status.
-If no note matches the filters the API answers 422 and creates no batch.
+The filters are a Lima date range plus optional store, seller and status.
+If no note or cash movement matches the filters the API answers 422 and creates no batch.
 Downloads are served through `GET /api/v1/admin/exports/:id/download`.
 
 Large ranges run inside a single Worker request; moving them to a Queue is a
@@ -288,10 +291,10 @@ blocks of `wrangler.jsonc` in sync.
 There is no custom domain yet, so both environments are served on the
 account's `workers.dev` subdomain:
 
-| Environment | Web app (`APP_URL`)                                   | Deployed by                  |
-| ----------- | ----------------------------------------------------- | ---------------------------- |
-| staging     | https://ticketya-web-staging.jjleoncamilo.workers.dev | Every push (merge) to `main` |
-| production  | https://ticketya-web.jjleoncamilo.workers.dev         | Publishing a GitHub release  |
+| Environment | Web app (`APP_URL`)                                   | Deployed by                                        |
+| ----------- | ----------------------------------------------------- | -------------------------------------------------- |
+| staging     | https://ticketya-web-staging.jjleoncamilo.workers.dev | Every push (merge) to `main` that changes TicketYa |
+| production  | https://ticketya-web.jjleoncamilo.workers.dev         | Publishing a GitHub release with a `v*` tag        |
 
 The **Deploy** workflow (`.github/workflows/deploy.yml`) applies the D1
 migrations, deploys the API Worker and then the web Worker. To ship to
@@ -299,7 +302,14 @@ production, publish a release with a `v*` tag (for example
 `gh release create v0.1.0 --generate-notes`); the workflow deploys that tag.
 The GitHub `production` environment only accepts deployments from `v*` tags,
 and `staging` only from `main`. Running the workflow manually redeploys `main`
-to staging.
+to staging, whether something changed or not.
+
+A merge deploys only what it affects: files of the app, of the workspace
+packages it uses, or its dependencies in `pnpm-lock.yaml`. The comparison is with
+the last commit deployed, not with the previous merge, so a cancelled or skipped
+deploy is picked up by the next one. After a failed deploy, the next merge
+deploys everything. The root `package.json`,
+`pnpm-workspace.yaml`, `.nvmrc` and `turbo.json` affect everything.
 
 Each GitHub environment needs two secrets: `CLOUDFLARE_ACCOUNT_ID` and
 `CLOUDFLARE_API_TOKEN` (an account API token with Workers Scripts, D1, Workers
@@ -309,6 +319,46 @@ KV Storage, Workers R2 Storage, Queues and Vectorize edit permissions).
 
 When a custom domain is added, update `APP_URL` in `apps/api/wrangler.jsonc`
 and add the `routes` entry to `apps/web/wrangler.jsonc`.
+
+### ERP deploys
+
+TicketYa and the ERP are deployed separately. **Deploy ERP**
+(`.github/workflows/deploy-erp.yml`) applies the Postgres migrations and deploys
+the ERP Workers:
+
+| To         | TicketYa (`deploy.yml`)       | ERP (`deploy-erp.yml`)         |
+| ---------- | ----------------------------- | ------------------------------ |
+| staging    | A merge that changes TicketYa | A merge that changes the ERP   |
+| production | A release with a `v*` tag     | A release with an `erp-v*` tag |
+
+A merge that changes something both use, such as `packages/shared`, deploys both. To
+ship the ERP to production:
+
+```sh
+gh release create erp-v0.1.0 --latest=false --generate-notes   # from the second one on, add --notes-start-tag erp-v<previous>
+```
+
+Until an environment has what the ERP needs, the workflow skips the deploy and
+says what is missing, without failing. Setup, once:
+
+1. Create the Neon projects and the secrets `ERP_DATABASE_URL_STAGING` and
+   `ERP_DATABASE_URL_PRODUCTION` ([packages/erp-db](packages/erp-db/README.md)).
+2. Create the Hyperdrive configurations and put their ids in
+   `apps/erp-api/wrangler.jsonc` ([apps/erp-api](apps/erp-api/README.md)).
+3. In the GitHub environment `production`, allow the tags `erp-v*` too
+   (Settings › Environments › production › Deployment branches and tags).
+4. For previews, add to the GitHub environment `preview` the secrets
+   `NEON_PROJECT_ID` (the **staging** project) and `NEON_API_KEY` (a key limited
+   to that project), and give `CLOUDFLARE_API_TOKEN` the Hyperdrive edit
+   permission in the three environments.
+5. Run **Deploy ERP** manually.
+
+### Checks on pull requests
+
+**Checks** (`.github/workflows/checks.yml`) runs `pnpm lint`, the types and tests
+of the packages the pull request affects, and the ERP's end-to-end tests against
+a real Postgres. `pnpm lint` also fails when TicketYa and the ERP import each
+other ([docs/ERP.md](docs/ERP.md), section 3). It needs no secrets.
 
 ### Pull request previews
 
@@ -342,6 +392,17 @@ no preview because GitHub does not give them secrets.
 `.github/scripts/preview-stack.sh` does the work: it creates the missing
 resources, fills the placeholders of the `preview` env in both
 `wrangler.jsonc` files and deploys, or deletes everything with `down`.
+
+A pull request that touches the ERP or `packages/contracts` also gets an ERP
+(`.github/workflows/preview-erp.yml`): Workers `ticketya-erp-*-pr-<n>`, a
+Hyperdrive configuration `ticketya-erp-pr-<n>` and a Neon branch `pr-<n>` of the
+staging database, with its data. Every push copies staging again, so the preview
+always shows what the merge will do to it and never keeps what was entered
+before. All are deleted when the pull request is closed. Neon Free allows 10
+branches per project, and Cloudflare Free 10 Hyperdrive configurations per
+account. Before creating a branch, the job deletes the ones left by closed pull
+requests; if there is still no room, it fails and lists them. On a bigger Neon
+plan, raise the variable `NEON_BRANCH_LIMIT`.
 
 One-time setup: create a GitHub environment named `preview` with the same two
 secrets as staging (`CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`) and no
