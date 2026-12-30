@@ -52,6 +52,8 @@ const UNCHECKED_SERVICES: Record<string, string> = {
   "parties.ts": "shared by the company, see above; only asks whether a draft uses one",
   "products.ts": "the same",
   "purchase-drafts.ts": "answers yes or no for the whole company",
+  "sunat-alerts.ts": "a job of the system, answers nobody",
+  "sunat-deadlines.ts": "only what makes a document urgent; whoever reads them checks the branch",
   "users.ts": "gives the access",
   "warehouses.ts": "shared by the company, see above",
 };
@@ -84,7 +86,7 @@ describe("no endpoint can forget the branch", () => {
       .filter(([, table]) => is(table, PgTable))
       .filter(([, table]) => {
         const columns = Object.values(getTableColumns(table as PgTable)).map(({ name }) => name);
-        return columns.includes("branch_id") || columns.includes("warehouse_id");
+        return columns.some((name) => /(^|_)(branch|warehouse)_id$/.test(name));
       })
       .map(([name]) => name);
     expect(tables).toContain("documentSeries");

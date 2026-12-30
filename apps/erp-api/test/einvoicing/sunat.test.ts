@@ -1,6 +1,6 @@
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { canSend, createProvider } from "../../src/einvoicing/create";
+import { createProvider } from "../../src/einvoicing/create";
 import { FakeProvider } from "../../src/einvoicing/fake";
 import type { DocumentRef } from "../../src/einvoicing/provider";
 import { readCertificate } from "../../src/einvoicing/sunat/certificate";
@@ -280,17 +280,6 @@ describe("who is on the other side", () => {
     }
     return calls;
   }
-
-  it("canSend says the same as createProvider", () => {
-    for (const ERP_ENV of ["development", "preview", "staging", "production", "other", ""]) {
-      for (const ERP_SUNAT_PRODUCTION of ["on", "true", undefined]) {
-        for (const saved of [account, null]) {
-          const env = { ERP_ENV, ERP_SUNAT_PRODUCTION };
-          expect(canSend(env, saved !== null)).toBe(createProvider(env, saved, store) !== null);
-        }
-      }
-    }
-  });
 
   it.each(["development", "preview"])("calls nobody in %s, whatever else is set", async (ERP_ENV) => {
     expect(createProvider({ ERP_ENV }, null, store)).toBeInstanceOf(FakeProvider);

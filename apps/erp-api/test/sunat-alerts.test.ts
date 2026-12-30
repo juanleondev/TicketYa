@@ -2,15 +2,12 @@ import { schema } from "@ticketya/erp-db";
 import { and, asc, eq } from "drizzle-orm";
 import { afterEach, expect, it, vi } from "vitest";
 import { FakeProvider, type FakeScenario } from "../src/einvoicing/fake";
-import { readCertificate } from "../src/einvoicing/sunat/certificate";
 import { createBranch } from "../src/services/branches";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { issueSalesDocument } from "../src/services/sales-documents";
-import { hasUsableAccount, saveSunatAccount } from "../src/services/sunat-account";
 import { recordAlerts } from "../src/services/sunat-alerts";
 import { dispatchDocument } from "../src/services/sunat-sending";
-import { newPfx } from "./einvoicing/certificates";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
 const { salesDocument, sunatAlert } = schema;
@@ -20,7 +17,7 @@ afterEach(() => {
 });
 
 async function setUp() {
-  const { tenantId, company } = await createTenant(db);
+  const { tenantId } = await createTenant(db);
   const as = <T>(run: Parameters<typeof writeAs<T>>[2]) => writeAs(db, tenantId, run);
   await as(addInitialIgvRate);
   const branchId = (await as((w) => createBranch(w, { name: "Centro", establishmentCode: "0000" }))).id;
@@ -47,7 +44,7 @@ async function setUp() {
         .where(and(eq(sunatAlert.tenantId, tenantId), eq(sunatAlert.documentId, documentId)))
         .orderBy(asc(sunatAlert.id))
     ).map(({ reason }) => reason);
-  return { tenantId, company, as, issue, send, alerts };
+  return { tenantId, issue, send, alerts };
 }
 /** What the scheduled runs do, at 7:00, 9:00 and 12:00 in Lima. */
 async function runDay(day: string) {
@@ -86,6 +83,16 @@ it.each([
   expect(await alerts(id)).toEqual([reason]);
 });
 
+it("one that stops when it was already about to expire has both", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-02T19:30:00-05:00") });
+  const { issue, send, alerts } = await setUp();
+  const id = await issue();
+  vi.setSystemTime(new Date("2027-01-04T07:00:00-05:00"));
+  await recordAlerts(db, new Date());
+  await send(id, "invalid");
+  expect(await alerts(id)).toEqual(["due_soon", "needs_fix"]);
+});
+
 it("nothing for one accepted, however late it is looked at, nor for one being tried in its first hour", async () => {
   const { issue, send, alerts } = await setUp();
   const [accepted, trying] = [await issue("boleta"), await issue("boleta")];
@@ -116,17 +123,4 @@ it("saves them all when there are more than fit in one part", async () => {
   await db.insert(salesDocument).values(Array.from({ length: 1000 }, (___, index) => ({ ...copy, number: index + 2 })));
   await recordAlerts(db, new Date(Date.now() + 2 * 3_600_000));
   expect(await db.$count(sunatAlert, eq(sunatAlert.tenantId, tenantId))).toBe(1001);
-});
-
-it("an account is usable until its certificate expires or the RUC changes", async () => {
-  const { tenantId, company, as } = await setUp();
-  expect(await hasUsableAccount(db, tenantId)).toBe(false);
-  const opened = { ...readCertificate(newPfx("x"), "x"), rucs: [] };
-  await as((w) => saveSunatAccount(w, env, { sol: { user: "USUARIO1", password: "clave" } }, opened));
-  expect(await hasUsableAccount(db, tenantId)).toBe(true);
-  vi.useFakeTimers({ toFake: ["Date"], now: new Date(opened.validTo.getTime() + 1000) });
-  expect(await hasUsableAccount(db, tenantId)).toBe(false);
-  vi.useRealTimers();
-  await db.update(schema.company).set({ ruc: "20999999983" }).where(eq(schema.company.id, company.id));
-  expect(await hasUsableAccount(db, tenantId)).toBe(false);
 });

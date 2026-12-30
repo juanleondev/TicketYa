@@ -21,6 +21,8 @@ const positive = (format: RegExp) =>
 
 export const SALES_DOCUMENT_TYPES = ["factura", "boleta"] as const;
 export const CURRENCIES = ["PEN", "USD"] as const;
+/** Soles. Above it, SUNAT wants to know who bought (R8 of docs/erp/einvoicing.md). */
+export const ANONYMOUS_LIMIT = "700";
 /** The same as in the table; the web app imports this file, which cannot bring the database with it. */
 export const SALES_DOCUMENT_STATUSES = [
   "pending",
@@ -129,6 +131,7 @@ export const salesDocumentLineSchema = z.object({
   igv: z.string(),
   total: z.string(),
 });
+export type SalesDocumentLine = z.infer<typeof salesDocumentLineSchema>;
 
 export const salesDocumentSchema = z.object({
   id: z.uuid(),

@@ -16,6 +16,9 @@ export const WATCHED_STATUSES = [
   "rejected",
 ] as const satisfies readonly AttentionDocument["status"][];
 
+/** Nothing more happens to them by itself. */
+export const STOPPED_STATUSES = ["rejected", "needs_fix", "conflict"] as const;
+
 /** Last Lima day on which SUNAT takes a sales document. */
 export const lastDay = sql<string>`(${salesDocument.issueDate} + case ${salesDocument.type}
   when 'factura' then ${sql.raw(String(DAYS_TO_SEND.factura))} else ${sql.raw(String(DAYS_TO_SEND.boleta))} end)`;
@@ -29,7 +32,7 @@ export function attentionReason(now: Date) {
     when ${eq(salesDocument.status, "rejected")} then 'stopped'
     when ${lastDay} < ${today} then 'late'
     when ${lastDay} <= ${today} + 1 then 'due_soon'
-    when ${inArray(salesDocument.status, ["needs_fix", "conflict"])} then 'stopped'
+    when ${inArray(salesDocument.status, [...STOPPED_STATUSES])} then 'stopped'
     when ${salesDocument.issuedAt} < ${issuedBefore.toISOString()}::timestamptz then 'delayed'
   end`;
 }

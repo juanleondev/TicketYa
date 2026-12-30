@@ -1,5 +1,5 @@
 {
-  "id": "06695584-a14b-48cc-bf8b-eca8ca6a65c9",
+  "id": "4f0a6cd0-d7d0-4d87-b21d-3e4009872f76",
   "prevId": "b0e6f29c-c421-41e2-a9e3-798dc2342bec",
   "version": "7",
   "dialect": "postgresql",
@@ -4324,7 +4324,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"sales_document\".\"status\" in ('pending', 'sending', 'processing', 'unknown', 'needs_fix', 'conflict', 'rejected')",
+          "where": "\"sales_document\".\"status\" in ('pending', 'sending', 'processing', 'unknown', 'needs_fix', 'conflict')",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5174,6 +5174,509 @@
       },
       "isRLSEnabled": false
     },
+    "public.stock_transfer": {
+      "name": "stock_transfer",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "number": {
+          "name": "number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'sent'"
+        },
+        "from_warehouse_id": {
+          "name": "from_warehouse_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_warehouse_id": {
+          "name": "to_warehouse_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_branch_id": {
+          "name": "from_branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_branch_id": {
+          "name": "to_branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sent_by": {
+          "name": "sent_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "received_at": {
+          "name": "received_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "received_by": {
+          "name": "received_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "received_note": {
+          "name": "received_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "has_differences": {
+          "name": "has_differences",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "cancelled_at": {
+          "name": "cancelled_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancelled_by": {
+          "name": "cancelled_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancel_reason": {
+          "name": "cancel_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "stock_transfer_number_idx": {
+          "name": "stock_transfer_number_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "stock_transfer_from_idx": {
+          "name": "stock_transfer_from_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "from_branch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "stock_transfer_to_idx": {
+          "name": "stock_transfer_to_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "to_branch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "stock_transfer_tenant_id_company_tenant_id_fk": {
+          "name": "stock_transfer_tenant_id_company_tenant_id_fk",
+          "tableFrom": "stock_transfer",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "stock_transfer_from_fk": {
+          "name": "stock_transfer_from_fk",
+          "tableFrom": "stock_transfer",
+          "tableTo": "warehouse",
+          "columnsFrom": [
+            "tenant_id",
+            "from_warehouse_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "stock_transfer_to_fk": {
+          "name": "stock_transfer_to_fk",
+          "tableFrom": "stock_transfer",
+          "tableTo": "warehouse",
+          "columnsFrom": [
+            "tenant_id",
+            "to_warehouse_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "stock_transfer_from_branch_fk": {
+          "name": "stock_transfer_from_branch_fk",
+          "tableFrom": "stock_transfer",
+          "tableTo": "branch",
+          "columnsFrom": [
+            "tenant_id",
+            "from_branch_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "stock_transfer_to_branch_fk": {
+          "name": "stock_transfer_to_branch_fk",
+          "tableFrom": "stock_transfer",
+          "tableTo": "branch",
+          "columnsFrom": [
+            "tenant_id",
+            "to_branch_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "stock_transfer_tenant_id_key": {
+          "name": "stock_transfer_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "stock_transfer_warehouses_check": {
+          "name": "stock_transfer_warehouses_check",
+          "value": "\"stock_transfer\".\"from_warehouse_id\" <> \"stock_transfer\".\"to_warehouse_id\""
+        },
+        "stock_transfer_status_check": {
+          "name": "stock_transfer_status_check",
+          "value": "(\"stock_transfer\".\"status\" = 'received') = (\"stock_transfer\".\"received_at\" is not null and \"stock_transfer\".\"received_by\" is not null)\n        and (\"stock_transfer\".\"status\" = 'cancelled') = (\"stock_transfer\".\"cancelled_at\" is not null and \"stock_transfer\".\"cancelled_by\" is not null and \"stock_transfer\".\"cancel_reason\" is not null)\n        and \"stock_transfer\".\"status\" in ('sent', 'received', 'cancelled')"
+        },
+        "stock_transfer_differences_check": {
+          "name": "stock_transfer_differences_check",
+          "value": "not \"stock_transfer\".\"has_differences\" or (\"stock_transfer\".\"status\" = 'received' and \"stock_transfer\".\"received_note\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.stock_transfer_line": {
+      "name": "stock_transfer_line",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "transfer_id": {
+          "name": "transfer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "product_id": {
+          "name": "product_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "product_name": {
+          "name": "product_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "unit_name": {
+          "name": "unit_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quantity": {
+          "name": "quantity",
+          "type": "numeric(14, 4)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "received_quantity": {
+          "name": "received_quantity",
+          "type": "numeric(14, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "stock_transfer_line_position_idx": {
+          "name": "stock_transfer_line_position_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "transfer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "stock_transfer_line_product_idx": {
+          "name": "stock_transfer_line_product_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "transfer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "product_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "stock_transfer_line_tenant_id_company_tenant_id_fk": {
+          "name": "stock_transfer_line_tenant_id_company_tenant_id_fk",
+          "tableFrom": "stock_transfer_line",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "stock_transfer_line_transfer_fk": {
+          "name": "stock_transfer_line_transfer_fk",
+          "tableFrom": "stock_transfer_line",
+          "tableTo": "stock_transfer",
+          "columnsFrom": [
+            "tenant_id",
+            "transfer_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "stock_transfer_line_product_fk": {
+          "name": "stock_transfer_line_product_fk",
+          "tableFrom": "stock_transfer_line",
+          "tableTo": "product",
+          "columnsFrom": [
+            "tenant_id",
+            "product_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "stock_transfer_line_tenant_id_key": {
+          "name": "stock_transfer_line_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "stock_transfer_line_quantity_check": {
+          "name": "stock_transfer_line_quantity_check",
+          "value": "\"stock_transfer_line\".\"quantity\" > 0 and \"stock_transfer_line\".\"received_quantity\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.sunat_account": {
       "name": "sunat_account",
       "schema": "",
@@ -5302,119 +5805,6 @@
         "sunat_account_secrets_check": {
           "name": "sunat_account_secrets_check",
           "value": "octet_length(\"sunat_account\".\"secrets\") <= 65536"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.sunat_alert": {
-      "name": "sunat_alert",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "document_id": {
-          "name": "document_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "sunat_alert_once_idx": {
-          "name": "sunat_alert_once_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "document_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "reason",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "sunat_alert_tenant_id_company_tenant_id_fk": {
-          "name": "sunat_alert_tenant_id_company_tenant_id_fk",
-          "tableFrom": "sunat_alert",
-          "tableTo": "company",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "tenant_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "sunat_alert_document_fk": {
-          "name": "sunat_alert_document_fk",
-          "tableFrom": "sunat_alert",
-          "tableTo": "sales_document",
-          "columnsFrom": [
-            "tenant_id",
-            "document_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "sunat_alert_reason_check": {
-          "name": "sunat_alert_reason_check",
-          "value": "\"sunat_alert\".\"reason\" in ('delayed', 'due_soon', 'late', 'rejected', 'needs_fix', 'conflict')"
         }
       },
       "isRLSEnabled": false

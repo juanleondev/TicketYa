@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { formatAmount, parseAmount } from "./amounts";
+import { formatAmount, formatMoney, formatQuantity, parseAmount } from "./amounts";
 
 test("reads amounts as people type them, exactly", () => {
   for (const text of ["1500.5", "1,500.50", " S/ 1500.50 ", "S/.1,500.5", "001500.50"]) {
@@ -31,4 +31,21 @@ test("shows thousands, and what cannot be read as it was typed", () => {
   expect(formatAmount("12000", "quantity")).toBe("12,000");
   expect(formatAmount("3,45")).toBe("3,45");
   expect(formatAmount("")).toBe("");
+});
+
+test("writes amounts and quantities", () => {
+  const plain = (text: string) => text.replaceAll("\u00a0", " ");
+  expect(plain(formatMoney("1250.50", "PEN"))).toBe("S/ 1,250.50");
+  expect(plain(formatMoney("1250.50", "USD"))).toBe("US$ 1,250.50");
+  expect([formatQuantity("12.0000"), formatQuantity("-1250.5000")]).toEqual(["12", "-1,250.5"]);
+});
+
+test("a symbol of another currency is never ignored, nor a decimal comma", () => {
+  expect(parseAmount("US$ 10", "price", "USD")).toBe("10.00");
+  expect(parseAmount("$10.5", "price", "USD")).toBe("10.50");
+  expect(parseAmount("S/ 45.90", "price", "USD")).toBeNull();
+  expect(parseAmount("US$ 10", "price")).toBeNull();
+  expect(parseAmount("S/ 3", "quantity")).toBeNull();
+  expect(parseAmount("0,250", "quantity")).toBeNull();
+  expect(parseAmount("0,250")).toBeNull();
 });

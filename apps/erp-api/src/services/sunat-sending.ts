@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { and, asc, count, eq, inArray, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
-import { canSend, createProvider } from "../einvoicing/create";
+import { createProvider } from "../einvoicing/create";
 import type { FakeStore } from "../einvoicing/fake";
 import {
   type DocumentRef,
@@ -35,7 +35,7 @@ import type { Write } from "../lib/write";
 import type { DocumentSending, SunatSending } from "../schemas/sunat-sending";
 import type { Bindings } from "../types";
 import { readSalesDocument, type SalesDocumentRow, toIssueRequest } from "./sales-documents";
-import { hasUsableAccount, openSunatAccount } from "./sunat-account";
+import { openSunatAccount } from "./sunat-account";
 import { recordAlerts } from "./sunat-alerts";
 
 const { company, salesDocument, sunatAccount, sunatAnswer, sunatAttempt, sunatFake, sunatFile, sunatPause } = schema;
@@ -413,8 +413,9 @@ const isPaused = async (db: Reader, tenantId: string) => (await currentPause(db,
 /** Whether anything leaves for SUNAT now. */
 export async function sendingState(db: Database, env: Bindings, tenantId: string) {
   if (await isPaused(db, tenantId)) return "paused";
-  // Without opening the certificate, which is slow for something read on every screen.
-  return canSend(env, await hasUsableAccount(db, tenantId)) ? "on" : "not_ready";
+  // Opening the account takes about 1 ms, and tells when its secrets no longer open.
+  const provider = createProvider(env, await openSunatAccount(db, env, tenantId), fakeStore(db, tenantId));
+  return provider ? "on" : "not_ready";
 }
 
 /** Documents whose message got lost, or that waited for something. For the scheduled run. */

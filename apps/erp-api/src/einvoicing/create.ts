@@ -12,15 +12,6 @@ const PRODUCTION: SunatEndpoints = {
   consult: "https://e-factura.sunat.gob.pe/ol-it-wsconscpegem/billConsultService",
 };
 
-type Env = Pick<Bindings, "ERP_ENV" | "ERP_SUNAT_PRODUCTION">;
-
-const usesFake = ({ ERP_ENV }: Env) => ERP_ENV === "development" || ERP_ENV === "preview";
-
-/** Whether `createProvider` gives one, without having the account at hand. */
-export const canSend = (env: Env, hasAccount: boolean): boolean =>
-  usesFake(env) ||
-  (hasAccount && (env.ERP_ENV === "staging" || (env.ERP_ENV === "production" && env.ERP_SUNAT_PRODUCTION === "on")));
-
 /**
  * The one place that chooses where documents go, and the only one that knows the real SUNAT. That one
  * needs two things that no other Worker has together: `ERP_ENV` "production" and the secret
@@ -30,11 +21,11 @@ export const canSend = (env: Env, hasAccount: boolean): boolean =>
  * accepted what SUNAT never saw.
  */
 export function createProvider(
-  env: Env,
+  env: Pick<Bindings, "ERP_ENV" | "ERP_SUNAT_PRODUCTION">,
   account: SunatAccount | null,
   fakeStore: FakeStore,
 ): EInvoicingProvider | null {
-  if (usesFake(env)) return new FakeProvider(fakeStore);
+  if (env.ERP_ENV === "development" || env.ERP_ENV === "preview") return new FakeProvider(fakeStore);
   if (!account) return null;
   switch (env.ERP_ENV) {
     case "staging": {
