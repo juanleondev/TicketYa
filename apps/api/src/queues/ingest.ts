@@ -32,6 +32,12 @@ export async function processIngestMessage(env: Bindings, db: Database, message:
     .values({ id: batch.runId, tenantId, connectorId, mode: batch.mode })
     .onConflictDoNothing({ target: syncRun.id });
 
+  // Another source replaced this one after the batch was queued: its products must not come back.
+  if (await isPaused(db, tenantId, connectorId)) {
+    await markRunFailed(db, tenantId, batch.runId, "El conector se pausó antes de terminar.");
+    return;
+  }
+
   const seen = await db.query.syncRunBatch.findFirst({
     where: and(
       eq(syncRunBatch.tenantId, tenantId),
@@ -78,6 +84,28 @@ export async function processIngestMessage(env: Bindings, db: Database, message:
   if (run?.expectedBatches != null && run.batches >= run.expectedBatches) await finalizeRun(env, db, message);
 }
 
+async function isPaused(db: Database, tenantId: string, connectorId: string): Promise<boolean> {
+  const row = await db.query.connector.findFirst({
+    where: and(eq(connector.tenantId, tenantId), eq(connector.id, connectorId)),
+    columns: { status: true },
+  });
+  return row?.status === "paused";
+}
+
+/**
+ * Soft-deletes the products of the sources that were replaced. Only now that the new one is complete:
+ * registers always have something to sell. Every full run does it, so a failure is repaired by the next.
+ */
+async function removeReplacedProducts(env: Bindings, db: Database, tenantId: string, runId: string): Promise<void> {
+  const paused = await db
+    .select({ id: connector.id })
+    .from(connector)
+    .where(and(eq(connector.tenantId, tenantId), eq(connector.status, "paused")));
+  for (const { id } of paused) {
+    await removeProductVectors(env, await softDeleteMissingProducts(db, tenantId, id, runId));
+  }
+}
+
 async function finalizeRun(env: Bindings, db: Database, { tenantId, connectorId, batch, sync }: IngestMessage) {
   const run = await db.query.syncRun.findFirst({
     where: and(eq(syncRun.tenantId, tenantId), eq(syncRun.id, batch.runId)),
@@ -102,6 +130,7 @@ async function finalizeRun(env: Bindings, db: Database, { tenantId, connectorId,
   if (batch.mode === "full" && !newer) {
     deleted = await softDeleteMissingProducts(db, tenantId, connectorId, batch.runId);
     await removeProductVectors(env, deleted);
+    await removeReplacedProducts(env, db, tenantId, batch.runId);
   }
 
   const now = new Date();

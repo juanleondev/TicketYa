@@ -238,9 +238,6 @@ export async function saveSusiiConnector(
       usdRate: input.usdRate,
     },
   };
-  const erp = await findErpConnector(db, tenantId);
-  if (erp && (await hasRunningSync(db, tenantId, erp.id))) fail(409, SYNC_RUNNING);
-
   const values = { config: JSON.stringify(config), status: "active" as const };
   const [row] = existing
     ? await db
@@ -254,7 +251,7 @@ export async function saveSusiiConnector(
         .returning();
   if (!row) throw new Error("Susii connector not saved");
 
-  await retireSources(env, db, tenantId, existing ? [ERP_PROVIDER] : [ERP_PROVIDER, "mock"]);
+  await pauseSources(db, tenantId, existing ? [ERP_PROVIDER] : [ERP_PROVIDER, "mock"]);
   if (!(await hasRunningSync(db, tenantId, row.id))) {
     // The credentials just worked; a failure here is recorded in the run and retried by the cron.
     await startConnectorSync(env, db, row).catch((error) => console.error("First Susii sync failed", error));
@@ -263,13 +260,11 @@ export async function saveSusiiConnector(
   return toAdminConnector(saved, await lastRunOf(db, tenantId, row.id));
 }
 
-/** Pauses the connectors of these providers and removes their products, through the queue like any other change. */
-async function retireSources(
-  env: Pick<Bindings, "INGEST_QUEUE">,
-  db: Database,
-  tenantId: string,
-  providers: string[],
-): Promise<void> {
+/**
+ * Pauses the connectors of these providers. Their products are removed when the new source finishes its
+ * full copy (`removeReplacedProducts`), so that registers are never left without a catalog.
+ */
+async function pauseSources(db: Database, tenantId: string, providers: string[]): Promise<void> {
   const rows = await db
     .select()
     .from(connector)
@@ -280,21 +275,7 @@ async function retireSources(
       .update(connector)
       .set({ status: "paused" })
       .where(and(eq(connector.tenantId, tenantId), eq(connector.id, row.id)));
-    await removeProducts(env, tenantId, row.id);
   }
-}
-
-/** Sends a full snapshot without products: the consumer soft-deletes the ones the connector had. */
-export async function removeProducts(
-  env: Pick<Bindings, "INGEST_QUEUE">,
-  tenantId: string,
-  connectorId: string,
-): Promise<void> {
-  await env.INGEST_QUEUE.send({
-    tenantId,
-    connectorId,
-    batch: { mode: "full", runId: newId(), index: 0, final: true, totalBatches: 1, products: [] },
-  });
 }
 
 export async function listRuns(db: Database, tenantId: string, connectorId: string, limit: number): Promise<SyncRun[]> {
@@ -326,7 +307,8 @@ export function patchErpConfig(values: NonNullable<RestApiConnectorConfig["erp"]
  * `sync_run`, fetches the provider catalog and enqueues it in batches of at
  * most 100 products (the last one `final`). The queue consumer upserts them
  * and finalizes the run. `incremental` only asks for what changed since the
- * last one, where the provider can tell. Throws `ProviderNotConfiguredError` (run failed) for
+ * last one, where the provider can tell. `onFetched` runs once the provider has
+ * answered with everything and before anything is enqueued. Throws `ProviderNotConfiguredError` (run failed) for
  * unknown providers.
  */
 export async function startConnectorSync(
@@ -334,6 +316,7 @@ export async function startConnectorSync(
   db: Database,
   row: ConnectorRow,
   wanted: "full" | "incremental" = "full",
+  onFetched?: () => Promise<unknown>,
 ): Promise<SyncRun> {
   const current = parseConfig(row);
   const config = current ? { ...current, revision: current.revision + 1 } : null;
@@ -364,6 +347,7 @@ export async function startConnectorSync(
     const startedAt = Date.now();
     const changes = await provider.fetchChanges?.(config, context, cursor);
     const products = changes?.products ?? (await provider.fetchProducts(config, context));
+    await onFetched?.();
     const batches = products.length > 0 ? chunk(products, SYNC_BATCH_SIZE) : [[]];
     for (const [i, part] of batches.entries()) {
       const message: IngestMessage = {

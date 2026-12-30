@@ -122,9 +122,9 @@ in its config. The provider name selects a `CatalogProvider` in
   `fetchProducts(config) → ProductInput[]`, register it in the `providers`
   map and create a `rest_api` connector with that provider name. The Cron
   Trigger (every 10 minutes) syncs active REST connectors whose last sync is
-  older than 10 minutes. Today the interface returns a full snapshot; paginate
-  inside the adapter and respect the vendor's rate limits. An incremental
-  `fetchChanges(since)` is planned (see [docs/STACK.md](docs/STACK.md)).
+  older than 10 minutes. `fetchProducts` returns a full snapshot; paginate
+  inside the adapter and respect the vendor's rate limits. A source that knows
+  what changed can also implement `fetchChanges`, as the ERP does.
 - **ERP (`erp`)**: `apps/api/src/connectors/erp-provider.ts`, chosen in `/admin/catalog` ("Usar el
   catálogo del ERP") by a business that [has the ERP](#enable-the-erp-for-a-business). It replaces the
   previous source. Changes arrive in about 10 minutes and everything is copied again at night
@@ -375,7 +375,9 @@ npx wrangler d1 execute DB --remote --env staging \
 ```
 
 Use `--local` instead of `--remote --env staging` in development, and `NULL` to turn it off, which
-closes the ERP to everyone in the business until it is turned on again. No data is deleted.
+closes the ERP to everyone in the business until it is turned on again. No data is deleted. If the
+business uses the ERP's catalog, connect Susii first: its registers would keep the products of the ERP,
+and nobody could change a price.
 
 From that moment TicketYa sends its sales and voids to the ERP. **Enable it before the opening stock
 count starts**: sales received earlier are never sent. While it is off, sales wait or, if they are

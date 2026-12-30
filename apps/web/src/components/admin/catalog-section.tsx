@@ -193,7 +193,9 @@ function ConnectorsPanel() {
         );
       })}
 
-      {susiiOpen ? <SusiiDialog connector={susii ?? null} onClose={() => setSusiiOpen(false)} /> : null}
+      {susiiOpen ? (
+        <SusiiDialog connector={susii ?? null} replacesErp={usesErp === true} onClose={() => setSusiiOpen(false)} />
+      ) : null}
       {erpOpen ? <ErpDialog onClose={() => setErpOpen(false)} /> : null}
       <RunsDialog connector={runsFor} onClose={() => setRunsFor(null)} />
       <CreateAgentDialog

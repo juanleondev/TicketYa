@@ -1,22 +1,20 @@
 import { type Database, schema } from "@ticketya/db";
 import type { AdminConnector, RestApiConnectorConfig } from "@ticketya/shared";
-import { and, eq, exists, isNull, ne, sql } from "drizzle-orm";
-import { ERP_PROVIDER, ProviderNotConfiguredError, type SourceEnv } from "../connectors";
+import { and, eq, ne, sql } from "drizzle-orm";
+import { ERP_PROVIDER, type SourceEnv } from "../connectors";
 import { fail } from "../lib/errors";
 import type { Bindings } from "../types";
 import {
-  findErpConnector,
   getConnector,
   hasRunningSync,
   lastRunOf,
   patchErpConfig,
-  removeProducts,
   SYNC_RUNNING,
   startConnectorSync,
   toAdminConnector,
 } from "./connectors";
 
-const { connector, product, tenantSettings } = schema;
+const { connector, tenantSettings } = schema;
 
 type Env = Pick<Bindings, "INGEST_QUEUE"> & SourceEnv;
 
@@ -45,16 +43,11 @@ export async function noteErpChange(db: Database, tenantId: string): Promise<voi
 }
 
 /**
- * Makes the ERP the only source of the catalog. The previous one keeps working until the ERP has
- * answered with all its products. Safe to repeat: it finishes whatever was left half done.
+ * Makes the ERP the only source of the catalog. Nothing changes until the ERP has answered with all its
+ * products. From then on the previous sources are paused, and their products leave when the copy ends.
  */
 export async function connectErp(env: Env, db: Database, tenantId: string): Promise<AdminConnector> {
   if (!(await isErpAvailable(env, db, tenantId))) fail(409, "Tu negocio no tiene el ERP activado.");
-  // Its pending batches would bring back the products of a source that was just retired.
-  const all = await db.select({ id: connector.id }).from(connector).where(eq(connector.tenantId, tenantId));
-  const running = await Promise.all(all.map(({ id }) => hasRunningSync(db, tenantId, id)));
-  if (running.includes(true)) fail(409, SYNC_RUNNING);
-
   const config: RestApiConnectorConfig = { provider: ERP_PROVIDER, revision: 0 };
   // The same id every time, so that two requests at once cannot create two.
   const id = `erp_${tenantId}`;
@@ -62,38 +55,19 @@ export async function connectErp(env: Env, db: Database, tenantId: string): Prom
     .insert(connector)
     .values({ id, tenantId, name: "ERP", type: "rest_api", status: "paused", config: JSON.stringify(config) })
     .onConflictDoNothing();
-  const row = await findErpConnector(db, tenantId);
-  if (!row) throw new Error("ERP connector not saved");
+  if (await hasRunningSync(db, tenantId, id)) fail(409, SYNC_RUNNING);
 
-  await startConnectorSync(env, db, row).catch((error) => {
-    if (error instanceof ProviderNotConfiguredError) fail(409, "Tu negocio no tiene el ERP activado.");
-    throw error;
-  });
-  const others = and(eq(connector.tenantId, tenantId), ne(connector.id, row.id));
-  await db.batch([
-    db
-      .update(connector)
-      .set({ status: "active" })
-      .where(and(eq(connector.tenantId, tenantId), eq(connector.id, row.id))),
-    db.update(connector).set({ status: "paused" }).where(others),
-  ]);
-  const withProducts = await db
-    .select({ id: connector.id })
-    .from(connector)
-    .where(
-      and(
-        others,
-        exists(
-          db
-            .select({ id: product.id })
-            .from(product)
-            .where(
-              and(eq(product.tenantId, tenantId), eq(product.connectorId, connector.id), isNull(product.deletedAt)),
-            ),
-        ),
-      ),
-    );
-  for (const source of withProducts) await removeProducts(env, tenantId, source.id);
-
-  return toAdminConnector(await getConnector(db, tenantId, row.id), await lastRunOf(db, tenantId, row.id));
+  const switchSource = () =>
+    db.batch([
+      db
+        .update(connector)
+        .set({ status: "active" })
+        .where(and(eq(connector.tenantId, tenantId), eq(connector.id, id))),
+      db
+        .update(connector)
+        .set({ status: "paused" })
+        .where(and(eq(connector.tenantId, tenantId), ne(connector.id, id))),
+    ]);
+  await startConnectorSync(env, db, await getConnector(db, tenantId, id), "full", switchSource);
+  return toAdminConnector(await getConnector(db, tenantId, id), await lastRunOf(db, tenantId, id));
 }

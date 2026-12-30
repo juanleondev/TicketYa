@@ -74,6 +74,8 @@ export const erpCatalogProvider: CatalogProvider = {
   async fetchChanges(_config, context, cursor) {
     const changes = await readChanges(context, cursor).catch((error) => {
       if (error instanceof ProviderNotConfiguredError) throw error;
+      // The panel only says that it failed. A wrong secret, for example, is seen here.
+      console.error("The ERP did not give its catalog", { tenantId: context.tenantId, error });
       throw new SourceError("El ERP no respondió. Inténtalo de nuevo en un momento.", { cause: error });
     });
     // The ERP deletes nothing, so an empty catalog is a mistake that would empty the registers too.

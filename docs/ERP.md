@@ -194,8 +194,9 @@ Rules:
   with "Sincronizar ahora".
 - Costs never leave the ERP: they are not in the contract, and a change of cost is not even a change of
   the catalog. A product without a price, inactive or deleted is sent as not for sale.
-- A business has **one** source of its catalog. Choosing the ERP in Catálogo first copies its products and
-  only then pauses the previous source and soft-deletes its products. Sale notes keep their own text and
+- A business has **one** source of its catalog. Choosing the ERP in Catálogo pauses the previous source
+  only once the ERP has answered with everything, and its products are soft-deleted when that copy ends.
+  What a paused source still had in the queue is dropped. Sale notes keep their own text and
   prices, and still point to the old products.
 - A sale made at the register already happened: the ERP always accepts it, even if the
   balance goes negative. Blocking for lack of stock applies only to documents typed in the

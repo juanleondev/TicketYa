@@ -23,6 +23,7 @@ case "$status" in
   *) echo "Cloudflare answered $status when asked for $worker." >&2; exit 1 ;;
 esac
 
-sed -i "s|// ERP_BINDING \(.*\"service\": \"$worker\",\)|\1|" "$config"
-grep -Eq "^ *\"services\": .*\"service\": \"$worker\"," "$config" || { echo "No ERP_BINDING line for $worker in $config" >&2; exit 1; }
+line="// ERP_BINDING .*\"service\": \"$worker\","
+grep -q "$line" "$config" || { echo "No ERP_BINDING line for $worker in $config" >&2; exit 1; }
+sed -i "\\|$line|s|// ERP_BINDING ||" "$config"
 echo "Bound to $worker."

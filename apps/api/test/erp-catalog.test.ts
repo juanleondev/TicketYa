@@ -2,7 +2,13 @@ import { createExecutionContext, createMessageBatch, getQueueResult } from "clou
 import { env, exports } from "cloudflare:workers";
 import type { CatalogChangesRequest, CatalogProduct, ErpService } from "@ticketya/contracts";
 import { createDb, schema } from "@ticketya/db";
-import type { AdminConnector, ConnectErpResponse, ConnectorsResponse, SaleNoteInput } from "@ticketya/shared";
+import type {
+  AdminConnector,
+  ConnectErpResponse,
+  ConnectorsResponse,
+  SaleNoteInput,
+  SyncRunsResponse,
+} from "@ticketya/shared";
 import { and, desc, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
@@ -242,7 +248,7 @@ describe("using the catalog of the ERP", () => {
   });
 
   it("answers 409 without the ERP, without its Worker and while another sync runs", async () => {
-    const { client, tenantId, connect, connectors } = await setup();
+    const { tenantId, connect, connectors } = await setup();
     await env.DB.prepare("UPDATE tenant_settings SET erp_enabled_at = null WHERE tenant_id = ?").bind(tenantId).run();
     expect((await connectors()).erpAvailable).toBe(false);
     expect((await connect()).status).toBe(409);
@@ -252,13 +258,47 @@ describe("using the catalog of the ERP", () => {
     expect((await connect()).status).toBe(409);
     Object.assign(env, { ERP_CATALOG: erp });
 
-    const [mock] = (await connectors()).connectors;
-    expect((await client.fetch(`/v1/admin/connectors/${mock?.id}/sync`, { method: "POST" })).status).toBe(202);
+    expect(asked).toEqual([]);
+
+    expect((await connect()).status).toBe(200);
     const busy = await connect();
     expect([busy.status, await busy.text()]).toEqual([409, expect.stringContaining("Ya hay una sincronización")]);
-    expect(asked).toEqual([]);
     await deliver();
     expect((await connect()).status).toBe(200);
+  });
+
+  it("drops what the previous source still had in the queue, also when it syncs during the switch", async () => {
+    const { client, onboarding, connect, copy } = await setup();
+    const sync = () => client.fetch(`/v1/admin/connectors/${onboarding.connectorId}/sync`, { method: "POST" });
+    const changes = erp.changes.bind(erp);
+    const spy = vi.spyOn(erp, "changes").mockImplementation(async (secret, request) => {
+      expect((await sync()).status).toBe(202);
+      return changes(secret, request);
+    });
+    expect((await connect()).status).toBe(200);
+    spy.mockRestore();
+    await deliver();
+    expect([...(await copy()).keys()].sort()).toEqual([HAMMER, SAW, DRILL].sort());
+    const { runs } = await client.json<SyncRunsResponse>(`/v1/admin/connectors/${onboarding.connectorId}/runs`);
+    expect(runs[0]).toMatchObject({ status: "failed", error: "El conector se pausó antes de terminar." });
+    expect((await sync()).status).toBe(409);
+  });
+
+  it("always leaves something to sell, and never both catalogs, when the copy is cut", async () => {
+    const { connect, copy, connectors, cron } = await setup();
+    const before = await copy();
+    const { send } = env.INGEST_QUEUE;
+    env.INGEST_QUEUE.send = async () => {
+      throw new Error("Queue is down");
+    };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await connect()).status).toBe(500);
+    env.INGEST_QUEUE.send = send;
+    expect(await copy()).toEqual(before);
+    // The next cron finishes the switch.
+    expect((await connectors()).connectors.find(({ provider }) => provider === "erp")?.status).toBe("active");
+    expect(await cron(NOON.getTime())).toEqual([null]);
+    expect((await copy()).size).toBe(3);
   });
 
   it("answers 401 without a session, and other businesses do not notice", async () => {
@@ -297,11 +337,10 @@ describe("using the catalog of the ERP", () => {
     const active = async () =>
       (await connectors()).connectors.filter(({ status }) => status === "active").map(({ provider }) => provider);
 
-    // Pending batches of the ERP would bring its products back.
+    // What the ERP still had in the queue does not come back, and its products stay until Susii's arrive.
     expect((await connect()).status).toBe(200);
-    expect((await save()).status).toBe(409);
-    await deliver();
     expect((await save()).status).toBe(200);
+    expect((await copy()).size).toBe(3);
     await deliver();
     expect(await active()).toEqual(["susii"]);
     expect([...(await copy()).keys()]).toEqual(["1"]);
