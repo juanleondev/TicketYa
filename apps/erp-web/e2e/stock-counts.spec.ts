@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
+import { buildXlsx, type XlsxCell } from "@ticketya/shared/xlsx";
 import { expect, leaveUnsaved, type Tenant, test } from "./helpers";
 import { openShop } from "./stock-data";
 
@@ -299,4 +300,70 @@ test("counts only in its branch, and only the owner and the warehouse", async ({
   await expect(apply(page)).toBeHidden();
   await page.goto(`${PATH}/not-an-id`);
   await expect(page.getByText("No encontramos este conteo")).toBeVisible();
+});
+
+const excel = (headers: string[], ...rows: XlsxCell[][]) => ({
+  name: "conteo.xlsx",
+  mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  buffer: Buffer.from(buildXlsx([{ name: "Conteo", columns: headers.map((header) => ({ header })), rows }])),
+});
+
+test("imports an Excel, and says which rows to fix", async ({ page, tenant }) => {
+  const { nail, tube, center, move, start, stockOf } = await stocked(tenant);
+  const id = await start();
+  await page.goto(`${PATH}/${id}`);
+  const open = () => page.getByRole("button", { name: "Importar de Excel" }).click();
+  const dialog = page.getByRole("dialog");
+  const file = dialog.getByLabel("Archivo");
+  const submit = dialog.getByRole("button", { name: "Importar", exact: true });
+  const problems = dialog.getByRole("list", { name: "Filas por revisar" });
+  const now = () => new Date(Date.now() - 5 * 3_600_000).toISOString().slice(0, 16);
+  await open();
+  await file.setInputFiles({ name: "conteo.xlsx", mimeType: "text/csv", buffer: Buffer.from("codigo,contado") });
+  await expect(dialog).toContainText("No es un Excel que podamos leer.");
+
+  const headers = ["Código comercial", "Producto", "Contado"];
+  await file.setInputFiles(
+    excel(headers, ["CLA-1", NAIL, 97], ["X-9", "Otro", 1], [null, "Total", 98], ["CLA-2", "Sin contar"]),
+  );
+  await expect(dialog).toContainText("2 filas para importar. 1 fila sin cantidad: esos productos siguen como están.");
+  await expect(problems).toContainText("Fila 4Falta el código.");
+  await file.setInputFiles(excel(headers, ["CLA-1", NAIL, 97], ["X-9", "Otro", 1]));
+  await expect(dialog.getByLabel("Qué código es")).toHaveValue("commercial");
+  await dialog.getByLabel("Cuándo se contó").fill(now());
+  await submit.click();
+  await expect(problems).toContainText("Fila 3 · X-9Ningún producto tiene este código.");
+  await dialog.getByRole("button", { name: "Cancelar" }).click();
+  await leaveUnsaved(page);
+  await expect(total(page, "Contados")).toHaveText("0");
+
+  // Columns it does not know, and a sale after counting.
+  await open();
+  await file.setInputFiles(excel(["Item", "Total"], ["CLA-1", 97], ["000002", "10"]));
+  await expect(submit).toBeEnabled();
+  await dialog.getByLabel("Columna del código").selectOption({ label: "Columna A: Item" });
+  await dialog.getByLabel("Columna de lo contado").selectOption({ label: "Columna B: Total" });
+  await expect(dialog).toContainText("2 filas para importar. La fila 1 se tomó como encabezado.");
+  // Chosen again, once it is fixed: what they chose stays.
+  await file.setInputFiles(excel(["Item", "Total"], ["CLA-1", 97], ["000002", 10]));
+  await expect(dialog.getByLabel("Columna de lo contado")).toHaveValue("1");
+  await dialog.getByLabel("Cuándo se contó").fill(now());
+  await move(nail, center.warehouseId, "sale", "5", { type: "sale_note", id: randomUUID() });
+  await submit.click();
+  await expect(page.getByText("Se importaron 2 productos.")).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await expect(row(page, NAIL)).toContainText("-3");
+  await expect(row(page, TUBE)).toContainText("Igual");
+
+  // What is already counted is only replaced on purpose.
+  await open();
+  await file.setInputFiles(excel(headers, ["CLA-1", NAIL, 90]));
+  await dialog.getByLabel("Cuándo se contó").fill(now());
+  await submit.click();
+  await expect(problems).toContainText("Fila 2 · CLA-1En este conteo ya hay 97.");
+  await dialog.getByLabel("Reemplazar con lo del archivo lo que ya se contó de 1 producto").check();
+  await submit.click();
+  await expect(page.getByText("Se importó 1 producto.")).toBeVisible();
+  await expect(row(page, NAIL)).toContainText("90");
+  expect(await stockOf(tube)).toBe("10.0000");
 });

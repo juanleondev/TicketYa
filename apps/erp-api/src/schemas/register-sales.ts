@@ -91,6 +91,7 @@ export const registerSaleSchema = registerSaleSummarySchema.extend({
   items: z.array(
     z.object({
       id: z.uuid(),
+      /** The one it was sold as, or linked to later. */
       productId: z.uuid().nullable(),
       /** Why the line moved no stock. A service moves none either, but is not a problem. */
       problem: z.enum(REGISTER_SALE_PROBLEMS).nullable(),
