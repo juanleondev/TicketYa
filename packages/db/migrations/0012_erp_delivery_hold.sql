@@ -1,0 +1,1 @@
+CREATE INDEX `domain_event_hold_idx` ON `domain_event` (`tenant_id`,`delivery_hold`,`created_at`) WHERE "domain_event"."delivery_hold" is not null;

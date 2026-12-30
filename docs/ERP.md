@@ -167,7 +167,8 @@ Rules:
   days needs a date per store first. A sale received later but issued earlier is shown for someone to
   decide, never skipped in silence: it may have been offline, or that clock may be wrong.
   While it waits for that decision, its voids and links wait with it. In `domain_event`,
-  `delivery_hold` is `skipped` for the first kind and `review` for the second.
+  `delivery_hold` is `skipped` for the first kind and `review` for the second. It becomes
+  `left_out` if they decide not to send it, which they can change.
   A branch is enabled **before** its opening count starts, so that no sale falls in between.
 - Voids and links of a sale left out for good are not sent, except the void of a sale the ERP
   issued a document for later: that void says so, and is applied to the document at once
@@ -278,11 +279,12 @@ How it works (C), built in task A6:
    short-lived cookie with a random `state` and redirects to TicketYa's
    `/api/v1/erp/authorize?state=…`.
 2. TicketYa sends the browser to `/login?next=…` if needed, picks a business of the user that
-   has the ERP, the active one if possible (403 without any), stores the SHA-256 of a
+   has the ERP, the active one if possible (without any, it goes to the ERP's `/login?error=no-erp`,
+   which explains it), stores the SHA-256 of a
    random code (one use, 60 seconds, tied to the user, the tenant and the TicketYa session) and
    redirects to the ERP's `/api/auth/callback`.
    **The callback URL comes from configuration (`ERP_APP_URL`), never from the request.**
-3. The callback checks `state` against the cookie. `erp-api` redeems the code through the
+3. The callback checks `state` against the cookie. If it does not match, it starts over once. `erp-api` redeems the code through the
    service binding, and TicketYa returns a new ERP session token, storing only its hash.
 4. The token goes in a host-only cookie: `HttpOnly`, `Secure`, `SameSite=Lax`. This cookie and the
    `state` one have the `__Host-` prefix, and writes check `Origin`. Otherwise another Worker of
@@ -293,7 +295,10 @@ How it works (C), built in task A6:
    role counts from the next request. If it ever becomes slow, `resolveSession` is the one place to
    cache the answer, for 60 seconds at most.
 6. Signing out of either product ends both sessions: if the ERP only dropped its cookie, the next
-   person on that computer would be signed back in at step 1. The ERP session has no life of its
+   person on that computer would be signed back in at step 1. "Salir" in the ERP ends the TicketYa
+   session its own came from and then submits a form to TicketYa, which ends the one open in the
+   browser at that moment, if it is another. TicketYa accepts that form only from the ERP's `Origin`.
+   The ERP session has no life of its
    own: it works while the TicketYa session it came from does. Only TicketYa's pages extend that one, so
    someone who works only in the ERP signs in again every 7 days.
 
