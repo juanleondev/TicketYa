@@ -5,6 +5,7 @@ import { type AuditEntry, recordAudit } from "./audit";
 import type { BranchAccess } from "./branch-access";
 import { fail } from "./errors";
 import { hmacSha256, runOnce, sha256 } from "./idempotency";
+import { NOT_SAVED_HEADER } from "./session";
 import { ticketya } from "./ticketya";
 import { inTransaction } from "./transaction";
 
@@ -81,9 +82,22 @@ export async function write<T>(
   const { pathname, search } = new URL(c.req.url);
   const request = JSON.stringify([userId, c.req.method, pathname + search, await c.req.text()]);
   const requestHash = await (options.hashKey ? hmacSha256(options.hashKey, request) : sha256(request));
-  const { result, replayed } = await inTransaction(c.get("db"), (tx) =>
-    runOnce(tx, { tenantId, key, requestHash }, () => audited(tx)),
-  );
+  let notSaved = false;
+  const { result, replayed } = await inTransaction(c.get("db"), (tx) => {
+    // It may start again after a deadlock.
+    notSaved = false;
+    return runOnce(tx, { tenantId, key, requestHash }, async () => {
+      try {
+        return await audited(tx);
+      } catch (error) {
+        notSaved = true;
+        throw error;
+      }
+    });
+  }).catch((error) => {
+    if (notSaved) c.header(NOT_SAVED_HEADER, "true");
+    throw error;
+  });
   if (replayed) {
     branches.markChecked();
     c.header("Idempotency-Replayed", "true");

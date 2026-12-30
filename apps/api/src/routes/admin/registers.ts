@@ -13,7 +13,13 @@ import {
 } from "@ticketya/shared";
 import { Hono } from "hono";
 import { validate } from "../../lib/validator";
-import { activateRegister, createRegister, listRegisters, setRegisterActive } from "../../services/registers";
+import {
+  activateRegister,
+  createRegister,
+  listRegisters,
+  setRegisterActive,
+  setRegisterDefaultDocument,
+} from "../../services/registers";
 import { createStore, listStores, updateStore } from "../../services/stores";
 import type { AppEnv } from "../../types";
 
@@ -49,13 +55,12 @@ export const registerRoutes = new Hono<AppEnv>()
     return c.json(body, 201);
   })
   .patch("/:id", validate("json", updateRegisterRequestSchema), async (c) => {
-    const register = await setRegisterActive(
-      c.get("db"),
-      c.get("tenantId"),
-      c.get("userId"),
-      c.req.param("id"),
-      c.req.valid("json").active,
-    );
+    const change = c.req.valid("json");
+    const target = [c.get("db"), c.get("tenantId"), c.get("userId"), c.req.param("id")] as const;
+    const register =
+      "active" in change
+        ? await setRegisterActive(...target, change.active)
+        : await setRegisterDefaultDocument(...target, change.defaultDocument);
     const body: RegisterResponse = { register };
     return c.json(body);
   })
