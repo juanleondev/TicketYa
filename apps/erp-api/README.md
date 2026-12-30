@@ -124,7 +124,7 @@ for this machine.
 | GET    | `/api/v1/collections`                             | sales      | Payments of credit sales. `branchId`, `customerId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.               |
 | POST   | `/api/v1/collections`                             | sales      | For one or several documents of a customer, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
 | POST   | `/api/v1/collections/:id/void`                    | owner      | `{ reason }`. The documents owe again. Nothing is erased.                                                                                |
-| GET    | `/api/v1/refunds/pending`                         | sales      | Money of customers still to give back, after a credit note or an undone sale. `branchId`, `customerId`, `creditId`. Also for the accountant. |
+| GET    | `/api/v1/refunds/pending`                         | sales      | Money of customers still to give back, after a credit note or an undone sale. `branchId`, `customerId`, `creditId`. Also the accountant. |
 | GET    | `/api/v1/refunds`                                 | sales      | Money given back. `branchId`, `customerId`, `status`, `from`, `to`. Also `/:id`, and for the accountant.                                 |
 | POST   | `/api/v1/refunds`                                 | owner      | `{ creditId, amount, method }`, all or part. Needs `Idempotency-Key`. 409 for more than what is left.                                    |
 | POST   | `/api/v1/refunds/:id/void`                        | owner      | `{ reason }`. The money is owed to the customer again. Nothing is erased.                                                                |
