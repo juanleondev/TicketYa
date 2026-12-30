@@ -21,6 +21,7 @@ import { DOC_TYPES } from "@/lib/parties";
 import { CONDITIONS } from "@/lib/payment";
 import { ALL_DOCUMENT_TYPES, canIssue } from "@/lib/sales-document";
 import { cn } from "@/lib/utils";
+import { SalesTabs } from "./sales-tabs";
 import { StatusBadge } from "./status-badge";
 import { useIssuing } from "./use-issuing";
 import { nameOfUser, USER_NAMES, useUserNames } from "./user-names";
@@ -140,6 +141,7 @@ export function SalesHome() {
   const { issued, seen, startAnother } = useIssuing();
   return (
     <>
+      <SalesTabs />
       <PageHeader
         title="Ventas"
         description="Facturas, boletas y notas de crédito emitidas."

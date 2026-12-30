@@ -108,6 +108,9 @@ for this machine.
 | POST   | `/api/v1/purchases/:id/credit-notes`              | warehouse  | Goods returned to the supplier. Needs `Idempotency-Key`. 409 for more than what is left.                                                 |
 | POST   | `/api/v1/purchases/:id/credit-notes/:noteId/void` | warehouse  | `{ reason }`. The goods and the debt come back.                                                                                          |
 | GET    | `/api/v1/payables`                                | warehouse  | Owed, the first due first, with `totals`. `status` (`open` by default), `branchId`, `supplierId`, `currency`, `dueTo`. And accountant.   |
+| GET    | `/api/v1/supplier-payments`                       | warehouse  | Newest first. `branchId`, `supplierId`, `method`, `status`, `from`, `to`. Also `/:id`, and for the accountant.                           |
+| POST   | `/api/v1/supplier-payments`                       | warehouse  | For one or several purchases of a supplier, branch and currency. Needs `Idempotency-Key`. 409 for more than what is owed.                |
+| POST   | `/api/v1/supplier-payments/:id/void`              | owner      | `{ reason }`. The purchases are owed again. Nothing is erased.                                                                           |
 | GET    | `/api/v1/register-sales`                          | all        | Sales of the registers, newest first. `status`, `branchId`, `number`, `from`, `to`, `needsReview`, `awaitingDocument`. Also `/:id`.      |
 | POST   | `/api/v1/register-sales/:id/retry`                | sales      | Takes the stock of a waiting one now. 409 when it does not wait, or its store still has no branch.                                       |
 | POST   | `/api/v1/register-sales/:id/document`             | sales      | Issues the document it waits for, also with another `type` or `customerId`. Needs `Idempotency-Key`.                                     |
@@ -120,6 +123,7 @@ for this machine.
 | POST   | the same, `/:id/void`                             | owner      | `{ reason, notDelivered, goodsLeft }`. Asks SUNAT to void it, within 7 days. Needs `Idempotency-Key`.                                    |
 | GET    | the same, `/:id/void/sending`                     | sales      | How its last void goes with SUNAT. Also for the accountant.                                                                              |
 | POST   | the same, `/:id/void/sending/retry`               | owner      | Tries it, or asks for it, now.                                                                                                           |
+| POST   | the same, `/:id/void/close`                       | owner      | `{ as, reason, checkedInSunat }`. Ends by hand one that SUNAT does not answer: `done` or `late`.                                         |
 | GET    | `/api/v1/despatch-guides`                         | all        | Newest first. `branchId`, `recipientId`, `salesDocumentId`, `transferId`, `status`, `number`, `from`, `to`. Also `/:id`.                 |
 | POST   | `/api/v1/despatch-guides`                         | sales      | Issues a guide and takes the goods out. Needs `Idempotency-Key`. Warns in `shortages`. Also for the warehouse.                           |
 | GET    | `/api/v1/carriers`                                | sales      | Also `/drivers` and `/vehicles`: saved to fill in guides. Not paged. Also for the warehouse, like the rest.                              |
@@ -158,7 +162,7 @@ for this machine.
 | GET    | `/api/v1/sales-documents/:id/sending/cdr`         | sales      | The answer with which SUNAT accepted or rejected it, the zip as it came. 404 without.                                                    |
 | POST   | `/api/v1/sales-documents/:id/sending/retry`       | sales      | 202: tries now, with the same number. Also after fixing one in `needs_fix`. 409 when it is settled or the sending is paused.             |
 | POST   | `/api/v1/sales-documents/:id/close`               | owner      | `{ as, reason, checkedInSunat, goods, returnedAt }`: settles what the sending cannot. Goods and debt come back.                          |
-| GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, how many of each reason, and whether any is being sent.                       |
+| GET    | `/api/v1/sunat-attention`                         | all        | Sales documents SUNAT has not accepted, most urgent first, the voids it did not take, and whether any is being sent.                     |
 | GET    | `/api/v1/sunat-attention/days`                    | all        | Issued against accepted, by day. `branchId`, `from`, `to`; `page` and `pageSize`.                                                        |
 | GET    | `/api/v1/sunat-sending`                           | owner      | Whether the sending is paused and why, and how many documents are unresolved.                                                            |
 | POST   | `/api/v1/sunat-sending/resume`                    | owner      | Once the certificate or the SOL login works again. 409 when it is not paused.                                                            |
@@ -346,9 +350,14 @@ await reverseStock(w, { type: "sales_document", id }); // when it is voided
 - **The last cost** of a product is the net cost of its latest purchase that is not void, by issue date and then
   by when it was registered. An old document typed late does not change it, a void goes back to the previous
   one (or to none), and free goods do not count.
-- **The debt** (`payable`) is due `paymentTermDays` after the issue date, also for cash purchases, because payments are
-  not recorded yet. `src/services/payables.ts` is the only code that changes it, always with a row in
-  `payable_movement`, a ledger. Lock the purchase first and then its debt.
+- **The debt** (`payable`) is due `paymentTermDays` after the issue date. `src/services/payables.ts` is the only code
+  that changes it, always with a row in `payable_movement`, a ledger: the balance is the sum of its rows. Lock the
+  purchase first and then its debt.
+- **A payment** (`supplier_payment`, `src/services/supplier-payments.ts`) takes from the debt of one or several
+  purchases, never more than what is owed. A cash purchase registered with `payment` is born paid, on its issue date;
+  without it, it is owed until someone records its payment. Only the owner voids a payment, and a purchase with
+  payments that are not void cannot be voided. If goods go back after paying, the debt is below zero: the supplier
+  owes it.
 - **A supplier credit note** (`src/services/supplier-credit-notes.ts`) returns goods of one purchase: out of its
   warehouse with the net cost they had, and off its debt. Never more than what was bought and not returned yet. Its
   amounts are the share of what it returns, or the ones printed on it (`base`, `igv`) up to 0.05 away. What it
@@ -514,6 +523,10 @@ queue as the documents, with the rules of `src/einvoicing/voiding.ts`.
 - **Never one that was given**: with a row in `document_delivery` it cannot be voided, and it cannot be printed for the
   customer while its void is open. No row proves nothing, so the owner confirms it too (`notDelivered`).
 - SUNAT answers with a ticket, and the queue asks for it a minute later. `POST /:id/void/sending/retry` asks now.
+- One that SUNAT never answers is closed by its owner with `closeVoid` (`src/services/close-void.ts`): as `done`, the same
+  happens as when SUNAT says it, and as `late` the document stays valid. If SUNAT may have it, only after looking in its
+  portal, and as `late` only when what it has can no longer void it (`inSunatUntil`). One that ended without voiding can
+  still be closed as `done`, if SUNAT voided it later and there is no credit note.
 - Order of the locks: the void, then its document. `requestVoid` only inserts, so it locks the document alone.
 
 ## Send to SUNAT

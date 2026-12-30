@@ -19,19 +19,21 @@ import { branchColumn } from "@/lib/branches";
 import { closingsOf, isConflict } from "@/lib/close-document";
 import { formatDate } from "@/lib/dates";
 import type { Column, ListQuery } from "@/lib/list";
-import { canRetry, describeDeadline, describeIssues, describeSituation, type Sending } from "@/lib/sunat-attention";
+import {
+  canRetry,
+  describeDeadline,
+  describeIssues,
+  describeSituation,
+  type Sending,
+  TYPES,
+} from "@/lib/sunat-attention";
 import { explainRefusal } from "@/lib/sunat-errors";
+import { AttentionVoids } from "./attention-voids";
 import { CloseDocumentDialog } from "./close-document";
 import { RetrySending } from "./retry-sending";
 import { SendingPause } from "./sending-pause";
 import { useAttention } from "./use-attention";
 
-const TYPES = {
-  factura: "Factura",
-  boleta: "Boleta",
-  factura_credit_note: "Nota de crédito",
-  boleta_credit_note: "Nota de crédito",
-};
 const CURRENCY = { PEN: "S/", USD: "US$" };
 
 const CLOSED_BRANCH = "Sucursal cerrada";
@@ -168,6 +170,7 @@ function Explained({ document }: { document: AttentionDocument }) {
     </>
   );
 }
+
 export function AttentionList() {
   const { api, session, company, branches, allBranches, readOnly } = useWorkspace();
   // With one branch left, those of the closed ones too: nothing else would show them.
@@ -178,8 +181,12 @@ export function AttentionList() {
   const here = useAttention(branchId).data;
   const everywhere = useAttention().data;
   const sending = here?.sending ?? "on";
-  const elsewhere = here && everywhere ? everywhere.total - here.total : 0;
+  const elsewhere = here && everywhere ? everywhere.total + everywhere.voidTotal - here.total - here.voidTotal : 0;
   const mayRetry = readOnly === null && (isOwner || session.roles.includes("sales"));
+  const nameOf = useCallback(
+    (id: string) => branches.find((branch) => branch.id === id)?.name ?? CLOSED_BRANCH,
+    [branches],
+  );
   // The owner writes in every branch, also in the closed ones, and here nothing depends on the one chosen.
   const mayClose = isOwner && (allBranches || readOnly === null);
   const [closing, setClosing] = useState<Row | null>(null);
@@ -192,10 +199,9 @@ export function AttentionList() {
     async ({ page, pageSize }: ListQuery) => {
       const query = { page, pageSize, ...(branchId && { branchId }) };
       const { documents, total } = await parseResponse(api["sunat-attention"].$get({ query }));
-      const nameOf = (id: string) => branches.find((branch) => branch.id === id)?.name ?? CLOSED_BRANCH;
       return { rows: documents.map((row) => ({ ...row, branchName: nameOf(row.branchId) })), total };
     },
-    [api, branchId, branches],
+    [api, branchId, nameOf],
   );
   if (!company) return <EmptyState title="Primero registra tu empresa" />;
   if (!branchFilter) return <EmptyState title="Elige una sucursal" />;
@@ -207,6 +213,15 @@ export function AttentionList() {
         <p className="mb-4 text-sm">
           Hay {elsewhere} más en otras sucursales. Elige otra arriba, en «Sucursal», para verlos.
         </p>
+      ) : null}
+      {here && here.voidTotal > 0 ? (
+        <AttentionVoids
+          voids={here.voids}
+          total={here.voidTotal}
+          sending={sending}
+          isOwner={isOwner}
+          branchName={allBranches ? nameOf : undefined}
+        />
       ) : null}
       {issueAgain.length > 0 ? (
         <Alert className="mb-6">
@@ -239,7 +254,12 @@ export function AttentionList() {
         rowKey={({ id }) => id}
         exportName="comprobantes por revisar"
         empty={{
-          title: sending === "on" ? "Todo está en orden" : "Todavía no hay comprobantes demorados",
+          title:
+            sending === "on"
+              ? here?.voidTotal === 0
+                ? "Todo está en orden"
+                : "Los comprobantes están en orden"
+              : "Todavía no hay comprobantes demorados",
           description: "Aquí verás los comprobantes que SUNAT rechace, los demorados y los que estén por vencer.",
         }}
       />

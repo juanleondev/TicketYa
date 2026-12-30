@@ -6,6 +6,7 @@ import {
   describeDeadline,
   describeIssues,
   describeSituation,
+  describeVoid,
 } from "./sunat-attention";
 
 describe("describeCounts", () => {
@@ -64,6 +65,25 @@ describe("what to do", () => {
     expect(help("on", false)).toBe("Lo seguimos intentando.");
     expect(help("paused", true)).not.toContain("intentando");
     expect(help("not_ready", true)).not.toContain("intentando");
+  });
+  it("of a void: what is true now, and what this user can do", () => {
+    const help = (...[row, sending = "on", isOwner = true]: Partial<Parameters<typeof describeVoid>>) =>
+      describeVoid(
+        { status: "pending", lastDay: "2026-12-30", ...row },
+        sending,
+        isOwner,
+        new Date("2026-12-31T12:00:00Z"),
+      ).help;
+    expect(help()).toContain("intentando");
+    for (const status of ["pending", "unknown"] as const) {
+      expect(help({ status, lastDay: "2026-12-30" }, "paused")).toBe("Seguirá cuando se reanude el envío.");
+      expect(help({ status, lastDay: "2026-12-30" }, "not_ready")).toContain("conexión con SUNAT");
+    }
+    expect(help({ status: "unknown", lastDay: "2026-12-30" })).not.toContain("válido");
+    expect(help({ status: "needs_fix", lastDay: "2026-12-30" })).toContain("ya pasó el plazo");
+    expect(help({ status: "needs_fix", lastDay: "2026-12-31" })).toContain("corregirlo");
+    expect(help({ status: "refused", lastDay: "2026-12-31" })).toContain("emite una nota");
+    expect(help({ status: "refused", lastDay: "2026-12-31" }, "on", false)).toContain("pide al dueño");
   });
   it("tells what SUNAT said from what we did", () => {
     expect(describeIssues([{ code: "2017", message: "Dato no válido" }])).toBe(

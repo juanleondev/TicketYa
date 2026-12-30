@@ -25,6 +25,7 @@ import { closePayable, openPayable } from "./payables";
 import { holdProducts, holdSupplier, paddedCode, recordLastCosts } from "./products";
 import { goodsMovedOn, movedBetween, moveStock, reverseStock } from "./stock";
 import { activeNotes, creditNotesOf, returnedByLine } from "./supplier-credit-notes";
+import { paymentsOf, payPurchase } from "./supplier-payments";
 
 const { party, payable, product, purchase, purchaseLine } = schema;
 type PurchaseRow = typeof purchase.$inferSelect;
@@ -132,6 +133,7 @@ export async function getPurchase(db: Reader, tenantId: string, branches: Branch
       netCostUsd: line.netCostUsd,
     })),
     creditNotes,
+    payments: await paymentsOf(db, tenantId, id),
     payable: debt ?? null,
   };
 }
@@ -285,7 +287,7 @@ export async function savePurchase(
   const { branchId } = await holdActiveWarehouse(w, input.warehouseId);
   const completed = input.draft ? undefined : await complete(w, input, products);
 
-  const { draft: _draft, lines: _lines, seenIn, countedProductIds, countsSeen, ...fields } = input;
+  const { draft: _draft, lines: _lines, seenIn, countedProductIds, countsSeen, payment, ...fields } = input;
   const values = {
     ...fields,
     branchId,
@@ -339,6 +341,7 @@ export async function savePurchase(
       dueDate: addDays(issueDate, row.paymentTermDays),
       amount: total,
     });
+    if (payment) await payPurchase(w, row.id, { ...payment, paidDate: issueDate });
     const { start: since, end: until } = limaDayRange(receivedDate, receivedDate);
     const productIds = [...products.keys()];
     const occurredAt = await movedBetween(
@@ -396,6 +399,9 @@ export async function voidPurchase(w: Write, id: string, { reason }: VoidRequest
   // Voiding takes out everything that was bought, so what went back would leave the stock twice.
   if (activeNotes(await creditNotesOf(tx, tenantId, id)).length > 0) {
     fail(409, "Esta compra tiene notas de crédito del proveedor. Anúlalas primero.");
+  }
+  if ((await paymentsOf(tx, tenantId, id)).some((payment) => !payment.voidedAt)) {
+    fail(409, "Esta compra tiene pagos registrados. El dueño debe anularlos primero.");
   }
   await closePayable(w, id);
   const lines = await tx.select({ productId: purchaseLine.productId }).from(purchaseLine).where(linesOf(tenantId, id));

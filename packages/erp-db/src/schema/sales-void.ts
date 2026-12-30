@@ -27,7 +27,7 @@ export const SALES_VOID_STATUSES = [
   "done",
   /** SUNAT says that the document cannot be voided. It stays valid. */
   "refused",
-  /** The days to void it ran out before SUNAT had the notice. It stays valid. */
+  /** The days to void it ran out before SUNAT had the notice, or its owner gave up. It stays valid. */
   "late",
 ] as const;
 export type SalesVoidStatus = (typeof SALES_VOID_STATUSES)[number];
