@@ -7,12 +7,12 @@ import { Input } from "@/components/ui/input";
 import { apiErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-export interface SearchItem {
+export interface Choice {
   id: string;
   name: string;
 }
 
-interface SearchInputProps<Item extends SearchItem>
+interface ChoiceInputProps<Item extends Choice>
   extends Omit<ComponentProps<"input">, "value" | "onChange" | "onBlur" | "defaultValue" | "children"> {
   value: Item | null;
   onChange: (item: Item | null) => void;
@@ -35,7 +35,7 @@ const NOT_CHOSEN = "Elige una opción de la lista.";
  * screen, so Enter never takes something from an older search. Text that was not chosen stays there
  * and makes the field invalid: dropping it would save the form without it.
  */
-export function SearchInput<Item extends SearchItem>({
+export function ChoiceInput<Item extends Choice>({
   value,
   onChange,
   queryKey,
@@ -48,7 +48,7 @@ export function SearchInput<Item extends SearchItem>({
   disabled,
   readOnly,
   ...props
-}: SearchInputProps<Item>) {
+}: ChoiceInputProps<Item>) {
   // What is being typed, until one is chosen.
   const [typed, setTyped] = useState<string | null>(null);
   const [wanted, setWanted] = useState("");

@@ -2,7 +2,7 @@
 
 import type { Party } from "@ticketya/erp-api/schemas/parties";
 import type { ComponentProps } from "react";
-import { SearchInput } from "@/components/form/search-input";
+import { ChoiceInput } from "@/components/form/choice-input";
 import { useWorkspace } from "@/components/shell/workspace";
 import { parseResponse } from "@/lib/api";
 
@@ -10,11 +10,11 @@ export type Supplier = Pick<Party, "id" | "name" | "docNumber">;
 
 /** A supplier, found by name or RUC. */
 export function SupplierInput(
-  props: Omit<ComponentProps<typeof SearchInput<Supplier>>, "queryKey" | "search" | "children" | "empty">,
+  props: Omit<ComponentProps<typeof ChoiceInput<Supplier>>, "queryKey" | "search" | "children" | "empty">,
 ) {
   const { api } = useWorkspace();
   return (
-    <SearchInput<Supplier>
+    <ChoiceInput<Supplier>
       placeholder="Nombre o RUC"
       {...props}
       queryKey="suppliers"
@@ -30,6 +30,6 @@ export function SupplierInput(
           <span className="block text-muted-foreground text-xs tabular-nums">{docNumber}</span>
         </span>
       )}
-    </SearchInput>
+    </ChoiceInput>
   );
 }
