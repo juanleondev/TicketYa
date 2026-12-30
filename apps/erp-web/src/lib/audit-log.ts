@@ -64,6 +64,9 @@ const VERBS: Record<string, string> = {
   credited: "Acreditó",
   settled: "Descontó el stock",
   delivered: "Imprimió",
+  invoiced: "Emitió el comprobante",
+  held: "No pudo emitir el comprobante",
+  void_requested: "Pidió anular",
 };
 
 const FIELDS: Record<string, string> = {
@@ -174,6 +177,9 @@ const FIELDS: Record<string, string> = {
   storeName: "Nombre de la tienda",
   pricesIncludeIgv: "Precios con IGV",
   requestedDocument: "Comprobante pedido",
+  documentProblem: "Por qué no se emitió",
+  documentProblemDetail: "Detalle",
+  documentTriedAt: "Último intento de emitirlo",
   waitingReason: "Motivo de la espera",
   movesStock: "Mueve stock",
   fromWarehouseId: "Almacén de salida",
@@ -274,9 +280,12 @@ const VALUES: Record<string, Record<string, string>> = {
     void: "Anulada",
     waiting: "En espera",
     to_invoice: "Sin comprobante",
+    invoiced: "Con comprobante",
+    void_pending: "Anulación pendiente",
     awaiting_sale: "Anulada antes de llegar",
   },
   waitingReason: { no_branch: "Su tienda no está enlazada a una sucursal" },
+  documentProblem: { customer: "Datos del cliente", amounts: "Importes", other: "Otro" },
   requestedDocument: { factura: "Factura", boleta: "Boleta" },
 };
 

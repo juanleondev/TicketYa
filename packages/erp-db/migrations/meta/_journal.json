@@ -232,6 +232,13 @@
       "when": 1798632170991,
       "tag": "20261230120250_transport",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798632903788,
+      "tag": "20261230121503_register_sale_documents",
+      "breakpoints": true
     }
   ]
 }

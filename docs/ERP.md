@@ -162,6 +162,9 @@ Rules:
   movement per line. Its document, if it asks for one, is issued with `movesStock: false`. So a wrong RUC or a closed
   series delays the document and never the stock, and voiding that document does not bring the goods back: voiding the
   sale does.
+- **The document asked for at the register** is issued after its stock is saved, with the day it is issued as its date
+  and the exact total of the sale. What cannot be issued stays in the sale with its reason until someone fixes it. A void
+  that comes before the document stops it for good; one that comes after stays pending until SUNAT voids the document.
 - A sale whose store has no branch is kept as `waiting`. Linking the store takes its stock, and the scheduled run looks for any left behind.
 - Queues accept at most 128 KB per message. Instead of a larger one, such as a sale with hundreds of
   items, TicketYa queues a `message.large` with the same id, and the ERP asks for the whole message through the
