@@ -1,5 +1,5 @@
 {
-  "id": "2c0532db-f9d7-4d43-92e7-98e742e80b83",
+  "id": "293bfa8b-1097-4bec-a905-0be0ee56c0f8",
   "prevId": "18fd609a-be2f-4167-a36c-0da856c3c9c8",
   "version": "7",
   "dialect": "postgresql",
@@ -3289,6 +3289,12 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
+            },
+            {
+              "expression": "payable_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
             }
           ],
           "isUnique": true,
@@ -3379,7 +3385,7 @@
       "checkConstraints": {
         "payable_movement_reason_check": {
           "name": "payable_movement_reason_check",
-          "value": "\"payable_movement\".\"reason\" in ('purchase', 'supplier_credit_note')"
+          "value": "\"payable_movement\".\"reason\" in ('purchase', 'supplier_credit_note', 'supplier_payment')"
         }
       },
       "isRLSEnabled": false
@@ -9976,12 +9982,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "guide_id": {
-          "name": "guide_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "kind": {
           "name": "kind",
           "type": "text",
@@ -10064,34 +10064,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "sunat_attempt_guide_idx": {
-          "name": "sunat_attempt_guide_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "guide_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"sunat_attempt\".\"guide_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -10104,21 +10076,6 @@
           ],
           "columnsTo": [
             "tenant_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "sunat_attempt_guide_fk": {
-          "name": "sunat_attempt_guide_fk",
-          "tableFrom": "sunat_attempt",
-          "tableTo": "despatch_guide",
-          "columnsFrom": [
-            "tenant_id",
-            "guide_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
@@ -10184,7 +10141,7 @@
       "checkConstraints": {
         "sunat_attempt_owner_check": {
           "name": "sunat_attempt_owner_check",
-          "value": "num_nonnulls(\"sunat_attempt\".\"document_id\", \"sunat_attempt\".\"void_id\", \"sunat_attempt\".\"guide_id\") = 1"
+          "value": "num_nonnulls(\"sunat_attempt\".\"document_id\", \"sunat_attempt\".\"void_id\") = 1"
         },
         "sunat_attempt_kind_check": {
           "name": "sunat_attempt_kind_check",
@@ -10308,12 +10265,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "guide_id": {
-          "name": "guide_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "account_id": {
           "name": "account_id",
           "type": "uuid",
@@ -10408,34 +10359,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "sunat_file_guide_idx": {
-          "name": "sunat_file_guide_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "guide_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"sunat_file\".\"guide_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -10448,21 +10371,6 @@
           ],
           "columnsTo": [
             "tenant_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "sunat_file_guide_fk": {
-          "name": "sunat_file_guide_fk",
-          "tableFrom": "sunat_file",
-          "tableTo": "despatch_guide",
-          "columnsFrom": [
-            "tenant_id",
-            "guide_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
@@ -10528,7 +10436,7 @@
       "checkConstraints": {
         "sunat_file_owner_check": {
           "name": "sunat_file_owner_check",
-          "value": "num_nonnulls(\"sunat_file\".\"document_id\", \"sunat_file\".\"void_id\", \"sunat_file\".\"guide_id\") = 1"
+          "value": "num_nonnulls(\"sunat_file\".\"document_id\", \"sunat_file\".\"void_id\") = 1"
         }
       },
       "isRLSEnabled": false
@@ -10553,13 +10461,7 @@
           "name": "document_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
-        },
-        "guide_id": {
-          "name": "guide_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "issues": {
           "name": "issues",
@@ -10606,23 +10508,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"sunat_pause\".\"resumed_at\" is null and \"sunat_pause\".\"document_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "sunat_pause_current_guides_idx": {
-          "name": "sunat_pause_current_guides_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"sunat_pause\".\"resumed_at\" is null and \"sunat_pause\".\"guide_id\" is not null",
+          "where": "\"sunat_pause\".\"resumed_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -10638,21 +10524,6 @@
           ],
           "columnsTo": [
             "tenant_id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "sunat_pause_guide_fk": {
-          "name": "sunat_pause_guide_fk",
-          "tableFrom": "sunat_pause",
-          "tableTo": "despatch_guide",
-          "columnsFrom": [
-            "tenant_id",
-            "guide_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
@@ -10677,10 +10548,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "sunat_pause_owner_check": {
-          "name": "sunat_pause_owner_check",
-          "value": "num_nonnulls(\"sunat_pause\".\"document_id\", \"sunat_pause\".\"guide_id\") = 1"
-        },
         "sunat_pause_resumed_check": {
           "name": "sunat_pause_resumed_check",
           "value": "(\"sunat_pause\".\"resumed_at\" is null) = (\"sunat_pause\".\"resumed_by\" is null)"
@@ -11101,6 +10968,234 @@
         "supplier_credit_note_line_quantity_check": {
           "name": "supplier_credit_note_line_quantity_check",
           "value": "\"supplier_credit_note_line\".\"quantity\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.supplier_payment": {
+      "name": "supplier_payment",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "branch_id": {
+          "name": "branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "supplier_id": {
+          "name": "supplier_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "method": {
+          "name": "method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paid_date": {
+          "name": "paid_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "total": {
+          "name": "total",
+          "type": "numeric(14, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "voided_at": {
+          "name": "voided_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "voided_by": {
+          "name": "voided_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "void_reason": {
+          "name": "void_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "supplier_payment_supplier_idx": {
+          "name": "supplier_payment_supplier_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "supplier_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "paid_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "supplier_payment_date_idx": {
+          "name": "supplier_payment_date_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "paid_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "supplier_payment_tenant_id_company_tenant_id_fk": {
+          "name": "supplier_payment_tenant_id_company_tenant_id_fk",
+          "tableFrom": "supplier_payment",
+          "tableTo": "company",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "tenant_id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "supplier_payment_branch_fk": {
+          "name": "supplier_payment_branch_fk",
+          "tableFrom": "supplier_payment",
+          "tableTo": "branch",
+          "columnsFrom": [
+            "tenant_id",
+            "branch_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "supplier_payment_supplier_fk": {
+          "name": "supplier_payment_supplier_fk",
+          "tableFrom": "supplier_payment",
+          "tableTo": "party",
+          "columnsFrom": [
+            "tenant_id",
+            "supplier_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "supplier_payment_tenant_id_key": {
+          "name": "supplier_payment_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "supplier_payment_check": {
+          "name": "supplier_payment_check",
+          "value": "\"supplier_payment\".\"total\" > 0 and \"supplier_payment\".\"currency\" in ('PEN', 'USD')\n        and \"supplier_payment\".\"method\" in ('cash', 'wallet', 'card', 'transfer', 'other')"
+        },
+        "supplier_payment_void_check": {
+          "name": "supplier_payment_void_check",
+          "value": "num_nulls(\"supplier_payment\".\"voided_at\", \"supplier_payment\".\"voided_by\", \"supplier_payment\".\"void_reason\") in (0, 3)"
         }
       },
       "isRLSEnabled": false

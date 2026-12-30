@@ -21,6 +21,7 @@ import { canMoveStock } from "@/lib/transfers";
 import { cn } from "@/lib/utils";
 import { BackLink } from "./back-link";
 import { CountEntries, type EntriesHandle } from "./count-entries";
+import { ImportDialog } from "./count-import";
 import { CountStatus } from "./count-list";
 import { refreshStock } from "./refresh-stock";
 
@@ -69,8 +70,9 @@ export function CountDetails({ id }: { id: string }) {
 
 function CountData({ count, offset }: { count: CountDetail; offset: number | null }) {
   const { session, branch, branches, readOnly } = useWorkspace();
-  const [open, setOpen] = useState<"apply" | "cancel" | null>(null);
+  const [open, setOpen] = useState<"apply" | "cancel" | "import" | null>(null);
   const [unsaved, setUnsaved] = useState(0);
+  const [imported, setImported] = useState<{ saved: number; kept: number }>();
   const entries = useRef<EntriesHandle>(null);
   const { number, status, branchId, warehouse } = count;
   const branchName = branches.find((row) => row.id === branchId)?.name;
@@ -87,6 +89,9 @@ function CountData({ count, offset }: { count: CountDetail; offset: number | nul
             <>
               <Button variant="outline" size="lg" className="h-11 lg:h-9" onClick={() => setOpen("cancel")}>
                 Anular
+              </Button>
+              <Button variant="outline" size="lg" className="h-11 lg:h-9" onClick={() => setOpen("import")}>
+                Importar de Excel
               </Button>
               <Button
                 size="lg"
@@ -118,6 +123,16 @@ function CountData({ count, offset }: { count: CountDetail; offset: number | nul
           {count.cancelReason ? <Text label="Por qué se anuló">{count.cancelReason}</Text> : null}
         </dl>
         {status === "cancelled" ? <Notice title="Este conteo se anuló">No cambió el stock.</Notice> : null}
+        {status === "open" && imported ? (
+          <p role="status" className="text-sm text-success">
+            {imported.saved === 1
+              ? "Se importó 1 producto."
+              : `Se importaron ${imported.saved.toLocaleString("es-PE")} productos.`}
+            {imported.kept > 0
+              ? ` Con la misma cantidad que ya tenían, y la hora en que se contaron: ${products(imported.kept)}.`
+              : ""}
+          </p>
+        ) : null}
         {mayCount && !here ? (
           <p className="text-muted-foreground text-sm">
             {branch?.id === branchId && readOnly
@@ -129,6 +144,16 @@ function CountData({ count, offset }: { count: CountDetail; offset: number | nul
         <Lines count={count} onCount={mayCount && here ? (line) => entries.current?.add(line) : undefined} />
       </div>
       {open === "apply" ? <ApplyDialog count={count} onClose={() => setOpen(null)} /> : null}
+      {open === "import" ? (
+        <ImportDialog
+          count={count}
+          onClose={() => setOpen(null)}
+          onSaved={(saved, kept) => {
+            setImported({ saved, kept });
+            setOpen(null);
+          }}
+        />
+      ) : null}
       {open === "cancel" ? <CancelDialog count={count} unsaved={unsaved} onClose={() => setOpen(null)} /> : null}
     </>
   );

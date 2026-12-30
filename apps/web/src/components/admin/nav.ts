@@ -1,4 +1,5 @@
 import {
+  CopyXIcon,
   FileSpreadsheetIcon,
   ListChecksIcon,
   type LucideIcon,
@@ -12,8 +13,13 @@ import {
   WalletIcon,
 } from "lucide-react";
 
-export const ADMIN_NAV: readonly { href: string; label: string; icon: LucideIcon }[] = [
+type NavItem = { href: string; label: string; icon: LucideIcon };
+
+export const HELD_SALES_NAV: NavItem = { href: "/admin/held", label: "Ventas por revisar", icon: CopyXIcon };
+
+export const ADMIN_NAV: readonly NavItem[] = [
   { href: "/admin", label: "Notas de venta", icon: ReceiptTextIcon },
+  HELD_SALES_NAV,
   { href: "/admin/items", label: "Ítems por conciliar", icon: ListChecksIcon },
   { href: "/admin/cash", label: "Movimientos de caja", icon: WalletIcon },
   { href: "/admin/catalog", label: "Catálogo", icon: PackageIcon },
@@ -25,7 +31,7 @@ export const ADMIN_NAV: readonly { href: string; label: string; icon: LucideIcon
 ];
 
 /** Only for a business with the ERP. */
-export const ERP_DELIVERIES_NAV: (typeof ADMIN_NAV)[number] = {
+export const ERP_DELIVERIES_NAV: NavItem = {
   href: "/admin/erp",
   label: "Envíos al ERP",
   icon: SendIcon,

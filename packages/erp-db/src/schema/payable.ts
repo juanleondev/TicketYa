@@ -48,8 +48,8 @@ export const payable = pgTable(
   ],
 );
 
-/** What changed a debt. A purchase adds to it; payments will add their own reason here. */
-export const PAYABLE_REASONS = ["purchase", "supplier_credit_note"] as const;
+/** What changed a debt. A purchase adds to it; the others take from it. */
+export const PAYABLE_REASONS = ["purchase", "supplier_credit_note", "supplier_payment"] as const;
 export type PayableReason = (typeof PAYABLE_REASONS)[number];
 
 /** Append-only: a void adds the opposite movement. Written only by `apps/erp-api/src/services/payables.ts`. */
@@ -75,7 +75,10 @@ export const payableMovement = pgTable(
   (t) => [
     unique("payable_movement_tenant_id_key").on(t.tenantId, t.id),
     index("payable_movement_payable_idx").on(t.tenantId, t.payableId, t.id),
-    uniqueIndex("payable_movement_source_idx").on(t.tenantId, t.reason, t.sourceId).where(sql`${t.reversesId} is null`),
+    // A payment moves the debt of several purchases, once each.
+    uniqueIndex("payable_movement_source_idx")
+      .on(t.tenantId, t.reason, t.sourceId, t.payableId)
+      .where(sql`${t.reversesId} is null`),
     uniqueIndex("payable_movement_reverses_idx").on(t.tenantId, t.reversesId),
     foreignKey({
       name: "payable_movement_payable_fk",
@@ -87,6 +90,9 @@ export const payableMovement = pgTable(
       columns: [t.tenantId, t.reversesId],
       foreignColumns: [t.tenantId, t.id],
     }).onDelete("restrict"),
-    check("payable_movement_reason_check", sql`${t.reason} in ('purchase', 'supplier_credit_note')`),
+    check(
+      "payable_movement_reason_check",
+      sql`${t.reason} in ('purchase', 'supplier_credit_note', 'supplier_payment')`,
+    ),
   ],
 );

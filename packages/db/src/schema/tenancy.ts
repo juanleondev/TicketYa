@@ -58,6 +58,8 @@ export const register = sqliteTable(
     /** Last number confirmed by the server; devices keep their own counter offline. */
     lastNumber: integer("last_number").notNull().default(0),
     deviceTokenHash: text("device_token_hash"),
+    /** Last time the current device said it had sent everything, a few minutes behind at most. */
+    lastSyncAt: integer("last_sync_at", { mode: "timestamp_ms" }),
     active: integer("active", { mode: "boolean" }).notNull().default(true),
     /** Initial choice of the seller in a business with the ERP. Null: only the sale note. */
     defaultDocument: text("default_document", { enum: ["boleta", "factura"] }),

@@ -10,7 +10,7 @@ import { nextSaleNoteNumber } from "./numbering";
  * attached to the note in the same transaction. Works offline.
  *
  * Fails when another register was activated in another window: this one's last number is no longer
- * here, and a repeated number is refused by the server.
+ * here, and the server keeps a sale with a repeated number apart until an administrator decides.
  */
 export async function issueSaleNote(draft: SaleNoteDraft, printInfo: SaleNotePrintInfo): Promise<LocalSaleNote> {
   return localDb.transaction("rw", [localDb.saleNotes, localDb.outbox, localDb.meta, localDb.vouchers], async () => {

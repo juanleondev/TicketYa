@@ -1,5 +1,6 @@
 import { schema } from "@ticketya/erp-db";
-import { and, eq, inArray, isNotNull, ne, or, type SQL, sql } from "drizzle-orm";
+import { toQuantity } from "@ticketya/erp-db/decimal";
+import { and, eq, inArray, isNotNull, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Write } from "../lib/write";
 import { isServiceUnit } from "../schemas/product-catalogs";
@@ -10,7 +11,7 @@ import { lockOpenCount, saveCountLines } from "./stock-counts";
 const { product, stockBalance, stockCountLine, unit } = schema;
 type Problems = ImportCountResponse["problems"];
 
-/** Undoes the request, which leaves nothing, not even its key: the same one may go again with the rows fixed. */
+/** Undoes the request, which leaves nothing, not even its key: the same one may go again. None: nothing changed. */
 export class RowProblems extends Error {
   constructor(readonly problems: Problems) {
     super("Some rows cannot be imported");
@@ -105,10 +106,17 @@ async function findByCode({ tx, tenantId }: Write, warehouseId: string, { rows, 
   };
 }
 
-/** What other open counts of the warehouse already have. */
-async function countedElsewhere({ tx, tenantId }: Write, id: string, warehouseId: string): Promise<Set<string>> {
+/** What the open counts of the warehouse already have, with the count that has it. */
+async function alreadyCounted(
+  { tx, tenantId }: Write,
+  warehouseId: string,
+): Promise<Map<string, { countId: string; quantity: string | null }>> {
   const rows = await tx
-    .select({ productId: stockCountLine.productId })
+    .select({
+      productId: stockCountLine.productId,
+      countId: stockCountLine.countId,
+      quantity: stockCountLine.countedQuantity,
+    })
     .from(stockCountLine)
     .where(
       and(
@@ -116,10 +124,9 @@ async function countedElsewhere({ tx, tenantId }: Write, id: string, warehouseId
         eq(stockCountLine.warehouseId, warehouseId),
         eq(stockCountLine.open, true),
         isNotNull(stockCountLine.countedQuantity),
-        ne(stockCountLine.countId, id),
       ),
     );
-  return new Set(rows.map((row) => row.productId));
+  return new Map(rows.map((row) => [row.productId, row]));
 }
 
 /** Saves all the rows, or throws `RowProblems` with the ones to fix. */
@@ -128,26 +135,50 @@ export async function importCount(w: Write, id: string, input: ImportCountReques
   // The same for every part, or a sale made meanwhile would look like a difference.
   const countedAt = input.countedAt ?? new Date().toISOString();
   const productsOf = await findByCode(w, warehouseId, input);
-  const elsewhere = await countedElsewhere(w, id, warehouseId);
+  const counted = await alreadyCounted(w, warehouseId);
   const quantities = new Map<string, string>();
+  const rowOf = new Map<string, number>();
   const problemOf = ([found, another]: Candidate[]): Problems[number]["problem"] | null => {
     if (!found) return "unknown";
     if (another) return "ambiguous";
     if (quantities.has(found.id)) return "repeated";
     if (found.isService) return "service";
-    return elsewhere.has(found.id) ? "in_another_count" : null;
+    const before = counted.get(found.id);
+    return before && before.countId !== id ? "in_another_count" : null;
   };
   const problems: Problems = [];
-  for (const [row, { code, quantity }] of input.rows.entries()) {
+  for (const [row, { code, quantity, replaces }] of input.rows.entries()) {
     const found = productsOf(code);
     const problem = problemOf(found);
-    if (problem) problems.push({ row, code, problem });
-    else if (found[0]) quantities.set(found[0].id, quantity);
+    if (problem || !found[0]) {
+      problems.push({ row, code, problem: problem ?? "unknown" });
+      continue;
+    }
+    rowOf.set(found[0].id, row);
+    quantities.set(found[0].id, toQuantity(quantity));
+    const before = counted.get(found[0].id)?.quantity;
+    if (before && before !== toQuantity(quantity) && before !== (replaces && toQuantity(replaces))) {
+      problems.push({ row, code, problem: "already_counted", counted: before });
+    }
   }
   if (problems.length > 0) throw new RowProblems(problems);
-  const lines = [...quantities].map(([productId, quantity]) => ({ productId, quantity, countedAt }));
+  // The list of the count, exported, has what was already counted too. Saved again with a later time, what was sold
+  // in between would become a difference.
+  const lines = [...quantities]
+    .filter(([productId, quantity]) => counted.get(productId)?.quantity !== quantity)
+    .map(([productId, quantity]) => ({ productId, quantity, countedAt }));
+  // There is nothing to write.
+  if (lines.length === 0) throw new RowProblems([]);
   // The products are locked in the same order as everyone else, also between parts.
   lines.sort((a, b) => (a.productId < b.productId ? -1 : 1));
-  for (const part of chunks(lines)) await saveCountLines(w, id, { lines: part });
+  const again = new Set<string>();
+  for (const part of chunks(lines)) {
+    await saveCountLines(w, id, { lines: part }, (productId) => again.add(productId));
+  }
+  for (const productId of again) {
+    const row = rowOf.get(productId) ?? 0;
+    problems.push({ row, code: input.rows[row]?.code ?? "", problem: "count_again" });
+  }
+  if (problems.length > 0) throw new RowProblems(problems.sort((a, b) => a.row - b.row));
   return { saved: lines.length, problems: [] };
 }
