@@ -62,7 +62,8 @@ test("lists the guides of the branch, and finds them by number or recipient", as
   await page.goto("/despatch-guides");
   await expect(row(page, "T001-1")).toContainText("Constructora Peñón S.A.");
   await expect(row(page, "T001-1")).toContainText("Venta");
-  await expect(row(page, "T001-1")).toContainText(/Por enviar a SUNAT|Aceptado/);
+  // Wherever the queue has it when the list is read.
+  await expect(row(page, "T001-1")).toContainText(/(Por enviar|Enviando) a SUNAT|En proceso en SUNAT|Aceptado/);
   await expect(row(page, "T001-2").getByRole("link", { name: "F001-1" })).toBeVisible();
   await expect(row(page, "T002-1")).toHaveCount(0);
   const search = page.getByRole("searchbox");
