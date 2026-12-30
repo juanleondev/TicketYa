@@ -24,6 +24,9 @@ test("one payment needs no amount; several add up to the total", () => {
       { method: "transfer", amount: "40.00", reference: "123" },
     ],
   });
+  // Typed before going back to cash, where the field is not shown.
+  const hidden = { ...newPayment(), reference: "123" };
+  expect(check({ payments: [hidden] }).request).toEqual({ condition: "cash", payments: [{ method: "cash" }] });
   const less = check({ payments: [newPayment("60.00"), newPayment("39.99")] });
   expect(less.request).toBeNull();
   expect(less.error?.replaceAll("\u00a0", " ")).toBe("Los pagos suman S/ 99.99 y el total es S/ 100.00.");

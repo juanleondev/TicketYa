@@ -145,7 +145,8 @@ export function checkPayment(
     const payments = payment.payments.map((row) => ({
       method: row.method,
       ...(several ? { amount: amountOf(row) } : {}),
-      ...(row.reference.trim() ? { reference: row.reference.trim() } : {}),
+      // Hidden for cash, though it was typed for another method.
+      ...(row.method !== "cash" && row.reference.trim() ? { reference: row.reference.trim() } : {}),
     }));
     const names = [...new Set(payment.payments.map(({ method }) => METHODS[method]))].join(", ");
     return answer(

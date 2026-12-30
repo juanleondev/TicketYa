@@ -3,9 +3,17 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import type { IssueSalesDocumentResponse } from "@ticketya/erp-api/schemas/sales-documents";
 import type { Session } from "@ticketya/erp-api/session";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useWorkspace } from "@/components/shell/workspace";
-import { forgetSent, readUnconfirmed, rememberSent, type SentDocument, sendDocument } from "@/lib/issuing";
+import { InputError } from "@/lib/api";
+import {
+  forgetSent,
+  isRemembered,
+  readUnconfirmed,
+  rememberSent,
+  type SentDocument,
+  sendDocument,
+} from "@/lib/issuing";
 import { type Draft, EMPTY_DRAFT, isEmpty } from "@/lib/sales-document";
 
 interface Issuing {
@@ -31,6 +39,8 @@ const warn = (event: BeforeUnloadEvent) => event.preventDefault();
 /** Not in the cache itself: it tells React a moment later, and a field that is typed in quickly would lose letters. */
 class Store {
   private listeners = new Set<() => void>();
+  /** Keys that this browser did not let save: that they are not there says nothing. */
+  readonly unsaved = new Set<string>();
   constructor(private state: Issuing) {}
   read = () => this.state;
   write = (changes: Partial<Issuing>) => {
@@ -70,16 +80,38 @@ function storeOf(client: QueryClient, session: Session): Store {
 export function useIssuing() {
   const { api, session } = useWorkspace();
   const client = useQueryClient();
-  const { read, write, subscribe } = storeOf(client, session);
+  const store = storeOf(client, session);
+  const { read, write, subscribe, unsaved } = store;
   const state = useSyncExternalStore(subscribe, read, read);
 
   /** What it was written from is done with; a draft that is another sale stays. */
   const withoutDraftOf = ({ key }: SentDocument) => (key === read().draftKey ? { draft: EMPTY_DRAFT } : {});
 
+  /**
+   * Another tab may have settled the one that this tab does not know about, and then issued the sale again: sending it
+   * now would be the second one. True when it did.
+   */
+  function settledElsewhere(): boolean {
+    const { unconfirmed, sending } = read();
+    if (!unconfirmed || sending || unsaved.has(unconfirmed.key) || isRemembered(session, unconfirmed.key)) return false;
+    write({
+      unconfirmed: readUnconfirmed(session),
+      refusal: new InputError("El comprobante sin confirmar ya se resolvió en otra pestaña."),
+      ...withoutDraftOf(unconfirmed),
+    });
+    return true;
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it reads the store, which is one for each session.
+  useEffect(() => {
+    settledElsewhere();
+    window.addEventListener("storage", settledElsewhere);
+    return () => window.removeEventListener("storage", settledElsewhere);
+  }, [store]);
+
   async function send(sent: SentDocument, again: boolean) {
     // Not the state of the screen: the second click of two arrives before it is drawn.
     if (read().sending) return;
-    if (!again) rememberSent(session, sent);
+    if (!again && !rememberSent(session, sent)) unsaved.add(sent.key);
     write({ sending: sent, refusal: null });
     const outcome = await sendDocument(api, sent, again);
     if (outcome.status === "unknown") {
@@ -116,6 +148,7 @@ export function useIssuing() {
       void send({ ...sent, key }, false);
     },
     retry: () => {
+      if (settledElsewhere()) return;
       const { unconfirmed } = read();
       if (unconfirmed) void send(unconfirmed, true);
     },
@@ -126,7 +159,7 @@ export function useIssuing() {
       forgetSent(session, unconfirmed.key);
       write({ unconfirmed: readUnconfirmed(session), refusal: null, ...withoutDraftOf(unconfirmed) });
     },
-    startAnother: () => write({ issued: null, refusal: null, unconfirmed: readUnconfirmed(session) }),
+    startAnother: () => write({ issued: null, seen: false, refusal: null, unconfirmed: readUnconfirmed(session) }),
     markSeen: () => write({ seen: true }),
   };
 }

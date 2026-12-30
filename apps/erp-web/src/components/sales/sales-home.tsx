@@ -10,7 +10,7 @@ import { useIssuing } from "./use-issuing";
 
 export function SalesHome() {
   const { session } = useWorkspace();
-  const { seen, startAnother } = useIssuing();
+  const { issued, seen, startAnother } = useIssuing();
   return (
     <>
       <PageHeader
@@ -22,7 +22,7 @@ export function SalesHome() {
               href="/sales/new"
               className={buttonVariants({ size: "lg", className: "h-11 lg:h-9" })}
               // The last one that was issued, unless nobody saw it yet.
-              onClick={() => (seen ? startAnother() : undefined)}
+              onClick={() => (issued && seen ? startAnother() : undefined)}
             >
               <PlusIcon /> Emitir comprobante
             </Link>

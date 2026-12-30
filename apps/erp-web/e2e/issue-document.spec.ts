@@ -298,6 +298,16 @@ test("Enter before the results takes the exact code, and never guesses", async (
   await page.keyboard.press("Enter");
   await expect(line(page, 1).getByLabel("Descripción")).toHaveCount(0);
   await expect(line(page, 1).getByText("Martillo carpintero")).toBeVisible();
+  // The next code goes to the search, not to the quantity.
+  await expect(products).toBeFocused();
+  await page.keyboard.type("cla-2");
+  await page.keyboard.press("Enter");
+  await expect(line(page, 2).getByText("Clavo de acero")).toBeVisible();
+  await page.keyboard.type("mar-1");
+  await expect(option(page, "Martillo")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(line(page, 1).getByLabel("Cantidad")).toHaveValue("2");
+  await expect(line(page, 2).getByLabel("Cantidad")).toHaveValue("1");
 
   await page.getByRole("combobox", { name: "Buscar cliente" }).fill("prueba");
   await page.keyboard.press("Enter");
@@ -396,6 +406,9 @@ test("two tabs: what one does not know, the other cannot forget or send again", 
   expect(await documents(tenant)).toBe(1);
   await other.getByRole("button", { name: "Reintentar" }).click();
   await expect(issued(other, "B001-1")).toBeVisible();
+  // The first one learns it, and cannot send it again.
+  await expect(page.getByText("ya se resolvió en otra pestaña")).toBeVisible();
+  await expect(unconfirmed(page)).toHaveCount(0);
   // What was written in this tab is another sale.
   await other.getByRole("button", { name: "Emitir otro" }).click();
   await expect(line(other, 1).getByText("Martillo carpintero")).toBeVisible();
@@ -410,6 +423,7 @@ test("prices of another currency are refused, and a failed refresh loses nothing
   await line(page, 1).getByLabel("Precio").fill("S/ 12.50");
   await review(page).click();
   await expect(line(page, 1).getByText("Precio no válido.")).toBeVisible();
+  await expect(line(page, 1).getByLabel("Precio")).toHaveValue("S/ 12.50");
   await line(page, 1).getByLabel("Precio").fill("US$ 3.40");
   await expect(page.getByText("US$ 3.40").first()).toBeVisible();
   await page.route("**/api/v1/igv-rates", (route) => route.fulfill({ status: 500, json: { error: "Falló." } }));

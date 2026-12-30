@@ -56,6 +56,8 @@ function Content({ issuing }: { issuing: ReturnType<typeof useIssuing> }) {
   if (issuing.unconfirmed) {
     return (
       <UnconfirmedDocument
+        // Another one starts again: giving up the first must not give up the next.
+        key={issuing.unconfirmed.key}
         document={issuing.unconfirmed}
         sending={issuing.sending !== null}
         error={issuing.refusal}
@@ -129,6 +131,8 @@ function DraftForm({
     return <EmptyState title="Falta la tasa de IGV de hoy" description="El dueño la registra en Empresa." />;
   }
   const checked = checkDraft(draft, { igvPercentage: percentage, today });
+  // Gone with what it showed, such as credit that was taken away: it must not come back on its own.
+  if (reviewing && !checked.request) setReviewing(false);
   const rate = dollars ? exchange.data : undefined;
   const missingRate = dollars && !rate;
 

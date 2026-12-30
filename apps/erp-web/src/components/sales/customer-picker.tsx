@@ -93,7 +93,7 @@ export function CustomerPicker({
             none="Ningún cliente coincide. Puedes registrarlo."
             invalid={Boolean(error)}
             describedBy={error ? `${id}-error` : undefined}
-            onChoose={onChange}
+            onChoose={(party) => onChange(party)}
           />
         </div>
         <Button variant="outline" size="lg" className="h-11 lg:h-9" onClick={() => setAdding(true)}>

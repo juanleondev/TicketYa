@@ -21,12 +21,23 @@ export type SentDocument = z.infer<typeof sentSchema>;
 
 const prefix = ({ tenantId, user }: Session) => `erp.issuing.${tenantId}.${user.id}.`;
 
-/** Before sending it, so that closing the page or losing the answer never hides that it may exist. */
-export function rememberSent(session: Session, sent: SentDocument): void {
+/** Before sending it, so that closing the page or losing the answer never hides that it may exist. False: it could not. */
+export function rememberSent(session: Session, sent: SentDocument): boolean {
   try {
     localStorage.setItem(prefix(session) + sent.key, JSON.stringify(sent));
+    return true;
   } catch {
     // A browser that blocks site data. It is still known until the page is closed.
+    return false;
+  }
+}
+
+/** False once any tab learned what happened to it, or gave it up. */
+export function isRemembered(session: Session, key: string): boolean {
+  try {
+    return localStorage.getItem(prefix(session) + key) !== null;
+  } catch {
+    return true;
   }
 }
 

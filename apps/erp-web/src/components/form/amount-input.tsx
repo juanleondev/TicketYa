@@ -17,7 +17,7 @@ export function AmountInput({
       {...props}
       className={cn("text-right tabular-nums", className)}
       parse={(text) => parseAmount(text, kind, currency)}
-      format={(value) => formatAmount(value, kind)}
+      format={(value) => formatAmount(value, kind, currency)}
     />
   );
 }

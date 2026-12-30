@@ -25,7 +25,6 @@ import {
   remaining,
   spread,
 } from "@/lib/payment";
-import { cn } from "@/lib/utils";
 import { Choice } from "./choice";
 
 /** At once, with one or several methods, or on credit, whole or in instalments. */
@@ -54,6 +53,8 @@ export function PaymentForm({
   const several = payments.length > 1;
   const term = customer && Number(customer.creditLimit) > 0 ? customer.paymentTermDays : 0;
   const error = showErrors ? checked.error : undefined;
+  const canSpread =
+    showErrors && !checked.request && payment.condition === "credit" && instalments.length > 0 && term > 0 && total;
   const errorsOf = (key: string) => (showErrors && checked.rows[key]) || {};
   const setPayment = (key: string, changes: Partial<DraftPayment>) =>
     onChange({ payments: payments.map((row) => (row.key === key ? { ...row, ...changes } : row)) });
@@ -227,13 +228,19 @@ export function PaymentForm({
           ) : null}
         </>
       )}
-      {error ? (
-        <div className={cn("flex flex-wrap items-center gap-3 text-destructive text-sm")}>
-          <p role="alert">{error}</p>
-          {payment.condition === "credit" && instalments.length > 0 && total && term > 0 ? (
+      {error || canSpread ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {error ? (
+            <p role="alert" className="text-destructive text-sm">
+              {error}
+            </p>
+          ) : null}
+          {canSpread ? (
             <Button
               variant="outline"
-              onClick={() => onChange({ instalments: spread(total, instalments.length, today, term) })}
+              onClick={() =>
+                onChange({ instalments: spread(total ?? "0", Math.min(instalments.length, term), today, term) })
+              }
             >
               Repartir de nuevo
             </Button>

@@ -21,6 +21,8 @@ import {
   hasStock,
   type LineErrors,
   MAX_LINES,
+  oneMore,
+  parseQuantity,
   priceWarnings,
   productLine,
   stockLeft,
@@ -82,6 +84,8 @@ export function DocumentLines({
   const balances = useQueries({
     queries: productIds.map((productId) => ({
       queryKey: ["stock", productId],
+      // One request for each product: not again each time they come back to the window.
+      refetchOnWindowFocus: false,
       queryFn: () => parseResponse(api.stock[":id"].$get({ param: { id: productId } })),
     })),
   });
@@ -106,13 +110,16 @@ export function DocumentLines({
     });
   }
 
-  function add({ stock: _, ...product }: Found) {
+  function add({ stock: _, ...product }: Found, scanned: boolean) {
     const existing = lines.find((line) => line.product?.id === product.id);
+    const quantity = existing && parseQuantity(existing.quantity);
+    // The focus stays in the search for the next code, which would otherwise be typed as a quantity.
+    if (scanned && existing && quantity) return set(existing.key, { quantity: formatQuantity(oneMore(quantity)) });
     // Most likely they want more of it, and two lines of the same would go unnoticed.
     if (existing) return focus(existing.key, "quantity");
     if (full) return;
     const line = productLine(product, currency);
-    goTo.current = { key: line.key, field: "quantity" };
+    if (!scanned) goTo.current = { key: line.key, field: "quantity" };
     onChange((current) => [...current, line]);
   }
   function addFree() {

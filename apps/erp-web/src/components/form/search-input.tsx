@@ -39,7 +39,8 @@ export function SearchInput<Item>({
   renderItem: (item: Item) => ReactNode;
   /** Whether the text is a code of the item. Then Enter takes it without waiting to see it, as a scanner does. */
   isExact?: (item: Item, text: string) => boolean;
-  onChoose: (item: Item) => void;
+  /** `scanned`: by its code and Enter, so the next one may come right after. */
+  onChoose: (item: Item, scanned: boolean) => void;
   /** When nothing is found. */
   none: string;
   invalid?: boolean;
@@ -65,22 +66,27 @@ export function SearchInput<Item>({
   // Never those of another text: Enter would take the wrong one.
   const current = text === wanted && results.isSuccess && !results.isFetching;
   const items = current ? results.data : [];
-  const highlighted = useRef<Item | undefined>(undefined);
-
-  function choose(item: Item) {
-    setTyped("");
-    setEntered(null);
-    onChoose(item);
-  }
   // The text that was there when Enter was pressed, before its results arrived.
   const [entered, setEntered] = useState<string | null>(null);
+  const highlighted = useRef<Item | undefined>(undefined);
+
+  function choose(item: Item, scanned = false) {
+    setTyped("");
+    setEntered(null);
+    onChoose(item, scanned);
+  }
+  // Whoever pressed it was told that it failed, and may be somewhere else when it works again.
+  useEffect(() => {
+    if (results.errorUpdatedAt > 0) setEntered(null);
+  }, [results.errorUpdatedAt]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: once for each text, when its results are there.
   useEffect(() => {
     if (!current || entered !== wanted) return;
     setEntered(null);
-    const [first] = items;
+    const exact = items.filter((item) => isExact?.(item, wanted));
     // Nobody saw the others: without a doubt about which one, or the list waits open.
-    if (first && (items.length === 1 || isExact?.(first, wanted))) choose(first);
+    const [only] = exact.length === 1 ? exact : items.length === 1 ? items : [];
+    if (only) choose(only, exact.length === 1);
   }, [current, entered, wanted]);
 
   return (
@@ -119,13 +125,21 @@ export function SearchInput<Item>({
         maxLength={100}
         render={<Input className="h-11 lg:h-9" />}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && wanted && !(current && open && highlighted.current)) {
+          const chosen = current && open ? highlighted.current : undefined;
+          if (event.key === "Enter" && chosen && isExact?.(chosen, wanted)) {
+            event.preventBaseUIHandler();
+            event.preventDefault();
+            choose(chosen, true);
+            return;
+          }
+          if (event.key === "Enter" && wanted && !chosen) {
             // Base UI would close the list, and it would not open again with the results.
             event.preventBaseUIHandler();
             event.preventDefault();
             setOpen(true);
             setText(wanted);
             setEntered(wanted);
+            if (text === wanted && results.isError) void results.refetch();
             return;
           }
           if (event.key !== "Escape") return;

@@ -94,6 +94,9 @@ const within = (value: string | null, digits: number) =>
 export const parseQuantity = (text: string) => within(parseAmount(text, "quantity"), 7);
 export const parsePrice = (text: string, currency: Currency) => within(parseAmount(text, "price", currency), 9);
 
+/** Of a product that is scanned again. */
+export const oneMore = (quantity: string) => toQuantity(decimal(quantity).plus("1"));
+
 type LineField = "description" | "quantity" | "unitPrice";
 export type LineErrors = Partial<Record<LineField, string>>;
 

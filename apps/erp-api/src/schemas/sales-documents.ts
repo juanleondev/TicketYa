@@ -58,7 +58,6 @@ const lineRequestSchema = z
     if (line.productId && line.unit) ctx.addIssue({ code: "custom", path: ["unit"] });
   });
 
-export const salesDocumentParamSchema = z.object({ id: uuid });
 const amountSchema = positive(/^\d{1,12}(\.\d{1,2})?$/);
 
 /** All in the currency of the document. */

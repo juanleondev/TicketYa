@@ -25,8 +25,8 @@ export function parseAmount(text: string, kind: AmountKind = "amount", currency:
 }
 
 /** `1500.5` as `1,500.50`. Anything else stays as it is. */
-export function formatAmount(value: string, kind: AmountKind = "amount"): string {
-  const [whole = "", decimals] = (parseAmount(value, kind) ?? "").split(".");
+export function formatAmount(value: string, kind: AmountKind = "amount", currency: Currency = "PEN"): string {
+  const [whole = "", decimals] = (parseAmount(value, kind, currency) ?? "").split(".");
   if (!whole) return value;
   return whole.replace(/\B(?=(\d{3})+$)/g, ",") + (decimals ? `.${decimals}` : "");
 }
