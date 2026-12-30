@@ -9,6 +9,7 @@ import { readCertificate } from "../src/einvoicing/sunat/certificate";
 import { systemBranches } from "../src/lib/branch-access";
 import type { PaymentRequest } from "../src/schemas/sales-documents";
 import { createBranch } from "../src/services/branches";
+import { issueCreditNote } from "../src/services/credit-notes";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
 import { issueSalesDocument } from "../src/services/sales-documents";
@@ -133,6 +134,18 @@ describe("one document", () => {
         new RegExp(`<cbc:Amount currencyID="PEN">${amount}</cbc:Amount>\\s*<cbc:PaymentDueDate>${dueDate}`),
       );
     }
+  });
+
+  it("a credit note goes out naming what it credits", async () => {
+    const { as, issue, follow, filesOf } = await setUp();
+    const id = await issue();
+    await follow(id);
+    const input = { reasonCode: "01", reason: "Se anuló la venta", returnsGoods: false } as const;
+    const note = (await as((w) => issueCreditNote(w, id, input))).document;
+    expect(await follow(note.id)).toMatchObject({ status: "accepted", calls: ["send:accepted"] });
+    const [file] = await filesOf(note.id);
+    expect(file?.fileName).toBe("20999999991-07-FC01-1");
+    expect(file?.xml).toContain("<cbc:ReferenceID>F001-1</cbc:ReferenceID>");
   });
 
   it("SUNAT is down: asks, sends the same file again, and waits longer each time", async () => {

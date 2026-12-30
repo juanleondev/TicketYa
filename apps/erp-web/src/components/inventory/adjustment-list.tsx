@@ -64,7 +64,7 @@ export function AdjustmentList() {
       const { adjustments, total } = await parseResponse(
         api["stock-adjustments"].$get({ query: { ...query, ...branchFilter } }),
       );
-      const nameOf = (id: string) => branches.find((row) => row.id === id)?.name ?? "—";
+      const nameOf = (id: string) => branches.find((row) => row.id === id)?.name ?? "Sucursal cerrada";
       return { rows: adjustments.map((row) => ({ ...row, branchName: nameOf(row.branchId) })), total };
     },
     [api, branchFilter, branches],

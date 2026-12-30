@@ -19,7 +19,8 @@ export function StockProductSearch({
   describedBy,
   onChoose,
 }: {
-  warehouseId: string;
+  /** Undefined while there is none: it finds the product all the same. */
+  warehouseId: string | undefined;
   inputRef?: Ref<HTMLInputElement>;
   invalid?: boolean;
   describedBy?: string;
@@ -31,7 +32,7 @@ export function StockProductSearch({
       inputRef={inputRef}
       label="Agregar producto"
       placeholder="Busca por descripción, marca o código"
-      queryKey={["stock-product", warehouseId]}
+      queryKey={["stock-product", warehouseId ?? ""]}
       search={async (q) => (await parseResponse(api.stock.$get({ query: { q, warehouseId, pageSize: "10" } }))).stock}
       itemKey={({ product }) => product.id}
       itemLabel={({ product }) => product.name}
@@ -42,7 +43,7 @@ export function StockProductSearch({
             <span className="truncate text-muted-foreground text-xs">{found.product.sku ?? found.product.code}</span>
           </span>
           <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-            Hay {formatQuantity(stockIn(found, warehouseId))}
+            {warehouseId ? `Hay ${formatQuantity(stockIn(found, warehouseId))}` : null}
           </span>
         </>
       )}
@@ -50,7 +51,9 @@ export function StockProductSearch({
       invalid={invalid}
       describedBy={describedBy}
       isExact={({ product }, text) =>
-        [product.code, product.sku].some((own) => own?.toLowerCase() === text.toLowerCase())
+        [product.code, product.sku, product.barcode, product.previousCode].some(
+          (own) => own?.toLowerCase() === text.toLowerCase(),
+        )
       }
       onChoose={onChoose}
     />

@@ -16,6 +16,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiErrorStatus, InputError, parseResponse } from "@/lib/api";
 import type { Branch } from "@/lib/branches";
+import { oneMore } from "@/lib/sales-document";
 import { formatQuantity, isNegative } from "@/lib/stock";
 import {
   ADJUSTMENTS_PATH,
@@ -34,6 +35,7 @@ import { AdjustmentLoader } from "./adjustment-details";
 import { StockProductSearch, stockIn } from "./stock-product-search";
 
 interface Start {
+  branchId: string;
   warehouse: { id: string; name: string };
   reason: string;
   lines: AdjustmentLine[];
@@ -41,7 +43,7 @@ interface Start {
 
 /** An empty one, or the opposite of another, which is how a mistake is corrected. */
 export function NewAdjustment({ from }: { from?: string }) {
-  const { company, session, branch, readOnly } = useWorkspace();
+  const { company, session } = useWorkspace();
   return (
     <>
       <BackLink href={ADJUSTMENTS_PATH}>Ajustes</BackLink>
@@ -66,31 +68,78 @@ export function NewAdjustment({ from }: { from?: string }) {
     if (!canMoveStock(session)) {
       return <EmptyState title="No puedes ajustar el stock" description="Pídeselo al dueño o a alguien de almacén." />;
     }
-    if (readOnly || !branch) return <EmptyState title="No puedes ajustar aquí" description={readOnly ?? undefined} />;
-    if (!from) return <AdjustmentForm branch={branch} />;
+    if (!from) return <AdjustmentEditor />;
     return (
       <AdjustmentLoader id={from}>
-        {(wrong) =>
-          wrong.branchId === branch.id ? (
-            <AdjustmentForm
-              branch={branch}
-              start={{
-                warehouse: wrong.warehouse,
-                reason: `Corrige el ajuste ${wrong.number}`,
-                lines: oppositeLines(wrong),
-              }}
-            />
-          ) : (
-            <EmptyState title="Ese ajuste es de otra sucursal" description="Elígela arriba para corregirlo." />
-          )
-        }
+        {(wrong) => (
+          <AdjustmentEditor
+            key={wrong.id}
+            start={{
+              branchId: wrong.branchId,
+              warehouse: wrong.warehouse,
+              reason: `Corrige el ajuste ${wrong.number}`,
+              lines: oppositeLines(wrong),
+            }}
+          />
+        )}
       </AdjustmentLoader>
     );
   }
 }
 
+/** What is being written. Above whatever changes with the branch of the header, so that choosing another loses nothing. */
+function useDraft(start?: Start) {
+  const { api } = useWorkspace();
+  const client = useQueryClient();
+  // The same for every attempt, also with other data: after a lost answer that would move the stock twice.
+  const [key] = useState(() => crypto.randomUUID());
+  /** The warehouse of each branch. */
+  const [places, setPlaces] = useState<Record<string, string>>(start ? { [start.branchId]: start.warehouse.id } : {});
+  const [lines, setLines] = useState<AdjustmentLine[]>(start?.lines ?? []);
+  const [reason, setReason] = useState(start?.reason ?? "");
+  const [changed, setChanged] = useState(false);
+  const save = useMutation({
+    mutationFn: async (json: CreateAdjustmentRequest) => {
+      try {
+        return await parseResponse(api["stock-adjustments"].$post({ json }, { headers: { "Idempotency-Key": key } }));
+      } catch (error) {
+        // An earlier attempt was saved, its answer was lost, and something changed since.
+        if (apiErrorStatus(error) !== 422) throw error;
+        throw new InputError("El ajuste ya se registró con lo que escribiste antes. Búscalo en la lista de ajustes.");
+      }
+    },
+    // Also after an error: it may have been saved, with only the answer lost.
+    onSettled: () => {
+      client.removeQueries({ queryKey: ["list"], type: "inactive" });
+      for (const queryKey of [["list"], ["stock"], ["product-stock"]]) client.invalidateQueries({ queryKey });
+    },
+  });
+  const guard = useLeaveGuard(changed && !save.isSuccess);
+  return { places, setPlaces, lines, setLines, reason, setReason, setChanged, save, guard };
+}
+type AdjustmentDraft = ReturnType<typeof useDraft>;
+
+function AdjustmentEditor({ start }: { start?: Start }) {
+  const { branch, readOnly } = useWorkspace();
+  const draft = useDraft(start);
+  return (
+    <>
+      {content()}
+      {draft.guard.dialog}
+    </>
+  );
+
+  function content() {
+    if (readOnly || !branch) return <EmptyState title="No puedes ajustar aquí" description={readOnly ?? undefined} />;
+    if (start && start.branchId !== branch.id) {
+      return <EmptyState title="Ese ajuste es de otra sucursal" description="Elígela arriba para corregirlo." />;
+    }
+    return <AdjustmentForm branch={branch} draft={draft} />;
+  }
+}
+
 /** Waits for the warehouses, so that the stock on the screen is of the one that will move. */
-function AdjustmentForm({ branch, start }: { branch: Branch; start?: Start }) {
+function AdjustmentForm({ branch, draft }: { branch: Branch; draft: AdjustmentDraft }) {
   const { api } = useWorkspace();
   const warehouses = useQuery({
     queryKey: ["warehouses", branch.id],
@@ -100,36 +149,25 @@ function AdjustmentForm({ branch, start }: { branch: Branch; start?: Start }) {
     if (warehouses.isError) return <ErrorState error={warehouses.error} onRetry={warehouses.refetch} />;
     return <Skeleton className="h-64 w-full" role="status" aria-label="Cargando" />;
   }
-  if (start && !warehouses.data.some(({ id }) => id === start.warehouse.id)) {
-    return (
-      <EmptyState
-        title={`El almacén ${start.warehouse.name} está cerrado`}
-        description="Ábrelo en Configuración para corregir este ajuste."
-      />
-    );
-  }
-  return <AdjustmentFields branch={branch} start={start} warehouses={warehouses.data} />;
+  const { places, setPlaces } = draft;
+  // Kept from the start: if another becomes the default one, or this one is closed, the user must notice.
+  const first = warehouses.data.find(({ isDefault }) => isDefault) ?? warehouses.data[0];
+  if (first && !places[branch.id]) setPlaces({ ...places, [branch.id]: first.id });
+  return <AdjustmentFields branch={branch} draft={draft} warehouses={warehouses.data} />;
 }
 
 function AdjustmentFields({
   branch,
-  start,
+  draft: { places, setPlaces, lines, setLines, reason, setReason, setChanged, save, guard },
   warehouses,
 }: {
   branch: Branch;
-  start?: Start;
+  draft: AdjustmentDraft;
   warehouses: readonly { id: string; name: string; isDefault: boolean }[];
 }) {
   const { api } = useWorkspace();
   const router = useRouter();
-  const client = useQueryClient();
   const id = useId();
-  // The same for every attempt, also with other data: after a lost answer that would move the stock twice.
-  const [key] = useState(() => crypto.randomUUID());
-  const [chosen, setChosen] = useState(start?.warehouse.id);
-  const [lines, setLines] = useState<AdjustmentLine[]>(start?.lines ?? []);
-  const [reason, setReason] = useState(start?.reason ?? "");
-  const [changed, setChanged] = useState(false);
   // Nothing is marked as wrong before the first attempt. Each one looks for what is.
   const [attempts, setAttempts] = useState(0);
   const form = useRef<HTMLFormElement>(null);
@@ -138,9 +176,7 @@ function AdjustmentFields({
   const goTo = useRef<string | null>(null);
   const quantityId = (productId: string) => `${id}-${productId}-quantity`;
 
-  // Another branch may have been chosen in the header since.
-  const warehouse =
-    warehouses.find((row) => row.id === chosen) ?? warehouses.find(({ isDefault }) => isDefault) ?? warehouses[0];
+  const warehouse = warehouses.find((row) => row.id === places[branch.id]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: it looks for the line after each change.
   useEffect(() => {
@@ -166,29 +202,16 @@ function AdjustmentFields({
     })),
   });
 
-  const save = useMutation({
-    mutationFn: async (json: CreateAdjustmentRequest) => {
-      try {
-        return await parseResponse(api["stock-adjustments"].$post({ json }, { headers: { "Idempotency-Key": key } }));
-      } catch (error) {
-        // An earlier attempt was saved, its answer was lost, and something changed since.
-        if (apiErrorStatus(error) !== 422) throw error;
-        throw new InputError("El ajuste ya se registró con lo que escribiste antes. Búscalo en la lista de ajustes.");
-      }
-    },
-    // Also after an error: it may have been saved, with only the answer lost.
-    onSettled: () => {
-      client.removeQueries({ queryKey: ["list"], type: "inactive" });
-      for (const queryKey of [["stock"], ["product-stock"]]) client.invalidateQueries({ queryKey });
-    },
-  });
   const saving = save.isPending || save.isSuccess;
-  const guard = useLeaveGuard(changed && !save.isSuccess);
+  // Locking the fields takes the focus away.
+  useEffect(() => {
+    if (save.isError) form.current?.querySelector<HTMLElement>("[type=submit]")?.focus();
+  }, [save.isError]);
 
-  if (!warehouse) {
+  if (warehouses.length === 0) {
     return <EmptyState title={`${branch.name} no tiene almacenes`} description="Agrégalos en Configuración." />;
   }
-  const request = adjustmentRequest(warehouse.id, reason, lines);
+  const request = warehouse ? adjustmentRequest(warehouse.id, reason, lines) : null;
   const showErrors = attempts > 0;
   const nothing = showErrors && lines.length === 0;
   const full = lines.length >= MAX_LINES;
@@ -216,13 +239,21 @@ function AdjustmentFields({
       <fieldset disabled={saving} className="grid min-w-0 gap-4">
         <Section title="Datos">
           <div className="grid gap-4 md:grid-cols-2">
-            <Field label="Almacén" htmlFor="warehouse" hint={`De ${branch.name}.`}>
+            <Field
+              label="Almacén"
+              htmlFor="warehouse"
+              hint={`De ${branch.name}.`}
+              error={warehouse ? undefined : "El almacén que tenías se cerró. Elige otro."}
+            >
               <NativeSelect
                 id="warehouse"
                 className="h-11 w-full lg:h-9"
-                value={warehouse.id}
-                onChange={(event) => setChosen(event.target.value)}
+                value={warehouse?.id ?? ""}
+                aria-invalid={warehouse ? undefined : true}
+                aria-describedby={warehouse ? undefined : "warehouse-error"}
+                onChange={(event) => setPlaces({ ...places, [branch.id]: event.target.value })}
               >
+                {warehouse ? null : <NativeSelectOption value="">Elige uno</NativeSelectOption>}
                 {warehouses.map(({ id, name }) => (
                   <NativeSelectOption key={id} value={id}>
                     {name}
@@ -251,23 +282,27 @@ function AdjustmentFields({
         </Section>
         <Section title="Productos">
           <StockProductSearch
-            warehouseId={warehouse.id}
+            warehouseId={warehouse?.id}
             inputRef={search}
             invalid={nothing}
             describedBy={nothing ? `${id}-nothing` : undefined}
-            onChoose={({ product }) => {
+            onChoose={({ product }, scanned) => {
+              const existing = lines.find((line) => line.product.id === product.id);
+              const quantity = existing && signedQuantity({ direction: "in", quantity: existing.quantity });
+              // The focus stays in the search for the next code, which would otherwise be typed as a quantity.
+              if (scanned && existing && quantity) return set(product.id, { quantity: oneMore(quantity) });
               // Two lines of the same would go unnoticed, and the API refuses them.
-              if (lines.some((line) => line.product.id === product.id)) return focusQuantity(product.id);
+              if (existing) return focusQuantity(product.id);
               if (full) return;
-              goTo.current = product.id;
-              const added = { id: product.id, code: product.sku ?? product.code, name: product.name };
+              if (!scanned) goTo.current = product.id;
+              const { id, code, sku, name, unit } = product;
               change((current) => [
                 ...current,
-                // Most have several that go the same way.
                 {
-                  product: { ...added, unit: product.unit.name },
+                  product: { id, code: sku ?? code, name, unit: unit.name },
+                  // Most have several that go the same way.
                   direction: current.at(-1)?.direction ?? "out",
-                  quantity: "",
+                  quantity: scanned ? "1" : "",
                 },
               ]);
             }}
@@ -292,7 +327,7 @@ function AdjustmentFields({
                     key={line.product.id}
                     line={line}
                     quantityId={quantityId(line.product.id)}
-                    stock={balance && stockIn(balance, warehouse.id)}
+                    stock={balance && warehouse && stockIn(balance, warehouse.id)}
                     wrong={showErrors && signedQuantity(line) === null}
                     onChange={(changes) => set(line.product.id, changes)}
                     onRemove={() => {
@@ -319,7 +354,6 @@ function AdjustmentFields({
           <SaveButton pending={saving}>Guardar ajuste</SaveButton>
         </div>
       </fieldset>
-      {guard.dialog}
     </form>
   );
 }
@@ -394,7 +428,7 @@ function Line({
         />
         {wrong ? (
           <p id={`${quantityId}-error`} className="text-destructive text-xs">
-            Escribe una cantidad mayor que cero.
+            Escribe una cantidad mayor que cero, con punto y hasta 4 decimales.
           </p>
         ) : null}
       </div>

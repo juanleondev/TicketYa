@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { encodeDevSession } from "../src/lib/dev-session";
 import { COMPANY, comeBack, expect, type Tenant, test } from "./helpers";
 
-const SECTIONS = ["Ventas", "Compras", "Inventario", "Guías", "Clientes", "Proveedores", "Configuración"];
+const SECTIONS = ["Ventas", "Cobranzas", "Compras", "Inventario", "Guías", "Clientes", "Proveedores", "Configuración"];
 /** Sections that open on one of their screens. */
 const TITLES: Partial<Record<string, string>> = { Inventario: "Productos" };
 

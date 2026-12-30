@@ -8,6 +8,8 @@ import { productListQuerySchema } from "./products";
 const uuid = z.uuid().toLowerCase();
 
 export const stockQuerySchema = productListQuerySchema.omit({ includeInactive: true }).extend({
+  /** What a barcode reader read: only the products with exactly this code, whichever of theirs it is. */
+  code: z.string().trim().min(1).max(100).optional(),
   /** Only what is there. Any branch: everyone may know where there is stock. */
   branchId: uuid.optional(),
   warehouseId: uuid.optional(),
@@ -21,6 +23,8 @@ const productStockSchema = z.object({
     id: z.uuid(),
     code: z.string(),
     sku: z.string().nullable(),
+    barcode: z.string().nullable(),
+    previousCode: z.string().nullable(),
     name: z.string(),
     active: z.boolean(),
     unit: unitSchema,

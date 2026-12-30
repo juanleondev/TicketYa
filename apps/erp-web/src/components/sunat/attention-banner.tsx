@@ -34,7 +34,7 @@ export function AttentionBanner() {
   return (
     <div
       role="status"
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-destructive/10 px-4 py-2 text-sm md:px-6 lg:px-8"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-destructive/10 px-4 py-2 text-sm md:px-6 lg:px-8 print:hidden"
     >
       <TriangleAlertIcon className="size-4 shrink-0 text-destructive" aria-hidden />
       <p className="min-w-0 flex-1">{message}</p>

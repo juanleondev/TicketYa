@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, leaveUnsaved, type Tenant, test } from "./helpers";
+import { comeBack, expect, leaveUnsaved, type Tenant, test } from "./helpers";
 import { openShop } from "./stock-data";
 
 const PATH = "/inventory/adjustments";
@@ -83,7 +83,7 @@ test("says what is missing, and asks before losing what was typed", async ({ pag
   await pick(page, "CLA-1", "Clavo de acero");
   await page.keyboard.type("0");
   await save(page);
-  await expect(page.getByText("Escribe una cantidad mayor que cero.")).toBeVisible();
+  await expect(page.getByText("Escribe una cantidad mayor que cero, con punto y hasta 4 decimales.")).toBeVisible();
   await expect(quantity(page, "Clavo de acero")).toBeFocused();
   // The same product again goes to its line.
   await pick(page, "clavo", "Clavo de acero");
@@ -132,7 +132,8 @@ test("keeps each branch apart, and lets only the owner and the warehouse adjust"
   await expect(page.getByRole("row", { name: /Rotura en Centro/ })).toBeVisible();
   await expect(page.getByRole("row", { name: /Rotura en Norte/ })).toBeHidden();
   await page.getByLabel("Sucursal", { exact: true }).selectOption({ label: "Todas las sucursales" });
-  await expect(page.getByRole("row", { name: /Rotura en Norte/ })).toContainText("Norte");
+  const ofNorth = page.getByRole("row", { name: /Rotura en Norte/ });
+  await expect(ofNorth.getByRole("cell", { name: "Norte", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Nuevo ajuste" })).toBeHidden();
   // The opposite of one of another branch would move the stock of this one.
   await page.getByLabel("Sucursal", { exact: true }).selectOption({ label: "Centro" });
@@ -147,4 +148,53 @@ test("keeps each branch apart, and lets only the owner and the warehouse adjust"
   await expect(page.getByText("No puedes ajustar el stock")).toBeVisible();
   await page.goto(`${PATH}/${adjustment.id}`);
   await expect(page.getByText("No encontramos este ajuste")).toBeVisible();
+});
+
+test("scans one code after another, and keeps what was written on changing the branch", async ({ page, tenant }) => {
+  const { nail, tube } = await stocked(tenant);
+  for (const [id, barcode] of [
+    [nail, "7750000000017"],
+    [tube, "7750000000024"],
+  ]) {
+    await tenant.write("PATCH", `/api/v1/products/${id}`, { barcode });
+  }
+  await page.goto(`${PATH}/new`);
+  await search(page).click();
+  for (const [code, name, count] of [
+    ["7750000000017", "Clavo de acero", "1"],
+    ["7750000000024", "Tubo PVC", "1"],
+    ["7750000000017", "Clavo de acero", "2"],
+  ] as const) {
+    await page.keyboard.type(code);
+    await page.keyboard.press("Enter");
+    await expect(quantity(page, name)).toHaveValue(count);
+    await expect(search(page)).toBeFocused();
+  }
+  const branch = page.getByLabel("Sucursal", { exact: true });
+  await branch.selectOption({ label: "Todas las sucursales" });
+  await expect(page.getByText("No puedes ajustar aquí")).toBeVisible();
+  await branch.selectOption({ label: "Norte" });
+  // 7 there, instead of 100.
+  await expect(line(page, "Clavo de acero")).toContainText("Hay 7");
+  await expect(quantity(page, "Clavo de acero")).toHaveValue("2");
+});
+
+test("says that the chosen warehouse was closed, instead of moving the stock of another", async ({ page, tenant }) => {
+  const { center } = await stocked(tenant);
+  const { warehouse } = await tenant.write<{ warehouse: { id: string } }>("POST", "/api/v1/warehouses", {
+    branchId: center.id,
+    name: "Patio",
+  });
+  await page.clock.install();
+  await page.goto(`${PATH}/new`);
+  await page.getByLabel("Almacén").selectOption({ label: "Patio" });
+  await pick(page, "tubo", "Tubo PVC");
+  await page.keyboard.type("5");
+  await page.getByLabel("Motivo").fill("Apareció");
+  await tenant.write("PATCH", `/api/v1/warehouses/${warehouse.id}`, { active: false });
+  await comeBack(page);
+  await expect(page.getByText("El almacén que tenías se cerró. Elige otro.")).toBeVisible();
+  await save(page);
+  await expect(page.getByLabel("Almacén")).toBeFocused();
+  expect(await tenant.read<{ total: number }>("/api/v1/stock-adjustments")).toMatchObject({ total: 0 });
 });
