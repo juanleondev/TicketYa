@@ -23,6 +23,8 @@ export interface Bindings {
   ERP_DEV_SESSIONS?: string;
   /** Secret: token of the RUC and DNI service, see `lib/document-lookup.ts`. */
   ERP_LOOKUP_TOKEN?: string;
+  /** Secret: `on` lets production send to the real SUNAT, see `einvoicing/create.ts`. */
+  ERP_SUNAT_PRODUCTION?: string;
 }
 
 export interface AppEnv {
