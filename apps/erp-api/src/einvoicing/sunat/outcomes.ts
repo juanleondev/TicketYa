@@ -1,6 +1,6 @@
 /**
- * What each of SUNAT's codes means for us. This is our reading of its list, still not proven against
- * its service: see "Not proven" in docs/erp/einvoicing.md.
+ * What each of SUNAT's codes means for us. This is our reading of its list, proven only in part against
+ * its test service: see "Not proven" in docs/erp/einvoicing.md.
  */
 import type { GuideSendOutcome, GuideTicketOutcome } from "../guide";
 import type { Issue, Payload, SendOutcome, VoidOutcome } from "../provider";

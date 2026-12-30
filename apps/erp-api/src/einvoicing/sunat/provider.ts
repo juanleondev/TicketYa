@@ -9,7 +9,7 @@ import {
   type VoidOutcome,
 } from "../provider";
 import { type IssueRequestInput, issueRequestSchema, type VoidRequestInput, voidRequestSchema } from "../request";
-import { readCdr, unreadReceipt, zipPayload } from "./cdr";
+import { isZip, readCdr, unreadReceipt, zipPayload } from "./cdr";
 import type { SigningCertificate } from "./certificate";
 import {
   cdrOutcome,
@@ -22,7 +22,7 @@ import {
 } from "./outcomes";
 import { textOf } from "./read-xml";
 import { sign } from "./sign";
-import { type Answer, callSunat, type SolLogin, type Transport, toBase64 } from "./soap";
+import { type Answer, callSunat, type SoapTransport, type SolLogin, toBase64 } from "./soap";
 import { buildDocument, buildVoid, TYPE_CODES } from "./ubl";
 
 export type SunatAccount = { login: SolLogin; certificate: SigningCertificate };
@@ -31,20 +31,26 @@ export type SunatAccount = { login: SolLogin; certificate: SigningCertificate };
 export type SunatEndpoints = { bill: string; consult: string | null };
 
 const TIMEOUT_MS = 30_000;
+const BUSY_DELAYS_MS = [1_000, 3_000, 6_000];
 const NO_LOOKUP = { code: "NO_LOOKUP", message: "SUNAT no permite consultar este comprobante" };
 
 /** Sends the documents of one company straight to SUNAT. Get it from `createProvider`. */
 export class SunatProvider implements EInvoicingProvider {
   readonly boletaChannel = "individual";
-  private readonly transport: Transport;
+  private readonly transport: SoapTransport;
 
   constructor(
     private readonly account: SunatAccount,
     private readonly endpoints: SunatEndpoints,
-    transport: Partial<Transport> = {},
+    transport: Partial<SoapTransport> = {},
   ) {
     // Called on its own, as Workers ask.
-    this.transport = { fetch: (input, init) => fetch(input, init), timeoutMs: TIMEOUT_MS, ...transport };
+    this.transport = {
+      fetch: (input, init) => fetch(input, init),
+      timeoutMs: TIMEOUT_MS,
+      busyDelaysMs: BUSY_DELAYS_MS,
+      ...transport,
+    };
   }
 
   async prepare(input: IssueRequestInput): Promise<Payload> {
@@ -129,6 +135,10 @@ export class SunatProvider implements EInvoicingProvider {
     const content = textOf(answer.xml, "content");
     const cdr = readCdr(content);
     if (cdr) return voidCdrOutcome(cdr, code === 0);
+    // An error may come as plain text in the place of the CDR: "El ticket no existe".
+    if (content && code !== 0 && code !== 99 && !isZip(content)) {
+      return ticketFailure({ ...issue, message: issue.message || content.slice(0, 500) });
+    }
     if (!content && code !== 0 && code !== 99) return ticketFailure(issue);
     return { kind: "unknown", issues: [issue, UNREADABLE], ...unreadReceipt(content, `ticket-${ticket}`) };
   }
