@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import { openDb } from "../lib/db";
 import { describeError, fail } from "../lib/errors";
+import { trySendSoon } from "../lib/send-queue";
 import { ticketya } from "../lib/ticketya";
 import { validate } from "../lib/validator";
 import { write } from "../lib/write";
@@ -13,6 +14,7 @@ import {
 } from "../schemas/branches";
 import { idParamSchema, listQuerySchema } from "../schemas/fields";
 import { createBranch, getBranch, listBranches, updateBranch } from "../services/branches";
+import { issueRequestedDocuments } from "../services/register-sale-documents";
 import { settleWaitingSales } from "../services/register-sales";
 import type { AppEnv } from "../types";
 
@@ -31,7 +33,10 @@ function settleSales(c: Context<AppEnv>, storeId: string | null | undefined): vo
     // The database of the request closes with it.
     const { db, close } = openDb(c.env);
     try {
-      await settleWaitingSales(db, tenantId);
+      // One that cannot take its stock does not stop the documents of the others.
+      await settleWaitingSales(db, tenantId).finally(async () =>
+        trySendSoon(c.env, await issueRequestedDocuments(db, { tenantId })),
+      );
     } catch (error) {
       console.error(`Sales were left for the scheduled run: ${describeError(error)}`);
     } finally {
