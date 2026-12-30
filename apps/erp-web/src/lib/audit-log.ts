@@ -16,6 +16,7 @@ export const ENTITIES: Record<string, string> = {
   party_address: "Dirección de entrega",
   purchase: "Compra",
   product: "Producto",
+  stock_transfer: "Traslado",
   product_family: "Familia",
   product_group: "Grupo",
   brand: "Marca",
@@ -38,11 +39,13 @@ const VERBS: Record<string, string> = {
   registered: "Registró",
   voided: "Anuló",
   loaded: "Cargó",
+  received: "Recibió",
+  cancelled: "Anuló",
   reloaded: "Volvió a cargar",
   sent: "Envió a SUNAT",
+  "stock_transfer.sent": "Envió",
   retried: "Reintentó el envío",
   resumed: "Reanudó",
-  received: "Recibió",
   settled: "Descontó el stock",
 };
 
@@ -148,6 +151,20 @@ const FIELDS: Record<string, string> = {
   requestedDocument: "Comprobante pedido",
   waitingReason: "Motivo de la espera",
   movesStock: "Mueve stock",
+  fromWarehouseId: "Almacén de salida",
+  toWarehouseId: "Almacén de llegada",
+  fromBranchId: "Sucursal de salida",
+  toBranchId: "Sucursal de llegada",
+  note: "Nota",
+  sentAt: "Enviado",
+  sentBy: "Envió",
+  receivedAt: "Recibido",
+  receivedBy: "Recibió",
+  receivedNote: "Nota de llegada",
+  hasDifferences: "Llegó distinto",
+  cancelledAt: "Anulado",
+  cancelledBy: "Anuló",
+  cancelReason: "Motivo de la anulación",
   paymentCondition: "Forma de pago",
   document: "Comprobante",
   amount: "Importe",
@@ -174,6 +191,8 @@ const VALUES: Record<string, Record<string, string>> = {
   documentType: { factura: "Factura", boleta: "Boleta", other: "Otro" },
   paymentCondition: { cash: "Al contado", credit: "Al crédito" },
   status: {
+    sent: "En camino",
+    received: "Recibido",
     pending: "Por enviar a SUNAT",
     sending: "Enviando a SUNAT",
     processing: "En proceso en SUNAT",
@@ -203,7 +222,7 @@ const HIDDEN = new Set<string>([...AUDIT_HIDDEN_FIELDS, "allBranches", "resumedB
 /** `company.updated`: "Cambió · Empresa". */
 export function describeAction(action: string, entity: string): string {
   const verb = action.slice(action.lastIndexOf(".") + 1);
-  return `${VERBS[verb] ?? verb} · ${ENTITIES[entity] ?? entity}`;
+  return `${VERBS[action] ?? VERBS[verb] ?? verb} · ${ENTITIES[entity] ?? entity}`;
 }
 
 export interface Change {
@@ -239,6 +258,9 @@ function text(field: string, value: unknown, branchNames: BranchNames): string {
     if (name) return name;
   }
   if (field === "branches" && Array.isArray(value)) return value.map((id) => branchNames[id] ?? id).join(", ") || "—";
+  if (/BranchId$/.test(field) && typeof value === "string") return branchNames[value] ?? value;
+  if (field === "lines" && Array.isArray(value) && value.every((item) => typeof item === "string"))
+    return value.join(", ") || "—";
   if (field === "issues" && Array.isArray(value)) {
     return value.map(({ code, message }) => `${message} (${code})`).join("; ") || "—";
   }

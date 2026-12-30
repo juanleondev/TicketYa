@@ -145,8 +145,15 @@
     {
       "idx": 20,
       "version": "7",
-      "when": 1798620312200,
-      "tag": "20261230084512_register_sales",
+      "when": 1798620032716,
+      "tag": "20261230084032_stock_transfers",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798622161668,
+      "tag": "20261230091601_register_sales",
       "breakpoints": true
     }
   ]
