@@ -124,7 +124,8 @@ Rules:
 - **One live document at most per sale note.** A new one may only replace one that SUNAT
   rejected, that missed its deadline, or that was voided or fully credited only to correct it while
   the sale stands; that void or credit note reverses neither stock nor debt. It takes over the old
-  one's debt and payments and does not move stock again. Which cases allow it is decided in
+  one's debt and payments and does not move stock again; if quantities or amounts differ, only
+  the difference moves. Which cases allow it is decided in
   `docs/erp/einvoicing.md`.
 - **Each effect of a sale is recorded once.** Goods move with the first of the sale, the guide
   or the document. Debt and payments come from the sale note or, for a document that has none,
@@ -216,7 +217,9 @@ These rules apply to every ERP pull request.
   - Users get in only when it is finished.
   - No document number is used twice, and no sale gets a second document, debt or stock
     movement.
-  - Everything TicketYa had confirmed since the backup **started** is received again.
+  - Every sale, void and link the ERP had confirmed since the backup **started** is received
+    again.
+  - Every document issued since then that the PSE or TicketYa knows is back, with its effects.
   - Status revisions and catalog versions never go back, or TicketYa would ignore the news.
   - Users know from what time to enter their own work again, and which documents not to.
 - **Known limit for the owner to accept:** a daily backup can lose up to a day of what is
