@@ -98,7 +98,8 @@ Rules:
 
 - Neither product reads the other's database. `erp-*` never imports `apps/api` or
   `packages/db`, nor the reverse. Both may import `packages/shared`,
-  `packages/search`, `packages/contracts` and `packages/config`.
+  `packages/search`, `packages/contracts` and `packages/config`, which import neither product.
+  `pnpm lint` checks it (`.github/scripts/check-boundaries.mjs`).
 - **Costs never reach TicketYa**, not even in a field the register ignores.
 - **Branch ↔ store.** A branch is the ERP's; a store is TicketYa's. The ERP branch
   records the id of its TicketYa store. Messages from TicketYa carry the store id;
@@ -311,7 +312,9 @@ Notes for A6:
 | Hyperdrive | Local connection string          | `ERP_DB`                 | `ERP_DB`         |
 | PSE        | Fake adapter                     | Provider's test account  | Provider         |
 
-Names of cloud resources are proposals until the deploy task (A4) creates them. Neon's
+Each product is deployed on its own, also to production: see "ERP deploys" in the
+[README](../README.md). A pull request that touches the ERP gets its own Workers and a branch of
+the staging database. Neon's
 hours are counted per project, so staging and previews must not share production's. Credentials
 live only in Worker and GitHub secrets, except each company's PSE account: it is stored per
 tenant, encrypted with a key that is a Worker secret, so one company can never issue with
