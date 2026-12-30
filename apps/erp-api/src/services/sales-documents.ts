@@ -1,35 +1,48 @@
 import { type Database, newId, schema } from "@ticketya/erp-db";
 import { decimal, sum, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { isValidRuc, toLimaDateString } from "@ticketya/shared";
-import { and, asc, desc, eq, gte, isNull, lt, lte, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { InvalidRequestError, parseRequest } from "../einvoicing/provider";
 import { type IssueRequestInput, issueRequestSchema } from "../einvoicing/request";
 import type { BranchAccess } from "../lib/branch-access";
+import { isTooSmall, priceLines, totalsOf } from "../lib/document-amounts";
 import { fail } from "../lib/errors";
-import { splitIgv, withoutIgv } from "../lib/igv";
-import { lockRow } from "../lib/transaction";
+import { inSnapshot, lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import { isServiceUnit, SUNAT_UNITS } from "../schemas/product-catalogs";
-import type {
-  IssueSalesDocumentRequest,
-  IssueSalesDocumentResponse,
-  SalesDocument,
-  SalesDocumentListQuery,
-  SalesDocumentSummary,
-  SalesDocumentsResponse,
+import {
+  ANONYMOUS_LIMIT,
+  type CreditNoteReason,
+  type IssueSalesDocumentRequest,
+  type IssueSalesDocumentResponse,
+  type SalesDocument,
+  type SalesDocumentListQuery,
+  type SalesDocumentSummary,
+  type SalesDocumentsResponse,
 } from "../schemas/sales-documents";
 import { holdActiveBranch } from "./branches";
 import { takeNumber } from "./document-series";
 import { rateForOperation } from "./exchange-rates";
 import { findIgvRate } from "./igv-rates";
 import { holdProducts } from "./products";
-import { agreeCredit, createReceivable, type InstalmentRow, type PaymentRow, type ReceivableRow } from "./receivables";
+import {
+  agreeCredit,
+  balanceOf,
+  type CreditRow,
+  createReceivable,
+  type InstalmentRow,
+  isOwed,
+  type PaymentRow,
+  type ReceivableRow,
+} from "./receivables";
 import { moveStock } from "./stock";
 
 const {
   company,
   party,
   receivable,
+  receivableCredit,
   receivableInstalment,
   receivablePayment,
   salesDocument,
@@ -42,14 +55,16 @@ export type SalesDocumentLineRow = typeof salesDocumentLine.$inferSelect;
 export interface SavedDocument {
   document: SalesDocumentRow;
   lines: SalesDocumentLineRow[];
-  receivable: ReceivableRow;
+  /** What a credit note credits. Null in a sale. */
+  affected: SalesDocumentRow | null;
+  /** Null in a credit note. */
+  receivable: ReceivableRow | null;
   instalments: InstalmentRow[];
   payments: PaymentRow[];
+  /** What its credit notes, or undoing it, did to its debt. */
+  creditRows: CreditRow[];
 }
-type LineAmounts = Pick<SalesDocumentLineRow, "igvType" | "value" | "igv" | "total">;
 
-/** Above it, SUNAT wants to know who bought (R8 of docs/erp/einvoicing.md). */
-const ANONYMOUS_LIMIT = "700";
 /** Longest code SUNAT accepts in a line. */
 const MAX_CODE_LENGTH = 30;
 
@@ -123,6 +138,8 @@ export async function issueSalesDocument(
     return { ...own, quantity: toQuantity(quantity), unitPrice: toUnitPrice(unitPrice) };
   });
   const amounts = priceLines(copies, igvRate.percentage);
+  const tooSmall = amounts.findIndex(isTooSmall);
+  if (tooSmall >= 0) fail(409, `El importe de la línea ${tooSmall + 1} es demasiado pequeño para un comprobante.`);
   const totals = totalsOf(amounts);
   if (!customer && currency === "USD") fail(409, "Una boleta en dólares necesita los datos del cliente.");
   if (!customer && decimal(totals.total).gt(ANONYMOUS_LIMIT)) {
@@ -154,8 +171,6 @@ export async function issueSalesDocument(
   // `takeNumber` holds the company, so this is still the one of that RUC.
   const [issuer] = await tx.select().from(company).where(eq(company.tenantId, tenantId));
   if (!issuer) throw new Error("The company is missing");
-  // Establishment 0000 is the fiscal address, and the copy its branch started with may be an old one.
-  const address = place.establishmentCode === "0000" && issuer.address ? issuer : place;
 
   const [document] = await tx
     .insert(salesDocument)
@@ -172,10 +187,7 @@ export async function issueSalesDocument(
       soldAt: soldAt ?? issuedAt,
       issuedBy: userId,
       issuerRuc: ruc,
-      issuerName: issuer.legalName,
-      issuerAddress: address.address,
-      issuerUbigeo: address.ubigeo,
-      establishmentCode: place.establishmentCode,
+      ...issuerCopies(issuer, place),
       customerId: customer?.id,
       customerDocType: customer?.docType,
       customerDocNumber: customer?.docNumber,
@@ -195,7 +207,7 @@ export async function issueSalesDocument(
     .values(
       copies.map((line, index) => ({
         ...line,
-        ...(amounts[index] as LineAmounts & { unitValue: string }),
+        ...(amounts[index] as (typeof amounts)[number]),
         tenantId,
         documentId: id,
         position: index + 1,
@@ -204,10 +216,31 @@ export async function issueSalesDocument(
     .returning();
   lines.sort((a, b) => a.position - b.position);
 
-  const saved = { document, lines, ...(await createReceivable(w, document, input.payment, agreed)) };
+  const saved = {
+    document,
+    lines,
+    affected: null,
+    creditRows: [],
+    ...(await createReceivable(w, document, input.payment, agreed)),
+  };
   assertSunatTakesIt(saved);
   await w.audit({ action: "sales_document.created", entity: "sales_document", entityId: id, after: document });
   return { document: toResponse(saved), shortages, notice: rate?.notice ?? null };
+}
+
+/** What a document prints of the company and of the branch that issues it. */
+export function issuerCopies(
+  issuer: typeof company.$inferSelect,
+  place: Pick<typeof schema.branch.$inferSelect, "address" | "ubigeo" | "establishmentCode">,
+) {
+  // Establishment 0000 is the fiscal address, and the copy its branch started with may be an old one.
+  const { address, ubigeo } = place.establishmentCode === "0000" && issuer.address ? issuer : place;
+  return {
+    issuerName: issuer.legalName,
+    issuerAddress: address,
+    issuerUbigeo: ubigeo,
+    establishmentCode: place.establishmentCode,
+  };
 }
 
 /** Locks the customer, whose debt may change. `late`: also one that was deleted, or stopped being one, since the sale. */
@@ -224,7 +257,10 @@ async function holdCustomer({ tx, tenantId }: Write, id: string, late: boolean) 
 }
 
 /** The sales of a branch take their stock from here. Its branch is held, so it cannot change. */
-async function defaultWarehouse({ tx, tenantId }: Write, branchId: string): Promise<string> {
+export async function defaultWarehouse(
+  { tx, tenantId }: Pick<Write, "tx" | "tenantId">,
+  branchId: string,
+): Promise<string> {
   const [row] = await tx
     .select({ id: warehouse.id })
     .from(warehouse)
@@ -239,40 +275,8 @@ async function defaultWarehouse({ tx, tenantId }: Write, branchId: string): Prom
   return row?.id ?? fail(409, "La sucursal no tiene un almacén principal.");
 }
 
-/** The amounts of each line. Prices have IGV; those of exempt and unaffected products have none in them. */
-function priceLines(
-  lines: Pick<SalesDocumentLineRow, "igvType" | "quantity" | "unitPrice">[],
-  percentage: string,
-): (LineAmounts & { unitValue: string })[] {
-  const totals = lines.map(({ quantity, unitPrice }) => toAmount(decimal(quantity).times(decimal(unitPrice))));
-  const taxed = totals.filter((_, index) => lines[index]?.igvType === "taxed");
-  const split = splitIgv(taxed, percentage).values();
-  return lines.map(({ igvType, unitPrice }, index) => {
-    const total = totals[index] as string;
-    const unitValue = igvType === "taxed" ? toUnitPrice(withoutIgv(unitPrice, percentage)) : unitPrice;
-    const { value, igv } = igvType === "taxed" ? (split.next().value ?? {}) : { value: total, igv: "0.00" };
-    if (!value || !igv) throw new Error("A taxed line was not split");
-    if (decimal(value).eq("0") || decimal(unitValue).eq("0")) {
-      fail(409, `El importe de la línea ${index + 1} es demasiado pequeño para un comprobante.`);
-    }
-    return { igvType, unitValue, value, igv, total };
-  });
-}
-
-function totalsOf(lines: LineAmounts[]) {
-  const valueIn = (type: LineAmounts["igvType"]) =>
-    toAmount(sum(lines.filter(({ igvType }) => igvType === type).map(({ value }) => value)));
-  return {
-    taxed: valueIn("taxed"),
-    exempt: valueIn("exempt"),
-    unaffected: valueIn("unaffected"),
-    igv: toAmount(sum(lines.map(({ igv }) => igv))),
-    total: toAmount(sum(lines.map(({ total }) => total))),
-  };
-}
-
 /** Once it has a number it must be possible to send it, so what SUNAT would refuse stops here. */
-function assertSunatTakesIt(saved: SavedDocument) {
+export function assertSunatTakesIt(saved: SavedDocument) {
   try {
     parseRequest(issueRequestSchema, toIssueRequest(saved));
   } catch (error) {
@@ -295,7 +299,8 @@ export function toIssueRequest({
   document,
   lines,
   instalments,
-}: Pick<SavedDocument, "document" | "lines" | "instalments">): IssueRequestInput {
+  affected,
+}: Pick<SavedDocument, "document" | "lines" | "instalments" | "affected">): IssueRequestInput {
   const { customerDocType, customerDocNumber, customerName } = document;
   // Lima is always UTC-5: see `toLimaDateString`.
   const issueTime = new Date(document.issuedAt.getTime() - 5 * 3_600_000).toISOString().slice(11, 19);
@@ -348,6 +353,24 @@ export function toIssueRequest({
     guides: [],
   };
   if (document.type === "boleta") return { type: "boleta", ...common };
+  if (document.type !== "factura") {
+    const { reasonCode, reason } = document;
+    if (!affected || affected.id !== document.affectedId || !reasonCode || !reason) {
+      throw new Error("A credit note came without what it credits");
+    }
+    return {
+      type: "credit_note",
+      ...common,
+      affected: {
+        type: document.type === "factura_credit_note" ? "factura" : "boleta",
+        series: affected.series,
+        number: affected.number,
+      },
+      // The request checks that it is one it knows.
+      reasonCode: reasonCode as CreditNoteReason,
+      reason,
+    };
+  }
   const payment =
     document.paymentCondition === "credit"
       ? { kind: "credit" as const, instalments: instalments.map(({ amount, dueDate }) => ({ amount, dueDate })) }
@@ -355,11 +378,12 @@ export function toIssueRequest({
   return { type: "factura", ...common, payment, detraction: null };
 }
 
-const balanceOf = ({ amount, paid }: Pick<ReceivableRow, "amount" | "paid">) =>
-  toAmount(decimal(amount).minus(decimal(paid)));
-
 /** What the list and the document share. */
-function toSummary(row: SalesDocumentRow, debt: ReceivableRow, needsReview: boolean): SalesDocumentSummary {
+function toSummary(
+  row: SalesDocumentRow,
+  { receivable: debt, affected }: Pick<SavedDocument, "receivable" | "affected">,
+  hasFreeText: boolean,
+): SalesDocumentSummary {
   const { id, branchId, type, series, number, status, issueDate, currency, exchangeRate, igvPercentage } = row;
   const { taxed, exempt, unaffected, igv, total } = row;
   const { customerId, customerDocType, customerDocNumber, customerName } = row;
@@ -391,14 +415,35 @@ function toSummary(row: SalesDocumentRow, debt: ReceivableRow, needsReview: bool
     unaffected,
     igv,
     total,
-    needsReview,
-    payment: { condition: row.paymentCondition, paid: debt.paid, balance: balanceOf(debt), dueDate: debt.dueDate },
+    // Who reviews the free text does it in the sale, not again in what credits it.
+    needsReview: hasFreeText && !affected,
+    credits:
+      affected && row.reasonCode && row.reason
+        ? {
+            id: affected.id,
+            series: affected.series,
+            number: affected.number,
+            reasonCode: row.reasonCode,
+            reason: row.reason,
+            returnsGoods: row.movesStock,
+          }
+        : null,
+    payment: debt && {
+      condition: row.paymentCondition,
+      paid: debt.paid,
+      credited: debt.credited,
+      balance: balanceOf(debt),
+      dueDate: debt.dueDate,
+    },
   };
 }
 
-function toResponse({ document, lines, receivable: debt, instalments, payments }: SavedDocument): SalesDocument {
-  const needsReview = lines.some((line) => line.productId === null);
-  const summary = toSummary(document, debt, needsReview);
+export function toResponse(saved: SavedDocument): SalesDocument {
+  const { document, lines, instalments, payments, creditRows } = saved;
+  const hasFreeText = lines.some((line) => line.productId === null);
+  const summary = toSummary(document, saved, hasFreeText);
+  // A voided collection keeps its payments and what undid them: neither is a payment any more.
+  const undone = new Set(payments.map(({ reversesId }) => reversesId));
   return {
     ...summary,
     issuer: {
@@ -408,19 +453,32 @@ function toResponse({ document, lines, receivable: debt, instalments, payments }
       ubigeo: document.issuerUbigeo,
       establishmentCode: document.establishmentCode,
     },
-    lines: lines.map(({ id: _i, tenantId: _t, documentId: _d, createdAt: _c, updatedAt: _u, ...line }) => line),
-    payment: {
+    lines: lines.map(
+      ({ id: _i, tenantId: _t, documentId: _d, affectedLineId: _a, createdAt: _c, updatedAt: _u, ...line }) => line,
+    ),
+    payment: summary.payment && {
       ...summary.payment,
+      toReturn: toAmount(sum(creditRows.map((row) => row.toReturn))),
       instalments: instalments.map(({ amount, dueDate }) => ({ amount, dueDate })),
-      payments: payments.map(({ method, amount, reference, paidAt }) => ({
-        method,
-        amount,
-        reference,
-        paidAt: paidAt.toISOString(),
-      })),
+      payments: payments
+        .filter(({ id, reversesId }) => !reversesId && !undone.has(id))
+        .map(({ method, amount, reference, paidAt, collectionId }) => ({
+          method,
+          amount,
+          reference,
+          paidAt: paidAt.toISOString(),
+          collectionId,
+        })),
     },
   };
 }
+
+const affected = alias(salesDocument, "affected");
+const withReceivable = and(
+  eq(receivable.tenantId, salesDocument.tenantId),
+  eq(receivable.documentId, salesDocument.id),
+);
+const withAffected = and(eq(affected.tenantId, salesDocument.tenantId), eq(affected.id, salesDocument.affectedId));
 
 /** All the rows of a document, or 404. Queues pass `systemBranches()`. */
 export async function readSalesDocument(
@@ -430,21 +488,20 @@ export async function readSalesDocument(
   id: string,
 ): Promise<SavedDocument> {
   const [found] = await db
-    .select({ document: salesDocument, receivable })
+    .select({ document: salesDocument, receivable, affected })
     .from(salesDocument)
-    .innerJoin(
-      receivable,
-      and(eq(receivable.tenantId, salesDocument.tenantId), eq(receivable.documentId, salesDocument.id)),
-    )
+    .leftJoin(receivable, withReceivable)
+    .leftJoin(affected, withAffected)
     .where(and(eq(salesDocument.tenantId, tenantId), eq(salesDocument.id, id), branches.where(salesDocument.branchId)));
   if (!found) fail(404, "Comprobante no encontrado.");
-  const receivableId = found.receivable.id;
   // One after the other: inside a transaction there is only one connection.
   const lines = await db
     .select()
     .from(salesDocumentLine)
     .where(and(eq(salesDocumentLine.tenantId, tenantId), eq(salesDocumentLine.documentId, id)))
     .orderBy(asc(salesDocumentLine.position));
+  if (!found.receivable) return { ...found, lines, instalments: [], payments: [], creditRows: [] };
+  const receivableId = found.receivable.id;
   const instalments = await db
     .select()
     .from(receivableInstalment)
@@ -455,11 +512,15 @@ export async function readSalesDocument(
     .from(receivablePayment)
     .where(and(eq(receivablePayment.tenantId, tenantId), eq(receivablePayment.receivableId, receivableId)))
     .orderBy(asc(receivablePayment.id));
-  return { ...found, lines, instalments, payments };
+  const creditRows = await db
+    .select()
+    .from(receivableCredit)
+    .where(and(eq(receivableCredit.tenantId, tenantId), eq(receivableCredit.receivableId, receivableId)));
+  return { ...found, lines, instalments, payments, creditRows };
 }
 
-export const getSalesDocument = async (...args: Parameters<typeof readSalesDocument>) =>
-  toResponse(await readSalesDocument(...args));
+export const getSalesDocument = async (db: Database, tenantId: string, branches: BranchAccess, id: string) =>
+  toResponse(await inSnapshot(db, (tx) => readSalesDocument(tx, tenantId, branches, id)));
 
 /** The newest first. */
 export async function listSalesDocuments(
@@ -480,20 +541,25 @@ export async function listSalesDocuments(
     query.type ? eq(salesDocument.type, query.type) : undefined,
     query.status ? eq(salesDocument.status, query.status) : undefined,
     query.customerId ? eq(salesDocument.customerId, query.customerId) : undefined,
+    query.affectedId ? eq(salesDocument.affectedId, query.affectedId) : undefined,
     series ? eq(salesDocument.series, series) : undefined,
     number ? eq(salesDocument.number, Number(number)) : undefined,
     query.from ? gte(salesDocument.issueDate, query.from) : undefined,
     query.to ? lte(salesDocument.issueDate, query.to) : undefined,
-    is(query.unpaid, lt(receivable.paid, receivable.amount)),
-    is(query.needsReview, freeText),
+    is(query.unpaid, isOwed),
+    is(query.needsReview, sql`(${salesDocument.affectedId} is null and ${freeText})`),
   );
-  const ofDocument = and(eq(receivable.tenantId, salesDocument.tenantId), eq(receivable.documentId, salesDocument.id));
   const [[count], rows] = await Promise.all([
-    db.select({ total: sql<number>`count(*)::int` }).from(salesDocument).innerJoin(receivable, ofDocument).where(where),
     db
-      .select({ document: salesDocument, receivable, needsReview: freeText })
+      .select({ total: sql<number>`count(*)::int` })
       .from(salesDocument)
-      .innerJoin(receivable, ofDocument)
+      .leftJoin(receivable, withReceivable)
+      .where(where),
+    db
+      .select({ document: salesDocument, receivable, affected, freeText })
+      .from(salesDocument)
+      .leftJoin(receivable, withReceivable)
+      .leftJoin(affected, withAffected)
       .where(where)
       .orderBy(desc(salesDocument.issuedAt), desc(salesDocument.id))
       .limit(pageSize)
@@ -503,6 +569,6 @@ export async function listSalesDocuments(
     page,
     pageSize,
     total: count?.total ?? 0,
-    documents: rows.map((row) => toSummary(row.document, row.receivable, row.needsReview)),
+    documents: rows.map((row) => toSummary(row.document, row, row.freeText)),
   };
 }

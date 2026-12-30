@@ -125,13 +125,16 @@ test.describe("issue", () => {
           total: "88.00",
         }),
       ],
+      credits: null,
       payment: {
         condition: "cash",
         paid: "118.00",
+        credited: "0.00",
         balance: "0.00",
+        toReturn: "0.00",
         dueDate: document.issueDate,
         instalments: [],
-        payments: [{ method: "cash", amount: "118.00", reference: null, paidAt: document.soldAt }],
+        payments: [{ method: "cash", amount: "118.00", reference: null, paidAt: document.soldAt, collectionId: null }],
       },
     });
     // SUNAT may have answered meanwhile.
@@ -438,6 +441,20 @@ test.describe("once", () => {
     expect((await issue(owner, sale({ type: "factura" }), key)).status()).toBe(422);
   });
 
+  test("a failed answer says that nothing was saved with its key", async ({ newClient }) => {
+    const { owner, sale, factura } = await setUp(newClient);
+    const key = randomUUID();
+    const refused = await issue(owner, factura({ customerId: null }), key);
+    expect(refused.status()).toBe(409);
+    expect(refused.headers()["idempotency-not-saved"]).toBe("true");
+    // Refused before looking at the key: it proves nothing.
+    expect((await issue(owner, { type: "boleta" }, key)).headers()["idempotency-not-saved"]).toBeUndefined();
+    expect((await issue(owner, sale(), key)).status()).toBe(201);
+    const other = await issue(owner, sale({ currency: "USD" }), key);
+    expect(other.status()).toBe(422);
+    expect(other.headers()["idempotency-not-saved"]).toBeUndefined();
+  });
+
   test("50 documents at once in a series get 50 consecutive numbers", async ({ newClient }) => {
     const { owner, main, north, sale } = await setUp(newClient);
     const all = Array.from({ length: 50 }, () => issue(owner, sale()));
@@ -487,7 +504,9 @@ test.describe("payment", () => {
     expect((await issued(owner, sell())).document.payment).toEqual({
       condition: "credit",
       paid: "0.00",
+      credited: "0.00",
       balance: "25.00",
+      toReturn: "0.00",
       dueDate: inDays(30),
       instalments: [{ amount: "25.00", dueDate: inDays(30) }],
       payments: [],
@@ -573,7 +592,7 @@ test.describe("read", () => {
     const all = await list(owner);
     expect(all.total).toBe(3);
     const { lines: _lines, issuer: _issuer, payment, ...summary } = third;
-    const { instalments: _instalments, payments: _payments, ...debt } = payment;
+    const { instalments: _instalments, payments: _payments, toReturn: _toReturn, ...debt } = payment;
     expect(all.documents[0]).toEqual({ ...summary, status: "accepted", payment: debt });
     const today = inDays(0);
     const cases: [string, { id: string }[]][] = [

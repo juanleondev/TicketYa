@@ -11,9 +11,10 @@ import type { PaymentRequest } from "../src/schemas/sales-documents";
 import type { CloseDocumentRequest } from "../src/schemas/sunat-sending";
 import { createBranch } from "../src/services/branches";
 import { closeDocument } from "../src/services/close-document";
+import { issueCreditNote } from "../src/services/credit-notes";
 import { addInitialIgvRate } from "../src/services/igv-rates";
 import { createParty } from "../src/services/parties";
-import { issueSalesDocument } from "../src/services/sales-documents";
+import { issueSalesDocument, readSalesDocument } from "../src/services/sales-documents";
 import { saveSunatAccount } from "../src/services/sunat-account";
 import {
   dispatchDocument,
@@ -28,7 +29,7 @@ import {
 import { newPfx } from "./einvoicing/certificates";
 import { createTenant, env, useDb, writeAs } from "./helpers";
 
-const { auditLog, salesDocument, sunatAnswer, sunatFile, sunatPause } = schema;
+const { auditLog, salesDocument, sunatAccount, sunatAnswer, sunatFile, sunatPause } = schema;
 const db = useDb();
 const MINUTE = 60_000;
 const CASH: PaymentRequest = { condition: "cash", payments: [{ method: "cash" }] };
@@ -135,6 +136,24 @@ describe("one document", () => {
         new RegExp(`<cbc:Amount currencyID="PEN">${amount}</cbc:Amount>\\s*<cbc:PaymentDueDate>${dueDate}`),
       );
     }
+  });
+
+  it("a credit note goes out naming what it credits", async () => {
+    const { tenantId, as, sunat, issue, follow, filesOf } = await setUp();
+    const id = await issue("factura", "Corte", { condition: "credit" });
+    await follow(id);
+    const credited = async () => (await readSalesDocument(db, tenantId, systemBranches(), id)).receivable?.credited;
+    const input = { reasonCode: "01", reason: "Se anuló la venta", returnsGoods: false } as const;
+    sunat.next("rejected");
+    await follow((await as((w) => issueCreditNote(w, id, input))).document.id);
+    expect(await credited()).toBe("0.00");
+    const note = (await as((w) => issueCreditNote(w, id, input))).document;
+    expect(await follow(note.id)).toMatchObject({ status: "accepted", calls: ["send:accepted"] });
+    const [file] = await filesOf(note.id);
+    expect(file?.fileName).toBe("20999999991-07-FC01-2");
+    expect(file?.xml).toContain("<cbc:ReferenceID>F001-1</cbc:ReferenceID>");
+    // And only then the customer owes nothing.
+    expect(await credited()).toBe("118.00");
   });
 
   it("SUNAT is down: asks, sends the same file again, and waits longer each time", async () => {
@@ -418,6 +437,25 @@ describe("what is left behind", () => {
     expect(await as(wakeDocuments)).toEqual([{ tenantId, documentId }]);
   });
 
+  it("a certificate saved while a worker was starting is used at once", async () => {
+    const { tenantId, as, issue } = await setUp();
+    const id = await issue();
+    const production = { ...env, ERP_ENV: "production" } as typeof env;
+    // The owner's save commits right after the worker found no account.
+    const racing = new Proxy(db, {
+      get: (target, key) => {
+        const value = Reflect.get(target, key);
+        if (key !== "transaction") return typeof value === "function" ? value.bind(target) : value;
+        return async (...args: Parameters<typeof db.transaction>) => {
+          if ((await db.$count(sunatAccount, eq(sunatAccount.tenantId, tenantId))) === 0) await saveAccount(as);
+          return target.transaction(...args);
+        };
+      },
+    });
+    const now = new Date(Date.now() + MINUTE);
+    expect(await dispatchDocument(racing, production, { tenantId, documentId: id }, { now: () => now })).toEqual(now);
+  });
+
   it("a message of a document that does not exist is dropped", async () => {
     const { dispatch } = await setUp();
     expect(await dispatch(randomUUID())).toBeNull();
@@ -468,7 +506,9 @@ describe("the owner closes one by hand", () => {
     const tenant = await setUp();
     const { as, now } = tenant;
     const close = (id: string, how: CloseDocumentRequest["as"], checkedInSunat = false) =>
-      as((w) => closeDocument(w, id, { as: how, reason: "El cliente desistió", checkedInSunat }, now()));
+      as((w) =>
+        closeDocument(w, id, { as: how, reason: "El cliente desistió", checkedInSunat, goodsNeverLeft: false }, now()),
+      );
     const refused = (id: string, how: CloseDocumentRequest["as"], message: string, checkedInSunat = false) =>
       expect(close(id, how, checkedInSunat)).rejects.toMatchObject({
         status: 409,
@@ -530,7 +570,7 @@ describe("the owner closes one by hand", () => {
     const id = await issue();
     // The lookup five minutes later does not find it.
     expect((await follow(id, 3)).calls).toContain("lookup:not_found");
-    await refused(id, "superseded", "en conflicto");
+    await refused(id, "accepted", "en conflicto");
     await close(id, "cancelled");
     expect((await sendingOf(id)).status).toBe("cancelled");
   });

@@ -6,6 +6,8 @@ import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { Section } from "@/components/form/fields";
+import { type Confirmation, ConfirmDialog } from "@/components/form/save-dialog";
+import { Row, RowButton } from "@/components/list/rows";
 import { useWorkspace } from "@/components/shell/workspace";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -14,8 +16,6 @@ import { parseResponse } from "@/lib/api";
 import {
   type Branch,
   BranchDialog,
-  type Confirmation,
-  ConfirmDialog,
   DOCUMENT_TYPES,
   type ErpStore,
   NewSeriesDialog,
@@ -346,7 +346,8 @@ function BranchSection({
                               : "Todavía no tiene comprobantes, así que puedes eliminarla.",
                             label: "Eliminar serie",
                             destructive: true,
-                            run: () => parseResponse(api["document-series"][":id"].$delete({ param: { id: row.id } })),
+                            run: (options) =>
+                              parseResponse(api["document-series"][":id"].$delete({ param: { id: row.id } }, options)),
                           })
                         }
                       >
@@ -385,26 +386,5 @@ function Rows({ title, add, children }: { title: string; add: ReactNode; childre
         <p className="text-muted-foreground text-sm">Todavía no hay ninguna.</p>
       )}
     </div>
-  );
-}
-
-function Row({ inactive, actions, children }: { inactive: string | null; actions: ReactNode; children: ReactNode }) {
-  return (
-    <li className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-sm">
-      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {children}
-        {inactive ? <Badge variant="outline">{inactive}</Badge> : null}
-      </span>
-      {actions ? <span className="flex flex-wrap gap-1">{actions}</span> : null}
-    </li>
-  );
-}
-
-/** Its name says which row it is for, since the same words repeat in all of them. */
-function RowButton({ name, children, onClick }: { name: string; children: string; onClick: () => void }) {
-  return (
-    <Button variant="ghost" size="lg" aria-label={`${children} ${name}`} onClick={onClick}>
-      {children}
-    </Button>
   );
 }

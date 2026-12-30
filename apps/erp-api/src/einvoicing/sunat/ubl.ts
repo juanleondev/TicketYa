@@ -20,6 +20,7 @@ const SHARED = {
 export const NAMESPACES = {
   Invoice: { "": `${UBL}:Invoice-2`, ...SHARED },
   CreditNote: { "": `${UBL}:CreditNote-2`, ...SHARED },
+  DespatchAdvice: { "": `${UBL}:DespatchAdvice-2`, ...SHARED },
   VoidedDocuments: { "": `${SUNAT}:VoidedDocuments-1`, ...SHARED, sac: `${SUNAT}:SunatAggregateComponents-1` },
   SummaryDocuments: { "": `${SUNAT}:SummaryDocuments-1`, ...SHARED, sac: `${SUNAT}:SunatAggregateComponents-1` },
 };
@@ -31,7 +32,7 @@ export type Unsigned = { fileName: string; root: Root; xml: string };
 /** SUNAT's catalog 01. */
 export const TYPE_CODES = { factura: "01", boleta: "03", credit_note: "07" } as const;
 /** Catalog 06. */
-const ID_CODES = { ruc: "6", dni: "1", ce: "4", passport: "7" } as const;
+export const ID_CODES = { ruc: "6", dni: "1", ce: "4", passport: "7" } as const;
 /** Catalogs 05 and 07. `free` is the gift of goods that is not taxed ("bonificación", 31). */
 const TREATMENTS = {
   taxed: { affectation: "10", id: "1000", name: "IGV", code: "VAT" },
@@ -41,7 +42,7 @@ const TREATMENTS = {
 } as const;
 type Treatment = keyof typeof TREATMENTS;
 
-const document = (root: Root, ...children: Child[]) =>
+export const document = (root: Root, ...children: Child[]) =>
   `<${root}${namespaces(NAMESPACES[root])}>${el(
     "ext:UBLExtensions",
     el("ext:UBLExtension", SIGNATURE_SLOT),
@@ -51,7 +52,7 @@ const document = (root: Root, ...children: Child[]) =>
 const customerId = (customer: Customer | null) =>
   customer ? { type: ID_CODES[customer.idType], number: customer.idNumber } : { type: "0", number: "-" };
 
-const signature = (issuer: Issuer) =>
+export const signature = (issuer: Issuer) =>
   el(
     "cac:Signature",
     text("cbc:ID", SIGNATURE_ID),
@@ -63,7 +64,7 @@ const signature = (issuer: Issuer) =>
     el("cac:DigitalSignatureAttachment", el("cac:ExternalReference", text("cbc:URI", `#${SIGNATURE_ID}`))),
   );
 
-const addressLine = (address: string | null) => address && el("cac:AddressLine", text("cbc:Line", address));
+export const addressLine = (address: string | null) => address && el("cac:AddressLine", text("cbc:Line", address));
 const country = el("cac:Country", text("cbc:IdentificationCode", "PE"));
 
 const supplier = (issuer: Issuer) =>
@@ -109,7 +110,7 @@ const taxScheme = (treatment: Treatment) => {
 };
 
 /** `1.5000000` → `1.5`. */
-const trimmed = (value: string) => decimal(value).toFixed();
+export const trimmed = (value: string) => decimal(value).toFixed();
 
 function documentLines(request: IssueRequest): string {
   const money = { currencyID: request.currency };

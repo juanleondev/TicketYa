@@ -2,6 +2,7 @@ import { type DecimalInput, decimal, sum, toAmount } from "@ticketya/erp-db/deci
 import { isoDateTimeSchema, limaDateSchema, pageInfoSchema, pageQuerySchema } from "@ticketya/shared";
 import { z } from "zod";
 import { exchangeRateValueSchema } from "./exchange-rates";
+import { countedProductIdsSchema } from "./fields";
 import { IGV_TYPES } from "./products";
 
 const uuid = z.uuid().toLowerCase();
@@ -12,6 +13,8 @@ const numeric = (pattern: RegExp) => z.string().regex(pattern, { abort: true });
 export const quantitySchema = numeric(/^\d{1,7}(\.\d{1,4})?$/).refine((value) => decimal(value).gt("0"));
 /** Zero for what the supplier gave for free. */
 const costSchema = numeric(/^\d{1,9}(\.\d{1,7})?$/);
+
+const amountSchema = numeric(/^\d{1,9}(\.\d{1,2})?$/);
 
 export const purchaseStatusSchema = z.enum(["draft", "registered", "void"]);
 export const purchaseDocumentTypeSchema = z.enum(["factura", "boleta", "other"]);
@@ -67,12 +70,12 @@ const savePurchaseFields = z.strictObject({
   /** Soles per dollar, only in dollars. By default, the selling rate of the issue date. */
   exchangeRate: exchangeRateValueSchema.nullable().default(null),
   /** Of the whole document, without IGV and in its currency. */
-  discount: numeric(/^\d{1,9}(\.\d{1,2})?$/).default("0"),
+  discount: amountSchema.default("0"),
   /** The one printed on the document, when it is not the calculated one: up to `IGV_TOLERANCE` away. */
-  igv: numeric(/^\d{1,9}(\.\d{1,2})?$/)
-    .nullable()
-    .default(null),
+  igv: amountSchema.nullable().default(null),
   lines: z.array(purchaseLineRequestSchema).max(300),
+  /** Only to register it. */
+  countedProductIds: countedProductIdsSchema,
 });
 
 function checkPurchase(value: z.infer<typeof savePurchaseFields>, ctx: z.RefinementCtx) {
@@ -121,6 +124,72 @@ export function purchaseAmounts(lines: readonly AmountLine[], discount: DecimalI
   const igv = toAmount(decimal(taxableBase).times(decimal(igvRate)).div("100"));
   return { base, taxableBase, igv, total: toAmount(decimal(base).plus(decimal(igv))), gross, less };
 }
+
+export const lowest = (a: DecimalInput, b: DecimalInput) => toAmount(decimal(a).lt(decimal(b)) ? a : b);
+
+/**
+ * What a supplier gives back for the units of `returned`: their share of the amounts of the purchase. The total
+ * is rounded once, like price × units, and the base is what is left of it without the IGV. Screens use it too.
+ */
+export function returnedAmounts(
+  purchase: { base: string; taxableBase: string; igv: string },
+  lines: readonly (AmountLine & { returned: DecimalInput })[],
+) {
+  const share = (whole: string, some: typeof lines) => {
+    const amountOf = (of: "quantity" | "returned") =>
+      sum(some.map((line) => decimal(line[of]).times(decimal(line.unitCost))));
+    const all = amountOf("quantity");
+    return all.eq("0") ? decimal("0") : decimal(whole).times(amountOf("returned")).div(all);
+  };
+  const taxed = lines.filter(({ igvType }) => igvType === "taxed");
+  const exactIgv = share(purchase.igv, taxed);
+  const igv = toAmount(exactIgv);
+  const total = toAmount(share(purchase.base, lines).plus(exactIgv));
+  const base = toAmount(decimal(total).minus(decimal(igv)));
+  const onlyTaxed = lines.every(({ igvType, returned }) => igvType === "taxed" || decimal(returned).eq("0"));
+  return { base, taxableBase: onlyTaxed ? base : lowest(share(purchase.taxableBase, taxed), base), igv };
+}
+
+/** Goods returned to the supplier. Its currency and warehouse are those of the purchase. */
+export const supplierCreditNoteRequestSchema = z.strictObject({
+  /** Only what an `other` document returns may have none. */
+  series: supplierSeriesSchema.nullable().default(null),
+  number: supplierNumberSchema,
+  issueDate: daySchema,
+  /** When the goods left. Today by default. */
+  returnedDate: daySchema.nullable().default(null),
+  /** The ones printed on the note, when they are not the calculated ones: up to `IGV_TOLERANCE` away. */
+  base: amountSchema.nullable().default(null),
+  igv: amountSchema.nullable().default(null),
+  countedProductIds: countedProductIdsSchema,
+  lines: z
+    .array(z.strictObject({ purchaseLineId: uuid, quantity: quantitySchema }))
+    .min(1)
+    .max(300)
+    .refine((lines) => new Set(lines.map((line) => line.purchaseLineId)).size === lines.length),
+});
+export type SupplierCreditNoteRequest = z.infer<typeof supplierCreditNoteRequestSchema>;
+export const supplierCreditNoteParamSchema = z.object({ id: uuid, noteId: uuid });
+
+/** Amounts are text, in the currency of the purchase. */
+export const supplierCreditNoteSchema = z.object({
+  id: z.uuid(),
+  series: z.string().nullable(),
+  number: z.string(),
+  issueDate: limaDateSchema,
+  returnedDate: limaDateSchema,
+  base: z.string(),
+  taxableBase: z.string(),
+  igv: z.string(),
+  total: z.string(),
+  createdBy: z.string(),
+  createdAt: isoDateTimeSchema,
+  voidedAt: isoDateTimeSchema.nullable(),
+  voidedBy: z.string().nullable(),
+  voidReason: z.string().nullable(),
+  lines: z.array(z.object({ purchaseLineId: z.uuid(), quantity: z.string() })),
+});
+export type SupplierCreditNote = z.infer<typeof supplierCreditNoteSchema>;
 
 export const purchaseListQuerySchema = pageQuerySchema
   .extend({
@@ -186,6 +255,8 @@ export const purchaseSchema = purchaseSummarySchema.extend({
       /** Null in a draft when nobody chose it. */
       igvType: z.enum(IGV_TYPES).nullable(),
       quantity: z.string(),
+      /** Part of `quantity` that went back to the supplier. */
+      returned: z.string(),
       unitCost: z.string().nullable(),
       /** What it really cost, after the discount. Null in a draft. */
       netCostPen: z.string().nullable(),
@@ -193,6 +264,8 @@ export const purchaseSchema = purchaseSummarySchema.extend({
       netCostUsd: z.string().nullable(),
     }),
   ),
+  /** Oldest first, the void ones too. */
+  creditNotes: z.array(supplierCreditNoteSchema),
   /** What is owed for it. Null in a draft; 0 when it is void. */
   payable: z.object({ id: z.uuid(), dueDate: limaDateSchema, amount: z.string(), balance: z.string() }).nullable(),
 });
@@ -203,7 +276,7 @@ export type PurchaseResponse = z.infer<typeof purchaseResponseSchema>;
 /** `notice` tells the user that the exchange rate is not of that day. */
 export const savePurchaseResponseSchema = purchaseResponseSchema.extend({ notice: z.string().nullable() });
 export type SavePurchaseResponse = z.infer<typeof savePurchaseResponseSchema>;
-/** `shortages`: what was already sold, so its stock is now below zero. */
+/** `shortages`: what was already sold, so its stock is now below zero. Also the answer about credit notes. */
 export const voidPurchaseResponseSchema = purchaseResponseSchema.extend({
   shortages: z.array(z.object({ productId: z.uuid(), warehouseId: z.uuid(), balance: z.string() })),
 });

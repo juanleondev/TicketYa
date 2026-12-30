@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import type { BranchResponse } from "@ticketya/erp-api/schemas/branches";
 import {
   type DocumentType,
@@ -12,6 +12,7 @@ import type { StoresResponse } from "@ticketya/erp-api/schemas/stores";
 import type { WarehouseResponse } from "@ticketya/erp-api/schemas/warehouses";
 import { useState } from "react";
 import { Field, FormDialog, TextField } from "@/components/form/fields";
+import { NOT_BLANK, useSave } from "@/components/form/save-dialog";
 import { useWorkspace } from "@/components/shell/workspace";
 import { NativeSelect } from "@/components/ui/native-select";
 import { InputError, parseResponse } from "@/lib/api";
@@ -30,28 +31,6 @@ export const DOCUMENT_TYPES: Record<DocumentType, string> = {
   boleta_credit_note: "Nota de crédito de boleta",
   despatch_guide: "Guía de remisión",
 };
-
-/** `required` accepts a text of only spaces. */
-const NOT_BLANK = { pattern: ".*\\S.*", title: "Escribe un nombre." };
-
-/** Closes the dialog once the screen shows the change. */
-function useSave(run: (data: FormData) => Promise<unknown>, onClose: () => void) {
-  const queryClient = useQueryClient();
-  // Nothing saved here changes the stores, and waiting for them would keep the dialog locked.
-  const refresh = () => queryClient.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== "stores" });
-  const { mutate, isPending, error } = useMutation({
-    mutationFn: run,
-    onSuccess: async () => {
-      await refresh();
-      onClose();
-    },
-    // It may be refused for something this screen does not show yet.
-    onError: (error) => {
-      if (!(error instanceof InputError)) refresh();
-    },
-  });
-  return { onSubmit: (data: FormData) => mutate(data), pending: isPending, error, onClose };
-}
 
 /** All of them, closed ones too. */
 export function useBranches(enabled: boolean) {
@@ -286,23 +265,4 @@ export function SeriesNumberDialog({ series, onClose }: { series: Series; onClos
       <NumberField hint={used ? `Desde ${series.nextNumber}.` : "Desde 1."} defaultValue={series.nextNumber} required />
     </FormDialog>
   );
-}
-
-export interface Confirmation {
-  title: string;
-  description: string;
-  label: string;
-  destructive?: boolean;
-  run: () => Promise<unknown>;
-}
-
-export function ConfirmDialog({
-  confirmation: { run, label, ...texts },
-  onClose,
-}: {
-  confirmation: Confirmation;
-  onClose: () => void;
-}) {
-  const save = useSave(run, onClose);
-  return <FormDialog submitLabel={label} {...texts} {...save} />;
 }

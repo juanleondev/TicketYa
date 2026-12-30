@@ -1,12 +1,12 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
-import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne, or } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import { lockRow } from "../lib/transaction";
 import type { Write } from "../lib/write";
 import type { BranchListQuery } from "../schemas/fields";
 import type { CreateWarehouseRequest, UpdateWarehouseRequest, WarehouseResponse } from "../schemas/warehouses";
 
-const { branch, stockBalance, warehouse } = schema;
+const { branch, stockBalance, stockCount, stockTransfer, warehouse } = schema;
 type Warehouse = typeof warehouse.$inferSelect;
 
 export const WAREHOUSE_NOT_FOUND = "Almacén no encontrado.";
@@ -32,6 +32,28 @@ export const warehouseBlockers: WarehouseBlocker[] = [
       ? `El almacén "${name}" todavía tiene stock. Trasládalo o ajústalo a cero antes de desactivarlo.`
       : // A void or a late sale moved its stock after it was closed.
         `El almacén "${name}" está desactivado y todavía tiene stock. Reactívalo y déjalo en cero primero.`;
+  },
+  async (tx, tenantId, id) => {
+    const [found] = await tx
+      .select({ number: stockTransfer.number })
+      .from(stockTransfer)
+      .where(
+        and(
+          eq(stockTransfer.tenantId, tenantId),
+          eq(stockTransfer.status, "sent"),
+          or(eq(stockTransfer.fromWarehouseId, id), eq(stockTransfer.toWarehouseId, id)),
+        ),
+      )
+      .limit(1);
+    return found ? `El traslado ${found.number} sigue en camino. Recíbelo o anúlalo primero.` : null;
+  },
+  async (tx, tenantId, id) => {
+    const [found] = await tx
+      .select({ number: stockCount.number })
+      .from(stockCount)
+      .where(and(eq(stockCount.tenantId, tenantId), eq(stockCount.warehouseId, id), eq(stockCount.status, "open")))
+      .limit(1);
+    return found ? `El conteo ${found.number} sigue abierto. Aplícalo o anúlalo primero.` : null;
   },
 ];
 

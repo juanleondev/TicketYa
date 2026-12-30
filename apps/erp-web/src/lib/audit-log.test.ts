@@ -3,6 +3,7 @@ import { describeAction, describeChanges } from "./audit-log";
 
 test("names actions, and shows unknown ones as they come", () => {
   expect(describeAction("company.updated", "company")).toBe("Cambió · Empresa");
+  expect(describeAction("collection.voided", "collection")).toBe("Anuló · Cobro");
   expect(describeAction("stock.adjusted", "stock")).toBe("adjusted · stock");
 });
 
@@ -32,6 +33,17 @@ test("lists only the fields that changed", () => {
   ).toEqual([
     { field: "Productos", before: "10 × Tubo", after: "10 × Tubo a 7.5; 10 × Tubo" },
     { field: "Estado", before: "Borrador", after: "Registrada" },
+  ]);
+});
+
+test("shows a credit note of a supplier in words", () => {
+  const note = { purchaseId: "1", purchase: "F001-12", lines: [{ productName: "Tubo", quantity: "2.5000" }] };
+  expect(describeAction("supplier_credit_note.voided", "supplier_credit_note")).toBe(
+    "Anuló · Nota de crédito de proveedor",
+  );
+  expect(changes(null, note)).toEqual([
+    { field: "Compra", before: "—", after: "F001-12" },
+    { field: "Productos", before: "—", after: "2.5 × Tubo" },
   ]);
 });
 
@@ -72,5 +84,38 @@ test("names the branch and the states of a sale, and shows the ones it does not 
     "Boleta",
     "Por enviar a SUNAT",
     "Al crédito",
+  ]);
+});
+
+test("names what a product points to, its kind of IGV and its code", () => {
+  const before = { code: 12, familyId: "f1", supplierId: "s1", igvType: "taxed" };
+  const change = { action: "product.updated", before, after: { ...before, familyId: "f2", supplierId: null } };
+  expect(describeChanges(change, { f1: "Fajas", f2: "Rodamientos", s1: "Importadora" })).toEqual([
+    { field: "Familia", before: "Fajas", after: "Rodamientos" },
+    { field: "Proveedor", before: "Importadora", after: "—" },
+  ]);
+  expect(changes(null, before).map(({ after }) => after)).toEqual(["000012", "f1", "s1", "Gravado"]);
+});
+
+test("what a new or deleted row does not point to is left out", () => {
+  const row = { name: "Faja", brandId: null };
+  const only = [{ field: "Nombre", before: "—", after: "Faja" }];
+  expect(changes(null, row, "product.created")).toEqual(only);
+  expect(changes(row, row, "product.deleted")).toEqual([{ field: "Nombre", before: "Faja", after: "—" }]);
+});
+
+test("a change to another row with the same name is still a change", () => {
+  const change = { action: "product.updated", before: { supplierId: "s1" }, after: { supplierId: "s2" } };
+  expect(describeChanges(change, { s1: "Importadora", s2: "Importadora" })).toEqual([
+    { field: "Proveedor", before: "Importadora (s1)", after: "Importadora (s2)" },
+  ]);
+});
+
+test("shows a collection with its documents", () => {
+  const after = { customerId: "1", customer: "Ferretería", method: "retention", documents: "F001-2: 3.00" };
+  expect(changes(null, after, "collection.registered").map(({ field, after }) => [field, after])).toEqual([
+    ["Cliente", "Ferretería"],
+    ["Medio de pago", "Retención"],
+    ["Comprobantes", "F001-2: 3.00"],
   ]);
 });

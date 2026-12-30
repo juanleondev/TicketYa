@@ -14,9 +14,20 @@ import type {
   StockMovementsResponse,
   StockQuery,
 } from "../schemas/stock";
-import { paddedCode, searchProducts } from "./products";
+import { hasCode, paddedCode, searchProducts } from "./products";
 
-const { product, salesDocument, stockBalance, stockMovement, unit, warehouse } = schema;
+const {
+  product,
+  purchase,
+  registerSale,
+  salesDocument,
+  stockBalance,
+  stockMovement,
+  stockTransfer,
+  supplierCreditNote,
+  unit,
+  warehouse,
+} = schema;
 
 type Reader = Pick<Database, "select">;
 type Place = Pick<StockQuery, "branchId" | "warehouseId">;
@@ -78,7 +89,7 @@ export async function listStock(
   db: Database,
   tenantId: string,
   branches: BranchAccess,
-  { branchId, warehouseId, level, page, pageSize, ...filter }: StockQuery,
+  { code, branchId, warehouseId, level, page, pageSize, ...filter }: StockQuery,
 ): Promise<StockListResponse> {
   branches.readStockOfEveryBranch();
   const place = { branchId, warehouseId };
@@ -112,6 +123,7 @@ export async function listStock(
           and(eq(product.active, true), isNull(product.deletedAt), notInArray(unit.sunatCode, SERVICE_UNITS)),
           totals.some,
         ),
+        code ? hasCode(code) : undefined,
         level && levels[level],
       );
       const [count] = await tx
@@ -155,20 +167,57 @@ export async function getStock(
 type SourceType = (typeof stockMovement.$inferSelect)["sourceType"];
 type SourceDocument = StockMovementsResponse["movements"][number]["source"]["document"];
 
+type FindDocuments = (
+  db: Reader,
+  tenantId: string,
+  ids: string[],
+) => Promise<(NonNullable<SourceDocument> & { id: string })[]>;
+
+const findSalesDocuments: FindDocuments = async (db, tenantId, ids) => {
+  const { id, type, series, number } = salesDocument;
+  const rows = await db
+    .select({ id, type, series, number })
+    .from(salesDocument)
+    .where(and(eq(salesDocument.tenantId, tenantId), inArray(id, ids)));
+  return rows.map((row) => ({ ...row, number: String(row.number) }));
+};
+
 /** How to find the number of a document. A new kind of document with a number adds itself here. */
-const DOCUMENTS: Partial<
-  Record<
-    SourceType,
-    (db: Reader, tenantId: string, ids: string[]) => Promise<(NonNullable<SourceDocument> & { id: string })[]>
-  >
-> = {
-  sales_document: async (db, tenantId, ids) => {
-    const { id, type, series, number } = salesDocument;
+const DOCUMENTS: Partial<Record<SourceType, FindDocuments>> = {
+  sales_document: findSalesDocuments,
+  credit_note: findSalesDocuments,
+  transfer: async (db, tenantId, ids) => {
+    const { id, number } = stockTransfer;
     const rows = await db
-      .select({ id, type, series, number })
-      .from(salesDocument)
-      .where(and(eq(salesDocument.tenantId, tenantId), inArray(id, ids)));
-    return rows.map((row) => ({ ...row, number: String(row.number) }));
+      .select({ id, number })
+      .from(stockTransfer)
+      .where(and(eq(stockTransfer.tenantId, tenantId), inArray(id, ids)));
+    return rows.map((row) => ({ id: row.id, type: "transfer", series: null, number: String(row.number) }));
+  },
+  purchase: async (db, tenantId, ids) => {
+    const { id, series, number } = purchase;
+    const rows = await db
+      .select({ id, series, number })
+      .from(purchase)
+      .where(and(eq(purchase.tenantId, tenantId), inArray(id, ids)));
+    // A draft may have no number, but it moves nothing. Not `factura`: that would look like one of ours.
+    return rows.map((row) => ({ ...row, type: "purchase", number: row.number ?? "" }));
+  },
+  supplier_credit_note: async (db, tenantId, ids) => {
+    const { id, series, number } = supplierCreditNote;
+    const rows = await db
+      .select({ id, series, number })
+      .from(supplierCreditNote)
+      .where(and(eq(supplierCreditNote.tenantId, tenantId), inArray(id, ids)));
+    return rows.map((row) => ({ ...row, type: "supplier_credit_note" }));
+  },
+  sale_note: async (db, tenantId, ids) => {
+    const { saleNoteId, series, number } = registerSale;
+    const rows = await db
+      .select({ id: saleNoteId, series, number })
+      .from(registerSale)
+      .where(and(eq(registerSale.tenantId, tenantId), inArray(saleNoteId, ids)));
+    return rows.map((row) => ({ ...row, type: "sale_note", number: String(row.number) }));
   },
 };
 
@@ -270,9 +319,10 @@ export async function checkStock(db: Database): Promise<void> {
     )
     select tenant_id, product_id, warehouse_id
     from moved full join stock_balance b using (tenant_id, product_id, warehouse_id)
-    where moved.quantity is distinct from b.quantity
-      or moved.last is distinct from b.last_sequence
-      or moved.movements is distinct from b.last_sequence
+    -- What was counted and never moved has a balance of zero.
+    where coalesce(moved.quantity, 0) is distinct from b.quantity
+      or coalesce(moved.last, 0) is distinct from b.last_sequence
+      or coalesce(moved.movements, 0) is distinct from b.last_sequence
     order by 1, 2, 3`);
   if (rows.length === 0) return;
   for (const row of rows.slice(0, 100)) {

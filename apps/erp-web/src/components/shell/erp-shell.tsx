@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Logo } from "@/components/brand/logo";
 import { SignOutButton } from "@/components/sign-out-button";
+import { AttentionBanner } from "@/components/sunat/attention-banner";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { ALL_BRANCHES, NO_BRANCH } from "@/lib/branches";
 import { SIGN_IN_URL } from "@/lib/sign-in";
@@ -23,15 +24,17 @@ export function ErpShell({ children }: { children: ReactNode }) {
       >
         Ir al contenido
       </a>
-      <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr]">
+      <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr] print:block">
         <Sidebar />
         {/* `clip`, not `hidden`: the header stays sticky while wide tables scroll on their own. */}
         <div className="min-w-0 overflow-x-clip">
-          <div className="sticky top-0 z-30 bg-card">
+          <div className="sticky top-0 z-30 bg-card print:hidden">
             <SignedOutNotice />
             <WorkspaceBar />
           </div>
-          <main id="content" tabIndex={-1} className="p-4 outline-none md:p-6 lg:p-8">
+          <AttentionBanner />
+          <main id="content" tabIndex={-1} className="p-4 outline-none md:p-6 lg:p-8 print:p-0">
+            <PrintedWorkspace />
             <div className="mx-auto max-w-7xl">{children}</div>
           </main>
         </div>
@@ -50,7 +53,7 @@ function Sidebar() {
     nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [pathname]);
   return (
-    <aside className="border-b bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:border-r lg:border-b-0">
+    <aside className="border-b print:hidden bg-sidebar text-sidebar-foreground lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:border-r lg:border-b-0">
       <div className="flex items-center justify-between gap-3 px-4 py-3 lg:px-5 lg:pt-6 lg:pb-4">
         <Link href="/sales" aria-label="TicketYa ERP, inicio" className="flex items-center gap-2">
           <Logo />
@@ -132,6 +135,19 @@ function WorkspaceBar() {
       </div>
       <BranchPicker />
     </header>
+  );
+}
+
+/** On paper, instead of the bar and the menu. */
+function PrintedWorkspace() {
+  const { company, branches, branch, allBranches } = useWorkspace();
+  const place = allBranches ? ALL_BRANCHES.name : branch && `Sucursal: ${branch.name}`;
+  return (
+    <div className="mb-6 hidden border-b pb-4 text-sm print:block">
+      <p className="font-semibold text-base">{company?.legalName}</p>
+      {company ? <p className="tabular-nums">RUC {company.ruc}</p> : null}
+      {branches.length > 1 && place ? <p>{place}</p> : null}
+    </div>
   );
 }
 

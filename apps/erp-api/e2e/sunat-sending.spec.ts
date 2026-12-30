@@ -163,6 +163,34 @@ test.describe("close by hand", () => {
     expect(entries[0]).toMatchObject({ action: "sales_document.closed", after: { status: "cancelled", reason } });
   });
 
+  test("a rejected one gives back its goods and its debt, and the sale is issued again", async ({ newClient }) => {
+    const { owner, issue } = await setUp(newClient);
+    const { units } = await (await owner.get("/api/v1/units")).json();
+    const unitId = units.find((row: { sunatCode: string }) => row.sunatCode === "NIU").id;
+    const headers = { "Idempotency-Key": randomUUID() };
+    const created = await owner.post("/api/v1/products", { data: { name: "Taladro", unitId }, headers });
+    const { id: productId } = (await created.json()).product;
+    const stock = async () => (await (await owner.get(`/api/v1/stock/${productId}`)).json()).quantity;
+    const line = (scenario: string) => ({
+      lines: [{ productId, description: `Taladro [sunat:${scenario}]`, quantity: "2", unitPrice: "59" }],
+    });
+    const id = await issue("rejected", line("rejected"));
+    await settled(owner, id, "rejected");
+    expect(await stock()).toBe("-2.0000");
+    expect((await close(owner, id, { as: "accepted", reason, checkedInSunat: true })).status()).toBe(409);
+    expect((await close(owner, id, { as: "superseded", reason })).status()).toBe(200);
+    expect(await stock()).toBe("0.0000");
+    // It was paid: that is money of the customer now.
+    expect((await (await owner.get(`${PATH}/${id}`)).json()).document.payment).toMatchObject({
+      balance: "0.00",
+      toReturn: "118.00",
+    });
+    expect((await (await owner.get("/api/v1/sunat-attention")).json()).total).toBe(0);
+
+    await settled(owner, await issue("accepted", line("accepted")), "accepted");
+    expect(await stock()).toBe("-2.0000");
+  });
+
   test("a conflict is replaced, or confirmed after looking it up", async ({ newClient }) => {
     const { owner, issue } = await setUp(newClient);
     const [replaced, ours] = [await issue("conflict"), await issue("conflict")];

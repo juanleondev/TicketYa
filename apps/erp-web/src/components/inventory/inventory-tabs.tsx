@@ -2,18 +2,22 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { PRODUCTS_PATH } from "@/lib/products";
 import { cn } from "@/lib/utils";
 
 const TABS = [
-  { href: "/inventory", label: "Productos" },
+  { href: PRODUCTS_PATH, label: "Productos" },
   { href: "/inventory/stock", label: "Stock" },
+  { href: "/inventory/transfers", label: "Traslados" },
+  { href: "/inventory/families", label: "Familias y grupos" },
+  { href: "/inventory/brands", label: "Marcas" },
+  { href: "/inventory/units", label: "Unidades" },
 ] as const;
 
 /** The screens of Inventario. */
 export function InventoryTabs() {
   const pathname = usePathname();
-  // The section starts with the first tab, so only its own page counts as it.
-  const isActive = (href: string) => pathname === href || (href !== TABS[0].href && pathname.startsWith(`${href}/`));
+  const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
   return (
     <nav aria-label="Inventario" className="mb-6 flex gap-1 overflow-x-auto border-b">
       {TABS.map(({ href, label }) => (

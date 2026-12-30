@@ -1,5 +1,5 @@
 import { type Database, schema } from "@ticketya/erp-db";
-import { decimal, toAmount, toUnitPrice } from "@ticketya/erp-db/decimal";
+import { decimal, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { limaDayRange, toLimaDateString } from "@ticketya/shared";
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte } from "drizzle-orm";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
@@ -23,7 +23,8 @@ import { rateForOperation } from "./exchange-rates";
 import { findIgvRate } from "./igv-rates";
 import { closePayable, openPayable } from "./payables";
 import { holdProducts, holdSupplier, paddedCode, recordLastCosts } from "./products";
-import { moveStock, reverseStock } from "./stock";
+import { goodsMovedOn, movedBetween, moveStock, reverseStock } from "./stock";
+import { activeNotes, creditNotesOf, returnedByLine } from "./supplier-credit-notes";
 
 const { party, payable, product, purchase, purchaseLine } = schema;
 type PurchaseRow = typeof purchase.$inferSelect;
@@ -108,6 +109,8 @@ export async function getPurchase(db: Reader, tenantId: string, branches: Branch
     .select({ id: payable.id, dueDate: payable.dueDate, amount: payable.amount, balance: payable.balance })
     .from(payable)
     .where(and(eq(payable.tenantId, tenantId), eq(payable.purchaseId, id), isNull(payable.deletedAt)));
+  const creditNotes = await creditNotesOf(db, tenantId, id);
+  const returned = returnedByLine(creditNotes);
   return {
     ...toSummary(found.row, found.supplier),
     lines: lines.map(({ line, code }) => ({
@@ -118,10 +121,12 @@ export async function getPurchase(db: Reader, tenantId: string, branches: Branch
       unitName: line.unitName,
       igvType: line.igvType,
       quantity: line.quantity,
+      returned: toQuantity(returned.get(line.id) ?? "0"),
       unitCost: line.unitCost,
       netCostPen: line.netCostPen,
       netCostUsd: line.netCostUsd,
     })),
+    creditNotes,
     payable: debt ?? null,
   };
 }
@@ -275,7 +280,7 @@ export async function savePurchase(
   const { branchId } = await holdActiveWarehouse(w, input.warehouseId);
   const completed = input.draft ? undefined : await complete(w, input, products);
 
-  const { draft: _draft, lines: _lines, ...fields } = input;
+  const { draft: _draft, lines: _lines, countedProductIds, ...fields } = input;
   const values = {
     ...fields,
     branchId,
@@ -329,14 +334,17 @@ export async function savePurchase(
       dueDate: addDays(issueDate, row.paymentTermDays),
       amount: total,
     });
-    const isToday = receivedDate === toLimaDateString(new Date());
+    const { start: since, end: until } = limaDayRange(receivedDate, receivedDate);
+    const productIds = [...products.keys()];
+    const occurredAt = await movedBetween(
+      w,
+      { warehouseId: row.warehouseId, productIds, since, until },
+      countedProductIds,
+      goodsMovedOn(receivedDate) ?? row.registeredAt ?? undefined,
+    );
     await moveStock(
       w,
-      {
-        type: "purchase",
-        id: row.id,
-        occurredAt: isToday ? undefined : limaDayRange(receivedDate, receivedDate).start,
-      },
+      { type: "purchase", id: row.id, occurredAt },
       lines.after
         // A service, such as the freight, has a cost but no stock.
         .filter((line) => !isServiceUnit(products.get(line.productId)?.unit.sunatCode ?? ""))
@@ -380,6 +388,10 @@ export async function voidPurchase(w: Write, id: string, { reason }: VoidRequest
   const before = await lockBranchRow(w, purchase, id, NOT_FOUND);
   if (before.status === "draft") fail(409, "Es un borrador: elimínalo en lugar de anularlo.");
   if (before.status === "void") fail(409, ALREADY_VOID);
+  // Voiding takes out everything that was bought, so what went back would leave the stock twice.
+  if (activeNotes(await creditNotesOf(tx, tenantId, id)).length > 0) {
+    fail(409, "Esta compra tiene notas de crédito del proveedor. Anúlalas primero.");
+  }
   await closePayable(w, id);
   const lines = await tx.select({ productId: purchaseLine.productId }).from(purchaseLine).where(linesOf(tenantId, id));
   const products = await holdProducts(
@@ -393,7 +405,7 @@ export async function voidPurchase(w: Write, id: string, { reason }: VoidRequest
     .set({ status: "void", voidedAt: new Date(), voidedBy: userId, voidReason: reason })
     .where(and(mine(tenantId), eq(purchase.id, id)))
     .returning();
-  const { shortages } = await reverseStock(w, { type: "purchase", id });
+  const { shortages } = await reverseStock(w, { type: "purchase", id }, undefined, { neverMoved: true });
   await refreshLastCosts(w, products);
   await audit({ action: "purchase.voided", entity: "purchase", entityId: id, before, after });
   return { purchase: await getPurchase(tx, tenantId, w.branches, id), shortages };

@@ -1,12 +1,14 @@
 import { schema } from "@ticketya/erp-db";
 import { type Decimal, decimal, sum, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
-import { and, asc, eq, gt, inArray, isNull, ne, type SQL, sql } from "drizzle-orm";
+import { limaDayRange, newId, toLimaDateString } from "@ticketya/shared";
+import { and, asc, between, eq, gt, gte, inArray, isNotNull, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
+import { isServiceUnit } from "../schemas/product-catalogs";
 import { holdActiveWarehouse } from "./branches";
-import { holdProducts } from "./products";
+import { holdProducts, PRODUCT_NOT_FOUND } from "./products";
 
-const { branch, company, stockBalance, stockMovement, warehouse } = schema;
+const { branch, company, stockBalance, stockCount, stockCountLine, stockMovement, warehouse } = schema;
 export type StockMovementRow = typeof stockMovement.$inferSelect;
 /** The `w` of a write. Queues have no user and pass `userId: null` and `systemBranches()`. */
 type Hold = Pick<Write, "tx" | "tenantId" | "branches"> & { userId: string | null };
@@ -16,8 +18,11 @@ export interface StockSource {
   type: schema.StockSourceType;
   /** As its row has it, not as a request sent it. */
   id: string;
-  /** When the goods moved, if it was not now. */
-  occurredAt?: Date;
+  /**
+   * When the goods moved, if it was not now. If they were counted after that, the balance does not change: see
+   * `alreadyCounted`. So it must be sure: do not pass the clock of a register, or a day without its hour, unchecked.
+   */
+  occurredAt?: Date | ((productId: string) => Date);
 }
 
 export interface StockLine {
@@ -46,6 +51,10 @@ export interface StockResult {
   movements: StockMovementRow[];
   shortages: StockShortage[];
 }
+
+/** `occurredAt` of a document typed later: the start of the Lima day it says, or now if it was today. */
+export const goodsMovedOn = (day: string) =>
+  day === toLimaDateString(new Date()) ? undefined : limaDayRange(day, day).start;
 
 const DIRECTION: Record<schema.StockReason, 1 | -1 | null> = {
   purchase: 1,
@@ -82,6 +91,9 @@ function signed({ reason, quantity }: Pick<StockLine, "reason" | "quantity">): D
   return direction === -1 ? value.times("-1") : value;
 }
 
+const momentOf = ({ occurredAt }: StockSource, productId: string) =>
+  typeof occurredAt === "function" ? occurredAt(productId) : occurredAt;
+
 /** Always in the same order, each one after its branch, like `updateBranch` and `updateWarehouse`. */
 async function holdWarehouses(
   hold: Hold,
@@ -114,16 +126,23 @@ async function lockBalances({ tx, tenantId }: Hold, wanted: Pick<StockLine, "pro
       .onConflictDoNothing();
   }
   for (const part of chunks(unique)) {
+    const [first] = part;
+    const sameWarehouse = first && part.every((row) => row.warehouseId === first.warehouseId);
     const pairs = part.map(({ productId, warehouseId }) => sql`(${productId}::uuid, ${warehouseId}::uuid)`);
+    // A count has thousands, and Postgres takes much longer to find so many pairs.
+    const these = sameWarehouse
+      ? and(
+          eq(stockBalance.warehouseId, first.warehouseId),
+          inArray(
+            stockBalance.productId,
+            part.map((row) => row.productId),
+          ),
+        )
+      : sql`(${stockBalance.productId}, ${stockBalance.warehouseId}) in (${sql.join(pairs, sql`, `)})`;
     const rows = await tx
       .select()
       .from(stockBalance)
-      .where(
-        and(
-          eq(stockBalance.tenantId, tenantId),
-          sql`(${stockBalance.productId}, ${stockBalance.warehouseId}) in (${sql.join(pairs, sql`, `)})`,
-        ),
-      )
+      .where(and(eq(stockBalance.tenantId, tenantId), these))
       .orderBy(asc(stockBalance.productId), asc(stockBalance.warehouseId))
       .for("no key update");
     for (const row of rows) balances.set(keyOf(row), row);
@@ -134,20 +153,57 @@ async function lockBalances({ tx, tenantId }: Hold, wanted: Pick<StockLine, "pro
 type Entry = Pick<
   StockMovementRow,
   "productId" | "warehouseId" | "reason" | "sourceLine" | "unitCost" | "unitName" | "unitSunatCode"
-> & { quantity: Decimal; reversesId?: string };
+> & { quantity: Decimal; occurredAt?: Date; reversesId?: string };
+
+/**
+ * The first applied count that already included what an entry moved: the goods were, or were no longer, on the shelf.
+ * Needs the balances locked, so that no count is being applied meanwhile.
+ */
+async function alreadyCounted({ tx, tenantId }: Hold, entries: Entry[]) {
+  const late = entries.flatMap(({ occurredAt, productId }) => (occurredAt ? [{ occurredAt, productId }] : []));
+  if (late.length === 0) return () => undefined;
+  const since = new Date(Math.min(...late.map(({ occurredAt }) => occurredAt.getTime())));
+  const counts: { countId: string; line: string; productId: string; warehouseId: string; countedAt: Date }[] = [];
+  for (const part of chunks([...new Set(late.map((entry) => entry.productId))])) {
+    const rows = await tx
+      .select({
+        line: stockCountLine.id,
+        countId: stockCountLine.countId,
+        productId: stockCountLine.productId,
+        warehouseId: stockCountLine.warehouseId,
+        countedAt: stockCountLine.countedAt,
+      })
+      .from(stockCountLine)
+      .where(
+        and(
+          eq(stockCountLine.tenantId, tenantId),
+          inArray(stockCountLine.productId, part),
+          // Only applied ones have it.
+          isNotNull(stockCountLine.expectedQuantity),
+          gte(stockCountLine.countedAt, since),
+        ),
+      )
+      .orderBy(asc(stockCountLine.countedAt), asc(stockCountLine.id));
+    counts.push(...rows);
+  }
+  return (entry: Entry) =>
+    counts.find((row) => keyOf(row) === keyOf(entry) && entry.occurredAt && row.countedAt >= entry.occurredAt);
+}
 
 /** Saves the movements and the balances they leave. Everything must be locked, the balances included. */
 async function save(
-  { tx, tenantId, userId }: Hold,
+  hold: Hold,
   source: StockSource,
   entries: Entry[],
   balances: Awaited<ReturnType<typeof lockBalances>>,
   onShortage?: (entry: Entry, before: Decimal, wanted: Decimal) => Promise<void>,
 ): Promise<StockResult> {
+  const { tx, tenantId, userId } = hold;
   const changed = new Map<string, { before: Decimal; quantity: Decimal; sequence: number; entry: Entry }>();
   const values: (Omit<typeof stockMovement.$inferInsert, "createdAt"> & { createdAt: SQL })[] = [];
-  const occurredAt = source.occurredAt ?? new Date();
-  for (const entry of entries) {
+  const now = new Date();
+  const countOf = await alreadyCounted(hold, entries);
+  const add = (entry: Entry, more: Partial<Omit<typeof stockMovement.$inferInsert, "createdAt">> = {}) => {
     const key = keyOf(entry);
     const saved = balances.get(key);
     if (!saved) throw new Error("A stock balance was not locked");
@@ -164,11 +220,23 @@ async function save(
       balance: toQuantity(quantity),
       sourceType: source.type,
       sourceId: source.id,
-      occurredAt,
+      occurredAt: entry.occurredAt ?? now,
       // Not when the transaction began, but now that the balances are locked: in the order they changed.
       createdAt: sql`clock_timestamp()`,
       userId,
+      ...more,
     });
+  };
+  for (const entry of entries) {
+    const count = countOf(entry);
+    const id = newId();
+    add(entry, { id });
+    if (!count) continue;
+    // The count took these goods for a difference: now that they are known, it was that much smaller.
+    add(
+      { ...entry, reason: "count", quantity: entry.quantity.times("-1"), reversesId: undefined },
+      { sourceType: "stock_count", sourceId: count.countId, sourceLine: `${count.line}/${id}`, occurredAt: now },
+    );
   }
   // What the whole document leaves, whatever the order of its lines.
   const short = [...changed.values()].filter(({ before, quantity }) => quantity.lt("0") && quantity.lt(before));
@@ -200,6 +268,97 @@ async function save(
     balance: toQuantity(quantity),
   }));
   return { movements, shortages };
+}
+
+/** Locks what `moveStock` will, for who must read the balances before saying how much moves. */
+export async function holdStock(hold: Hold, wanted: Pick<StockLine, "productId" | "warehouseId">[]) {
+  const ids = (key: "productId" | "warehouseId") => wanted.map((row) => row[key]);
+  await holdProducts(hold.tx, hold.tenantId, ids("productId"), { includeInactive: true });
+  await holdWarehouses(hold, ids("warehouseId"), false);
+  const balances = await lockBalances(hold, wanted);
+  return (row: Pick<StockLine, "productId" | "warehouseId">) => balances.get(keyOf(row))?.quantity ?? "0";
+}
+
+/** The last time someone counted each product there between two moments. Not in cancelled counts. */
+async function lastCounted(
+  { tx, tenantId }: Hold,
+  { warehouseId, productIds, since, until }: { warehouseId: string; productIds: string[]; since: Date; until: Date },
+) {
+  const rows = await tx
+    .select({
+      productId: stockCountLine.productId,
+      name: stockCountLine.productName,
+      number: stockCount.number,
+      countedAt: stockCountLine.countedAt,
+    })
+    .from(stockCountLine)
+    .innerJoin(stockCount, and(eq(stockCount.tenantId, tenantId), eq(stockCount.id, stockCountLine.countId)))
+    .where(
+      and(
+        eq(stockCountLine.tenantId, tenantId),
+        eq(stockCountLine.warehouseId, warehouseId),
+        inArray(stockCountLine.productId, productIds),
+        isNotNull(stockCountLine.countedQuantity),
+        between(stockCountLine.countedAt, since, until),
+        ne(stockCount.status, "cancelled"),
+      ),
+    )
+    .orderBy(asc(stockCountLine.countedAt));
+  return new Map(rows.map((row) => [row.productId, row]));
+}
+
+/**
+ * The `occurredAt` of goods that moved at some moment between `since` and `until` (now by default) that nobody wrote
+ * down. It only matters for the products someone counted in between, and only the user knows whether the last of
+ * those counts already saw it: `counted` are the products where it did. Without it, 409.
+ */
+export async function movedBetween(
+  hold: Hold,
+  range: { warehouseId: string; productIds: string[]; since: Date; until?: Date },
+  counted?: readonly string[],
+  /** For the other products. */
+  otherwise?: Date,
+): Promise<(productId: string) => Date> {
+  const now = new Date();
+  const until = range.until && range.until < now ? range.until : now;
+  const counts = await lastCounted(hold, { ...range, until });
+  const [first] = counts.values();
+  if (first && !counted) {
+    fail(
+      409,
+      `"${first.name}" se contó en el conteo ${first.number} por esas fechas. Indica si ese conteo ya incluía este movimiento.`,
+    );
+  }
+  return (productId) =>
+    counts.has(productId) ? (counted?.includes(productId) ? range.since : until) : (otherwise ?? until);
+}
+
+/** What users may adjust or count: not a service nor a deleted product, unless a late sale left stock of it there. */
+export async function assertHasStock(
+  { tx, tenantId }: Hold,
+  warehouseId: string,
+  products: Awaited<ReturnType<typeof holdProducts>>,
+) {
+  const odd = [...products.values()].filter((row) => row.deletedAt || isServiceUnit(row.unit.sunatCode));
+  if (odd.length === 0) return;
+  const rows = await tx
+    .select({ productId: stockBalance.productId })
+    .from(stockBalance)
+    .where(
+      and(
+        eq(stockBalance.tenantId, tenantId),
+        eq(stockBalance.warehouseId, warehouseId),
+        inArray(
+          stockBalance.productId,
+          odd.map((row) => row.id),
+        ),
+        ne(stockBalance.quantity, "0"),
+      ),
+    );
+  const left = new Set(rows.map((row) => row.productId));
+  const refused = odd.find((row) => !left.has(row.id));
+  if (refused?.deletedAt) fail(404, PRODUCT_NOT_FOUND);
+  if (refused) fail(409, `"${refused.name}" es un servicio: no tiene stock.`);
 }
 
 /** Without the zeros at the end: "3", "2.5". */
@@ -289,6 +448,7 @@ export async function moveStock(
       unitCost: cost === null ? null : toUnitPrice(cost),
       unitName: row.unit.name,
       unitSunatCode: row.unit.sunatCode,
+      occurredAt: momentOf(source, productId),
     };
   });
   return save(hold, source, entries, balances, async ({ productId, warehouseId, reason }, before, wanted) => {
@@ -307,10 +467,16 @@ export async function moveStock(
  * Undoes what a document moved, when it is voided, or only some of its `lines`: the opposite movements, in
  * the same warehouses and with the same cost. Both stay. Lock the document first. What was already undone
  * is left alone, so a second void moves nothing: it is the document that refuses it. For `lines` already
- * undone it answers 409. It knows nothing of returns made with another document: see "Stock" in the README. It may leave stock below zero, which it says in
+ * undone it answers 409. `neverMoved`: the document was a mistake and no goods come back, so who counted them after it
+ * already saw the shelf without it. It knows nothing of returns made with another document: see "Stock" in the README. It may leave stock below zero, which it says in
  * `shortages`: a voided purchase that was already sold.
  */
-export async function reverseStock(hold: Hold, source: StockSource, lines?: readonly string[]): Promise<StockResult> {
+export async function reverseStock(
+  hold: Hold,
+  source: StockSource,
+  lines?: readonly string[],
+  { neverMoved = false }: { neverMoved?: boolean } = {},
+): Promise<StockResult> {
   const { tx, tenantId } = hold;
   const originals = await tx
     .select()
@@ -351,8 +517,18 @@ export async function reverseStock(hold: Hold, source: StockSource, lines?: read
   const done = new Set(undone.map((row) => row.id));
   const pending = originals.filter((row) => !done.has(row.id));
   if (lines && pending.length === 0) fail(409, ALREADY_REVERSED);
+  /** When the mistake entered the stock, if someone counted the product since then. */
+  const mistakes = new Map<string, Date>();
+  if (neverMoved) {
+    for (const { id, productId, warehouseId, occurredAt, createdAt } of pending) {
+      const since = new Date(Math.min(occurredAt.getTime(), createdAt.getTime()));
+      const counts = await lastCounted(hold, { warehouseId, productIds: [productId], since, until: new Date() });
+      if (counts.size > 0) mistakes.set(id, since);
+    }
+  }
   const entries = pending.map(
     ({ id, productId, warehouseId, reason, sourceLine, quantity, unitCost, unitName, unitSunatCode }): Entry => ({
+      occurredAt: mistakes.get(id) ?? momentOf(source, productId),
       productId,
       warehouseId,
       reason,

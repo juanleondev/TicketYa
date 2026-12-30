@@ -230,8 +230,12 @@ What this asks of the code:
 
 > "Provider" below means whoever is on the other side: today, SUNAT itself. Sending facturas and boletas is built
 > (`apps/erp-api/src/einvoicing/sending.ts` has the rules) and tested with the fake adapter, not against SUNAT.
-> Voids, credit notes, guides, and alerts are still a design. Closing a document by
-> hand is built (`services/close-document.ts`), except checking it again during the 7 days after.
+> The guide's XML and its checks are built too (`guide.ts`, `sunat/guide-ubl.ts`), and checked only against the UBL 2.1
+> schema: no test environment was found for guides, so SUNAT has not seen one.
+> What needs attention is shown on the ERP, most urgent first (`services/sunat-attention.ts`).
+> Voids and the sending of guides are still a design. Closing a document by hand is built (`services/close-document.ts`):
+> it gives back the goods and the debt, and then the sale can be issued again. Still a design: the document that replaces
+> another without moving stock again (below), and checking a closed one again during the 7 days after.
 
 One interface, in [`apps/erp-api/src/einvoicing/provider.ts`](../../apps/erp-api/src/einvoicing/provider.ts), with its
 requests in `request.ts`. Nothing outside the adapter knows SUNAT's field names, codes or URLs. Development and tests use a
@@ -258,16 +262,16 @@ A number belongs to one document forever. When a daily summary is rejected, its 
 
 ### States of a document
 
-| State                                                      | Means                                            | Goes to                                                                                                                |
-| ---------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `pending`                                                  | Has its number, waiting to be sent or resent     | `sending`, `cancelled`, `expired`, or what `getStatus` answers before a resend                                         |
-| `sending`                                                  | One worker is sending it                         | `accepted`, `processing`, `unknown`, `rejected`, `needs_fix`, `pending`, `conflict`                                    |
-| `processing`                                               | The provider has it, SUNAT has not answered      | `accepted`, `rejected`, `unknown`, `needs_fix`, `pending`, `conflict`, `voided`; by a person, `expired` or `cancelled` |
-| `unknown`                                                  | We do not know if it arrived                     | The same, and `processing`                                                                                             |
-| `needs_fix`                                                | Not reported because of its data                 | `pending` once a person corrects it, same number; `cancelled`, `expired`                                               |
-| `conflict`                                                 | SUNAT has **another** document under this number | `accepted` or `voided`, if a person confirms it is ours; `superseded`                                                  |
-| `accepted`                                                 | **SUNAT** accepted it                            | `voided`                                                                                                               |
-| `rejected`, `expired`, `cancelled`, `superseded`, `voided` | Final. The number is never used again            | None, except `expired` or `cancelled` found accepted later                                                             |
+| State                                                      | Means                                            | Goes to                                                                                                                      |
+| ---------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `pending`                                                  | Has its number, waiting to be sent or resent     | `sending`, `cancelled`, `expired`, or what `getStatus` answers before a resend                                               |
+| `sending`                                                  | One worker is sending it                         | `accepted`, `processing`, `unknown`, `rejected`, `needs_fix`, `pending`, `conflict`                                          |
+| `processing`                                               | The provider has it, SUNAT has not answered      | `accepted`, `rejected`, `unknown`, `needs_fix`, `pending`, `conflict`, `voided`; by a person, `expired` or `cancelled`       |
+| `unknown`                                                  | We do not know if it arrived                     | The same, and `processing`                                                                                                   |
+| `needs_fix`                                                | Not reported because of its data                 | `pending` once a person corrects it, same number; `cancelled`, `expired`, `superseded`                                       |
+| `conflict`                                                 | SUNAT has **another** document under this number | `accepted` or `voided`, if a person confirms it is ours; `superseded`                                                        |
+| `accepted`                                                 | **SUNAT** accepted it                            | `voided`                                                                                                                     |
+| `rejected`, `expired`, `cancelled`, `superseded`, `voided` | Final. The number is never used again            | None, except `expired` or `cancelled` found accepted later, and `rejected` closed by a person as `cancelled` or `superseded` |
 
 - `not_reported` leads to `pending` if retryable, to `needs_fix` if not. `account_blocked` leads to `pending` with the
   tenant paused. A lease that runs out leads to `unknown`.
@@ -281,7 +285,7 @@ A number belongs to one document forever. When a daily summary is rejected, its 
   already reversed or taken over by its replacement.
 - `cancelled`: the sale was cancelled **and the customer never got the document**, or the goods left with a contingency guide, before SUNAT had the document. A
   cancelled boleta **may** also be reported as "anulado" (R10); the accountant says if it should.
-- `superseded`: a person looked at a `conflict` and decided to issue the sale under a new number.
+- `superseded`: a person decided to issue the sale under a new number, after a `conflict`, a rejection or wrong data.
 - Replacing a `rejected`, `expired` or `superseded` document creates a **new document linked to the old one**, one at
   most. It must **not move stock again**, because the goods left once, and it **takes over the debt and payments** of the
   old one instead of creating new ones. The same applies when the sale stands but its document was voided or fully credited,
@@ -426,12 +430,18 @@ date and time, and a reference to our document id.
 | **Void**            | Document reference, its issue date, reason text.                                                                                                                                                                                                                                                                                                                                                                                          |
 | **Sender's guide**  | Recipient. Reason (Catalog 20: 01 sale, 04 between branches). Start date. Gross weight and unit (KGM or TNE), number of packages. Origin and arrival: 6-digit ubigeo, address, establishment code when it is ours. Transport: public (carrier's RUC and name, date handed over) or private (plate, driver's ID, name, licence); category M1 or L vehicle flag. Lines: code, description, unit, quantity. Related documents.               |
 
+For reason 04 the recipient is the company itself, and both establishment codes are mandatory ([annex 12][an123]).
+SUNAT refuses a sale to the company itself and a carrier that is the sender ([codes 2554, 2555 and 2560][api-codes]): we check
+those before sending. We build reasons 01, 04 and 13.
+
 Sources: guide fields, [annex of RS 000108-2026][an108] (in force since 2026-06-01) and [RS 000123-2022][rs123].
 Document fields, [Nubefact][nube-man], [Billme][billme-doc] and [FACTO][facto-doc] manuals, as a cross-check of what three APIs ask for.
 
 **[unconfirmed]**, to check against SUNAT:
 
-- For reason 04, that the recipient is the company itself. Nubefact calls the establishment codes conditional.
+- That with a carrier SUNAT wants only the date it gets the goods (`cac:LoadingTransportEvent`), as the [annex][an108]
+  says since 2026-06-01, and not the start date as well, which the system being replaced also sends.
+- Whether a guide for "otros" (13) may have the company itself as its recipient. We let it through.
 - Whether a rejected guide may reuse its number. The [programmer's manual][man] says yes, but it may describe the
   platform before 2022. Until tested, use a new number.
 
@@ -482,6 +492,7 @@ tolerance accepts the derived values with real price combinations.
 [rs114]: https://www.sunat.gob.pe/legislacion/superin/2019/114-2019.pdf
 [rs199]: https://www.sunat.gob.pe/legislacion/superin/2015/199-2015.pdf
 [rs123]: https://www.sunat.gob.pe/legislacion/superin/2022/123-2022.pdf
+[an123]: https://www.normaslegalesonline.pe/imagenes//13/07/2022/1657738876418_R-123-2022-SUNAT-5.pdf
 [an108]: https://www.sunat.gob.pe/legislacion/superin/2026/anexo-000108-2026.pdf
 [an240]: https://www.sunat.gob.pe/legislacion/superin/2024/anexo1-000240-2024.pdf
 [rcp1]: https://www.sunat.gob.pe/legislacion/comprob/regla/capituloI.pdf
