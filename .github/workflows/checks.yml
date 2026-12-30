@@ -1,0 +1,80 @@
+name: Checks
+
+# Lint, import boundaries, types and tests of every pull request, only for the packages it affects.
+# It needs no secrets, so it also runs for forks.
+on:
+  pull_request:
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  NEXT_TELEMETRY_DISABLED: 1
+  WRANGLER_SEND_METRICS: false
+
+jobs:
+  checks:
+    name: Lint, types and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services: &postgres # Same version and credentials as packages/erp-db/compose.yaml.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: erp
+          POSTGRES_PASSWORD: erp
+        ports: ["127.0.0.1:5432:5432"]
+        options: --health-cmd "pg_isready --username erp" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint and import boundaries
+        run: pnpm lint
+      - name: Types and tests of the affected packages
+        run: |
+          # A change in the root configuration affects everything.
+          if [ "$(.github/scripts/affected.sh "$BASE_SHA" .github/workflows/checks.yml)" = true ]; then filter=(); else
+            filter=("--filter=...[$BASE_SHA]")
+          fi
+          pnpm turbo run typecheck test --ui=stream "${filter[@]}"
+
+  erp-e2e:
+    name: ERP end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services: *postgres
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - id: changes
+        run: |
+          affected=$(.github/scripts/affected.sh "$BASE_SHA" erp-api .github/workflows/checks.yml)
+          echo "erp=$affected" >>"$GITHUB_OUTPUT"
+      - name: Endpoints against wrangler dev
+        if: steps.changes.outputs.erp == 'true'
+        run: pnpm --filter @ticketya/erp-api run test:e2e
+      - uses: actions/upload-artifact@v6
+        if: failure() && steps.changes.outputs.erp == 'true'
+        with:
+          name: erp-e2e-report
+          path: apps/erp-api/playwright-report
+          if-no-files-found: ignore

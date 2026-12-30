@@ -55,7 +55,9 @@ and has a list, `REVIEWED`, for the exceptions someone checked by hand.
      },
      (t) => [
        unique("product_tenant_id_key").on(t.tenantId, t.id),
-       uniqueIndex("product_sku_idx").on(t.tenantId, t.sku).where(sql`${t.deletedAt} is null`),
+       uniqueIndex("product_sku_idx")
+         .on(t.tenantId, t.sku)
+         .where(sql`${t.deletedAt} is null`),
        foreignKey({
          name: "product_family_fk",
          columns: [t.tenantId, t.familyId],
@@ -123,7 +125,8 @@ Nothing in the repository depends on Neon yet. Once, with the Neon account:
    | `ERP_DATABASE_URL_STAGING`    | GitHub environment `staging`    | Direct connection string (no `-pooler`) of the owner role |
    | `ERP_DATABASE_URL_PRODUCTION` | GitHub environment `production` | The same, of the production project                       |
 
-   The API does not use them: it connects as `erp_app` through Hyperdrive.
+   Previews need two more, listed in "ERP deploys" of the [main README](../../README.md).
+   The API does not use these: it connects as `erp_app` through Hyperdrive.
 
 Then `pnpm --filter @ticketya/erp-db db:migrate:staging` (or `:production`) applies the pending
 migrations in one transaction, and does nothing when there are none.
