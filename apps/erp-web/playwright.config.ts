@@ -64,14 +64,15 @@ export default defineConfig({
       timeout: 120_000,
     },
     {
-      // For the specs that sign in for real. Its address is in the configuration of both APIs.
+      // For the specs that sign in for real. Its address is in the configuration of both APIs. Built,
+      // because its `next dev` sometimes gets stuck reloading the login page and every spec fails.
       name: "ticketya-web",
       cwd: "../web",
-      command: "pnpm dev",
+      command: "pnpm exec opennextjs-cloudflare build && pnpm exec opennextjs-cloudflare preview --port 3000",
       url: "http://localhost:3000/icon.svg",
       env,
       reuseExistingServer: false,
-      timeout: 120_000,
+      timeout: 300_000,
     },
     {
       name: "web",
