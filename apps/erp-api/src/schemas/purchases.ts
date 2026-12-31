@@ -357,3 +357,26 @@ export const voidPurchaseResponseSchema = purchaseResponseSchema.extend({
 export type VoidPurchaseResponse = z.infer<typeof voidPurchaseResponseSchema>;
 export const purchasesResponseSchema = pageInfoSchema.extend({ purchases: z.array(purchaseSummarySchema) });
 export type PurchasesResponse = z.infer<typeof purchasesResponseSchema>;
+
+export const productPurchasesQuerySchema = pageQuerySchema.extend({ productId: uuid, branchId: uuid.optional() });
+export type ProductPurchasesQuery = z.infer<typeof productPurchasesQuerySchema>;
+
+/** Each time a product was bought: one for each line, so twice when a document repeats it. */
+export const productPurchaseSchema = z.object({
+  /** Of the line. */
+  id: z.uuid(),
+  purchase: purchaseSummarySchema
+    .pick({ id: true, branchId: true, documentType: true, series: true, number: true, currency: true })
+    .extend({ issueDate: limaDateSchema, supplier: purchaseSummarySchema.shape.supplier.unwrap() }),
+  unitName: z.string(),
+  quantity: z.string(),
+  /** Part of `quantity` that went back to the supplier. */
+  returned: z.string(),
+  /** What each one really cost: without IGV, after the discount. */
+  netCostPen: z.string(),
+  /** Only of what was bought in dollars. */
+  netCostUsd: z.string().nullable(),
+});
+export type ProductPurchase = z.infer<typeof productPurchaseSchema>;
+export const productPurchasesResponseSchema = pageInfoSchema.extend({ lines: z.array(productPurchaseSchema) });
+export type ProductPurchasesResponse = z.infer<typeof productPurchasesResponseSchema>;

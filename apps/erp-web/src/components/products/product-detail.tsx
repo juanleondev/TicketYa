@@ -10,6 +10,7 @@ import { canEditProducts, costWarning, formatCost, formatPrice, IGV_TYPES, PRODU
 import { cn } from "@/lib/utils";
 import { ProductActions } from "./product-actions";
 import { ProductLoader } from "./product-loader";
+import { ProductPurchases } from "./product-purchases";
 import { useIgvRate } from "./queries";
 
 export function ProductDetail({ id }: { id: string }) {
@@ -90,6 +91,7 @@ function ProductData({ product }: { product: Product }) {
             <Item label="Proveedor habitual">{product.supplier?.name}</Item>
           </ItemSection>
         </div>
+        <ProductPurchases product={product} />
       </div>
     </>
   );

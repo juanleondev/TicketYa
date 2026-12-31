@@ -102,6 +102,7 @@ for this machine.
 | PATCH  | `/api/v1/products/:id`                            | warehouse  | Partial. `active: false` deactivates it. 409 to a new unit once it has movements.                                                        |
 | DELETE | `/api/v1/products/:id`                            | warehouse  | Soft delete. 409 once it has movements: deactivate it.                                                                                   |
 | GET    | `/api/v1/purchases`                               | warehouse  | Drafts first. `branchId`, `supplierId`, `status`, `currency`, `number`, `from`, `to`. Also `/:id`, and for the accountant.               |
+| GET    | `/api/v1/purchases/lines`                         | warehouse  | Each time `productId` was bought: supplier, day, quantity and net cost. `branchId`. Also for the accountant.                             |
 | POST   | `/api/v1/purchases`                               | warehouse  | Needs `Idempotency-Key`. `draft: true` only keeps it. 409 when that document is already saved.                                           |
 | PUT    | `/api/v1/purchases/:id`                           | warehouse  | Saves a draft again, whole, or registers it. 409 if its `updatedAt` is not the last one.                                                 |
 | DELETE | `/api/v1/purchases/:id`                           | warehouse  | Soft delete, only a draft.                                                                                                               |

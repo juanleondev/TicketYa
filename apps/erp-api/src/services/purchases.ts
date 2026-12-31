@@ -1,13 +1,15 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { limaDayRange, toLimaDateString } from "@ticketya/shared";
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import { isServiceUnit } from "../schemas/product-catalogs";
 import {
   IGV_TOLERANCE,
+  type ProductPurchasesQuery,
+  type ProductPurchasesResponse,
   type Purchase,
   type PurchaseListQuery,
   type PurchaseSummary,
@@ -28,7 +30,7 @@ import { activeNotes, creditNotesOf, returnedByLine } from "./supplier-credit-no
 import { paymentsOf, payPurchase } from "./supplier-payments";
 import { supplierRefundsOf } from "./supplier-refunds";
 
-const { party, payable, product, purchase, purchaseLine } = schema;
+const { party, payable, product, purchase, purchaseLine, supplierCreditNote, supplierCreditNoteLine } = schema;
 type PurchaseRow = typeof purchase.$inferSelect;
 type LineRow = typeof purchaseLine.$inferSelect;
 type Reader = Pick<Database, "select">;
@@ -96,6 +98,76 @@ export async function listPurchases(
       .offset((page - 1) * pageSize),
   ]);
   return { page, pageSize, total, purchases: rows.map(({ row, supplier }) => toSummary(row, supplier)) };
+}
+
+/** From whom a product was bought, when and at what cost. Newest first, as for the last cost. Only what counts: no drafts or voids. */
+export async function listProductPurchases(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  { productId, branchId, page, pageSize }: ProductPurchasesQuery,
+): Promise<ProductPurchasesResponse> {
+  const where = and(
+    eq(purchaseLine.tenantId, tenantId),
+    eq(purchaseLine.productId, productId),
+    isNull(purchaseLine.deletedAt),
+    eq(purchase.status, "registered"),
+    branches.where(purchase.branchId, branchId),
+  );
+  const ofLine = and(eq(purchase.tenantId, purchaseLine.tenantId), eq(purchase.id, purchaseLine.purchaseId));
+  const returned = db
+    .select({ quantity: sql`sum(${supplierCreditNoteLine.quantity})` })
+    .from(supplierCreditNoteLine)
+    .innerJoin(
+      supplierCreditNote,
+      and(
+        eq(supplierCreditNote.tenantId, supplierCreditNoteLine.tenantId),
+        eq(supplierCreditNote.id, supplierCreditNoteLine.creditNoteId),
+      ),
+    )
+    .where(
+      and(
+        eq(supplierCreditNoteLine.tenantId, purchaseLine.tenantId),
+        eq(supplierCreditNoteLine.purchaseLineId, purchaseLine.id),
+        isNull(supplierCreditNote.voidedAt),
+        isNull(supplierCreditNote.deletedAt),
+      ),
+    );
+  const [[count], rows] = await Promise.all([
+    db.select({ total: sql<number>`count(*)::int` }).from(purchaseLine).innerJoin(purchase, ofLine).where(where),
+    db
+      .select({
+        line: purchaseLine,
+        row: purchase,
+        supplier: supplierColumns,
+        returned: sql<string>`coalesce((${returned}), 0)`,
+      })
+      .from(purchaseLine)
+      .innerJoin(purchase, ofLine)
+      .innerJoin(party, ofSupplier)
+      .where(where)
+      .orderBy(desc(purchase.issueDate), desc(purchase.registeredAt), desc(purchase.id), desc(purchaseLine.position))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize),
+  ]);
+  return {
+    page,
+    pageSize,
+    total: count?.total ?? 0,
+    lines: rows.map(({ line, row, supplier, returned }) => {
+      const { id, branchId, documentType, series, number, currency, issueDate } = row;
+      if (!issueDate || !line.netCostPen) throw new Error("A registered purchase is not complete");
+      return {
+        id: line.id,
+        purchase: { id, branchId, documentType, series, number, currency, issueDate, supplier },
+        unitName: line.unitName,
+        quantity: line.quantity,
+        returned: toQuantity(returned),
+        netCostPen: line.netCostPen,
+        netCostUsd: line.netCostUsd,
+      };
+    }),
+  };
 }
 
 /** Also finds deleted drafts. */
