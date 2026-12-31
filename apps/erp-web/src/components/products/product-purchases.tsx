@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { Product } from "@ticketya/erp-api/schemas/products";
 import type { ProductPurchase } from "@ticketya/erp-api/schemas/purchases";
+import { decimal as exact } from "@ticketya/erp-db/decimal";
 import { toLimaExcelSerial } from "@ticketya/shared";
 import Link from "next/link";
 import { useCallback, useMemo } from "react";
@@ -11,7 +12,7 @@ import { DataList } from "@/components/list/data-list";
 import { branchNames } from "@/components/purchases/payable-list";
 import { canSeePurchases } from "@/components/purchases/purchase-list";
 import { useWorkspace } from "@/components/shell/workspace";
-import { formatUnitPrice } from "@/lib/amounts";
+import { type Currency, formatUnitPrice } from "@/lib/amounts";
 import { parseResponse } from "@/lib/api";
 import { branchColumn } from "@/lib/branches";
 import { formatDate } from "@/lib/dates";
@@ -22,6 +23,8 @@ import { formatQuantity } from "@/lib/stock";
 type Row = ProductPurchase & { branchName: string };
 
 const decimal = (value: string) => ({ type: "decimal", value }) as const;
+/** 4 decimals: the IGV of a cost that was rounded without it would make S/ 10.00 look like S/ 9.9999997. */
+const formatCost = (cost: string, currency: Currency) => formatUnitPrice(exact(cost).toFixed(4), currency);
 const BRANCH: Column<Row> = { ...branchColumn<Row>(), className: "min-w-20 whitespace-normal lg:min-w-24" };
 
 const COLUMNS: Column<Row>[] = [
@@ -57,22 +60,20 @@ const COLUMNS: Column<Row>[] = [
   },
   { header: "RUC", excel: ({ purchase }) => purchase.supplier.docNumber, width: 14 },
   {
-    header: "Costo unitario sin IGV",
-    cell: ({ netCostPen, netCostUsd }) => (
+    header: "Costo unitario con IGV",
+    cell: ({ costPen, costUsd }) => (
       <span className="whitespace-nowrap tabular-nums">
-        <span className="block font-medium">
-          {netCostUsd ? formatUnitPrice(netCostUsd, "USD") : formatUnitPrice(netCostPen, "PEN")}
-        </span>
-        {netCostUsd ? <span className="block text-muted-foreground">{formatUnitPrice(netCostPen, "PEN")}</span> : null}
+        <span className="block font-medium">{costUsd ? formatCost(costUsd, "USD") : formatCost(costPen, "PEN")}</span>
+        {costUsd ? <span className="block text-muted-foreground">{formatCost(costPen, "PEN")}</span> : null}
       </span>
     ),
     // On a tablet the quantity must fit too.
     className: "whitespace-normal text-right lg:whitespace-nowrap",
   },
-  { header: "Costo unitario sin IGV (S/)", excel: ({ netCostPen }) => decimal(netCostPen), width: 26 },
+  { header: "Costo unitario con IGV (S/)", excel: ({ costPen }) => decimal(costPen), width: 26 },
   {
-    header: "Costo unitario sin IGV (US$)",
-    excel: ({ netCostUsd }) => (netCostUsd ? decimal(netCostUsd) : null),
+    header: "Costo unitario con IGV (US$)",
+    excel: ({ costUsd }) => (costUsd ? decimal(costUsd) : null),
     width: 26,
   },
   {

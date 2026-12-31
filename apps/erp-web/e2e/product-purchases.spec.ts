@@ -18,7 +18,7 @@ test("a product says from whom it was bought, when and at what cost", async ({ p
   await shop.buy({
     number: "123456",
     issueDate: dayAgo(9),
-    lines: [{ productId: shop.nail, quantity: "1200", unitCost: "8.4745763" }],
+    lines: [{ productId: shop.nail, quantity: "1200", unitCost: "8.474576" }],
   });
   const lines = [{ productId: shop.nail, quantity: "40", unitCost: "0.5" }];
   const dollars = { currency: "USD", exchangeRate: "3.5", series: "E001", number: "77" };
@@ -27,10 +27,10 @@ test("a product says from whom it was bought, when and at what cost", async ({ p
   await page.reload();
   await expect(rows(page)).toHaveCount(2);
   const [latest, first] = [rows(page).nth(0), rows(page).nth(1)];
-  for (const text of [display(dayAgo(2)), "Fábrica de Clavos E.I.R.L.", "US$ 0.50", "S/ 1.75", "40", "E001-77"]) {
+  for (const text of [display(dayAgo(2)), "Fábrica de Clavos E.I.R.L.", "US$ 0.59", "S/ 2.065", "40", "E001-77"]) {
     await expect.poll(async () => plain(await latest.textContent())).toContain(text);
   }
-  for (const text of [display(dayAgo(9)), "Importadora Prueba S.A.", "S/ 8.4745763", "1,200", "F001-123456"]) {
+  for (const text of [display(dayAgo(9)), "Importadora Prueba S.A.", "S/ 10.00", "1,200", "F001-123456"]) {
     await expect.poll(async () => plain(await first.textContent())).toContain(text);
   }
 
@@ -46,7 +46,7 @@ test("a product says from whom it was bought, when and at what cost", async ({ p
   const file = await download;
   expect(file.suggestedFilename()).toBe("compras 000001.xlsx");
   const sheet = strFromU8(unzipSync(await readFile(await file.path()))["xl/worksheets/sheet1.xml"] ?? new Uint8Array());
-  for (const text of ["20999999035", "<v>0.5000000</v>", "<v>1.7500000</v>"]) expect(sheet).toContain(text);
+  for (const text of ["20999999035", "<v>0.5900000</v>", "<v>2.0650000</v>"]) expect(sheet).toContain(text);
 
   await page.getByRole("link", { name: "Factura E001-77" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Factura E001-77" })).toBeVisible();

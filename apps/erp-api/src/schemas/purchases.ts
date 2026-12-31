@@ -372,10 +372,10 @@ export const productPurchaseSchema = z.object({
   quantity: z.string(),
   /** Part of `quantity` that went back to the supplier. */
   returned: z.string(),
-  /** What each one really cost: without IGV, after the discount. */
-  netCostPen: z.string(),
+  /** What was paid for each one: after the discount and with the IGV of its purchase, if it paid any. */
+  costPen: z.string(),
   /** Only of what was bought in dollars. */
-  netCostUsd: z.string().nullable(),
+  costUsd: z.string().nullable(),
 });
 export type ProductPurchase = z.infer<typeof productPurchaseSchema>;
 export const productPurchasesResponseSchema = pageInfoSchema.extend({ lines: z.array(productPurchaseSchema) });

@@ -522,7 +522,7 @@ test("list: finds a document as it is printed", async ({ newClient }) => {
   expect(await ids("001-000123")).toEqual([own.id]);
 });
 
-test("history of a product: each time it was bought, at its net cost", async ({ newClient, newBranchClient }) => {
+test("history of a product: each time it was bought, with IGV", async ({ newClient, newBranchClient }) => {
   const { owner, tenantId, main, north, there, supplier, addSupplier, nail, pipe, purchase, buy, cancel } =
     await setUp(newClient);
   const other = await addSupplier("20999999035", "Otro");
@@ -530,6 +530,8 @@ test("history of a product: each time it was bought, at its net cost", async ({ 
   const old = await buy({ issueDate: daysAgo(9), discount: "2", lines: [line("2"), line("2", "10", pipe.id)] });
   const usd = { currency: "USD", exchangeRate: "3.5", supplierId: other.id, warehouseId: there };
   const dollars = await buy({ ...usd, issueDate: daysAgo(3), lines: [line("1.25"), line("0", "1")] });
+  const exempt = { ...line("3"), igvType: "exempt" };
+  await buy({ issueDate: daysAgo(20), lines: [exempt] });
   await cancel((await buy({ issueDate: daysAgo(1) })).id);
   await send(owner, purchase({ draft: true }));
   const giveBack = async (quantity: string, number: string) => {
@@ -553,11 +555,12 @@ test("history of a product: each time it was bought, at its net cost", async ({ 
   };
   const all = await read();
   expect(all).toMatchObject({
-    total: 3,
+    total: 4,
     lines: [
-      { quantity: "1.0000", netCostPen: "0.0000000", netCostUsd: "0.0000000" },
-      { quantity: "10.0000", returned: "0.0000", netCostPen: "4.3750000", netCostUsd: "1.2500000" },
-      { quantity: "10.0000", returned: "4.5000", netCostPen: "1.9000000", netCostUsd: null },
+      { quantity: "1.0000", costPen: "0.0000000", costUsd: "0.0000000" },
+      { quantity: "10.0000", returned: "0.0000", costPen: "5.1625000", costUsd: "1.4750000" },
+      { quantity: "10.0000", returned: "4.5000", costPen: "2.2420000", costUsd: null },
+      { costPen: "3.0000000", costUsd: null },
     ],
   });
   expect(all.lines[1].purchase).toMatchObject({ id: dollars.id, supplier: { id: other.id }, issueDate: daysAgo(3) });
@@ -575,7 +578,7 @@ test("history of a product: each time it was bought, at its net cost", async ({ 
   expect(await read(`&branchId=${north.id}`)).toMatchObject({ total: 2 });
 
   const warehouse = await newBranchClient(tenantId, [main.id], "warehouse");
-  expect((await read("", warehouse)).lines).toEqual([all.lines[2]]);
+  expect((await read("", warehouse)).lines).toEqual(all.lines.slice(2));
   expect((await history(`&branchId=${north.id}`, warehouse)).status()).toBe(403);
   expect((await history("", await newClient(tenantId, "accountant"))).status()).toBe(200);
   expect((await history("", await newClient(tenantId, "sales"))).status()).toBe(403);

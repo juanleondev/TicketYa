@@ -100,7 +100,10 @@ export async function listPurchases(
   return { page, pageSize, total, purchases: rows.map(({ row, supplier }) => toSummary(row, supplier)) };
 }
 
-/** From whom a product was bought, when and at what cost. Newest first, as for the last cost. Only what counts: no drafts or voids. */
+/**
+ * From whom a product was bought, when and at what cost, with IGV. Newest first, as for the last cost. Only what
+ * counts: no drafts or voids.
+ */
 export async function listProductPurchases(
   db: Database,
   tenantId: string,
@@ -155,16 +158,19 @@ export async function listProductPurchases(
     pageSize,
     total: count?.total ?? 0,
     lines: rows.map(({ line, row, supplier, returned }) => {
-      const { id, branchId, documentType, series, number, currency, issueDate } = row;
-      if (!issueDate || !line.netCostPen) throw new Error("A registered purchase is not complete");
+      const { id, branchId, documentType, series, number, currency, issueDate, igvRate } = row;
+      if (!issueDate || !igvRate || !line.netCostPen) throw new Error("A registered purchase is not complete");
+      const factor = decimal(line.igvType === "taxed" ? igvRate : "0")
+        .div("100")
+        .plus("1");
       return {
         id: line.id,
         purchase: { id, branchId, documentType, series, number, currency, issueDate, supplier },
         unitName: line.unitName,
         quantity: line.quantity,
         returned: toQuantity(returned),
-        netCostPen: line.netCostPen,
-        netCostUsd: line.netCostUsd,
+        costPen: toUnitPrice(decimal(line.netCostPen).times(factor)),
+        costUsd: line.netCostUsd && toUnitPrice(decimal(line.netCostUsd).times(factor)),
       };
     }),
   };
