@@ -86,6 +86,8 @@ export const stockMovementsResponseSchema = pageInfoSchema.extend({
       userId: z.string().nullable(),
       /** Soles without IGV, 7 decimals. Only for `COST_ROLES`. */
       unitCost: z.string().nullable().optional(),
+      /** The IGV paid on top of it, in percent: `18.00`, or `0`. Null when no purchase has that cost. */
+      unitCostIgvRate: z.string().nullable().optional(),
     }),
   ),
 });

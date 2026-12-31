@@ -1,7 +1,7 @@
 import { type Database, schema, type Transaction } from "@ticketya/erp-db";
 import { decimal, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { normalizeText, tokenize } from "@ticketya/search";
-import { and, asc, eq, getTableColumns, inArray, isNull, max, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, inArray, isNull, max, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { conflicts, fail } from "../lib/errors";
 import { isReferenced } from "../lib/references";
@@ -21,9 +21,9 @@ import {
 import { brands, families, groups, units } from "./product-catalogs";
 import { inDraft, wasPurchased } from "./purchase-drafts";
 
-const { brand, company, party, product, productFamily, productGroup, purchaseLine, unit } = schema;
+const { brand, company, party, product, productFamily, productGroup, purchase, purchaseLine, unit } = schema;
 export type ProductRow = typeof product.$inferSelect;
-type Reader = Pick<Database, "select">;
+type Reader = Pick<Database, "select" | "selectDistinctOn">;
 
 export const PRODUCT_NOT_FOUND = "Producto no encontrado.";
 
@@ -88,7 +88,59 @@ const selectProducts = (db: Reader) =>
     .leftJoin(party, and(eq(party.tenantId, product.tenantId), eq(party.id, product.supplierId)));
 type Joined = Awaited<ReturnType<typeof selectProducts>>[number];
 
-function toProduct({ row, ...names }: Joined, roles: readonly Role[]): Product {
+/** What a line costs on top of its net cost, in percent. */
+export const igvRateOf = (igvType: string | null, igvRate: string | null) =>
+  igvType === "taxed" ? (igvRate ?? "0") : "0";
+
+/**
+ * The last cost of a product is the one of its latest purchase that is not void: the last issue date, and
+ * then the last one registered. So neither an old document typed late nor a void leaves a wrong cost. What
+ * came for free does not count.
+ */
+export async function latestCosts(db: Reader, tenantId: string, productIds: readonly string[]) {
+  if (productIds.length === 0) return new Map<string, never>();
+  const rows = await db
+    .selectDistinctOn([purchaseLine.productId], {
+      productId: purchaseLine.productId,
+      pen: purchaseLine.netCostPen,
+      usd: purchaseLine.netCostUsd,
+      igvType: purchaseLine.igvType,
+      igvRate: purchase.igvRate,
+    })
+    .from(purchaseLine)
+    .innerJoin(purchase, and(eq(purchase.tenantId, purchaseLine.tenantId), eq(purchase.id, purchaseLine.purchaseId)))
+    .where(
+      and(
+        eq(purchaseLine.tenantId, tenantId),
+        inArray(purchaseLine.productId, [...productIds]),
+        isNull(purchaseLine.deletedAt),
+        eq(purchase.status, "registered"),
+        gt(purchaseLine.netCostPen, "0"),
+      ),
+    )
+    .orderBy(
+      purchaseLine.productId,
+      desc(purchase.issueDate),
+      desc(purchase.registeredAt),
+      desc(purchase.id),
+      desc(purchaseLine.position),
+    );
+  return new Map(
+    rows.map(({ productId, pen, usd, igvType, igvRate }) => [
+      productId,
+      { pen, usd, igvRate: igvRateOf(igvType, igvRate) },
+    ]),
+  );
+}
+
+async function toProducts(db: Reader, tenantId: string, rows: Joined[], roles: readonly Role[]): Promise<Product[]> {
+  const seesCost = roles.some((role) => COST_ROLES.includes(role));
+  const bought = seesCost ? rows.flatMap(({ row }) => (row.lastCostPen ? [row.id] : [])) : [];
+  const costs = await latestCosts(db, tenantId, bought);
+  return rows.map((one) => toProduct(one, seesCost, costs.get(one.row.id)?.igvRate ?? null));
+}
+
+function toProduct({ row, ...names }: Joined, seesCost: boolean, lastCostIgvRate: string | null): Product {
   const { id, sku, previousCode, barcode, name, igvType, listPrice, minPrice, sunatCode, active } = row;
   return {
     id,
@@ -103,10 +155,7 @@ function toProduct({ row, ...names }: Joined, roles: readonly Role[]): Product {
     minPrice,
     sunatCode,
     active,
-    ...(roles.some((role) => COST_ROLES.includes(role)) && {
-      lastCostPen: row.lastCostPen,
-      lastCostUsd: row.lastCostUsd,
-    }),
+    ...(seesCost && { lastCostPen: row.lastCostPen, lastCostUsd: row.lastCostUsd, lastCostIgvRate }),
     deletedAt: row.deletedAt?.toISOString() ?? null,
   };
 }
@@ -179,13 +228,14 @@ export async function listProducts(
       .limit(pageSize)
       .offset((page - 1) * pageSize),
   ]);
-  return { page, pageSize, total, products: rows.map((row) => toProduct(row, roles)) };
+  return { page, pageSize, total, products: await toProducts(db, tenantId, rows, roles) };
 }
 
 /** Also finds deleted ones: documents keep pointing to them. */
 export async function getProduct(db: Reader, tenantId: string, roles: readonly Role[], id: string): Promise<Product> {
-  const [row] = await selectProducts(db).where(and(eq(product.tenantId, tenantId), eq(product.id, id)));
-  return row ? toProduct(row, roles) : fail(404, PRODUCT_NOT_FOUND);
+  const rows = await selectProducts(db).where(and(eq(product.tenantId, tenantId), eq(product.id, id)));
+  const [found] = await toProducts(db, tenantId, rows, roles);
+  return found ?? fail(404, PRODUCT_NOT_FOUND);
 }
 
 /** Reads what a product points to so that nobody deletes it meanwhile; products do not wait for each other. */

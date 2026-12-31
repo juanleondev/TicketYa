@@ -2,7 +2,7 @@ import { type Database, schema } from "@ticketya/erp-db";
 import { sum, toQuantity } from "@ticketya/erp-db/decimal";
 import type { Role } from "@ticketya/erp-db/roles";
 import { limaDayRange } from "@ticketya/shared";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, notInArray, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, notInArray, or, type SQL, sql } from "drizzle-orm";
 import type { BranchAccess } from "../lib/branch-access";
 import { fail } from "../lib/errors";
 import { SERVICE_UNITS } from "../schemas/product-catalogs";
@@ -14,12 +14,13 @@ import type {
   StockMovementsResponse,
   StockQuery,
 } from "../schemas/stock";
-import { hasCode, paddedCode, searchProducts } from "./products";
+import { hasCode, igvRateOf, paddedCode, searchProducts } from "./products";
 
 const {
   despatchGuide,
   product,
   purchase,
+  purchaseLine,
   registerSale,
   salesDocument,
   stockAdjustment,
@@ -32,7 +33,7 @@ const {
   warehouse,
 } = schema;
 
-type Reader = Pick<Database, "select">;
+type Reader = Pick<Database, "select" | "selectDistinctOn">;
 type Place = Pick<StockQuery, "branchId" | "warehouseId">;
 /** Balances of a place, or of the whole company, with their warehouse. */
 const inPlace = (tenantId: string, { branchId, warehouseId }: Place) =>
@@ -265,6 +266,53 @@ async function findDocuments(
   return (type: SourceType, id: string): SourceDocument => found.get(`${type} ${id}`) ?? null;
 }
 
+/**
+ * The IGV paid on top of the cost of each movement. A movement only copies the net cost of a purchase: its own,
+ * or the last one of the product when it moved. So it is found by that cost.
+ */
+async function findIgvRates(
+  db: Reader,
+  tenantId: string,
+  rows: readonly Pick<typeof stockMovement.$inferSelect, "productId" | "unitCost" | "sourceType" | "sourceId">[],
+) {
+  const costs = [...new Set(rows.flatMap(({ unitCost }) => unitCost ?? []))];
+  const own = [...new Set(rows.flatMap((row) => (row.sourceType === "purchase" ? [row.sourceId] : [])))];
+  const rates = new Map<string, string>();
+  if (costs.length === 0) return () => null;
+  const { productId, netCostPen, igvType, purchaseId } = purchaseLine;
+  const columns = { productId, netCostPen, igvType, purchaseId, igvRate: purchase.igvRate };
+  const where = and(
+    eq(purchaseLine.tenantId, tenantId),
+    inArray(productId, [...new Set(rows.map((row) => row.productId))]),
+    inArray(netCostPen, costs),
+    isNull(purchaseLine.deletedAt),
+    // Also the void ones: their movements stay.
+    isNotNull(purchase.registeredAt),
+  );
+  const ofLine = and(eq(purchase.tenantId, purchaseLine.tenantId), eq(purchase.id, purchaseId));
+  const [latest, ofSource] = await Promise.all([
+    db
+      .selectDistinctOn([productId, netCostPen], columns)
+      .from(purchaseLine)
+      .innerJoin(purchase, ofLine)
+      .where(where)
+      .orderBy(productId, netCostPen, desc(purchase.registeredAt)),
+    own.length === 0
+      ? []
+      : db
+          .select(columns)
+          .from(purchaseLine)
+          .innerJoin(purchase, ofLine)
+          .where(and(where, inArray(sql`${purchaseId}::text`, own))),
+  ]);
+  const key = (product: string, cost: string | null, source = "") => [product, cost, source].join(" ");
+  for (const row of latest) rates.set(key(row.productId, row.netCostPen), igvRateOf(row.igvType, row.igvRate));
+  for (const row of ofSource)
+    rates.set(key(row.productId, row.netCostPen, row.purchaseId), igvRateOf(row.igvType, row.igvRate));
+  return ({ productId, unitCost, sourceId }: (typeof rows)[number]) =>
+    rates.get(key(productId, unitCost, sourceId)) ?? rates.get(key(productId, unitCost)) ?? null;
+}
+
 /** Newest first, in the order the balances changed. Only of the branches they read. */
 export async function listMovements(
   db: Database,
@@ -306,6 +354,7 @@ export async function listMovements(
     rows.map(({ row }) => row),
   );
   const seesCost = roles.some((role) => COST_ROLES.includes(role));
+  const igvRateOfCost = await findIgvRates(db, tenantId, seesCost ? rows.map(({ row }) => row) : []);
   return {
     page,
     pageSize,
@@ -329,7 +378,7 @@ export async function listMovements(
       occurredAt: row.occurredAt.toISOString(),
       createdAt: row.createdAt.toISOString(),
       userId: row.userId,
-      ...(seesCost && { unitCost: row.unitCost }),
+      ...(seesCost && { unitCost: row.unitCost, unitCostIgvRate: igvRateOfCost(row) }),
     })),
   };
 }

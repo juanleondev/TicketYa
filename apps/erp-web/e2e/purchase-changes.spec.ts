@@ -47,7 +47,7 @@ test("registers a credit note with the keyboard, and voids it", async ({ page, t
   await expect(field(page, "Cantidad de Clavo de acero 2 pulgadas")).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.type("1");
-  await expect(page.getByRole("status", { name: "Total" })).toHaveText(/18\.29/);
+  await expect(field(page, "Total")).toHaveAttribute("placeholder", "18.29");
   for (let step = 0; step < 3; step++) await page.keyboard.press("Enter");
   await expect(button(page, "Registrar nota de crédito")).toBeFocused();
   await page.keyboard.press("Enter");
@@ -99,15 +99,15 @@ test("says what is wrong in a credit note before sending it", async ({ page, ten
   await field(page, "Fecha de salida").fill("");
   await button(page, "Devolver todo").click();
   await expect(quantity).toHaveValue("6");
-  await field(page, "IGV").fill("3");
+  await field(page, "IGV incluido").fill("3");
   await expect(page.getByText("No coincide con el calculado, 2.16. Revisa las cantidades.")).toBeVisible();
-  await field(page, "IGV").fill("2.15");
+  await field(page, "IGV incluido").fill("2.15");
   await button(page, "Registrar nota de crédito").click();
   await expect(page.getByText("Esta nota de crédito del proveedor ya está registrada.")).toBeVisible();
   await field(page, "Número").fill("2");
   await button(page, "Registrar nota de crédito").click();
   await expect(note(page, "FC01-2")).toBeVisible();
-  expect((await read(tenant, id)).creditNotes[1]).toMatchObject({ igv: "2.15", total: "14.15" });
+  expect((await read(tenant, id)).creditNotes[1]).toMatchObject({ base: "12.01", igv: "2.15", total: "14.16" });
   // Nothing is left.
   await expect(page.getByRole("link", { name: "Registrar nota de crédito" })).toHaveCount(0);
   await page.goto(`/purchases/${id}/credit-note`);

@@ -1,13 +1,15 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { limaDayRange, toLimaDateString } from "@ticketya/shared";
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
 import { isServiceUnit } from "../schemas/product-catalogs";
 import {
   IGV_TOLERANCE,
+  type ProductPurchasesQuery,
+  type ProductPurchasesResponse,
   type Purchase,
   type PurchaseListQuery,
   type PurchaseSummary,
@@ -22,13 +24,13 @@ import { holdActiveWarehouse } from "./branches";
 import { rateForOperation } from "./exchange-rates";
 import { findIgvRate } from "./igv-rates";
 import { closePayable, openPayable } from "./payables";
-import { holdProducts, holdSupplier, paddedCode, recordLastCosts } from "./products";
+import { holdProducts, holdSupplier, igvRateOf, latestCosts, paddedCode, recordLastCosts } from "./products";
 import { goodsMovedOn, movedBetween, moveStock, reverseStock } from "./stock";
 import { activeNotes, creditNotesOf, returnedByLine } from "./supplier-credit-notes";
 import { paymentsOf, payPurchase } from "./supplier-payments";
 import { supplierRefundsOf } from "./supplier-refunds";
 
-const { party, payable, product, purchase, purchaseLine } = schema;
+const { party, payable, product, purchase, purchaseLine, supplierCreditNote, supplierCreditNoteLine } = schema;
 type PurchaseRow = typeof purchase.$inferSelect;
 type LineRow = typeof purchaseLine.$inferSelect;
 type Reader = Pick<Database, "select">;
@@ -98,6 +100,80 @@ export async function listPurchases(
   return { page, pageSize, total, purchases: rows.map(({ row, supplier }) => toSummary(row, supplier)) };
 }
 
+/**
+ * From whom a product was bought, when and at what cost, with IGV. Newest first, as for the last cost. Only what
+ * counts: no drafts or voids.
+ */
+export async function listProductPurchases(
+  db: Database,
+  tenantId: string,
+  branches: BranchAccess,
+  { productId, branchId, page, pageSize }: ProductPurchasesQuery,
+): Promise<ProductPurchasesResponse> {
+  const where = and(
+    eq(purchaseLine.tenantId, tenantId),
+    eq(purchaseLine.productId, productId),
+    isNull(purchaseLine.deletedAt),
+    eq(purchase.status, "registered"),
+    branches.where(purchase.branchId, branchId),
+  );
+  const ofLine = and(eq(purchase.tenantId, purchaseLine.tenantId), eq(purchase.id, purchaseLine.purchaseId));
+  const returned = db
+    .select({ quantity: sql`sum(${supplierCreditNoteLine.quantity})` })
+    .from(supplierCreditNoteLine)
+    .innerJoin(
+      supplierCreditNote,
+      and(
+        eq(supplierCreditNote.tenantId, supplierCreditNoteLine.tenantId),
+        eq(supplierCreditNote.id, supplierCreditNoteLine.creditNoteId),
+      ),
+    )
+    .where(
+      and(
+        eq(supplierCreditNoteLine.tenantId, purchaseLine.tenantId),
+        eq(supplierCreditNoteLine.purchaseLineId, purchaseLine.id),
+        isNull(supplierCreditNote.voidedAt),
+        isNull(supplierCreditNote.deletedAt),
+      ),
+    );
+  const [[count], rows] = await Promise.all([
+    db.select({ total: sql<number>`count(*)::int` }).from(purchaseLine).innerJoin(purchase, ofLine).where(where),
+    db
+      .select({
+        line: purchaseLine,
+        row: purchase,
+        supplier: supplierColumns,
+        returned: sql<string>`coalesce((${returned}), 0)`,
+      })
+      .from(purchaseLine)
+      .innerJoin(purchase, ofLine)
+      .innerJoin(party, ofSupplier)
+      .where(where)
+      .orderBy(desc(purchase.issueDate), desc(purchase.registeredAt), desc(purchase.id), desc(purchaseLine.position))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize),
+  ]);
+  return {
+    page,
+    pageSize,
+    total: count?.total ?? 0,
+    lines: rows.map(({ line, row, supplier, returned }) => {
+      const { id, branchId, documentType, series, number, currency, issueDate, igvRate } = row;
+      if (!issueDate || !igvRate || !line.netCostPen) throw new Error("A registered purchase is not complete");
+      const factor = decimal(igvRateOf(line.igvType, igvRate)).div("100").plus("1");
+      return {
+        id: line.id,
+        purchase: { id, branchId, documentType, series, number, currency, issueDate, supplier },
+        unitName: line.unitName,
+        quantity: line.quantity,
+        returned: toQuantity(returned),
+        costPen: toUnitPrice(decimal(line.netCostPen).times(factor)),
+        costUsd: line.netCostUsd && toUnitPrice(decimal(line.netCostUsd).times(factor)),
+      };
+    }),
+  };
+}
+
 /** Also finds deleted drafts. */
 export async function getPurchase(db: Reader, tenantId: string, branches: BranchAccess, id: string): Promise<Purchase> {
   const [found] = await db
@@ -107,7 +183,7 @@ export async function getPurchase(db: Reader, tenantId: string, branches: Branch
     .where(and(mine(tenantId), eq(purchase.id, id), branches.where(purchase.branchId)));
   if (!found) fail(404, NOT_FOUND);
   const lines = await db
-    .select({ line: purchaseLine, code: product.code })
+    .select({ line: purchaseLine, code: product.code, igvType: product.igvType })
     .from(purchaseLine)
     .innerJoin(product, and(eq(product.tenantId, purchaseLine.tenantId), eq(product.id, purchaseLine.productId)))
     .where(linesOf(tenantId, id))
@@ -116,17 +192,23 @@ export async function getPurchase(db: Reader, tenantId: string, branches: Branch
     .select({ id: payable.id, dueDate: payable.dueDate, amount: payable.amount, balance: payable.balance })
     .from(payable)
     .where(and(eq(payable.tenantId, tenantId), eq(payable.purchaseId, id), isNull(payable.deletedAt)));
+  const { documentType, issueDate } = found.row;
+  const igvRate =
+    found.row.igvRate ??
+    (await findIgvRate(db, tenantId, issueDate ?? toLimaDateString(new Date())))?.percentage ??
+    null;
   const creditNotes = await creditNotesOf(db, tenantId, id);
   const returned = returnedByLine(creditNotes);
   return {
     ...toSummary(found.row, found.supplier),
-    lines: lines.map(({ line, code }) => ({
+    lines: lines.map(({ line, code, igvType }) => ({
       id: line.id,
       productId: line.productId,
       productCode: paddedCode(code),
       productName: line.productName,
       unitName: line.unitName,
       igvType: line.igvType,
+      igvRate: igvRateOf(line.igvType ?? defaultIgvType({ documentType }, igvType), igvRate),
       quantity: line.quantity,
       returned: toQuantity(returned.get(line.id) ?? "0"),
       unitCost: line.unitCost,
@@ -143,8 +225,10 @@ export async function getPurchase(db: Reader, tenantId: string, branches: Branch
 const addDays = (day: string, days: number) => new Date(Date.parse(day) + days * 86_400_000).toISOString().slice(0, 10);
 
 /** A paper without tax value charges no IGV: what it says is what is owed. */
-const defaultIgvType = ({ documentType }: SavePurchaseRequest, ofProduct: NonNullable<LineRow["igvType"]> = "taxed") =>
-  documentType === "other" ? "unaffected" : ofProduct;
+const defaultIgvType = (
+  { documentType }: Pick<SavePurchaseRequest, "documentType">,
+  ofProduct: NonNullable<LineRow["igvType"]> = "taxed",
+) => (documentType === "other" ? "unaffected" : ofProduct);
 
 /** What registering adds to a draft: dates, rates and amounts. */
 async function complete({ tx, tenantId }: Write, input: SavePurchaseRequest, products: Products) {
@@ -186,38 +270,9 @@ async function complete({ tx, tenantId }: Write, input: SavePurchaseRequest, pro
   };
 }
 
-/**
- * The last cost of a product is the one of its latest purchase that is not void: the last issue date, and
- * then the last one registered. So neither an old document typed late nor a void leaves a wrong cost. What
- * came for free does not count. Hold the products with "no key update" first.
- */
+/** See `latestCosts`. Hold the products with "no key update" first. */
 async function refreshLastCosts(w: Write, products: Products): Promise<void> {
-  const { tx, tenantId } = w;
-  const latest = await tx
-    .selectDistinctOn([purchaseLine.productId], {
-      productId: purchaseLine.productId,
-      pen: purchaseLine.netCostPen,
-      usd: purchaseLine.netCostUsd,
-    })
-    .from(purchaseLine)
-    .innerJoin(purchase, and(eq(purchase.tenantId, purchaseLine.tenantId), eq(purchase.id, purchaseLine.purchaseId)))
-    .where(
-      and(
-        eq(purchaseLine.tenantId, tenantId),
-        inArray(purchaseLine.productId, [...products.keys()]),
-        isNull(purchaseLine.deletedAt),
-        eq(purchase.status, "registered"),
-        gt(purchaseLine.netCostPen, "0"),
-      ),
-    )
-    .orderBy(
-      purchaseLine.productId,
-      desc(purchase.issueDate),
-      desc(purchase.registeredAt),
-      desc(purchase.id),
-      desc(purchaseLine.position),
-    );
-  const costs = new Map(latest.map(({ productId, pen, usd }) => [productId, { pen, usd }]));
+  const costs = await latestCosts(w.tx, w.tenantId, [...products.keys()]);
   const changed = [...products].flatMap(([id, { lastCostPen, lastCostUsd }]) => {
     const cost = costs.get(id) ?? { pen: null, usd: null };
     return cost.pen === lastCostPen && cost.usd === lastCostUsd ? [] : [[id, cost] as const];

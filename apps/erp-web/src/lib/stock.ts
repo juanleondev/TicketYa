@@ -109,11 +109,6 @@ export function describeSource({ type, document }: Pick<Movement["source"], "typ
 /** With its sign also when it came in: `+10`. */
 export const formatChange = (quantity: string) => `${isNegative(quantity) ? "" : "+"}${formatQuantity(quantity)}`;
 
-const costs = new Intl.NumberFormat("es-PE", { style: "currency", currency: "PEN", maximumFractionDigits: 7 });
-
-/** Unit cost in soles, which may need more decimals than money. */
-export const formatUnitCost = (cost: string) => costs.format(cost as Intl.StringNumericLiteral);
-
 /** It was recorded later than it happened, such as a sale of a register without internet. */
 export const wasLate = ({ occurredAt, createdAt }: Pick<Movement, "occurredAt" | "createdAt">) =>
   Date.parse(createdAt) - Date.parse(occurredAt) >= 60_000;

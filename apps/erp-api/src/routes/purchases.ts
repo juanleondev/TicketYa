@@ -7,8 +7,10 @@ import { requireBranch } from "../middleware/branch";
 import { requireRole } from "../middleware/session";
 import { idParamSchema } from "../schemas/fields";
 import {
+  type ProductPurchasesResponse,
   type PurchaseResponse,
   type PurchasesResponse,
+  productPurchasesQuerySchema,
   purchaseListQuerySchema,
   type SavePurchaseResponse,
   savePurchaseRequestSchema,
@@ -20,7 +22,14 @@ import {
   type VoidPurchaseResponse,
   voidRequestSchema,
 } from "../schemas/purchases";
-import { deletePurchase, getPurchase, listPurchases, savePurchase, voidPurchase } from "../services/purchases";
+import {
+  deletePurchase,
+  getPurchase,
+  listProductPurchases,
+  listPurchases,
+  savePurchase,
+  voidPurchase,
+} from "../services/purchases";
 import { registerSupplierCreditNote, voidSupplierCreditNote } from "../services/supplier-credit-notes";
 import { recordSupplierRefund, voidSupplierRefund } from "../services/supplier-refunds";
 import type { AppEnv } from "../types";
@@ -35,6 +44,15 @@ export const purchaseRoutes = new Hono<AppEnv>()
   .use(requireBranch)
   .get("/", canRead, validate("query", purchaseListQuerySchema), async (c) => {
     const body: PurchasesResponse = await listPurchases(
+      c.get("db"),
+      c.get("tenantId"),
+      c.get("branches"),
+      c.req.valid("query"),
+    );
+    return c.json(body);
+  })
+  .get("/lines", canRead, validate("query", productPurchasesQuerySchema), async (c) => {
+    const body: ProductPurchasesResponse = await listProductPurchases(
       c.get("db"),
       c.get("tenantId"),
       c.get("branches"),

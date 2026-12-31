@@ -58,19 +58,20 @@ test("registers a purchase of 10 lines without the mouse", async ({ page, tenant
     await enter(page, "10", "2.5");
     await expect(search(page)).toBeFocused();
   }
-  await totalText(page).toBe("S/ 295.00");
+  await totalText(page).toBe("S/ 250.00");
   // Nothing more to add: discount, IGV and the button.
   await enter(page, "", "10", "");
-  await totalText(page).toBe("S/ 283.20");
+  await totalText(page).toBe("S/ 240.00");
   await expect(page.getByRole("button", { name: "Registrar compra" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(heading(page, "Factura F001-12")).toBeVisible();
   const purchase = await saved(tenant, page);
   expect(purchase).toMatchObject({
     status: "registered",
-    total: "283.20",
+    total: "240.00",
     paymentTermDays: 30,
-    discount: "10.00",
+    // 10.00 with IGV.
+    discount: "8.47",
     payments: [],
   });
   expect(purchase.lines).toHaveLength(10);
@@ -127,7 +128,7 @@ test("a purchase in dollars uses the rate of its date, or the one typed", async 
   await expect(field(page, "Tipo de cambio")).toHaveAttribute("placeholder", /^3\.450?$/);
   await search(page).click();
   await pick(page, "clavo", /Clavo/);
-  await enter(page, "100", "1.5");
+  await enter(page, "100", "1.77");
   await totalText(page).toBe("US$ 177.00");
   await field(page, "Tipo de cambio").fill("3,5");
   await page.getByRole("button", { name: "Registrar compra" }).click();
@@ -173,7 +174,7 @@ test("registers a supplier and a product without leaving the form", async ({ pag
   await expect(field(page, "Serie")).toHaveValue("F002");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(heading(page, "Factura F002-8")).toBeVisible();
-  expect(await saved(tenant, page)).toMatchObject({ total: "354.00", supplier: { name: "Nuevo Proveedor S.A.C." } });
+  expect(await saved(tenant, page)).toMatchObject({ total: "300.00", supplier: { name: "Nuevo Proveedor S.A.C." } });
 });
 
 test("warns of a cost far from the last one, only to who sees costs", async ({ page, tenant }) => {
@@ -185,15 +186,15 @@ test("warns of a cost far from the last one, only to who sees costs", async ({ p
     await pick(page, "clavo", /Clavo/);
     await enter(page, "10", cost);
   };
-  await type("20");
-  const warning = page.getByText(/Subió 900%: el último costo fue S\/\s2\.00\./);
+  await type("23.6");
+  const warning = page.getByText(/Subió 900%: el último costo fue S\/\s2\.36\./);
   await expect(warning).toBeVisible();
-  await line(page, /Clavo/).getByLabel("Costo unitario").fill("2.1");
+  await line(page, /Clavo/).getByLabel("Costo con IGV").fill("2.1");
   await expect(warning).toHaveCount(0);
   await tenant.signIn("warehouse");
   await page.reload({ waitUntil: "commit" }).catch(() => undefined);
   page.on("dialog", (dialog) => dialog.accept());
-  await type("20");
+  await type("23.6");
   await expect(line(page, /Clavo/)).toBeVisible();
   await expect(warning).toHaveCount(0);
 });
@@ -226,7 +227,7 @@ test("keeps a draft, goes on with it and registers it", async ({ page, tenant })
   await field(page, "Número").fill("3");
   await field(page, "Fecha de emisión").fill(display(dayAgo(0)));
   await paidWith(page);
-  await line(page, /Clavo/).getByLabel("Costo unitario").fill("2");
+  await line(page, /Clavo/).getByLabel("Costo con IGV").fill("2");
   await page.getByRole("button", { name: "Registrar compra" }).click();
   await expect(heading(page, "Factura F001-3")).toBeVisible();
   const { id, status } = await saved(tenant, page);
@@ -234,6 +235,36 @@ test("keeps a draft, goes on with it and registers it", async ({ page, tenant })
   expect(await count(tenant)).toBe(1);
   await page.goto(`/purchases/${id}/edit`);
   await expect(page.getByText("Ya no es un borrador")).toBeVisible();
+});
+
+test("costs are typed with IGV, add up to what was paid and come back the same", async ({ page, tenant }) => {
+  await openBuyer(tenant);
+  await openForm(page);
+  await search(page).click();
+  await pick(page, "clavo", /Clavo/);
+  // 8.47 and its 18%, 1.52, would add up to 9.99.
+  await enter(page, "1", "10");
+  await totalText(page).toBe("S/ 10.00");
+  await expect(field(page, "IGV incluido (18%)")).toHaveAttribute("placeholder", "1.53");
+  await field(page, "Descuento").fill("0.5");
+  await page.getByRole("button", { name: "Guardar borrador" }).click();
+  await expect(heading(page, "Factura sin número")).toBeVisible();
+  await expect.poll(() => plain(main(page).textContent())).toContain("Descuento- S/ 0.50");
+  await expect(main(page).getByRole("cell", { name: /^S\/\s10\.00$/ })).toBeVisible();
+  await page.getByRole("link", { name: "Continuar" }).click();
+  await expect(line(page, /Clavo/).getByLabel("Costo con IGV")).toHaveValue("10.00");
+  await expect(field(page, "Descuento")).toHaveValue("0.50");
+  await expect(field(page, "IGV incluido (18%)")).toHaveValue("");
+  await field(page, "Descuento").fill("");
+  await field(page, "Proveedor").click();
+  await pick(page, "importadora", /Importadora/);
+  await field(page, "Serie").fill("F001");
+  await field(page, "Número").fill("88");
+  await field(page, "Fecha de emisión").fill(display(dayAgo(0)));
+  await paidWith(page);
+  await page.getByRole("button", { name: "Registrar compra" }).click();
+  await expect(heading(page, "Factura F001-88")).toBeVisible();
+  expect(await saved(tenant, page)).toMatchObject({ base: "8.47", igv: "1.53", total: "10.00" });
 });
 
 test("a draft that someone else changed is not overwritten", async ({ page, tenant }) => {
@@ -518,10 +549,10 @@ test("a result that comes late does not take the keyboard from another field", a
   await page.keyboard.type("clavo");
   const answered = page.waitForResponse(/\/products\?q=clavo/);
   await page.keyboard.press("Enter");
-  await field(page, "Descuento sin IGV").focus();
+  await field(page, "Descuento").focus();
   await answered;
   await page.keyboard.type("1234");
-  await expect(field(page, "Descuento sin IGV")).toHaveValue("1234");
+  await expect(field(page, "Descuento")).toHaveValue("1234");
   await expect(line(page, /Clavo/)).toHaveCount(0);
 });
 

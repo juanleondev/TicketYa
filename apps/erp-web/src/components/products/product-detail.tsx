@@ -6,10 +6,12 @@ import Link from "next/link";
 import { BackLink, Item, ItemSection, Notice, PageHeader } from "@/components/common";
 import { useWorkspace } from "@/components/shell/workspace";
 import { buttonVariants } from "@/components/ui/button";
-import { canEditProducts, costWarning, formatCost, formatPrice, IGV_TYPES, PRODUCTS_PATH } from "@/lib/products";
+import { formatWithIgv } from "@/lib/igv";
+import { canEditProducts, costWarning, formatPrice, IGV_TYPES, PRODUCTS_PATH } from "@/lib/products";
 import { cn } from "@/lib/utils";
 import { ProductActions } from "./product-actions";
 import { ProductLoader } from "./product-loader";
+import { ProductPurchases } from "./product-purchases";
 import { useIgvRate } from "./queries";
 
 export function ProductDetail({ id }: { id: string }) {
@@ -24,7 +26,7 @@ export function ProductDetail({ id }: { id: string }) {
 function ProductData({ product }: { product: Product }) {
   const { session } = useWorkspace();
   const warning = costWarning(product, useIgvRate());
-  const { lastCostPen, lastCostUsd } = product;
+  const { lastCostPen, lastCostUsd, lastCostIgvRate } = product;
   return (
     <>
       <PageHeader
@@ -62,10 +64,13 @@ function ProductData({ product }: { product: Product }) {
             <Item label="IGV">{IGV_TYPES[product.igvType]}</Item>
             {/* Missing for the roles that may not see it. */}
             {lastCostPen === undefined ? null : (
-              <Item label="Último costo, sin IGV">
+              <Item label="Último costo, con IGV">
                 {lastCostPen || lastCostUsd ? (
                   <span className="tabular-nums">
-                    {[lastCostPen && formatCost(lastCostPen, "PEN"), lastCostUsd && formatCost(lastCostUsd, "USD")]
+                    {[
+                      lastCostPen && formatWithIgv(lastCostPen, lastCostIgvRate ?? "0", "PEN"),
+                      lastCostUsd && formatWithIgv(lastCostUsd, lastCostIgvRate ?? "0", "USD"),
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
@@ -90,6 +95,7 @@ function ProductData({ product }: { product: Product }) {
             <Item label="Proveedor habitual">{product.supplier?.name}</Item>
           </ItemSection>
         </div>
+        <ProductPurchases product={product} />
       </div>
     </>
   );

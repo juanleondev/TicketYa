@@ -1,8 +1,10 @@
 import { COST_ROLES, type CreateProductRequest, type Product } from "@ticketya/erp-api/schemas/products";
 import type { Session } from "@ticketya/erp-api/session";
+import { decimal } from "@ticketya/erp-db/decimal";
 import { parseAmount } from "./amounts";
 import { InputError } from "./api";
 import { optionalText, text } from "./forms";
+import { formatWithIgv, withIgv } from "./igv";
 import { formatSoles } from "./money";
 
 export const PRODUCTS_PATH = "/inventory/products";
@@ -20,14 +22,6 @@ export const canSeeCosts = ({ roles }: Session) => roles.some((role) => COST_ROL
 
 export const formatPrice = (price: string | null) => (price === null ? "Por acordar" : formatSoles(price));
 
-const costFormats = {
-  PEN: new Intl.NumberFormat("es-PE", { style: "currency", currency: "PEN", maximumFractionDigits: 7 }),
-  USD: new Intl.NumberFormat("es-PE", { style: "currency", currency: "USD", maximumFractionDigits: 7 }),
-};
-/** Costs have up to 7 decimals: `"12.5000000"` is S/ 12.50. */
-export const formatCost = (cost: string, currency: keyof typeof costFormats) =>
-  costFormats[currency].format(cost as Intl.StringNumericLiteral);
-
 /** A price as the API takes it. Empty is null: agreed in each sale. */
 export function parsePrice(typed: string): string | null {
   if (typed.trim() === "") return null;
@@ -39,27 +33,22 @@ export function parsePrice(typed: string): string | null {
   return price;
 }
 
-/** `"12.5"` as an integer with that many decimals, to compare without floats. */
-const scaled = (value: string, decimals: number) => {
-  const [whole = "0", fraction = ""] = value.split(".");
-  return BigInt(whole + fraction.slice(0, decimals).padEnd(decimals, "0"));
-};
-
 type Priced = Pick<Product, "igvType" | "listPrice" | "minPrice" | "lastCostPen">;
 
 /**
- * Says when a price does not cover the last cost. Prices have IGV and costs do not. Null when all is
+ * Says when a price does not cover the last cost. The cost gets the IGV of the sale. Null when all is
  * well, and also when it cannot be known: without a cost, which not every role gets, or without a rate.
  */
 export function costWarning({ igvType, listPrice, minPrice, lastCostPen }: Priced, igvRate?: string): string | null {
   const rate = igvType === "taxed" ? igvRate : "0";
   if (!lastCostPen || rate === undefined) return null;
-  const cost = scaled(lastCostPen, 7) * (10_000n + scaled(rate, 2));
-  const isBelow = (price: string | null) => price !== null && scaled(price, 7) * 10_000n < cost;
+  // Rounded: S/ 10.00 with IGV, kept without it, is a hair more than S/ 10.00.
+  const cost = decimal(withIgv(lastCostPen, rate));
+  const isBelow = (price: string | null) => price !== null && decimal(price).lt(cost);
   const which = isBelow(listPrice) ? "El precio de lista" : isBelow(minPrice) ? "El precio mínimo" : null;
   if (!which) return null;
-  const withIgv = igvType === "taxed" ? ` más IGV (${rate.replace(/\.?0+$/, "")}%)` : "";
-  return `${which} no cubre el último costo, ${formatCost(lastCostPen, "PEN")}${withIgv}.`;
+  const suffix = igvType === "taxed" ? " con IGV" : "";
+  return `${which} no cubre el último costo, ${formatWithIgv(lastCostPen, rate, "PEN")}${suffix}.`;
 }
 
 /** The fields of the form, as they are saved. */

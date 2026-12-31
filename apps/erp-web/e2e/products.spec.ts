@@ -58,7 +58,7 @@ async function giveCost(page: Page, lastCostPen: string) {
     if (!response.ok()) return route.fulfill({ response });
     const body = await response.json();
     for (const product of body.products ?? [body.product]) {
-      if ("lastCostPen" in product) product.lastCostPen = lastCostPen;
+      if ("lastCostPen" in product) Object.assign(product, { lastCostPen, lastCostIgvRate: "18.00" });
     }
     await route.fulfill({ response, json: body });
   });
@@ -537,7 +537,7 @@ test("warns when the price does not cover the cost, also while it is typed", asy
   // 25.50 covers 20 plus IGV, 23.60; the minimum price, 22, does not.
   await expect(rows(page).filter({ hasText: "Rodamiento" })).toContainText("Bajo el costo");
   await page.goto(`${PATH}/${bearing.id}`);
-  await expect(alert(page, "El precio mínimo no cubre el último costo, S/ 20.00 más IGV (18%).")).toBeVisible();
+  await expect(alert(page, "El precio mínimo no cubre el último costo, S/ 23.60 con IGV.")).toBeVisible();
   await page.getByRole("link", { name: "Editar" }).click();
   await expect(page.getByText("El precio mínimo no cubre")).toBeVisible();
   await page.getByLabel("Precio mínimo").fill("23.60");
@@ -561,7 +561,8 @@ test("each role sees and does only what the API allows", async ({ page, tenant }
     await page.goto(`${PATH}/${bearing.id}`);
     await expect(title(page, bearing.name)).toBeVisible();
     await expect(page.getByRole("button", { name: "Eliminar" })).toHaveCount(edits ? 1 : 0);
-    await expect(page.getByText("Último costo, sin IGV")).toHaveCount(seesCost ? 1 : 0);
+    await expect(page.getByText("Último costo, con IGV")).toHaveCount(seesCost ? 1 : 0);
+    await expect(page.getByText(/^S\/\s23\.60$/)).toHaveCount(seesCost ? 1 : 0);
     await expect(alert(page, "Precio bajo el costo")).toHaveCount(seesCost ? 1 : 0);
     await page.goto(`${PATH}/${bearing.id}/edit`);
     await expect(page.getByText("No puedes cambiar productos")).toHaveCount(edits ? 0 : 1);

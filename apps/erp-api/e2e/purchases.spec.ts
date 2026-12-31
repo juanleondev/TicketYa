@@ -522,6 +522,70 @@ test("list: finds a document as it is printed", async ({ newClient }) => {
   expect(await ids("001-000123")).toEqual([own.id]);
 });
 
+test("history of a product: each time it was bought, with IGV", async ({ newClient, newBranchClient }) => {
+  const { owner, tenantId, main, north, there, supplier, addSupplier, nail, pipe, purchase, buy, cancel } =
+    await setUp(newClient);
+  const other = await addSupplier("20999999035", "Otro");
+  const line = (unitCost: string, quantity = "10", productId = nail.id) => ({ productId, quantity, unitCost });
+  const old = await buy({ issueDate: daysAgo(9), discount: "2", lines: [line("2"), line("2", "10", pipe.id)] });
+  const usd = { currency: "USD", exchangeRate: "3.5", supplierId: other.id, warehouseId: there };
+  const dollars = await buy({ ...usd, issueDate: daysAgo(3), lines: [line("1.25"), line("0", "1")] });
+  const exempt = { ...line("3"), igvType: "exempt" };
+  await buy({ issueDate: daysAgo(20), lines: [exempt] });
+  await cancel((await buy({ issueDate: daysAgo(1) })).id);
+  await send(owner, purchase({ draft: true }));
+  const giveBack = async (quantity: string, number: string) => {
+    const lines = [{ purchaseLineId: old.lines[0].id, quantity }];
+    const data = { series: "FC01", number, issueDate: daysAgo(0), lines };
+    const headers = { "Idempotency-Key": randomUUID() };
+    const response = await owner.post(`${PATH}/${old.id}/credit-notes`, { data, headers });
+    expect(response.status(), await response.text()).toBe(201);
+    return (await response.json()).purchase.creditNotes.at(-1).id;
+  };
+  await giveBack("3", "1");
+  await giveBack("1.5", "2");
+  const wrong = await giveBack("2", "3");
+  await owner.post(`${PATH}/${old.id}/credit-notes/${wrong}/void`, { data: { reason: "Mal digitada" } });
+
+  const history = (query = "", client = owner) => client.get(`${PATH}/lines?productId=${nail.id}${query}`);
+  const read = async (query = "", client = owner) => {
+    const response = await history(query, client);
+    expect(response.status(), await response.text()).toBe(200);
+    return response.json();
+  };
+  const all = await read();
+  expect(all).toMatchObject({
+    total: 4,
+    lines: [
+      { quantity: "1.0000", costPen: "0.0000000", costUsd: "0.0000000" },
+      { quantity: "10.0000", returned: "0.0000", costPen: "5.1625000", costUsd: "1.4750000" },
+      { quantity: "10.0000", returned: "4.5000", costPen: "2.2420000", costUsd: null },
+      { costPen: "3.0000000", costUsd: null },
+    ],
+  });
+  expect(all.lines[1].purchase).toMatchObject({ id: dollars.id, supplier: { id: other.id }, issueDate: daysAgo(3) });
+  expect(all.lines[2].purchase).toEqual({
+    id: old.id,
+    branchId: main.id,
+    documentType: "factura",
+    series: "F001",
+    number: old.number,
+    currency: "PEN",
+    issueDate: daysAgo(9),
+    supplier: { id: supplier.id, name: supplier.name, docNumber: "20999999027" },
+  });
+  expect((await read("&pageSize=1&page=3")).lines).toEqual([all.lines[2]]);
+  expect(await read(`&branchId=${north.id}`)).toMatchObject({ total: 2 });
+
+  const warehouse = await newBranchClient(tenantId, [main.id], "warehouse");
+  expect((await read("", warehouse)).lines).toEqual(all.lines.slice(2));
+  expect((await history(`&branchId=${north.id}`, warehouse)).status()).toBe(403);
+  expect((await history("", await newClient(tenantId, "accountant"))).status()).toBe(200);
+  expect((await history("", await newClient(tenantId, "sales"))).status()).toBe(403);
+  expect(await read("", await newClient(randomUUID(), "owner"))).toMatchObject({ total: 0, lines: [] });
+  expect((await owner.get(`${PATH}/lines`)).status()).toBe(400);
+});
+
 test("access: session, role, branch and tenant", async ({ newClient, newBranchClient, request }) => {
   const { owner, tenantId, main, north, here, there, purchase, buy } = await setUp(newClient);
   const mine = await buy();
@@ -573,4 +637,35 @@ test("access: session, role, branch and tenant", async ({ newClient, newBranchCl
   expect(await reads(stranger.owner, mine.id)).toEqual([200, 404]);
   expect(await stranger.total()).toBe(0);
   expect((await send(stranger.owner, stranger.purchase({ warehouseId: here }))).status()).toBe(404);
+});
+
+test("says the IGV paid on top of each cost: last cost, movements and lines", async ({ newClient }) => {
+  const { owner, nail, pipe, buy } = await setUp(newClient);
+  const lines = [{ productId: nail.id, quantity: "10", unitCost: "2" }];
+  const read = async (path: string) => (await owner.get(`/api/v1/${path}`)).json();
+  const rateOf = async () => (await read(`products/${nail.id}`)).product.lastCostIgvRate;
+  expect(await rateOf()).toBeNull();
+  const paper = { documentType: "other", issueDate: daysAgo(3) };
+  expect((await buy({ ...paper, lines })).lines[0]).toMatchObject({ igvType: "unaffected", igvRate: "0" });
+  expect(await rateOf()).toBe("0");
+  // At the same cost: each movement has the IGV of its own purchase.
+  expect((await buy({ lines })).lines[0]).toMatchObject({ igvType: "taxed", igvRate: "18.00" });
+  expect(await rateOf()).toBe("18.00");
+  const { movements } = await read(`stock/movements?productId=${nail.id}`);
+  expect(movements.map((row: Data) => [row.unitCost, row.unitCostIgvRate])).toEqual([
+    ["2.0000000", "18.00"],
+    ["2.0000000", "0"],
+  ]);
+  // A draft says the one it would have.
+  const typed = [...lines, { productId: pipe.id, quantity: "1", unitCost: "1", igvType: "exempt" }];
+  const rates = async (change: Data) =>
+    (await buy({ draft: true, lines: typed, ...change })).lines.map((line: Data) => [line.igvType, line.igvRate]);
+  expect(await rates({})).toEqual([
+    [null, "18.00"],
+    ["exempt", "0"],
+  ]);
+  expect(await rates(paper)).toEqual([
+    [null, "0"],
+    ["exempt", "0"],
+  ]);
 });

@@ -29,11 +29,23 @@ test("lists only the fields that changed", () => {
   expect(
     changes(
       { lines: [{ ...line, unitCost: null }], status: "draft" },
-      { status: "registered", lines: [{ ...line, unitCost: "7.5000000" }, line] },
+      {
+        status: "registered",
+        igvRate: "18.00",
+        lines: [
+          { ...line, igvType: "taxed", unitCost: "7.5000000" },
+          line,
+          { ...line, igvType: "exempt", unitCost: "3" },
+        ],
+      },
     ),
   ).toEqual([
-    { field: "Productos", before: "10 × Tubo", after: "10 × Tubo a 7.5; 10 × Tubo" },
+    { field: "Productos", before: "10 × Tubo", after: "10 × Tubo a 8.85 con IGV; 10 × Tubo; 10 × Tubo a 3 (sin IGV)" },
     { field: "Estado", before: "Borrador", after: "Registrada" },
+    { field: "IGV (%)", before: "—", after: "18.00" },
+  ]);
+  expect(changes(null, { lines: [{ ...line, unitCost: "7.5000000" }] })).toEqual([
+    { field: "Productos", before: "—", after: "10 × Tubo a 7.5 más IGV" },
   ]);
 });
 

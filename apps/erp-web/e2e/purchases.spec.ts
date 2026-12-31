@@ -177,12 +177,13 @@ test("shows a purchase in dollars with its discount and what it really cost", as
   await expect(heading(page, "Factura E001-77")).toBeVisible();
   const text = plain(await page.getByRole("main").textContent());
   expect(text).toMatch(/Dólares, a S\/ 3\.50* por dólar/);
-  expect(text).toContain("US$ 2.00");
-  // (20 - 2) / 10 x 3.5
-  expect(text).toContain("S/ 6.30");
-  expect(text).toContain("Descuento- US$ 2.00");
-  expect(text).toContain("Valor de compraUS$ 18.00");
-  expect(text).toContain("IGV (18%)US$ 3.24");
+  // 2.00 and its IGV.
+  expect(text).toContain("US$ 2.36");
+  // (20 - 2) / 10 x 3.5 x 1.18
+  expect(text).toContain("S/ 7.434");
+  expect(text).toContain("Descuento- US$ 2.36");
+  expect(text).toContain("IGV incluido (18%)US$ 3.24");
+  expect(text).toContain("Valor sin IGVUS$ 18.00");
   expect(text).toContain("TotalUS$ 21.24");
   expect(text).toContain("Por pagarUS$ 21.24");
   await expect(page.getByRole("main")).toContainText("· Centro, ");

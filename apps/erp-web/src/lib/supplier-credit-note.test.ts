@@ -38,17 +38,24 @@ describe("supplier credit note", () => {
 
   it("calculates its amounts, or takes the printed ones", () => {
     expect(noteTotals(purchase(), note())).toMatchObject({
-      calculated: { base: "10.00", igv: "1.80" },
-      total: "11.80",
+      calculated: { total: "11.80", igv: "1.80" },
+      base: "10.00",
     });
-    expect(noteTotals(purchase(), note({ igv: "1.82" })).total).toBe("11.82");
-    expect(noteTotals(purchase(), note({ quantities: { [A]: "x" } })).total).toBe("0.00");
+    // The total is what was printed: another IGV leaves another base.
+    expect(noteTotals(purchase(), note({ igv: "1.82" }))).toMatchObject({ base: "9.98", igv: "1.82" });
+    expect(noteTotals(purchase(), note({ total: "11.81" }))).toMatchObject({ base: "10.01", igv: "1.80" });
+    expect(noteTotals(purchase(), note({ quantities: { [A]: "x" } })).calculated.total).toBe("0.00");
   });
 
   it("sends only the lines with a quantity", () => {
     const { request, errors } = checkNote(purchase(), note({ quantities: { [A]: "5", [B]: "0" } }), "2026-12-10");
     expect(errors).toEqual({});
     expect(request).toMatchObject({ series: "F001", number: "9", lines: [{ purchaseLineId: A, quantity: "5" }] });
+    expect(request).toMatchObject({ base: null, igv: null });
+    expect(checkNote(purchase(), note({ total: "11.81" }), "2026-12-10").request).toMatchObject({
+      base: "10.01",
+      igv: "1.80",
+    });
   });
 
   it("says everything that is wrong at once", () => {
@@ -70,6 +77,10 @@ describe("supplier credit note", () => {
     expect(errorsOf(note({ igv: "1.90" }))).toEqual({
       igv: "No coincide con el calculado, 1.80. Revisa las cantidades.",
     });
+    expect(errorsOf(note({ total: "11.90" }))).toEqual({
+      total: "No coincide con el calculado, 11.80. Revisa las cantidades.",
+    });
+    expect(errorsOf(note({ total: "x" }))).toEqual({ total: "Escríbelo así: 1250.50." });
     expect(errorsOf(note({ series: "" }), purchase({ documentType: "other" }))).toEqual({});
   });
 });

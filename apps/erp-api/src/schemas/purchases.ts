@@ -312,6 +312,8 @@ export const purchaseSchema = purchaseSummarySchema.extend({
       unitName: z.string(),
       /** Null in a draft when nobody chose it. */
       igvType: z.enum(IGV_TYPES).nullable(),
+      /** The IGV on top of its costs, in percent: `18.00`, or `0`. In a draft, the one it would have. */
+      igvRate: z.string(),
       quantity: z.string(),
       /** Part of `quantity` that went back to the supplier. */
       returned: z.string(),
@@ -357,3 +359,26 @@ export const voidPurchaseResponseSchema = purchaseResponseSchema.extend({
 export type VoidPurchaseResponse = z.infer<typeof voidPurchaseResponseSchema>;
 export const purchasesResponseSchema = pageInfoSchema.extend({ purchases: z.array(purchaseSummarySchema) });
 export type PurchasesResponse = z.infer<typeof purchasesResponseSchema>;
+
+export const productPurchasesQuerySchema = pageQuerySchema.extend({ productId: uuid, branchId: uuid.optional() });
+export type ProductPurchasesQuery = z.infer<typeof productPurchasesQuerySchema>;
+
+/** Each time a product was bought: one for each line, so twice when a document repeats it. */
+export const productPurchaseSchema = z.object({
+  /** Of the line. */
+  id: z.uuid(),
+  purchase: purchaseSummarySchema
+    .pick({ id: true, branchId: true, documentType: true, series: true, number: true, currency: true })
+    .extend({ issueDate: limaDateSchema, supplier: purchaseSummarySchema.shape.supplier.unwrap() }),
+  unitName: z.string(),
+  quantity: z.string(),
+  /** Part of `quantity` that went back to the supplier. */
+  returned: z.string(),
+  /** What was paid for each one: after the discount and with the IGV of its purchase, if it paid any. */
+  costPen: z.string(),
+  /** Only of what was bought in dollars. */
+  costUsd: z.string().nullable(),
+});
+export type ProductPurchase = z.infer<typeof productPurchaseSchema>;
+export const productPurchasesResponseSchema = pageInfoSchema.extend({ lines: z.array(productPurchaseSchema) });
+export type ProductPurchasesResponse = z.infer<typeof productPurchasesResponseSchema>;

@@ -102,6 +102,8 @@ export const productSchema = z.object({
   /** Without IGV, 7 decimals. Only for `COST_ROLES`. */
   lastCostPen: costSchema,
   lastCostUsd: costSchema,
+  /** The IGV paid on top of that cost, in percent: `18.00`, or `0` when that purchase had none. */
+  lastCostIgvRate: costSchema,
   /** Set when it was deleted: it is still found by id, for the history. */
   deletedAt: isoDateTimeSchema.nullable(),
 });

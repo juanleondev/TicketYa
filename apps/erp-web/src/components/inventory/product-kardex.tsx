@@ -12,12 +12,12 @@ import { useWorkspace } from "@/components/shell/workspace";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type Api, apiErrorStatus, parseResponse } from "@/lib/api";
+import { formatWithIgv, withIgv } from "@/lib/igv";
 import type { Column, ListQuery } from "@/lib/list";
 import {
   describeReason,
   describeSource,
   formatChange,
-  formatUnitCost,
   isNegative,
   type Movement,
   namePlaces,
@@ -142,11 +142,14 @@ const columnsOf = (places: readonly Place[], seesCost: boolean): Column<Movement
   const placeOf = ({ warehouseId }: Movement) => places.find(({ id }) => id === warehouseId)?.name ?? "—";
   const decimal = (value: string) => ({ type: "decimal", value }) as const;
   const cost: Column<Movement> = {
-    header: "Costo unitario (S/)",
-    cell: ({ unitCost }) => <span className="tabular-nums">{unitCost ? formatUnitCost(unitCost) : "—"}</span>,
-    excel: ({ unitCost }) => (unitCost ? decimal(unitCost) : null),
-    width: 18,
-    className: "text-right",
+    header: "Costo unitario con IGV (S/)",
+    cell: ({ unitCost, unitCostIgvRate }) => (
+      <span className="tabular-nums">{unitCost ? formatWithIgv(unitCost, unitCostIgvRate ?? "0", "PEN") : "—"}</span>
+    ),
+    excel: ({ unitCost, unitCostIgvRate }) => (unitCost ? decimal(withIgv(unitCost, unitCostIgvRate ?? "0")) : null),
+    width: 26,
+    // On a tablet the header takes several lines.
+    className: "min-w-24 whitespace-normal text-right lg:whitespace-nowrap",
   };
   return [
     {
