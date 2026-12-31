@@ -3,7 +3,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { Product } from "@ticketya/erp-api/schemas/products";
 import type { ProductPurchase } from "@ticketya/erp-api/schemas/purchases";
-import { decimal as exact } from "@ticketya/erp-db/decimal";
 import { toLimaExcelSerial } from "@ticketya/shared";
 import Link from "next/link";
 import { useCallback, useMemo } from "react";
@@ -12,10 +11,11 @@ import { DataList } from "@/components/list/data-list";
 import { branchNames } from "@/components/purchases/payable-list";
 import { canSeePurchases } from "@/components/purchases/purchase-list";
 import { useWorkspace } from "@/components/shell/workspace";
-import { type Currency, formatUnitPrice } from "@/lib/amounts";
+import type { Currency } from "@/lib/amounts";
 import { parseResponse } from "@/lib/api";
 import { branchColumn } from "@/lib/branches";
 import { formatDate } from "@/lib/dates";
+import { formatWithIgv } from "@/lib/igv";
 import type { Column, ListQuery } from "@/lib/list";
 import { formatPurchase } from "@/lib/purchases";
 import { formatQuantity } from "@/lib/stock";
@@ -23,8 +23,8 @@ import { formatQuantity } from "@/lib/stock";
 type Row = ProductPurchase & { branchName: string };
 
 const decimal = (value: string) => ({ type: "decimal", value }) as const;
-/** 4 decimals: the IGV of a cost that was rounded without it would make S/ 10.00 look like S/ 9.9999997. */
-const formatCost = (cost: string, currency: Currency) => formatUnitPrice(exact(cost).toFixed(4), currency);
+/** The API already added its IGV. */
+const formatCost = (cost: string, currency: Currency) => formatWithIgv(cost, "0", currency);
 const BRANCH: Column<Row> = { ...branchColumn<Row>(), className: "min-w-20 whitespace-normal lg:min-w-24" };
 
 const COLUMNS: Column<Row>[] = [

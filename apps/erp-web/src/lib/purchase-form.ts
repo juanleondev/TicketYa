@@ -6,13 +6,16 @@ import {
   type SavePurchaseRequest,
   savePurchaseRequestSchema,
 } from "@ticketya/erp-api/schemas/purchases";
-import { decimal, toAmount } from "@ticketya/erp-db/decimal";
+import { decimal, sum, toAmount } from "@ticketya/erp-db/decimal";
 import type { PaymentMethodKind } from "@ticketya/shared";
 import { type AmountKind, parseAmount } from "./amounts";
-import { formatCost } from "./products";
+import { formatWithIgv, withIgv, withoutIgv } from "./igv";
 
 type IgvType = Product["igvType"];
-export type LineProduct = Pick<Product, "id" | "code" | "name" | "igvType" | "lastCostPen" | "lastCostUsd"> & {
+export type LineProduct = Pick<
+  Product,
+  "id" | "code" | "name" | "igvType" | "lastCostPen" | "lastCostUsd" | "lastCostIgvRate"
+> & {
   unit: { name: string };
 };
 
@@ -20,6 +23,7 @@ export interface FormLine {
   key: string;
   product: LineProduct;
   quantity: string;
+  /** With IGV, as everything on the screen. The API takes it without it. */
   unitCost: string;
   /** Null: the one of the product, or none in a document without tax value. */
   igvType: IgvType | null;
@@ -38,6 +42,7 @@ export interface PurchaseValues {
   reference: string;
   currency: Purchase["currency"];
   exchangeRate: string;
+  /** With IGV. */
   discount: string;
   /** The one printed on the document, when it is not the calculated one. */
   igv: string;
@@ -73,7 +78,7 @@ const plain = (value: string | null) => (value?.includes(".") ? value.replace(/\
 
 /** A draft, to go on with it. `products` has every one of its lines. */
 export function valuesOfDraft(draft: Purchase, products: ReadonlyMap<string, LineProduct>): PurchaseValues {
-  return {
+  const values: PurchaseValues = {
     documentType: draft.documentType,
     series: draft.series ?? "",
     number: draft.number ?? "",
@@ -84,13 +89,39 @@ export function valuesOfDraft(draft: Purchase, products: ReadonlyMap<string, Lin
     reference: "",
     currency: draft.currency,
     exchangeRate: plain(draft.exchangeRate),
-    discount: Number(draft.discount) > 0 ? draft.discount : "",
-    igv: draft.igv ?? "",
-    lines: draft.lines.flatMap(({ id, productId, quantity, unitCost, igvType }) => {
+    discount: "",
+    igv: "",
+    lines: draft.lines.flatMap(({ id, productId, quantity, unitCost, igvType, igvRate }) => {
       const product = products.get(productId);
-      return product ? [{ key: id, product, quantity: plain(quantity), unitCost: plain(unitCost), igvType }] : [];
+      const cost = unitCost && withIgv(unitCost, igvRate);
+      return product ? [{ key: id, product, quantity: plain(quantity), unitCost: plain(cost), igvType }] : [];
     }),
   };
+  const igvRate = draft.lines.find((line) => Number(line.igvRate) > 0)?.igvRate ?? "0";
+  const discount = discountWithIgv(draft);
+  // Kept without IGV and in céntimos, it may come back a céntimo away from what was typed. The IGV says which one.
+  const typed = ["0", "0.01", "-0.01"].map((less) => {
+    const one = decimal(discount).minus(decimal(less));
+    return { ...values, discount: one.gt("0") ? toAmount(one) : "" };
+  });
+  const same = typed.find((one) => {
+    const totals = totalsOf(one, igvRate);
+    return (
+      toAmount(totals.netDiscount) === toAmount(draft.discount) && totals.calculatedIgv === (draft.igv ?? totals.apiIgv)
+    );
+  });
+  return same ?? { ...values, discount: Number(discount) > 0 ? discount : "", igv: draft.igv ?? "" };
+}
+
+/** The discount of a purchase, which the API keeps without IGV: what its products cost and is not in the total. */
+export function discountWithIgv({ discount, total, lines }: Pick<Purchase, "discount" | "total" | "lines">): string {
+  if (Number(discount) === 0) return "0.00";
+  const amountOf = (rateOf: (line: Purchase["lines"][number]) => string) =>
+    sum(lines.map((line) => decimal(line.quantity).times(decimal(withIgv(line.unitCost ?? "0", rateOf(line))))));
+  const gross = amountOf(({ igvRate }) => igvRate);
+  if (total) return toAmount(gross.minus(decimal(total)));
+  const net = amountOf(() => "0");
+  return toAmount(net.eq("0") ? discount : decimal(discount).times(gross).div(net));
 }
 
 /** What was written with the symbol of a currency is read again in the new one. */
@@ -111,24 +142,57 @@ export const igvTypeOf = ({ igvType, product }: FormLine, documentType: Purchase
 
 const isNumber = (text: string) => /^\d+(\.\d+)?$/.test(text);
 
-/** The totals of what can be read so far. `igvRate` in percent. Null `igv` when the rate is not known yet. */
-export function totalsOf({ lines, discount, documentType, igv }: PurchaseValues, igvRate: string | undefined) {
+/** What can be read so far, as the API takes it: without IGV. Without a rate, nothing pays it yet. */
+function netOf({ lines, discount, documentType }: PurchaseValues, igvRate = "0") {
   const readable = lines
     .filter(({ quantity, unitCost }) => isNumber(quantity) && isNumber(unitCost))
-    .map((line) => ({ ...line, igvType: igvTypeOf(line, documentType) }));
-  const amounts = purchaseAmounts(readable, isNumber(discount) ? discount : "0", igvRate ?? "0");
-  const needsRate = readable.some(({ igvType }) => igvType === "taxed");
-  const known = igvRate !== undefined || !needsRate;
-  const printed = isNumber(igv) ? toAmount(igv) : null;
+    .map(({ quantity, unitCost, ...line }) => {
+      const igvType = igvTypeOf({ quantity, unitCost, ...line }, documentType);
+      const net = withoutIgv(unitCost, igvType === "taxed" ? igvRate : "0");
+      return { quantity, igvType, unitCost: net, withIgv: unitCost };
+    });
+  const amountOf = (cost: "unitCost" | "withIgv") =>
+    sum(readable.map((line) => decimal(line.quantity).times(decimal(line[cost]))));
+  const gross = amountOf("withIgv");
+  const less = decimal(isNumber(discount) ? discount : "0");
+  return { readable, gross, less, netDiscount: withoutTax() };
+
+  /** Shared among the lines by their amount, so it takes the same part of all without IGV as with it. */
+  function withoutTax(): string {
+    if (gross.eq("0") || less.eq("0")) return toAmount(less);
+    const net = amountOf("unitCost");
+    // From the base it leaves: rounded on its own, the base could be a céntimo away from the one of the document.
+    const base = toAmount(net.times(gross.minus(less)).div(gross));
+    const discount = toAmount(net.minus(decimal(base)));
+    return discount.startsWith("-") ? "0.00" : discount;
+  }
+}
+
+/**
+ * The totals of what can be read so far, with IGV. `igvRate` in percent. Null `igv` when the rate is not known
+ * yet. The total is exactly what the costs add up to; its IGV is what is left of it after the base, so it may
+ * be a céntimo away from the one the API calculates from the base.
+ */
+export function totalsOf(values: PurchaseValues, igvRate: string | undefined) {
+  const { readable, gross, less, netDiscount } = netOf(values, igvRate);
+  const { base, igv: apiIgv } = purchaseAmounts(readable, netDiscount, igvRate ?? "0");
+  const known = igvRate !== undefined || !readable.some(({ igvType }) => igvType === "taxed");
+  const total = toAmount(gross.minus(less));
+  const left = decimal(total).minus(decimal(base));
+  // Only with a huge quantity is it further than what the API takes.
+  const isClose = left.gte("0") && left.minus(decimal(apiIgv)).abs().lte(decimal(IGV_TOLERANCE));
+  const calculatedIgv = isClose ? toAmount(left) : apiIgv;
+  const printed = isNumber(values.igv) ? toAmount(values.igv) : null;
   return {
-    gross: toAmount(amounts.gross),
-    base: amounts.base,
+    gross: toAmount(gross),
+    netDiscount,
+    apiIgv,
     /** What we calculate, and the one that counts. */
-    calculatedIgv: known ? amounts.igv : null,
-    igv: known ? (printed ?? amounts.igv) : null,
-    total: known ? toAmount(decimal(amounts.base).plus(decimal(printed ?? amounts.igv))) : null,
+    calculatedIgv: known ? calculatedIgv : null,
+    igv: known ? (printed ?? calculatedIgv) : null,
+    total: known ? toAmount(decimal(base).plus(decimal(printed ?? calculatedIgv))) : total,
     /** The part of each cost that is paid after the discount. */
-    paid: amounts.gross.eq("0") ? 1 : Number(amounts.gross.minus(amounts.less).div(amounts.gross).toFixed(12)),
+    paid: gross.eq("0") ? 1 : Number(gross.minus(less).div(gross).toFixed(12)),
   };
 }
 
@@ -136,7 +200,7 @@ export function totalsOf({ lines, discount, documentType, igv }: PurchaseValues,
 const BIG_CHANGE = 0.2;
 
 /**
- * Says when a cost is far from the last one of the product, both without IGV and after the discount. In
+ * Says when a cost is far from the last one of the product, both with IGV and after the discount. In
  * dollars it is compared in dollars when it can be, so that the exchange rate does not count. Null when it
  * is close, and when it cannot be known: not every role gets the last cost.
  */
@@ -146,13 +210,14 @@ export function costChange(
 ): string | null {
   const inDollars = currency === "USD" && Boolean(product.lastCostUsd);
   const last = inDollars ? product.lastCostUsd : product.lastCostPen;
+  const lastRate = product.lastCostIgvRate ?? "0";
   const factor = currency === "PEN" || inDollars ? 1 : Number(rate);
   if (!last || !Number(last) || !isNumber(unitCost) || !Number(unitCost) || !factor) return null;
   // In tenths of a percent: 2.40 over 2.00 is 20%, not 19.99…%.
-  const change = Math.round(((Number(unitCost) * paid * factor) / Number(last) - 1) * 1000) / 1000;
+  const change = Math.round(((Number(unitCost) * paid * factor) / Number(withIgv(last, lastRate)) - 1) * 1000) / 1000;
   if (Math.abs(change) < BIG_CHANGE) return null;
   const percent = `${Math.round(Math.abs(change) * 100).toLocaleString("en-US")}%`;
-  return `${change > 0 ? "Subió" : "Bajó"} ${percent}: el último costo fue ${formatCost(last, inDollars ? "USD" : "PEN")}.`;
+  return `${change > 0 ? "Subió" : "Bajó"} ${percent}: el último costo fue ${formatWithIgv(last, lastRate, inDollars ? "USD" : "PEN")}.`;
 }
 
 /** Messages by field. Those of a line start with its key: `<key>.quantity`. */
@@ -193,6 +258,12 @@ export function checkPurchase(
 ): { request: SavePurchaseRequest | null; errors: PurchaseErrors } {
   const { lines, currency } = values;
   const errors: PurchaseErrors = {};
+  const totals = totalsOf(values, igvRate);
+  // Without IGV, but what cannot be read goes as it is, to be marked as wrong.
+  const net = (line: FormLine) => {
+    const taxed = igvTypeOf(line, values.documentType) === "taxed";
+    return isNumber(line.unitCost) ? withoutIgv(line.unitCost, (taxed && igvRate) || "0") : orNull(line.unitCost);
+  };
   const method = !draft && isCash(values) && values.payment !== "unpaid" ? values.payment : "";
   const parsed = savePurchaseRequestSchema.safeParse({
     draft,
@@ -209,12 +280,13 @@ export function checkPurchase(
     currency,
     // A comma is a decimal point: a rate goes from 1 to 20.
     exchangeRate: currency === "USD" ? orNull(values.exchangeRate.replace(",", ".")) : null,
-    discount: orNull(values.discount) ?? "0",
-    igv: orNull(values.igv),
+    discount: isNumber(values.discount) ? totals.netDiscount : (orNull(values.discount) ?? "0"),
+    // The API calculates its own: ours only when it is another.
+    igv: orNull(values.igv) ?? (totals.igv === totals.apiIgv ? null : totals.igv),
     lines: lines.map((line) => ({
       productId: line.product.id,
       quantity: line.quantity,
-      unitCost: orNull(line.unitCost),
+      unitCost: net(line),
       // A draft follows the product and the document. What is registered is what was on the screen.
       igvType: draft ? line.igvType : igvTypeOf(line, values.documentType),
     })),
@@ -226,6 +298,8 @@ export function checkPurchase(
     else if (field === "lines") errors.lines ??= lines.length > 300 ? "Hasta 300 productos." : "Agrega un producto.";
     else if (field) errors[field] ??= MESSAGES[field] ?? "Revisa este dato.";
   }
+  // Its costs cannot be told from their IGV.
+  if (totals.igv === null) errors.issueDate ??= "Falta la tasa de IGV de esta fecha.";
   if (!draft) {
     // The schema only gets to what is missing once the rest is right.
     const missing = (key: string, message = MESSAGES[key]) => {
@@ -241,10 +315,10 @@ export function checkPurchase(
     for (const field of ["issueDate", "receivedDate"] as const) {
       if (!errors[field] && values[field] > today) errors[field] = "No puede ser futura.";
     }
-    const { base, calculatedIgv } = totalsOf(values, igvRate);
-    if (!errors.discount && base.startsWith("-")) errors.discount = "Es mayor que el importe de los productos.";
+    const { total, apiIgv, calculatedIgv } = totals;
+    if (!errors.discount && total.startsWith("-")) errors.discount = "Es mayor que el importe de los productos.";
     if (!errors.igv && values.igv && calculatedIgv) {
-      const difference = decimal(values.igv).minus(decimal(calculatedIgv)).abs();
+      const difference = decimal(values.igv).minus(decimal(apiIgv)).abs();
       if (difference.gt(decimal(IGV_TOLERANCE))) {
         errors.igv = `No coincide con el calculado, ${calculatedIgv}. Revisa cantidades y costos.`;
       }

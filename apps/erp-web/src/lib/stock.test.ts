@@ -4,7 +4,6 @@ import {
   describeSource,
   formatChange,
   formatQuantity,
-  formatUnitCost,
   isNegative,
   namePlaces,
   placeColumns,
@@ -68,8 +67,6 @@ test("a movement says why, with which document and how much", () => {
   );
   expect(describeSource({ type: "adjustment", document: null })).toBe("Ajuste");
   expect([formatChange("10.0000"), formatChange("-2.5000")]).toEqual(["+10", "-2.5"]);
-  expect(formatUnitCost("2.5000000")).toMatch(/^S\/\s2\.50$/);
-  expect(formatUnitCost("0.0123456")).toMatch(/0\.0123456$/);
   const at = (occurredAt: string) => wasLate({ occurredAt, createdAt: "2026-12-30T12:00:00.500Z" });
   expect([at("2026-12-30T12:00:00.000Z"), at("2026-12-29T12:00:00.000Z")]).toEqual([false, true]);
 });

@@ -3,6 +3,7 @@ import { CREDIT_NOTE_REASONS } from "@ticketya/erp-api/schemas/sales-documents";
 import { formatLimaDateTime } from "@ticketya/shared";
 import { formatDate } from "./dates";
 import { DOCUMENT_STATUSES } from "./document-status";
+import { withIgv } from "./igv";
 import { DOC_TYPES } from "./parties";
 import { IGV_TYPES } from "./products";
 import { describeRoles } from "./users";
@@ -148,8 +149,8 @@ const FIELDS: Record<string, string> = {
   igvType: "Tipo de IGV",
   listPrice: "Precio de lista",
   minPrice: "Precio mínimo",
-  lastCostPen: "Último costo en soles",
-  lastCostUsd: "Último costo en dólares",
+  lastCostPen: "Último costo en soles, sin IGV",
+  lastCostUsd: "Último costo en dólares, sin IGV",
   branchId: "Sucursal",
   warehouseId: "Almacén",
   status: "Estado",
@@ -163,7 +164,7 @@ const FIELDS: Record<string, string> = {
   paidDate: "Fecha de pago",
   currency: "Moneda",
   exchangeRate: "Tipo de cambio",
-  discount: "Descuento",
+  discount: "Descuento sin IGV",
   igvRate: "IGV (%)",
   base: "Importe sin IGV",
   taxableBase: "Importe que paga IGV",
@@ -374,8 +375,16 @@ interface Line {
 const isLine = (value: unknown): value is Line => isRow(value) && "productName" in value && "quantity" in value;
 /** `2.5000` -> `2.5`. */
 const plain = (number: string) => (number.includes(".") ? number.replace(/\.?0+$/, "") : number);
-const lineText = ({ productName, quantity, unitCost, igvType }: Line) =>
-  `${plain(quantity)} × ${productName}${unitCost ? ` a ${plain(unitCost)}` : ""}${igvType === "exempt" || igvType === "unaffected" ? " (sin IGV)" : ""}`;
+/** Costs are kept without IGV, and shown with it once it is known: a draft has no rate yet. */
+function lineText({ productName, quantity, unitCost, igvType }: Line, igvRate: unknown): string {
+  const name = `${plain(quantity)} × ${productName}`;
+  const cost = (value: string) => ` a ${plain(value)}`;
+  if (igvType === "exempt" || igvType === "unaffected") return `${name}${unitCost ? cost(unitCost) : ""} (sin IGV)`;
+  if (!unitCost) return name;
+  return typeof igvRate === "string"
+    ? `${name}${cost(withIgv(unitCost, igvRate))} con IGV`
+    : `${name}${cost(unitCost)} más IGV`;
+}
 
 /** How the goods of a guide travel. */
 function transportText({ kind, plate, driver, carrier }: Record<string, unknown>): string {
@@ -384,7 +393,7 @@ function transportText({ kind, plate, driver, carrier }: Record<string, unknown>
   return `Privado: ${plate}, ${driver.firstNames} ${driver.lastNames} (${driver.idNumber}), licencia ${driver.licence}`;
 }
 
-function text(field: string, value: unknown, names: Names): string {
+function text(field: string, value: unknown, names: Names, row: Record<string, unknown>): string {
   if (field === "roles" && Array.isArray(value)) return describeRoles(value) || "—";
   if (field === "branches" && value === "all") return "Todas";
   if (typeof value === "string") {
@@ -402,7 +411,8 @@ function text(field: string, value: unknown, names: Names): string {
   if (field === "transport" && isRow(value)) return transportText(value);
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "boolean") return value ? "Sí" : "No";
-  if (Array.isArray(value) && value.every(isLine)) return value.map(lineText).join("; ") || "—";
+  if (Array.isArray(value) && value.every(isLine))
+    return value.map((line) => lineText(line, row.igvRate)).join("; ") || "—";
   if (typeof value === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value)) return formatLimaDateTime(value);
   return typeof value === "object" ? JSON.stringify(value) : formatDate(String(value));
 }
@@ -420,8 +430,8 @@ export function describeChanges(
     .map((field) => {
       const change = {
         field: FIELDS[field] ?? field,
-        before: text(field, old[field], names),
-        after: text(field, current[field], names),
+        before: text(field, old[field], names, old),
+        after: text(field, current[field], names, current),
       };
       // Two suppliers, or groups of two families, may be called the same.
       if (

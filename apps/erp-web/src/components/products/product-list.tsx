@@ -10,6 +10,7 @@ import { useWorkspace } from "@/components/shell/workspace";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { parseResponse } from "@/lib/api";
+import { withIgv } from "@/lib/igv";
 import type { Column, ListQuery } from "@/lib/list";
 import {
   canEditProducts,
@@ -25,11 +26,13 @@ import { useBrands, useFamilies, useIgvRate } from "./queries";
 
 const dash = <span className="text-muted-foreground">—</span>;
 const decimalCell = (value: string | null | undefined) => (value ? { type: "decimal" as const, value } : null);
+const costCell = (cost: string | null | undefined, { lastCostIgvRate }: Product) =>
+  decimalCell(cost && withIgv(cost, lastCostIgvRate ?? "0"));
 
 function columnsOf(withCosts: boolean, igvRate: string | undefined): Column<Product>[] {
   const costs: Column<Product>[] = [
-    { header: "Último costo sin IGV (S/)", excel: (product) => decimalCell(product.lastCostPen), width: 24 },
-    { header: "Último costo sin IGV (US$)", excel: (product) => decimalCell(product.lastCostUsd), width: 24 },
+    { header: "Último costo con IGV (S/)", excel: (row) => costCell(row.lastCostPen, row), width: 24 },
+    { header: "Último costo con IGV (US$)", excel: (row) => costCell(row.lastCostUsd, row), width: 24 },
   ];
   return [
     {

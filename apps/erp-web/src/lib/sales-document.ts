@@ -11,6 +11,7 @@ import type { Role } from "@ticketya/erp-api/session";
 import { decimal, sum, toQuantity } from "@ticketya/erp-db/decimal";
 import { isValidRuc } from "@ticketya/shared";
 import { type Currency, parseAmount } from "./amounts";
+import { withIgv } from "./igv";
 import {
   type CheckedPayment,
   checkPayment,
@@ -226,10 +227,7 @@ export function priceWarnings(
   const soles = decimal(typed).times(rate);
   const warnings: string[] = [];
   // The cost has no IGV, and neither has the price of an exempt product.
-  const cost =
-    product.lastCostPen && product.igvType === "taxed"
-      ? decimal(product.lastCostPen).times(decimal(igvPercentage).div("100").plus("1"))
-      : product.lastCostPen;
+  const cost = product.lastCostPen && withIgv(product.lastCostPen, product.igvType === "taxed" ? igvPercentage : "0");
   if (cost && soles.lt(cost)) warnings.push("Por debajo del costo");
   if (product.minPrice && soles.lt(product.minPrice)) warnings.push("Por debajo del precio mínimo");
   return warnings;

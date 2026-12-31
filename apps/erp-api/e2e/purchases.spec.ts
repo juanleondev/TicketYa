@@ -638,3 +638,34 @@ test("access: session, role, branch and tenant", async ({ newClient, newBranchCl
   expect(await stranger.total()).toBe(0);
   expect((await send(stranger.owner, stranger.purchase({ warehouseId: here }))).status()).toBe(404);
 });
+
+test("says the IGV paid on top of each cost: last cost, movements and lines", async ({ newClient }) => {
+  const { owner, nail, pipe, buy } = await setUp(newClient);
+  const lines = [{ productId: nail.id, quantity: "10", unitCost: "2" }];
+  const read = async (path: string) => (await owner.get(`/api/v1/${path}`)).json();
+  const rateOf = async () => (await read(`products/${nail.id}`)).product.lastCostIgvRate;
+  expect(await rateOf()).toBeNull();
+  const paper = { documentType: "other", issueDate: daysAgo(3) };
+  expect((await buy({ ...paper, lines })).lines[0]).toMatchObject({ igvType: "unaffected", igvRate: "0" });
+  expect(await rateOf()).toBe("0");
+  // At the same cost: each movement has the IGV of its own purchase.
+  expect((await buy({ lines })).lines[0]).toMatchObject({ igvType: "taxed", igvRate: "18.00" });
+  expect(await rateOf()).toBe("18.00");
+  const { movements } = await read(`stock/movements?productId=${nail.id}`);
+  expect(movements.map((row: Data) => [row.unitCost, row.unitCostIgvRate])).toEqual([
+    ["2.0000000", "18.00"],
+    ["2.0000000", "0"],
+  ]);
+  // A draft says the one it would have.
+  const typed = [...lines, { productId: pipe.id, quantity: "1", unitCost: "1", igvType: "exempt" }];
+  const rates = async (change: Data) =>
+    (await buy({ draft: true, lines: typed, ...change })).lines.map((line: Data) => [line.igvType, line.igvRate]);
+  expect(await rates({})).toEqual([
+    [null, "18.00"],
+    ["exempt", "0"],
+  ]);
+  expect(await rates(paper)).toEqual([
+    [null, "0"],
+    ["exempt", "0"],
+  ]);
+});

@@ -30,6 +30,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoney } from "@/lib/amounts";
 import { apiErrorMessage, apiErrorStatus, InputError, parseResponse } from "@/lib/api";
 import { formatDate, isIsoDate } from "@/lib/dates";
+import { formatRate } from "@/lib/igv";
 import { CURRENCIES } from "@/lib/parties";
 import { METHODS } from "@/lib/payment";
 import {
@@ -484,7 +485,7 @@ function PurchaseForm({
             </p>
           </Section>
 
-          <Section title="Productos" description="Costos sin IGV, en la moneda del documento.">
+          <Section title="Productos" description="Costos con IGV incluido, en la moneda del documento.">
             <div className="grid gap-3">
               {values.lines.map((line, index) => (
                 <Line
@@ -522,7 +523,7 @@ function PurchaseForm({
           <Section title="Totales" description="Compáralos con los del documento antes de registrar.">
             <div className="ml-auto grid max-w-sm gap-2 text-sm">
               <Total label="Importe de los productos">{formatMoney(totals.gross, values.currency)}</Total>
-              <TotalField label="Descuento sin IGV" name="discount" error={errors.discount}>
+              <TotalField label="Descuento" name="discount" error={errors.discount}>
                 <AmountInput
                   {...control("discount")}
                   currency={values.currency}
@@ -532,9 +533,8 @@ function PurchaseForm({
                   onChange={(discount) => set({ discount })}
                 />
               </TotalField>
-              <Total label="Valor de compra">{formatMoney(totals.base, values.currency)}</Total>
               <TotalField
-                label={`IGV${igvRate ? ` (${igvRate.replace(/\.?0+$/, "")}%)` : ""}`}
+                label={`IGV incluido${igvRate ? ` (${formatRate(igvRate)})` : ""}`}
                 name="igv"
                 error={errors.igv}
                 hint="Cámbialo solo si el documento dice otro por unos céntimos."
@@ -551,7 +551,7 @@ function PurchaseForm({
               <div className="flex justify-between gap-4 border-t pt-2 font-semibold text-base">
                 <span>Total</span>
                 <output aria-label="Total" className="tabular-nums">
-                  {totals.total ? formatMoney(totals.total, values.currency) : "—"}
+                  {formatMoney(totals.total, values.currency)}
                 </output>
               </div>
             </div>
@@ -770,7 +770,7 @@ function Line({
           onChange={(quantity) => onChange({ quantity })}
         />
       </Field>
-      <Field {...field("unitCost", "Costo unitario")}>
+      <Field {...field("unitCost", "Costo con IGV")}>
         <AmountInput
           {...control("unitCost")}
           kind="price"

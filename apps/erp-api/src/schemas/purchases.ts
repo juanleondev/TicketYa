@@ -312,6 +312,8 @@ export const purchaseSchema = purchaseSummarySchema.extend({
       unitName: z.string(),
       /** Null in a draft when nobody chose it. */
       igvType: z.enum(IGV_TYPES).nullable(),
+      /** The IGV on top of its costs, in percent: `18.00`, or `0`. In a draft, the one it would have. */
+      igvRate: z.string(),
       quantity: z.string(),
       /** Part of `quantity` that went back to the supplier. */
       returned: z.string(),

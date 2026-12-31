@@ -72,6 +72,7 @@ test.describe("create", () => {
       active: true,
       lastCostPen: null,
       lastCostUsd: null,
+      lastCostIgvRate: null,
       deletedAt: null,
     });
     expect(await (await owner.get(`${PATH}/${product.id.toUpperCase()}`)).json()).toEqual({ product });
@@ -473,7 +474,9 @@ test("each role: everyone reads, not everyone writes, and few see the cost", asy
       ...(writes ? [(await created.json()).product, (await changed.json()).product] : []),
     ];
     for (const body of bodies) {
-      expect(["lastCostPen" in body, "lastCostUsd" in body], role).toEqual([seesCost, seesCost]);
+      for (const field of ["lastCostPen", "lastCostUsd", "lastCostIgvRate"]) {
+        expect(field in body, `${role} ${field}`).toBe(seesCost);
+      }
     }
     const mine = writes ? `${PATH}/${(await created.json()).product.id}` : url;
     expect((await client.delete(mine)).status()).toBe(writes ? 200 : 403);

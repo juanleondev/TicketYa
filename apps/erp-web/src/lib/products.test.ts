@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { InputError } from "./api";
 import { changesFrom } from "./forms";
-import { costWarning, formatCost, formatPrice, parsePrice, readValues, toValues } from "./products";
+import { costWarning, formatPrice, parsePrice, readValues, toValues } from "./products";
 
 const plain = (text: string | null) => text?.replace(/\u00a0/g, " ");
 
@@ -18,24 +18,26 @@ test("reads prices, and never guesses", () => {
   }
 });
 
-test("shows prices and costs", () => {
+test("shows prices", () => {
   expect(plain(formatPrice("1250.50"))).toBe("S/ 1,250.50");
   expect(formatPrice(null)).toBe("Por acordar");
-  expect(plain(formatCost("12.5000000", "PEN"))).toBe("S/ 12.50");
-  expect(plain(formatCost("0.0123456", "PEN"))).toBe("S/ 0.0123456");
 });
 
 test("warns when a price does not cover the cost with its IGV", () => {
   const product = { igvType: "taxed", listPrice: "11.80", minPrice: null, lastCostPen: "10.0000000" } as const;
   expect(costWarning(product, "18.00")).toBeNull();
   expect(plain(costWarning({ ...product, listPrice: "11.79" }, "18.00"))).toBe(
-    "El precio de lista no cubre el último costo, S/ 10.00 más IGV (18%).",
+    "El precio de lista no cubre el último costo, S/ 11.80 con IGV.",
   );
-  // Exactly, not as floats: 11.80 does not cover 10.0000001 with IGV.
-  expect(costWarning({ ...product, lastCostPen: "10.0000001" }, "18.00")).not.toBeNull();
+  // Not as floats: 11.80 does not cover 10.000001 with IGV.
+  expect(costWarning({ ...product, lastCostPen: "10.0000010" }, "18.00")).not.toBeNull();
+  // Bought at S/ 10.00 with IGV and sold at S/ 10.00: the cost without IGV was rounded up.
+  expect(costWarning({ ...product, listPrice: "10.00", lastCostPen: "8.4745763" }, "18.00")).toBeNull();
   expect(costWarning({ ...product, minPrice: "11.00" }, "18.00")).toContain("El precio mínimo");
   expect(costWarning({ ...product, listPrice: null }, "18.00")).toBeNull();
-  expect(costWarning({ ...product, listPrice: "11.04" }, "10.50")).toContain("(10.5%)");
+  expect(plain(costWarning({ ...product, listPrice: "11.04" }, "10.50"))).toBe(
+    "El precio de lista no cubre el último costo, S/ 11.05 con IGV.",
+  );
 });
 
 test("without IGV the cost is compared as it is", () => {

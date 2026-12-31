@@ -20,7 +20,7 @@ import {
 import { useWorkspace } from "@/components/shell/workspace";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatMoney } from "@/lib/amounts";
+import { formatAmount } from "@/lib/amounts";
 import { apiErrorStatus, InputError, parseResponse } from "@/lib/api";
 import { formatPurchase } from "@/lib/purchases";
 import { formatQuantity } from "@/lib/stock";
@@ -111,7 +111,7 @@ function NoteForm({ purchase }: { purchase: Purchase }) {
   const lines = returnable(purchase);
   const check = () => checkNote(purchase, values, toLimaDateString(new Date()));
   const errors = attempt ? check().errors : {};
-  const { calculated, total } = noteTotals(purchase, values);
+  const { calculated } = noteTotals(purchase, values);
 
   const save = useMutation({
     mutationFn: async (json: SupplierCreditNoteRequest) => {
@@ -268,37 +268,24 @@ function NoteForm({ purchase }: { purchase: Purchase }) {
 
           <Section title="Totales" description="Compáralos con los de la nota antes de registrar.">
             <div className="ml-auto grid max-w-sm gap-2 text-sm">
-              <TotalField label="Valor sin IGV" name="base" error={errors.base}>
-                <AmountInput
-                  {...control("base")}
-                  currency={currency}
-                  placeholder={calculated.base}
-                  className={CONTROL}
-                  value={values.base}
-                  onChange={(base) => set({ base })}
-                />
-              </TotalField>
-              <TotalField
-                label="IGV"
-                name="igv"
-                error={errors.igv}
-                hint="Cámbialos solo si la nota dice otros por unos céntimos."
-              >
-                <AmountInput
-                  {...control("igv")}
-                  currency={currency}
-                  placeholder={calculated.igv}
-                  className={CONTROL}
-                  value={values.igv}
-                  onChange={(igv) => set({ igv })}
-                />
-              </TotalField>
-              <div className="flex justify-between gap-4 border-t pt-2 font-semibold text-base">
-                <span>Total</span>
-                <output aria-label="Total" className="tabular-nums">
-                  {formatMoney(total, currency)}
-                </output>
-              </div>
+              {(["total", "igv"] as const).map((name) => (
+                <TotalField
+                  key={name}
+                  label={name === "total" ? "Total" : "IGV incluido"}
+                  name={name}
+                  error={errors[name]}
+                  hint={name === "igv" ? "Cámbialos solo si la nota dice otros por unos céntimos." : undefined}
+                >
+                  <AmountInput
+                    {...control(name)}
+                    currency={currency}
+                    placeholder={formatAmount(calculated[name])}
+                    className={CONTROL}
+                    value={values[name]}
+                    onChange={(amount) => set({ [name]: amount })}
+                  />
+                </TotalField>
+              ))}
             </div>
           </Section>
 

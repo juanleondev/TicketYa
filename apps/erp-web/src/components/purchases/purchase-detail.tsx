@@ -13,8 +13,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatAmount, formatMoney } from "@/lib/amounts";
 import { apiErrorStatus, parseResponse } from "@/lib/api";
 import { formatDate } from "@/lib/dates";
+import { formatRate, formatWithIgv, withIgv } from "@/lib/igv";
 import { CURRENCIES } from "@/lib/parties";
 import { METHODS } from "@/lib/payment";
+import { discountWithIgv } from "@/lib/purchase-form";
 import { formatPurchase, formatTerm, IGV_LABELS } from "@/lib/purchases";
 import { formatQuantity } from "@/lib/stock";
 import { returnable } from "@/lib/supplier-credit-note";
@@ -200,20 +202,21 @@ function Place({ purchase }: { purchase: Purchase }) {
 
 function Lines({ purchase }: { purchase: Purchase }) {
   const { lines, currency } = purchase;
-  // The unit cost has up to 7 decimals: all of them, as in the document.
+  // The unit cost has up to 6 decimals: all of them, as in the document.
   const cost = (value: string) => `${currency === "PEN" ? "S/" : "US$"} ${formatAmount(value, "price")}`;
   // What the discount or the exchange rate left different from what the document says.
-  const showsNet = lines.some(
+  const showsReal = lines.some(
     ({ unitCost, netCostPen }) => netCostPen !== null && Number(netCostPen) !== Number(unitCost),
   );
   const totals: [string, string | null][] = [
-    ["Descuento", Number(purchase.discount) > 0 ? `- ${formatMoney(purchase.discount, currency)}` : null],
-    ["Valor de compra", purchase.base && formatMoney(purchase.base, currency)],
-    [
-      purchase.igvRate ? `IGV (${purchase.igvRate.replace(/\.?0+$/, "")}%)` : "IGV",
-      purchase.igv && formatMoney(purchase.igv, currency),
-    ],
+    ["Descuento", Number(purchase.discount) > 0 ? `- ${formatMoney(discountWithIgv(purchase), currency)}` : null],
     ["Total", purchase.total && formatMoney(purchase.total, currency)],
+    // For the accountant, below what was paid. A draft has none yet.
+    [
+      `IGV incluido${purchase.igvRate ? ` (${formatRate(purchase.igvRate)})` : ""}`,
+      purchase.total && purchase.igv && formatMoney(purchase.igv, currency),
+    ],
+    ["Valor sin IGV", purchase.base && formatMoney(purchase.base, currency)],
   ];
   return (
     <section className="rounded-xl border bg-card shadow-sm" aria-labelledby="lines">
@@ -228,8 +231,11 @@ function Lines({ purchase }: { purchase: Purchase }) {
             <TableRow>
               <TableHead className="pl-4">Producto</TableHead>
               <TableHead className="text-right">Cantidad</TableHead>
-              <TableHead className="text-right">Costo unitario</TableHead>
-              {showsNet ? <TableHead className="text-right">Costo real en soles</TableHead> : null}
+              <TableHead className="text-right">Costo con IGV</TableHead>
+              {showsReal ? (
+                // On a tablet it takes two lines: the table must fit.
+                <TableHead className="min-w-28 whitespace-normal text-right">Costo real en soles, con IGV</TableHead>
+              ) : null}
               <TableHead className="pr-4">IGV</TableHead>
             </TableRow>
           </TableHeader>
@@ -252,10 +258,12 @@ function Lines({ purchase }: { purchase: Purchase }) {
                     <span className="block text-muted-foreground">Devuelto: {formatQuantity(line.returned)}</span>
                   ) : null}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{line.unitCost ? cost(line.unitCost) : "—"}</TableCell>
-                {showsNet ? (
+                <TableCell className="text-right tabular-nums">
+                  {line.unitCost ? cost(withIgv(line.unitCost, line.igvRate)) : "—"}
+                </TableCell>
+                {showsReal ? (
                   <TableCell className="text-right tabular-nums">
-                    {line.netCostPen ? `S/ ${formatAmount(line.netCostPen, "price")}` : "—"}
+                    {line.netCostPen ? formatWithIgv(line.netCostPen, line.igvRate, "PEN") : "—"}
                   </TableCell>
                 ) : null}
                 <TableCell className="pr-4">{line.igvType ? IGV_LABELS[line.igvType] : "—"}</TableCell>
@@ -269,7 +277,11 @@ function Lines({ purchase }: { purchase: Purchase }) {
           value ? (
             <div
               key={label}
-              className={cn("flex justify-between gap-4", label === "Total" && "border-t pt-1 font-medium")}
+              className={cn(
+                "flex justify-between gap-4",
+                label === "Total" && "border-t pt-1 font-medium",
+                label.includes("IGV") && "text-muted-foreground",
+              )}
             >
               <dt>{label}</dt>
               <dd className="tabular-nums">{value}</dd>

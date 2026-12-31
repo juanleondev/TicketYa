@@ -205,7 +205,7 @@ test("warns about prices below the cost only to who sees it, and only some roles
   // 2.25 does not cover 2.00 plus IGV, 2.36.
   await expect(page.getByText("No pudimos comparar")).toHaveCount(0);
   await expect(alert(page, "1 producto no cubriría su último costo.")).toBeVisible();
-  await expect(rows(page).first()).toContainText("El precio de lista no cubre el último costo, S/ 2.00 más IGV (18%).");
+  await expect(rows(page).first()).toContainText("El precio de lista no cubre el último costo, S/ 2.36 con IGV.");
   await page.route("**/api/v1/igv-rates", (route) => route.abort());
   await preview();
   await expect(alert(page, "No pudimos comparar los precios con el costo")).toBeVisible();

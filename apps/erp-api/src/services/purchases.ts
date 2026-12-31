@@ -1,7 +1,7 @@
 import { type Database, schema } from "@ticketya/erp-db";
 import { decimal, toAmount, toQuantity, toUnitPrice } from "@ticketya/erp-db/decimal";
 import { limaDayRange, toLimaDateString } from "@ticketya/shared";
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
 import { type BranchAccess, lockBranchRow } from "../lib/branch-access";
 import { conflicts, fail } from "../lib/errors";
 import type { Write } from "../lib/write";
@@ -24,7 +24,7 @@ import { holdActiveWarehouse } from "./branches";
 import { rateForOperation } from "./exchange-rates";
 import { findIgvRate } from "./igv-rates";
 import { closePayable, openPayable } from "./payables";
-import { holdProducts, holdSupplier, paddedCode, recordLastCosts } from "./products";
+import { holdProducts, holdSupplier, igvRateOf, latestCosts, paddedCode, recordLastCosts } from "./products";
 import { goodsMovedOn, movedBetween, moveStock, reverseStock } from "./stock";
 import { activeNotes, creditNotesOf, returnedByLine } from "./supplier-credit-notes";
 import { paymentsOf, payPurchase } from "./supplier-payments";
@@ -160,9 +160,7 @@ export async function listProductPurchases(
     lines: rows.map(({ line, row, supplier, returned }) => {
       const { id, branchId, documentType, series, number, currency, issueDate, igvRate } = row;
       if (!issueDate || !igvRate || !line.netCostPen) throw new Error("A registered purchase is not complete");
-      const factor = decimal(line.igvType === "taxed" ? igvRate : "0")
-        .div("100")
-        .plus("1");
+      const factor = decimal(igvRateOf(line.igvType, igvRate)).div("100").plus("1");
       return {
         id: line.id,
         purchase: { id, branchId, documentType, series, number, currency, issueDate, supplier },
@@ -185,7 +183,7 @@ export async function getPurchase(db: Reader, tenantId: string, branches: Branch
     .where(and(mine(tenantId), eq(purchase.id, id), branches.where(purchase.branchId)));
   if (!found) fail(404, NOT_FOUND);
   const lines = await db
-    .select({ line: purchaseLine, code: product.code })
+    .select({ line: purchaseLine, code: product.code, igvType: product.igvType })
     .from(purchaseLine)
     .innerJoin(product, and(eq(product.tenantId, purchaseLine.tenantId), eq(product.id, purchaseLine.productId)))
     .where(linesOf(tenantId, id))
@@ -194,17 +192,23 @@ export async function getPurchase(db: Reader, tenantId: string, branches: Branch
     .select({ id: payable.id, dueDate: payable.dueDate, amount: payable.amount, balance: payable.balance })
     .from(payable)
     .where(and(eq(payable.tenantId, tenantId), eq(payable.purchaseId, id), isNull(payable.deletedAt)));
+  const { documentType, issueDate } = found.row;
+  const igvRate =
+    found.row.igvRate ??
+    (await findIgvRate(db, tenantId, issueDate ?? toLimaDateString(new Date())))?.percentage ??
+    null;
   const creditNotes = await creditNotesOf(db, tenantId, id);
   const returned = returnedByLine(creditNotes);
   return {
     ...toSummary(found.row, found.supplier),
-    lines: lines.map(({ line, code }) => ({
+    lines: lines.map(({ line, code, igvType }) => ({
       id: line.id,
       productId: line.productId,
       productCode: paddedCode(code),
       productName: line.productName,
       unitName: line.unitName,
       igvType: line.igvType,
+      igvRate: igvRateOf(line.igvType ?? defaultIgvType({ documentType }, igvType), igvRate),
       quantity: line.quantity,
       returned: toQuantity(returned.get(line.id) ?? "0"),
       unitCost: line.unitCost,
@@ -221,8 +225,10 @@ export async function getPurchase(db: Reader, tenantId: string, branches: Branch
 const addDays = (day: string, days: number) => new Date(Date.parse(day) + days * 86_400_000).toISOString().slice(0, 10);
 
 /** A paper without tax value charges no IGV: what it says is what is owed. */
-const defaultIgvType = ({ documentType }: SavePurchaseRequest, ofProduct: NonNullable<LineRow["igvType"]> = "taxed") =>
-  documentType === "other" ? "unaffected" : ofProduct;
+const defaultIgvType = (
+  { documentType }: Pick<SavePurchaseRequest, "documentType">,
+  ofProduct: NonNullable<LineRow["igvType"]> = "taxed",
+) => (documentType === "other" ? "unaffected" : ofProduct);
 
 /** What registering adds to a draft: dates, rates and amounts. */
 async function complete({ tx, tenantId }: Write, input: SavePurchaseRequest, products: Products) {
@@ -264,38 +270,9 @@ async function complete({ tx, tenantId }: Write, input: SavePurchaseRequest, pro
   };
 }
 
-/**
- * The last cost of a product is the one of its latest purchase that is not void: the last issue date, and
- * then the last one registered. So neither an old document typed late nor a void leaves a wrong cost. What
- * came for free does not count. Hold the products with "no key update" first.
- */
+/** See `latestCosts`. Hold the products with "no key update" first. */
 async function refreshLastCosts(w: Write, products: Products): Promise<void> {
-  const { tx, tenantId } = w;
-  const latest = await tx
-    .selectDistinctOn([purchaseLine.productId], {
-      productId: purchaseLine.productId,
-      pen: purchaseLine.netCostPen,
-      usd: purchaseLine.netCostUsd,
-    })
-    .from(purchaseLine)
-    .innerJoin(purchase, and(eq(purchase.tenantId, purchaseLine.tenantId), eq(purchase.id, purchaseLine.purchaseId)))
-    .where(
-      and(
-        eq(purchaseLine.tenantId, tenantId),
-        inArray(purchaseLine.productId, [...products.keys()]),
-        isNull(purchaseLine.deletedAt),
-        eq(purchase.status, "registered"),
-        gt(purchaseLine.netCostPen, "0"),
-      ),
-    )
-    .orderBy(
-      purchaseLine.productId,
-      desc(purchase.issueDate),
-      desc(purchase.registeredAt),
-      desc(purchase.id),
-      desc(purchaseLine.position),
-    );
-  const costs = new Map(latest.map(({ productId, pen, usd }) => [productId, { pen, usd }]));
+  const costs = await latestCosts(w.tx, w.tenantId, [...products.keys()]);
   const changed = [...products].flatMap(([id, { lastCostPen, lastCostUsd }]) => {
     const cost = costs.get(id) ?? { pen: null, usd: null };
     return cost.pen === lastCostPen && cost.usd === lastCostUsd ? [] : [[id, cost] as const];

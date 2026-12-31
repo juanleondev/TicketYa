@@ -306,6 +306,8 @@ the whole business: they pass `systemBranches()`. So does the page of a link, fo
 - The cost only goes to `COST_ROLES`. A new answer with products must build them with `getProduct` or
   `listProducts`, or leave the cost out. Purchases are the exception: the warehouse registers them, so it sees
   the costs of those of its branches.
+- Costs are kept without IGV, and the web shows them with it. `lastCostIgvRate`, `unitCostIgvRate` (movements)
+  and `igvRate` (lines of a purchase) say the percent that was paid on top: `0` when the paper had no IGV.
 
 ### Stock
 

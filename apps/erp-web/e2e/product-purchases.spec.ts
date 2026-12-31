@@ -48,6 +48,15 @@ test("a product says from whom it was bought, when and at what cost", async ({ p
   const sheet = strFromU8(unzipSync(await readFile(await file.path()))["xl/worksheets/sheet1.xml"] ?? new Uint8Array());
   for (const text of ["20999999035", "<v>0.5900000</v>", "<v>2.0650000</v>"]) expect(sheet).toContain(text);
 
+  // The last cost is that of the latest one, and the movements have the cost of their own.
+  await expect.poll(async () => plain(await page.getByRole("main").textContent())).toContain("S/ 2.065 · US$ 0.59");
+  await page.getByRole("link", { name: "Ver stock" }).click();
+  await expect(page.getByRole("columnheader", { name: "Costo unitario con IGV (S/)" })).toBeVisible();
+  for (const cost of [/S\/\s10\.00$/, /S\/\s2\.065$/, /S\/\s2\.36$/]) {
+    await expect(page.getByRole("cell", { name: cost })).toHaveCount(1);
+  }
+  await page.goto(path);
+
   await page.getByRole("link", { name: "Factura E001-77" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Factura E001-77" })).toBeVisible();
 });

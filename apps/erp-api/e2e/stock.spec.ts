@@ -195,6 +195,7 @@ test.describe("movements", () => {
       createdAt: expect.any(String),
       userId: "ana",
       unitCost: null,
+      unitCostIgvRate: null,
     });
     expect(bought.unitCost).toBe("2.5000000");
 
