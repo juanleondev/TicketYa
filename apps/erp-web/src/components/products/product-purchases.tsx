@@ -22,7 +22,7 @@ import { formatQuantity } from "@/lib/stock";
 type Row = ProductPurchase & { branchName: string };
 
 const decimal = (value: string) => ({ type: "decimal", value }) as const;
-const BRANCH: Column<Row> = { ...branchColumn<Row>(), className: "min-w-24 whitespace-normal" };
+const BRANCH: Column<Row> = { ...branchColumn<Row>(), className: "min-w-20 whitespace-normal lg:min-w-24" };
 
 const COLUMNS: Column<Row>[] = [
   {
@@ -53,7 +53,7 @@ const COLUMNS: Column<Row>[] = [
     ),
     excel: ({ purchase }) => purchase.supplier.name,
     width: 40,
-    className: "w-full max-w-0 min-w-32 lg:min-w-48",
+    className: "w-full max-w-0 min-w-28 lg:min-w-48",
   },
   { header: "RUC", excel: ({ purchase }) => purchase.supplier.docNumber, width: 14 },
   {
